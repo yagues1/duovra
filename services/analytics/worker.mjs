@@ -2,7 +2,8 @@ import { accessConfig, boundedJson, verifyAccess } from "./access.mjs";
 import { dayAt, earliestDay, LIVE_DAYS, MAX_BODY_BYTES, parseRange, validateBatch } from "./contract.mjs";
 import { ingest, purge, readStats, IngestCapacityError, budgetLimits, minReports } from "./database.mjs";
 import { githubDownloads } from "./github.mjs";
-import { clearCookie, finishLogin, FLOW_COOKIE, googleConfig, SESSION_COOKIE, startLogin, verifySession } from "./google-auth.mjs";
+import { clearCookie, completeLogin, FLOW_COOKIE, googleConfig, nativeRedirect, nativeStart, nativeToken, SESSION_COOKIE,
+  startLogin, verifyBearer, verifySession, webSessionCookie } from "./google-auth.mjs";
 
 const HEADERS = {
   "Content-Type": "application/json; charset=utf-8",
@@ -112,6 +113,20 @@ export function createWorker({ fetcher = fetch, clock = Date.now } = {}) {
           }
           return json(202, { accepted: true });
         }
+        if (url.pathname === "/auth/native/token") {
+          const config = authConfig(env);
+          if (role === "ingest" || config?.mode !== "google") return failure(404, "not_found");
+          if (request.method !== "POST") return json(405, { error: "method_not_allowed" }, { Allow: "POST" });
+          if (!env.ASSET_LIMIT) return failure(503, "unavailable");
+          const ip = originIp(request);
+          if (!ip) return failure(403, "forbidden");
+          if (await limited(env.ASSET_LIMIT, ip)) return failure(429, "rate_limited");
+          if (url.search || !/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(request.headers.get("content-type") ?? "")) return failure(400, "invalid_request");
+          let body;
+          try { body = await boundedJson(request, 4_096, true); } catch { return failure(400, "invalid_request"); }
+          const result = await nativeToken(body, config, now);
+          return json(result.status, result.body);
+        }
         if (url.pathname.startsWith("/auth/")) {
           const config = authConfig(env);
           if (role === "ingest" || config?.mode !== "google") return failure(404, "not_found");
@@ -120,12 +135,25 @@ export function createWorker({ fetcher = fetch, clock = Date.now } = {}) {
           const ip = originIp(request);
           if (!ip) return failure(403, "forbidden");
           if (await limited(env.ASSET_LIMIT, ip)) return failure(429, "rate_limited");
+          if (url.pathname === "/auth/native/start") {
+            const native = nativeStart(url);
+            if (!native) return failure(400, "invalid_request");
+            if (!config.generation) return failure(503, "unavailable");
+            const { location, setCookie } = await startLogin(origin, config, now, native);
+            return new Response(null, { status: 302, headers: { ...HEADERS, Location: location, "Set-Cookie": setCookie } });
+          }
           if (url.pathname === "/auth/login") {
             const { location, setCookie } = await startLogin(origin, config, now);
             return new Response(null, { status: 302, headers: { ...HEADERS, Location: location, "Set-Cookie": setCookie } });
           }
           if (url.pathname === "/auth/callback") {
-            const session = await finishLogin(request, origin, config, { fetcher, now });
+            const result = await completeLogin(request, origin, config, { fetcher, now });
+            if (result.native) {
+              // Vuelta a la app (ASWebAuthenticationSession intercepta el esquema): nunca deja sesión web.
+              return new Response(null, { status: 302, headers: { ...HEADERS, Location: await nativeRedirect(config, result.native, result.email, now),
+                "Set-Cookie": clearCookie(FLOW_COOKIE, "Lax") } });
+            }
+            const session = result.email ? await webSessionCookie(config, result.email, now) : null;
             const response = session
               ? page(200, "Duovra Analytics", '<p>Entrando… · Signing in…</p><a href="/">Continuar · Continue</a>')
               : page(403, "Duovra Analytics", DENIED);
@@ -151,7 +179,12 @@ export function createWorker({ fetcher = fetch, clock = Date.now } = {}) {
           const ip = originIp(request);
           if (!ip) return failure(403, "forbidden");
           if (await limited(env.STATS_LIMIT, ip)) return failure(429, "rate_limited");
-          if (!await authorized(request, config, fetcher, now)) return failure(403, "forbidden");
+          if (config.mode === "google" && request.headers.has("Authorization")) {
+            // App nativa: token Bearer de acceso. 401 = renovar o volver a iniciar sesión; 403 = cuenta no autorizada.
+            const bearer = await verifyBearer(request, config, now);
+            if (bearer === "invalid") return json(401, { error: "invalid_token" }, { "WWW-Authenticate": 'Bearer error="invalid_token"' });
+            if (bearer !== "valid") return failure(403, "forbidden");
+          } else if (!await authorized(request, config, fetcher, now)) return failure(403, "forbidden");
           const range = parseRange(url, now);
           if (!range) return failure(400, "invalid_range");
           const stats = await readStats(env.ANALYTICS, range, now, { threshold: minReports(env) });
