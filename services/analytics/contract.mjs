@@ -2,8 +2,10 @@
 // Un lote solo lleva un UUID aleatorio propio (deduplicación de sus reintentos), la versión pública, su
 // categoría y agregados diarios: ningún identificador de instalación, usuario, sesión ni equipo, ni horas.
 export const SCHEMA = 2;
-export const VERSION = "1.0.12";
-export const VERSIONS = Object.freeze([VERSION]);
+export const VERSION = "1.0.13";
+// Versiones publicadas que pueden enviar lotes: la actual y la anterior (sus instalaciones siguen
+// enviando hasta actualizarse). Cualquier otra se rechaza con «version».
+export const VERSIONS = Object.freeze(["1.0.12", VERSION]);
 export const LIVE_DAYS = 82;
 export const MAX_EVENTS = 100;
 export const MAX_BODY_BYTES = 32_768;

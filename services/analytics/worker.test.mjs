@@ -91,7 +91,7 @@ test("contrato v2: campos cerrados, sin identificadores persistentes ni horas", 
     [b => { b.events[3].samples = 1; }, "forbidden_field"],
     [b => { b.prompt = "synthetic"; }, "shape"], [b => { b.events[0].path = "synthetic"; }, "event_shape"],
     [b => { delete b.schema; }, "shape"], [b => { b.schema = 1; }, "schema"], [b => { b.batchId = "synthetic"; }, "batch_id"],
-    [b => { b.version = "1.0.11"; }, "version"], [b => { b.scope = "mixed"; }, "scope"],
+    [b => { b.version = "1.0.11"; }, "version"], [b => { b.version = "1.0.14"; }, "version"], [b => { b.scope = "mixed"; }, "scope"],
     [b => { b.events = []; }, "events"], [b => { b.events = Array(101).fill(b.events[0]); }, "events"],
     [b => { b.events[0].key = "unknown"; }, "key"], [b => { b.events[0].metric = "__proto__"; }, "metric"],
     [b => { b.events[0].metric = "toString"; }, "metric"],
@@ -118,6 +118,17 @@ test("contrato v2: campos cerrados, sin identificadores persistentes ni horas", 
   // Un lote opcional admite cualquier métrica del catálogo.
   for (const metric of Object.keys(METRICS)) assert.ok(AUTOMATIC_METRICS.includes(metric) || validateBatch({ ...base("optional"),
     events: [{ day: DAY, metric, key: METRICS[metric][0], ...(["session_seconds","startup_ms","ram_mib","cpu_percent"].includes(metric) ? { counts: [1,0,0,0,0,0,0,0,0] } : { value: 1 }) }] }, NOW), metric);
+});
+
+test("versiones admitidas: la publicada (1.0.12) y la nueva (1.0.13), nada más", () => {
+  for (const version of ["1.0.12", "1.0.13"]) {
+    assert.equal(batchProblem({ ...base(), version }, NOW), null, version);
+    assert.equal(parseRange(new URL(`https://x.invalid/?from=${DAY}&to=${DAY}&version=${version}`), NOW)?.version, version);
+  }
+  for (const version of ["1.0.11", "1.0.14", "1.0.13-beta", ""]) {
+    assert.equal(batchProblem({ ...base(), version }, NOW), "version", version);
+    assert.equal(parseRange(new URL(`https://x.invalid/?from=${DAY}&to=${DAY}&version=${version}`), NOW), null, version);
+  }
 });
 
 test("rango de consulta: solo días UTC, sin granularidad horaria", () => {
