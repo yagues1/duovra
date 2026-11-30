@@ -121,7 +121,7 @@ Leyenda de régimen: **Externa** · **Candidata automática** (recopilable sin c
 
 | # | Métrica (nombre v2) | Régimen | Método e información local | Transmitido | Granularidad y precisión | Riesgo de identificación | Base y consentimiento | Limitaciones |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | Descargas de GitHub | Externa | API pública de GitHub en el servidor; nada en el equipo | Nada desde el equipo | Total acumulado en el momento de la consulta | Ninguno | No aplica; sin consentimiento | Incluye descargas repetidas y de actualizaciones; sin serie histórica |
+| 1 | Descargas de GitHub | Externa | API de GitHub en el servidor (token de solo lectura), caché horaria en D1; nada en el equipo | Nada desde el equipo | Acumulado de instaladores y portátiles en la última consulta válida | Ninguno | No aplica; sin consentimiento | Incluye descargas repetidas y de actualizaciones; sin serie histórica |
 | 2 | Aperturas | Candidata automática | +1 al hidratar la interfaz | `opens/total` por día | Recuento exacto por día UTC | Bajo | Exención AEPD (audiencia) si se acredita; si no, consentimiento | Excluye procesos auxiliares |
 | 3 | Instalaciones nuevas → **«Perfiles que aportan por primera vez»** | Candidata automática | Marca local `installed` | `new_installations/total = 1` una vez por perfil | Recuento por día | Bajo | Ídem | No es la fecha real de instalación; una reinstalación limpia vuelve a contar; un perfil que nunca participa no cuenta |
 | 4 | Instalaciones activas → **«Instalaciones activas por día» y «por mes natural»** | Candidata automática | Último día y mes aportados (local) | `active_installations/day = 1` (1 por día) y `/month = 1` (1 por mes) | Exacta por día y por mes **bajo el supuesto** de que el perfil local se conserva; el panel muestra la **media diaria** del periodo y el mes natural solo si el periodo lo cubre desde el día 1 | Bajo (un 1 por lote, sin identificador) | Ídem | No hay usuarios únicos de periodos arbitrarios (no se suman días). Borrar el perfil o reinstalar en limpio puede contar dos veces en el mismo día/mes; el lote se envía al día siguiente: un perfil que no vuelve a abrirse no aporta ese día |
@@ -204,7 +204,7 @@ Definiciones técnicas de las métricas. El régimen jurídico de cada una (auto
 
 | Métrica | Definición y cálculo | Base / limitación |
 | --- | --- | --- |
-| Descargas GitHub | Suma de download_count de assets de releases públicas mediante API GitHub; sin serie histórica local | Datos agregados públicos; no corresponde a terminales ni personas únicas. Incluye descargas repetidas, actualizaciones y assets auxiliares. No se filtra por fecha o versión de telemetría. |
+| Descargas GitHub | Suma de download_count de los instaladores (`*-setup.exe`) y portátiles (`*-portable.zip`) de las releases publicadas; sin serie histórica local | Datos agregados públicos; no corresponde a terminales ni personas únicas. Incluye descargas repetidas y actualizaciones automáticas. Excluye firmas, sumas, `build.json`, `latest.json` y código fuente. No se filtra por fecha o versión de telemetría. |
 | Aperturas | Una sesión de UI lista por proceso principal participante | Consentimiento; no equivale a actividad sostenida; excluye auxiliares. La primera aceptación puede contar como apertura. |
 | Instalaciones activas únicas | COUNT DISTINCT de UUID de participación con eventos en el intervalo | Consentimiento; aproximación a instalaciones activas, no usuarios únicos. Ausencia de lote no demuestra inactividad. |
 | Nuevas instalaciones | Creación de UUID al empezar participación | Consentimiento; no es fecha real de instalación. Actualizaciones y reinstalaciones que preservan perfil no generan un ID nuevo; revocación, borrado de perfil o reinstalación limpia pueden generar otro. |
@@ -555,3 +555,21 @@ Revisión técnica documental, no asesoramiento jurídico.
 ### Apertura de la recepción
 
 `legal-basis.json` marca `privacyPolicyPublished` solo después de comprobar las dos URL públicas. Con los cuatro requisitos cumplidos y ninguna métrica automática, la build firmada incrusta el endpoint, y todas las métricas del cliente requieren consentimiento. La validación en modo separado admite la recepción abierta solo de forma explícita: `analytics-config.mjs --check-split --open`.
+
+## Descargas de GitHub: caché y recuento (30/11/2026)
+
+Causa del fallo: el Worker del panel consultaba la API de GitHub de forma anónima en cada petición desde IP compartidas de Cloudflare, cuyo cupo de 60 consultas/hora estaba agotado; el panel y la app recibían `githubDownloads: null` («No disponible»). No había secreto `GITHUB_TOKEN`.
+
+Solución (rama `feat/analytics-native-auth`, desplegada en el Worker `duovra-analytics`):
+
+- **Token**: fine-grained de `yagues1`, acceso a repositorios públicos en solo lectura y sin permisos adicionales, guardado solo como secreto `GITHUB_TOKEN` del Worker del panel (`wrangler secret put`). La ingestión no lo tiene ni consulta GitHub.
+- **Caché**: tabla `github_downloads` (migración `0003`, una fila): último resultado válido agregado, `observed_at`, `checked_at`, `last_error` y `retry_after`. La tarea programada (cada 15 min) refresca como máximo una vez por hora; `/api/v1/stats` solo consulta en línea si nunca hubo un resultado válido.
+- **Errores**: un reintento ante red o 5xx; ante 403/429 no se reintenta y se respeta `X-RateLimit-Reset`/`Retry-After` (entre 15 min y 6 h). Un fallo nunca borra el último valor ni se convierte en cero; tras 3 h sin refrescar se marca `stale`.
+- **Paginación**: todas las páginas (`per_page=100`, `Link: rel="next"`, máximo 10).
+- **Qué se cuenta**: por release publicada (no borradores), `Duovra-<versión>-windows-x64-setup.exe` (y el antiguo `Duovra_<versión>_x64-setup.exe`) como instaladores y `Duovra-<versión>-windows-x64-portable.zip` como portátiles. **No se cuentan** `*.sig`, `SHA256SUMS.txt`, `build.json`, `latest.json` (metadatos del actualizador) ni el código fuente.
+- **Significado**: descargas de archivos. No son instalaciones (una instalación puede descargar varias veces; el actualizador descarga el instalador) ni usuarios únicos. GitHub solo da el acumulado: no hay serie histórica.
+- **Respuesta**: `githubDownloads` = instaladores + portátiles; `github = { status: fresh|stale|unavailable, observedAt, checkedAt, lastError, total, installers, portables, versions[] }`.
+
+Valor verificado en producción el 30/11/2026 10:16 UTC: 278 (182 instaladores + 96 portátiles), igual al recuento manual con `gh api`.
+
+Límite de consultas: `STATS_LIMIT` pasa de 10 a 30 por minuto y por IP porque la app iOS y el panel web comparten la IP de casa; el 30/11 a las 09:49 UTC se registró un 429.
