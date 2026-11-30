@@ -87,6 +87,8 @@ export function normalizeStats(raw,requested){
     activeInstallations:number(raw.activeInstallations),githubDownloads:number(raw.githubDownloads),
     activeSeries:[...active.values()],activeMonths:[...months.values()].sort((a,b)=>a.month<b.month?-1:1),
     githubObservedAt:typeof raw.githubObservedAt==='string'&&Number.isFinite(Date.parse(raw.githubObservedAt))?new Date(raw.githubObservedAt).toISOString():null,
+    githubInstallers:number(raw.github?.installers),githubPortables:number(raw.github?.portables),
+    githubStale:raw.github?.status==='stale',
     earliestDay:validDay(raw.retention?.earliestDay)?raw.retention.earliestDay:null
   };
 }

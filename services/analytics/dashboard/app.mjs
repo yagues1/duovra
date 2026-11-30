@@ -70,6 +70,7 @@ function setComparisons(versions,selected){
 async function requestStats(requested,signal){
   const response=await fetch(statsUrl(requested),{credentials:'same-origin',cache:'no-store',redirect:'manual',headers:{Accept:'application/json'},signal});
   if(response.type==='opaqueredirect'||[301,302,303,307,308,401,403].includes(response.status))throw new Error('auth');
+  if(response.status===429)throw new Error('rate');
   if(!response.ok)throw new Error('HTTP error');
   if(!response.headers.get('content-type')?.includes('application/json'))throw new Error('auth');
   return normalizeStats(await response.json(),requested);
@@ -95,7 +96,7 @@ async function load(){
     }
     if(current!==controller||signedOut)return;
     updatedAt=new Date();$('dashboard').hidden=false;setStatus(data.earliestDay&&requested.from<data.earliestDay?'partialCoverage':'loaded');render();
-  }catch(error){if(current!==controller||signedOut||error.name==='AbortError')return;if(error.message==='auth'){showAuth();return;}clearPrivate();setVersions([],requested.version);setStatus('failed');}
+  }catch(error){if(current!==controller||signedOut||error.name==='AbortError')return;if(error.message==='auth'){showAuth();return;}clearPrivate();setVersions([],requested.version);setStatus(error.message==='rate'?'rateLimited':'failed');}
   finally{if(current===controller)$('refresh').disabled=false;}
 }
 function card(metric,value,note,reference=null){
@@ -108,7 +109,8 @@ function card(metric,value,note,reference=null){
   return el;
 }
 function githubNote(){
-  return t('githubNote')+(data.githubObservedAt?' '+t('observedAt')+': '+new Intl.DateTimeFormat(locale,{dateStyle:'medium',timeStyle:'short',timeZone:'UTC'}).format(new Date(data.githubObservedAt))+' UTC.':'');
+  const split=data.githubInstallers!==null&&data.githubPortables!==null?' '+t('installers')+': '+format(data.githubInstallers,'opens')+' · '+t('portables')+': '+format(data.githubPortables,'opens')+'.':'';
+  return t('githubNote')+split+(data.githubStale?' '+t('githubStale'):'')+(data.githubObservedAt?' '+t('observedAt')+': '+new Intl.DateTimeFormat(locale,{dateStyle:'medium',timeStyle:'short',timeZone:'UTC'}).format(new Date(data.githubObservedAt))+' UTC.':'');
 }
 function renderCards(){
   $('cards').replaceChildren(...labels[tab].map(metric=>{

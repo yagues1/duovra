@@ -1,7 +1,7 @@
 import { accessConfig, boundedJson, verifyAccess } from "./access.mjs";
 import { dayAt, earliestDay, LIVE_DAYS, MAX_BODY_BYTES, parseRange, validateBatch } from "./contract.mjs";
 import { ingest, purge, readStats, IngestCapacityError, budgetLimits, minReports } from "./database.mjs";
-import { githubDownloads } from "./github.mjs";
+import { githubForStats, refreshGithub, readGithubCache, githubRefreshDue } from "./github.mjs";
 import { clearCookie, completeLogin, FLOW_COOKIE, googleConfig, nativeRedirect, nativeStart, nativeToken, SESSION_COOKIE,
   startLogin, verifyBearer, verifySession, webSessionCookie } from "./google-auth.mjs";
 
@@ -74,7 +74,7 @@ function configuredOrigin(env, role) {
 
 export function createWorker({ fetcher = fetch, clock = Date.now } = {}) {
   return {
-    async fetch(request, env) {
+    async fetch(request, env, ctx) {
       try {
         const url = new URL(request.url), now = clock();
         const role=analyticsRole(env);
@@ -188,7 +188,8 @@ export function createWorker({ fetcher = fetch, clock = Date.now } = {}) {
           const range = parseRange(url, now);
           if (!range) return failure(400, "invalid_range");
           const stats = await readStats(env.ANALYTICS, range, now, { threshold: minReports(env) });
-          const github = await githubDownloads({ fetcher, now, token: env.GITHUB_TOKEN });
+          const github = await githubForStats(env.ANALYTICS, { fetcher, now, token: env.GITHUB_TOKEN,
+            background: typeof ctx?.waitUntil === "function" ? promise => ctx.waitUntil(promise) : undefined });
           return json(200, {
             range: { from: range.from, to: range.to },
             ...stats, ...github, threshold: minReports(env),
@@ -222,7 +223,15 @@ export function createWorker({ fetcher = fetch, clock = Date.now } = {}) {
     },
     async scheduled(_event, env) {
       if (!env.ANALYTICS) throw new Error("retention unavailable");
-      await purge(env.ANALYTICS, clock());
+      const now = clock();
+      await purge(env.ANALYTICS, now);
+      // Solo el panel consulta GitHub (la ingestión pública no tiene token ni lo necesita).
+      if (analyticsRole(env) === "ingest") return;
+      try {
+        if (githubRefreshDue(await readGithubCache(env.ANALYTICS), now)) await refreshGithub(env.ANALYTICS, { fetcher, now, token: env.GITHUB_TOKEN });
+      } catch {
+        // Un fallo de GitHub o de la caché no afecta a la retención; se conserva el último resultado válido.
+      }
     }
   };
 }

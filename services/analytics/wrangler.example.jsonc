@@ -24,7 +24,7 @@
   "ratelimits": [
     { "name": "INGEST_IP_LIMIT", "namespace_id": "31474", "simple": { "limit": 10, "period": 60 } },
     { "name": "INGEST_SERVICE_LIMIT", "namespace_id": "31475", "simple": { "limit": 120, "period": 60 } },
-    { "name": "STATS_LIMIT", "namespace_id": "31476", "simple": { "limit": 10, "period": 60 } },
+    { "name": "STATS_LIMIT", "namespace_id": "31476", "simple": { "limit": 30, "period": 60 } },
     { "name": "ASSET_LIMIT", "namespace_id": "31477", "simple": { "limit": 60, "period": 60 } }
   ]
 }

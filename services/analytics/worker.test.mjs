@@ -6,7 +6,7 @@ import { createWorker } from "./worker.mjs";
 import { validateBatch, batchProblem, earliestDay, parseRange, AUTOMATIC_METRICS, METRICS, RECEIPT_DAYS } from "./contract.mjs";
 import { accessConfig, verifyAccess } from "./access.mjs";
 import { ingest, readStats, purge, MAX_DAILY_EVENTS, IngestCapacityError, budgetLimits, minReports } from "./database.mjs";
-import { githubDownloads } from "./github.mjs";
+import { classifyAsset, summarize, fetchGithubDownloads, refreshGithub, readGithubCache, githubForStats, githubFields, githubRefreshDue, GITHUB_REFRESH_MS, GITHUB_STALE_MS } from "./github.mjs";
 
 const NOW = Date.parse("2026-11-28T12:00:00Z");
 const DAY = "2026-11-28";
@@ -28,7 +28,7 @@ const base = (scope = "automatic") => ({
     { day: DAY, metric: "errors", key: "internal", value: 1 }
   ]
 });
-const MIGRATIONS = ["0001_initial.sql", "0002_anonymous_aggregates.sql"];
+const MIGRATIONS = ["0001_initial.sql", "0002_anonymous_aggregates.sql", "0003_github_downloads.sql"];
 function dbFixture(t) {
   const sql = new DatabaseSync(":memory:");
   t.after(() => sql.close());
@@ -290,7 +290,7 @@ test("HTTP: stats y todos los assets requieren JWT válido, sin identificadores 
     if (new URL(url).origin === ISSUER) return certs();
     githubCalls++;
     assert.match(url, /^https:\/\/api\.github\.com\/repos\/yagues1\/duovra\/releases\?/);
-    return Response.json([{ draft: false, assets: [{ id: 1, download_count: 7 }] }]);
+    return Response.json([{ draft: false, tag_name: "v1.0.12", assets: [{ id: 1, name: "Duovra-1.0.12-windows-x64-setup.exe", download_count: 7 }, { id: 2, name: "latest.json", download_count: 40 }] }]);
   } });
   const env = { ...envConfig, ANALYTICS: db, STATS_LIMIT: allow, ASSET_LIMIT: allow,
     ASSETS: { fetch: async () => { served++; return new Response("synthetic", { headers: { "Content-Type": "text/html", "Cache-Control": "public, max-age=3600" } }); } } };
@@ -351,10 +351,114 @@ test("JWT criptográfico: issuer, audiencia, expiración, correo, firma y clave"
   assert.equal(await verifyAccess(statsRequest(token), config, { now: NOW, fetcher: async () => { throw new Error("offline"); } }), false);
 });
 
-test("GitHub: fallos no son cero, páginas incompletas y duplicados se rechazan", async () => {
-  assert.deepEqual(await githubDownloads({ now: NOW, fetcher: async () => new Response("", { status: 429 }) }), { githubDownloads: null, githubObservedAt: null });
-  assert.equal((await githubDownloads({ now: NOW, fetcher: async () => Response.json([]) })).githubDownloads, 0);
-  assert.equal((await githubDownloads({ now: NOW, fetcher: async () => Response.json([{ assets: [{ id: 1, download_count: 3 }, { id: 1, download_count: 3 }] }]) })).githubDownloads, null);
+const noSleep = async () => {};
+const ghRelease = (tag, assets, extra = {}) => ({ draft: false, prerelease: false, tag_name: tag, assets, ...extra });
+const ghAsset = (id, name, n) => ({ id, name, download_count: n });
+const REAL_NAMES = [
+  ["Duovra-1.0.12-windows-x64-setup.exe", "installer"], ["Duovra-1.0.12-windows-x64-portable.zip", "portable"],
+  ["Duovra_0.3.1_x64-setup.exe", "installer"], ["Duovra-1.0.12-windows-x64-setup.exe.sig", null], ["SHA256SUMS.txt", null],
+  ["build.json", null], ["latest.json", null], ["Source code (zip)", null], ["duovra-1.0.12.tar.gz", null],
+  ["Duovra-1.0.12-windows-x64-setup.exe.zip", null], ["Duovra-1.0.12-windows-arm64-setup.exe", null], [undefined, null]
+];
+
+test("GitHub: solo se cuentan instaladores y portátiles; auxiliares, firmas y metadatos no", () => {
+  for (const [name, kind] of REAL_NAMES) assert.equal(classifyAsset(name), kind, String(name));
+  const summary = summarize([
+    ghRelease("v1.0.12", [ghAsset(1, "Duovra-1.0.12-windows-x64-setup.exe", 7), ghAsset(2, "Duovra-1.0.12-windows-x64-portable.zip", 6),
+      ghAsset(3, "Duovra-1.0.12-windows-x64-setup.exe.sig", 3), ghAsset(4, "latest.json", 15), ghAsset(5, "SHA256SUMS.txt", 3), ghAsset(6, "build.json", 3)]),
+    ghRelease("v1.0.9", [ghAsset(7, "Duovra-1.0.9-windows-x64-setup.exe", 13)]),
+    ghRelease("v0.3.1", [ghAsset(8, "Duovra_0.3.1_x64-setup.exe", 10), ghAsset(9, "latest.json", 28)]),
+    ghRelease("v2.0.0", [ghAsset(10, "Duovra-2.0.0-windows-x64-setup.exe", 99)], { draft: true })
+  ]);
+  assert.deepEqual(summary, { total: 36, installers: 30, portables: 6, versions: [
+    { version: "1.0.12", installers: 7, portables: 6 }, { version: "1.0.9", installers: 13, portables: 0 }, { version: "0.3.1", installers: 10, portables: 0 }] });
+  assert.throws(() => summarize([ghRelease("v1.0.0", [ghAsset(1, "a", 1), ghAsset(1, "b", 1)])]), /invalid asset/);
+  assert.throws(() => summarize([ghRelease("v1.0.0", [ghAsset(1, "a", -1)])]), /invalid asset/);
+});
+
+test("GitHub: paginación, token solo en la cabecera, reintento controlado y límites", async () => {
+  const pages = [], seen = [];
+  const fetcher = async (url, init) => {
+    seen.push(init.headers.Authorization);
+    const page = Number(new URL(url).searchParams.get("page"));
+    pages.push(page);
+    const releases = Array.from({ length: page === 1 ? 100 : 1 }, (_, i) => ghRelease("v1.0." + (page * 100 + i), [ghAsset(page * 1000 + i, "Duovra-1.0." + (page * 100 + i) + "-windows-x64-setup.exe", 1)]));
+    return Response.json(releases, { headers: page === 1 ? { Link: "<https://api.github.com/x?page=2>; rel=\"next\"" } : {} });
+  };
+  const ok = await fetchGithubDownloads({ fetcher, token: "synthetic-token", now: NOW, sleep: noSleep });
+  assert.equal(ok.ok, true);
+  assert.deepEqual(pages, [1, 2]);
+  assert.equal(ok.summary.total, 101);
+  assert.ok(seen.every(h => h === "Bearer synthetic-token"));
+  // 5xx: un reintento; el segundo intento correcto vale.
+  let calls = 0;
+  const flaky = await fetchGithubDownloads({ now: NOW, sleep: noSleep, fetcher: async () => ++calls === 1 ? new Response("", { status: 502 }) : Response.json([]) });
+  assert.equal(flaky.ok, true); assert.equal(calls, 2);
+  // Límite de peticiones: sin reintento, respeta el reinicio indicado (acotado a [15 min, 6 h]).
+  calls = 0;
+  const limited = await fetchGithubDownloads({ now: NOW, sleep: noSleep, fetcher: async () => { calls++; return new Response("", { status: 403, headers: { "X-RateLimit-Remaining": "0", "X-RateLimit-Reset": String(NOW / 1000 + 3600) } }); } });
+  assert.deepEqual(limited, { ok: false, error: "rate_limited", retryAt: NOW + 3_600_000 }); assert.equal(calls, 1);
+  assert.equal((await fetchGithubDownloads({ now: NOW, sleep: noSleep, fetcher: async () => new Response("", { status: 429, headers: { "Retry-After": "5" } }) })).retryAt, NOW + 15 * 60_000);
+  // Red caída dos veces o JSON incoherente: no disponible, nunca cero.
+  assert.equal((await fetchGithubDownloads({ now: NOW, sleep: noSleep, fetcher: async () => { throw new TypeError("offline"); } })).ok, false);
+  assert.equal((await fetchGithubDownloads({ now: NOW, sleep: noSleep, fetcher: async () => Response.json({ message: "x" }) })).ok, false);
+  assert.equal((await fetchGithubDownloads({ now: NOW, sleep: noSleep, fetcher: async () => Response.json([ghRelease("v1.0.0", [ghAsset(1, "a", 1), ghAsset(1, "a", 1)])]) })).ok, false);
+});
+
+test("GitHub: caché en D1, último resultado válido conservado y antigüedad", async t => {
+  const { db, sql } = dbFixture(t);
+  assert.equal(await readGithubCache(db), null);
+  assert.equal(githubRefreshDue(null, NOW), true);
+  assert.equal(githubFields(null, NOW).github.status, "unavailable");
+  assert.equal(githubFields(null, NOW).githubDownloads, null, "desconocido no es cero");
+  const good = async () => Response.json([ghRelease("v1.0.12", [ghAsset(1, "Duovra-1.0.12-windows-x64-setup.exe", 7), ghAsset(2, "Duovra-1.0.12-windows-x64-portable.zip", 6)])]);
+  let cache = await refreshGithub(db, { fetcher: good, now: NOW, sleep: noSleep });
+  assert.equal(cache.summary.total, 13);
+  assert.equal(githubFields(cache, NOW).github.status, "fresh");
+  assert.equal(githubRefreshDue(cache, NOW + GITHUB_REFRESH_MS - 1), false);
+  assert.equal(githubRefreshDue(cache, NOW + GITHUB_REFRESH_MS), true);
+  // GitHub limita: se conserva el último resultado y su fecha; no se reintenta antes del reinicio.
+  const later = NOW + GITHUB_REFRESH_MS;
+  cache = await refreshGithub(db, { fetcher: async () => new Response("", { status: 403, headers: { "X-RateLimit-Reset": String(later / 1000 + 7200) } }), now: later, sleep: noSleep });
+  assert.equal(cache.summary.total, 13);
+  assert.equal(cache.observedAt, new Date(NOW).toISOString());
+  assert.equal(cache.lastError, "rate_limited");
+  assert.equal(githubRefreshDue(cache, later + GITHUB_REFRESH_MS), false, "respeta el reinicio del límite");
+  assert.equal(githubRefreshDue(cache, later + 7_200_000), true);
+  const fields = githubFields(cache, NOW + GITHUB_STALE_MS + 1);
+  assert.equal(fields.githubDownloads, 13);
+  assert.equal(fields.github.status, "stale");
+  assert.equal(fields.github.lastError, "rate_limited");
+  assert.equal(count(sql, "github_downloads"), 1);
+  assert.doesNotMatch(JSON.stringify(sql.prepare("SELECT * FROM github_downloads").all()), /token|Bearer/i);
+  // Las estadísticas solo consultan en línea si nunca hubo resultado; si lo hay, en segundo plano.
+  let calls = 0; const background = [];
+  const counting = async () => { calls++; return good(); };
+  const stats = await githubForStats(db, { fetcher: counting, now: later + 7_200_000, background: p => background.push(p) });
+  assert.equal(stats.githubDownloads, 13); assert.equal(background.length, 1);
+  await Promise.all(background); assert.equal(calls, 1);
+  const fresh = await githubForStats(db, { fetcher: counting, now: later + 7_200_001, background: p => background.push(p) });
+  assert.equal(fresh.github.status, "fresh"); assert.equal(calls, 1, "sin consultas repetidas dentro de la hora");
+  // Sin tabla (migración no aplicada): no disponible, sin romper las estadísticas.
+  const broken = { batch: async () => { throw new Error("no such table"); }, prepare: () => ({ bind: () => ({}) }) };
+  assert.equal((await githubForStats(broken, { fetcher: good, now: NOW })).githubDownloads, null);
+});
+
+test("Tarea programada: retención y GitHub solo en el panel", async t => {
+  const { db } = dbFixture(t);
+  let calls = 0;
+  const fetcher = async () => { calls++; return Response.json([ghRelease("v1.0.12", [ghAsset(1, "Duovra-1.0.12-windows-x64-setup.exe", 7)])]); };
+  const worker = createWorker({ clock: () => NOW, fetcher });
+  await worker.scheduled({}, { ANALYTICS: db, ANALYTICS_ROLE: "ingest" });
+  assert.equal(calls, 0, "la ingestión pública no consulta GitHub");
+  await worker.scheduled({}, { ANALYTICS: db, ANALYTICS_ROLE: "dashboard" });
+  assert.equal(calls, 1);
+  await worker.scheduled({}, { ANALYTICS: db, ANALYTICS_ROLE: "dashboard" });
+  assert.equal(calls, 1, "una vez por hora");
+  assert.equal((await readGithubCache(db)).summary.total, 7);
+  const failing = createWorker({ clock: () => NOW + GITHUB_REFRESH_MS, fetcher: async () => { throw new TypeError("offline"); } });
+  await failing.scheduled({}, { ANALYTICS: db, ANALYTICS_ROLE: "dashboard" });
+  assert.equal((await readGithubCache(db)).summary.total, 7, "conserva el último válido");
 });
 
 test("Roles separados en workers.dev: ingestión pública aislada y panel privado sin ingestión", async t => {
