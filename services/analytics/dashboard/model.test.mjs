@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {rangeFor,estimatedSum,previousRange,validateRange,normalizeStats,metricDisplayValue,categoryValues,countTotal,dailyPoints,chartState,statsUrl,utcDay,percentileRange,growth} from './model.mjs';
 import {dictionaries} from './i18n.mjs';
 import {parseRange,METRICS as serverMetrics} from '../contract.mjs';
-import {METRICS as clientMetrics} from './model.mjs';
+import {METRICS as clientMetrics,metricSuppressed} from './model.mjs';
+import {unavailableStats} from './stats.test-data.mjs';
 const range={from:'2026-11-26',to:'2026-11-28'};
 const raw={range,versions:['1.0.12','1.0.12','<private>'],metrics:[
   {metric:'opens',key:'total',value:0},
@@ -58,6 +59,34 @@ test('measures are estimated from ranges, never presented as exact values',()=>{
   assert.equal(estimatedSum('cpu_percent',[0,0,0,0,0,0,0,0,2]),182);
   const inconsistent=normalizeStats({...raw,metrics:[{metric:'cpu_percent',key:'backend',value:null,samples:3,counts:[0,1,0,0,0,0,0,0,0]}]},range);
   assert.equal(metricDisplayValue(inconsistent,'cpu_percent','backend'),null,'un histograma incoherente no se muestra');
+});
+test('suppressed totals and chart days stay distinct from absent rows',()=>{
+  const suppressed=normalizeStats({...raw,activeInstallations:null,
+    activeSeries:[{day:range.from,value:null}],
+    series:[{day:range.from,metric:'opens',key:'total',value:null,suppressed:true}]},range);
+  assert.equal(metricSuppressed(suppressed,'ram_mib','webview'),true);
+  assert.equal(metricSuppressed(suppressed,'ram_mib','agents'),false);
+  assert.equal(metricSuppressed(suppressed,'activeInstallations'),true);
+  for(const metric of ['opens','activeInstallations']){
+    const points=dailyPoints(suppressed,metric);
+    assert.deepEqual(points[0],{day:range.from,value:null,suppressed:true});
+    assert.deepEqual(points[1],{day:'2026-11-27',value:null});
+    assert.equal(chartState(points),'dataSuppressed');
+  }
+  assert.equal(chartState(dailyPoints(suppressed,'messages')),'unavailable');
+});
+test('one contribution per category has the same suppressed shape as the production API',()=>{
+  const suppressed=normalizeStats(unavailableStats(range),range);
+  const empty=normalizeStats(unavailableStats(range,true),range);
+  assert.equal(suppressed.metrics.length,15);
+  assert.ok(suppressed.metrics.every(row=>row.suppressed===true&&row.value===null));
+  assert.equal(suppressed.activeMonths[0].suppressed,true);
+  for(const metric of ['opens','activeInstallations']){
+    assert.equal(metricSuppressed(suppressed,metric),true);
+    assert.equal(metricSuppressed(empty,metric),false);
+    assert.equal(chartState(dailyPoints(suppressed,metric)),'dataSuppressed');
+    assert.equal(chartState(dailyPoints(empty,metric)),'unavailable');
+  }
 });
 test('only closed metric keys and semantic versions are accepted',()=>{
   assert.deepEqual(clientMetrics,serverMetrics);

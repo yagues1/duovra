@@ -79,6 +79,31 @@ function ingestRequest(body, headers = {}) {
     headers: { ...ip, "Content-Type": "application/json", ...headers }, body: typeof body === "string" ? body : JSON.stringify(body) });
 }
 
+test("SQL real: tres días publican el total, con actividad diaria y mensual suprimida", async t => {
+  const { db } = dbFixture(t);
+  const from = "2026-11-26";
+  const empty = await readStats(db, { ...RANGE, from }, NOW);
+  assert.deepEqual(empty.metrics, []);
+  assert.deepEqual(empty.activeSeries, []);
+
+  for (const day of [from, "2026-11-27", DAY]) {
+    const batch = base("optional");
+    batch.events = [
+      { day, metric: "active_installations", key: "day", value: 1 },
+      { day, metric: "opens", key: "total", value: 2 },
+    ];
+    if (day === from) batch.events.push({ day, metric: "active_installations", key: "month", value: 1 });
+    await ingest(db, batch, NOW);
+  }
+  const stats = await readStats(db, { ...RANGE, from }, NOW);
+  assert.equal(stats.metrics.find(row => row.metric === "opens").value, 6);
+  assert.ok(stats.series.every(row => row.suppressed === true && row.value === null));
+  assert.equal(stats.activeInstallations, null);
+  assert.equal(stats.activeSeries.length, 3);
+  assert.ok(stats.activeSeries.every(row => row.value === null));
+  assert.deepEqual(stats.activeMonths, [{ month: "2026-11", value: null, complete: false, suppressed: true }]);
+});
+
 test("contrato v2: campos cerrados, sin identificadores persistentes ni horas", () => {
   assert.equal(validateBatch(base(), NOW), true);
   assert.equal(validateBatch(base("optional"), NOW), true);

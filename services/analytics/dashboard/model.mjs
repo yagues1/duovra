@@ -73,12 +73,14 @@ export function normalizeStats(raw,requested){
   const active=new Map();
   for(const row of Array.isArray(raw.activeSeries)?raw.activeSeries:[]){
     if(!row||!validDay(row.day)||row.day<range.from||row.day>range.to||'hour' in row)continue;
-    active.set(row.day,{day:row.day,value:active.has(row.day)?null:number(row.value)});
+    const duplicate=active.has(row.day);
+    active.set(row.day,{day:row.day,value:duplicate?null:number(row.value),...(!duplicate&&row.value===null?{suppressed:true}:{})});
   }
   const months=new Map();
   for(const row of Array.isArray(raw.activeMonths)?raw.activeMonths:[]){
     if(!row||typeof row.month!=='string'||!/^\d{4}-(0[1-9]|1[0-2])$/.test(row.month))continue;
-    months.set(row.month,{month:row.month,value:months.has(row.month)?null:number(row.value),complete:row.complete===true});
+    const duplicate=months.has(row.month);
+    months.set(row.month,{month:row.month,value:duplicate?null:number(row.value),complete:row.complete===true,...(!duplicate&&row.suppressed===true?{suppressed:true}:{})});
   }
   return {
     range,
@@ -104,6 +106,10 @@ export function displayValue(row,metric){
 export function metricDisplayValue(data,metric,key='total'){
   return displayValue(data.metrics.find(row=>row.metric===metric&&row.key===key),metric);
 }
+export function metricSuppressed(data,metric,key){
+  if(metric==='activeInstallations')return data.activeSeries.some(row=>row.suppressed);
+  return data.metrics.some(row=>row.metric===metric&&(key===undefined||row.key===key)&&row.suppressed===true);
+}
 export function categoryValues(data,metric){
   return (METRICS[metric]||[]).map(key=>({key,value:metricDisplayValue(data,metric,key)}));
 }
@@ -115,9 +121,10 @@ export function dailyPoints(data,metric,key='total'){
   const points=[];
   const source=metric==='activeInstallations'?(data.activeSeries??[]):data.series.filter(row=>row.metric===metric&&row.key===key);
   const value=row=>metric==='activeInstallations'?row.value:displayValue(row,metric);
-  const found=new Map(source.map(row=>[row.day,value(row)]));
+  const found=new Map(source.map(row=>[row.day,row]));
   for(let day=data.range.from;day<=data.range.to;day=offsetDay(day,1)){
-    points.push({day,value:found.get(day)??null});
+    const row=found.get(day);
+    points.push({day,value:row?value(row):null,...(row?.suppressed?{suppressed:true}:{})});
   }
   return points;
 }
@@ -141,6 +148,7 @@ export function uncleanRate(data){
 }
 export const chartState=points=>{
   const observed=points.filter(point=>point.value!==null);
-  return observed.length===0?'unavailable':observed.length<2?'insufficient':observed.every(point=>point.value===0)?'zero':'available';
+  if(observed.length===0)return points.some(point=>point.suppressed)?'dataSuppressed':'unavailable';
+  return observed.length<2?'insufficient':observed.every(point=>point.value===0)?'zero':'available';
 };
 

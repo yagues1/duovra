@@ -1,4 +1,4 @@
-import {METRICS,HISTOGRAM_EDGES,utcDay,offsetDay,rangeFor,previousRange,validateRange,statsUrl,normalizeStats,metricDisplayValue,categoryValues,countTotal,dailyPoints,chartState,isMean,percentileRange,growth,uncleanRate} from './model.mjs';
+import {METRICS,HISTOGRAM_EDGES,utcDay,offsetDay,rangeFor,previousRange,validateRange,statsUrl,normalizeStats,metricDisplayValue,metricSuppressed,categoryValues,countTotal,dailyPoints,chartState,isMean,percentileRange,growth,uncleanRate} from './model.mjs';
 import {translate} from './i18n.mjs';
 
 const $=id=>document.getElementById(id);
@@ -7,6 +7,7 @@ let locale='es',data=null,tab='overview',controller=null,statusKey='',signedOut=
 let comparison=null,comparisonUnavailable=false,updatedAt=null;
 let chartChoice='opens|total',selectedDay=null;
 const t=key=>translate(locale,key);
+const emptyLabel=suppressed=>t(suppressed?'dataSuppressed':'noData');
 const labels={
   overview:['githubDownloads','activeInstallations','new_installations','opens'],
   usage:['models','messages','session_seconds','features','language'],
@@ -99,9 +100,9 @@ async function load(){
   }catch(error){if(current!==controller||signedOut||error.name==='AbortError')return;if(error.message==='auth'){showAuth();return;}clearPrivate();setVersions([],requested.version);setStatus(error.message==='rate'?'rateLimited':'failed');}
   finally{if(current===controller)$('refresh').disabled=false;}
 }
-function card(metric,value,note,reference=null){
+function card(metric,value,note,reference=null,empty=t('unavailable')){
   const el=node('article',null,'card');
-  el.append(node('h2',t(metric)),node('p',format(value,metric),'number'+(value===null?' unavailable':'')),node('p',note,'note'));
+  el.append(node('h2',t(metric)),node('p',value===null?empty:format(value,metric),'number'+(value===null?' unavailable':'')),node('p',note,'note'));
   if(reference!==null&&value!==null){
     const delta=growth(value,reference);
     el.append(node('p',t('comparisonValue')+': '+format(reference,metric)+(delta===null?'':' · '+new Intl.NumberFormat(locale,{signDisplay:'always',maximumFractionDigits:1}).format(delta)+' %'),'note'));
@@ -116,8 +117,9 @@ function renderCards(){
   $('cards').replaceChildren(...labels[tab].map(metric=>{
     if(metric==='activeInstallations'){
       // Mes natural: solo si el periodo lo cubre desde su primer día (si no, sería una cifra parcial).
-      const month=[...(data.activeMonths??[])].reverse().find(m=>m.complete&&m.value!==null);
-      return card(metric,data.activeInstallations,t('activeNote')+(month?' · '+t('activeMonth')+' '+month.month+': '+format(month.value,'opens'):''),comparison?.activeInstallations??null);
+      const month=[...data.activeMonths].reverse().find(m=>m.complete&&(m.value!==null||m.suppressed));
+      const monthlyNote=month?' · '+t('activeMonth')+' '+month.month+': '+(month.suppressed?emptyLabel(true):format(month.value,'opens')):'';
+      return card(metric,data.activeInstallations,t('activeNote')+monthlyNote,comparison?.activeInstallations??null,emptyLabel(metricSuppressed(data,metric)));
     }
     if(metric==='githubDownloads')return card(metric,data.githubDownloads,githubNote());
     const category=METRICS[metric].length>1;
@@ -125,7 +127,7 @@ function renderCards(){
     const ref=comparison?(category?countTotal(comparison,metric):metricDisplayValue(comparison,metric,METRICS[metric][0])):null;
     const total=metric==='session_seconds'?data.metrics.find(r=>r.metric===metric&&r.key==='total'):null;
     const note=t(metric==='session_seconds'?'sessionMeanNote':metric==='startup_ms'?'meanNote':metric==='new_installations'?'participationNote':metric==='unexpected_closes'?'uncleanNote':category?'categoryNote':'countNote');
-    return card(metric,value,note+(total?.samples?' · '+t('sessionCount')+': '+format(total.samples,'opens'):''),ref);
+    return card(metric,value,note+(total?.samples?' · '+t('sessionCount')+': '+format(total.samples,'opens'):''),ref,emptyLabel(metricSuppressed(data,metric)));
   }));
   if(tab==='stability')$('cards').append(card('uncleanRate',uncleanRate(data),t('uncleanRateNote'),comparison?uncleanRate(comparison):null));
 }
@@ -135,9 +137,9 @@ function renderBreakdowns(){
     if(isMean(metric))panel.append(node('p',t('meanNote'),'muted'));
     const entries=categoryValues(data,metric),observed=entries.filter(row=>row.value!==null);
     const maximum=Math.max(1,...observed.map(row=>row.value));
-    if(!observed.length){panel.append(node('p',t('unavailable'),'muted'));return panel;}
+    if(!observed.length){panel.append(node('p',emptyLabel(metricSuppressed(data,metric)),'muted'));return panel;}
     for(const row of entries){
-      const el=node('div',null,'breakdown-row');el.append(node('span',t(row.key)),node('strong',format(row.value,metric)));
+      const el=node('div',null,'breakdown-row');el.append(node('span',t(row.key)),node('strong',row.value===null?emptyLabel(metricSuppressed(data,metric,row.key)):format(row.value,metric)));
       if(Object.hasOwn(HISTOGRAM_EDGES,metric)&&row.value!==null){
         const source=data.metrics.find(r=>r.metric===metric&&r.key===row.key);
         const median=percentileRange(source,metric,.5),p95=percentileRange(source,metric,.95);
@@ -163,25 +165,26 @@ function renderChartOptions(){
 }
 function renderChart(){
   const [metric,key]=chartChoice.split('|'),points=dailyPoints(data,metric,key),state=chartState(points);
-  $('chart-state').textContent=t(state)+' '+t('chartMissing');
+  $('chart-state').textContent=t(state==='unavailable'?'noData':state)+' '+t('chartMissing');
   $('chart-caption').textContent=t(metric)+(key==='total'?'':' · '+t(key));
   const timeLabel=point=>point.day+(point.hour===undefined?'':' '+String(point.hour).padStart(2,'0')+':00');
+  const pointLabel=point=>point.value===null?emptyLabel(point.suppressed):format(point.value,metric);
   $('chart-rows').replaceChildren(...points.map(point=>{
-    const row=node('tr');row.append(node('th',timeLabel(point)),node('td',format(point.value,metric)));row.firstChild.scope='row';return row;
+    const row=node('tr');row.append(node('th',timeLabel(point)),node('td',pointLabel(point)));row.firstChild.scope='row';return row;
   }));
   $('chart').replaceChildren();$('chart-detail').textContent='';
-  if(state==='unavailable'||state==='insufficient')return;
+  if(state==='unavailable'||state==='dataSuppressed'||state==='insufficient')return;
   const maximum=Math.max(1,...points.map(point=>point.value??0));
   const grid=node('div',null,'chart-grid');
   function select(point,button){
     selectedDay=timeLabel(point);
     grid.querySelectorAll('button').forEach(el=>el.setAttribute('aria-pressed',String(el===button)));
-    $('chart-detail').textContent=timeLabel(point)+' · '+(point.value===null?t('missingDay'):format(point.value,metric));
+    $('chart-detail').textContent=timeLabel(point)+' · '+pointLabel(point);
   }
   const NS='http://www.w3.org/2000/svg';
   points.forEach((point,index)=>{
     const button=node('button',null,'chart-point'+(point.value===null?' is-missing':''));
-    button.type='button';button.setAttribute('aria-pressed','false');button.setAttribute('aria-label',timeLabel(point)+' · '+format(point.value,metric));
+    button.type='button';button.setAttribute('aria-pressed','false');button.setAttribute('aria-label',timeLabel(point)+' · '+pointLabel(point));
     const svg=document.createElementNS(NS,'svg');svg.setAttribute('viewBox','0 0 20 125');svg.setAttribute('preserveAspectRatio','none');svg.setAttribute('aria-hidden','true');svg.setAttribute('class','bar-svg');
     const rect=document.createElementNS(NS,'rect');const height=point.value===null?2:Math.max(2,point.value/maximum*120);
     rect.setAttribute('x','2');rect.setAttribute('y',String(124-height));rect.setAttribute('width','16');rect.setAttribute('height',String(height));rect.setAttribute('rx','2');rect.setAttribute('class','bar-rect');svg.append(rect);
