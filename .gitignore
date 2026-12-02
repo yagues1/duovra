@@ -80,4 +80,5 @@ docs/qa/capturas/
 # Material interno de QA
 docs/qa/*
 !docs/qa/test-model-policy.md
+!docs/qa/installer-validation-1.0.12.md
 /docs/superpowers/
