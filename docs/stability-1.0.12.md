@@ -794,7 +794,7 @@ Sin cambios: **86/87 corregidas y validadas**, 0060 corregida y contrastada en l
 
 ## Cierre de la preparación del lanzamiento — 28/11/2026 (noche, relevo Claude Code)
 
-Analytics forma parte del lanzamiento público de 1.0.12 (no se aplaza). Orden definitivo A–E en [release-1.0.12-plan.md](release-1.0.12-plan.md).
+Analytics forma parte del lanzamiento público de 1.0.12 (no se aplaza). Orden definitivo A–E en [release-1.0.12-plan.md](historico/release-1.0.12-plan.md).
 
 | Bloque | Cambio | Evidencia |
 | --- | --- | --- |
@@ -914,4 +914,4 @@ No verificado aquí: descargas de GitHub en el panel de QA («No disponible» po
 
 ## Publicación (29/11/2026)
 
-Release v1.0.12 publicada como *latest* (205361b). Validación de los artefactos firmados en Windows Sandbox y actualización real desde 1.0.11 por el canal público: correctas. Dos escenarios no concluyentes, no contabilizados. Detalle: [release-1.0.12-publication.md](release-1.0.12-publication.md).
+Release v1.0.12 publicada como *latest* (205361b). Validación de los artefactos firmados en Windows Sandbox y actualización real desde 1.0.11 por el canal público: correctas. Dos escenarios no concluyentes, no contabilizados. Detalle: [release-1.0.12-publication.md](historico/release-1.0.12-publication.md).

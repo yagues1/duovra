@@ -6,7 +6,7 @@
 
 Preparada el 29/11/2026. **Nada de esto se ha ejecutado.** Cada bloque requiere tu autorización y lo ejecutas tú (o lo autorizas expresamente). Orden obligatorio: 0 → 1 → 2 → 3 → 4 → 5. Analytics forma parte del alcance obligatorio de 1.0.12: sin el bloque 2 terminado no se puede firmar la release (la build firmada falla a propósito sin endpoint de producción).
 
-Referencias: plan [release-1.0.12-plan.md](release-1.0.12-plan.md) · Analytics [telemetry-analytics.md](telemetry-analytics.md) · política [privacy.md](privacy.md).
+Referencias: plan [release-1.0.12-plan.md](historico/release-1.0.12-plan.md) · Analytics [telemetry-analytics.md](telemetry-analytics.md) · política [privacy.md](privacy.md).
 
 Todos los comandos se ejecutan desde la carpeta `Duovra-1.0.12` en PowerShell. No ejecutes `wrangler` mientras haya una compilación Rust en curso (8 GB de RAM).
 
@@ -114,7 +114,7 @@ Cuando un asesor acredite métricas concretas: marca en `services/analytics/lega
 
 ## 5. Commit, firma y publicación
 
-Siguen el plan ([release-1.0.12-plan.md](release-1.0.12-plan.md), fases D y E): commit y PR (con la CI de la sección 0 en verde), fusión, *Preparar release firmada de Windows* (verifica endpoint y régimen antes de compilar), Windows Sandbox con red sobre los artefactos firmados (incluidas las comprobaciones de [qa/installer-validation-1.0.12.md](qa/installer-validation-1.0.12.md)), tag, release y web ES/EN.
+Siguen el plan ([release-1.0.12-plan.md](historico/release-1.0.12-plan.md), fases D y E): commit y PR (con la CI de la sección 0 en verde), fusión, *Preparar release firmada de Windows* (verifica endpoint y régimen antes de compilar), Windows Sandbox con red sobre los artefactos firmados (incluidas las comprobaciones de [qa/installer-validation-1.0.12.md](qa/installer-validation-1.0.12.md)), tag, release y web ES/EN.
 
 ## Ejecución del 29/11/2026 (Claude Code, autorizado)
 
@@ -138,7 +138,7 @@ Siguen el plan ([release-1.0.12-plan.md](release-1.0.12-plan.md), fases D y E): 
 
 ## Activación de Analytics v2 (29/11/2026, autorizada)
 
-**1.0.12 publicada el 29/11/2026.** Estado, comprobaciones y recuperación: [release-1.0.12-publication.md](release-1.0.12-publication.md).
+**1.0.12 publicada el 29/11/2026.** Estado, comprobaciones y recuperación: [release-1.0.12-publication.md](historico/release-1.0.12-publication.md).
 
 Requisitos cumplidos (ver `services/analytics/legal-basis.json`):
 

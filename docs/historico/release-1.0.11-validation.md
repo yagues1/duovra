@@ -58,9 +58,9 @@ No se repitió la batería visual aprobada de fase 6 (63/63 escenarios de compos
 
 Los cinco manifiestos están sincronizados en 1.0.11. El identificador público, la clave pública, el endpoint y la exigencia de versión firmada permanecen idénticos a 1.0.10. El workflow oficial de Windows x64 y el script de distribución permanecen intactos. Referencian el entorno y los secretos de firma existentes; no se consultan ni regeneran claves privadas.
 
-El workflow generará `build.json`, instalador NSIS, ZIP portable, firma del instalador, `latest.json` y `SHA256SUMS.txt`, además de `notes.md` como texto auxiliar de release. No se han generado, firmado ni verificado esos binarios aún. Tras autorización quedan CI de Windows, workflow firmado, validación de artefactos, prueba real de actualización en Windows aislado y publicación; después, sincronización web según [el plan](release-1.0.11-web-plan.md). Las notas están en [CHANGELOG.md](../CHANGELOG.md).
+El workflow generará `build.json`, instalador NSIS, ZIP portable, firma del instalador, `latest.json` y `SHA256SUMS.txt`, además de `notes.md` como texto auxiliar de release. No se han generado, firmado ni verificado esos binarios aún. Tras autorización quedan CI de Windows, workflow firmado, validación de artefactos, prueba real de actualización en Windows aislado y publicación; después, sincronización web según [el plan](release-1.0.11-web-plan.md). Las notas están en [CHANGELOG.md](../../CHANGELOG.md).
 
-Compatibilidad: [limitaciones conocidas](compatibility.md#agent-experience--1011). No se anuncian funcionalidades retiradas ni se extrapola la evidencia de fixtures a modelos reales.
+Compatibilidad: [limitaciones conocidas](../compatibility.md#agent-experience--1011). No se anuncian funcionalidades retiradas ni se extrapola la evidencia de fixtures a modelos reales.
 
 ## Publicación oficial (27/11/2026)
 

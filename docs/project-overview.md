@@ -24,7 +24,7 @@ negativos sobre el registro simulado.
 Sin llamadas a modelos reales. Consultar [activity-instructions.md](activity-instructions.md#cierre-de-qa-de-la-fase-6-26112026)
 para las correcciones, los límites de los transportes, las evidencias y la guía de revisión.
 La fase 6 fue aprobada visualmente el 27/11/2026, incluida la QA de microanimaciones (63/63 escenarios WebView2, 19/19 pruebas unitarias dirigidas). Commit local `b95435b`. La fase 7 prepara la publicación sin subir cambios, etiquetar, publicar ni desplegar la web.
-Validación local final de 1.0.11: [informe de fase 7](release-1.0.11-validation.md) y [plan web](release-1.0.11-web-plan.md).
+Validación local final de 1.0.11: [informe de fase 7](historico/release-1.0.11-validation.md) y [plan web](historico/release-1.0.11-web-plan.md).
 Correcciones de la revisión visual: QA dirigida WebView2 6/6 (tres ciclos de minimización),
 Rust 32/32, Vitest 26/26, i18n 8/8, Node QA 6/6 y TypeScript correcto. Cero llamadas
 a modelos reales; datos históricos conservados. Ver el apartado «Revisión visual del alcance

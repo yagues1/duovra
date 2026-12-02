@@ -1,6 +1,6 @@
 # Duovra 1.0.11 — Agent Experience: plan de sincronización web
 
-**Estado: completado el 27/11/2026.** La web anuncia 1.0.11 (commit web `448390b`, despliegue `dpl_8Y2o42dCgr4yBYNKt6KQBFG8HzoX`). Resultado en [la validación](release-1.0.11-validation.md#publicación-oficial-27112026). Procedimiento: [RELEASE-WEB-SYNC.md](RELEASE-WEB-SYNC.md).
+**Estado: completado el 27/11/2026.** La web anuncia 1.0.11 (commit web `448390b`, despliegue `dpl_8Y2o42dCgr4yBYNKt6KQBFG8HzoX`). Resultado en [la validación](release-1.0.11-validation.md#publicación-oficial-27112026). Procedimiento: [RELEASE-WEB-SYNC.md](../RELEASE-WEB-SYNC.md).
 
 ## Actualizaciones previstas en el proyecto existente
 
@@ -11,7 +11,7 @@
 | `src/lib/site-metadata.ts` | Revisar títulos, descripciones y metadatos de ambas rutas para que reflejen el nuevo alcance sin promesas de capacidades universales. |
 | `src/components/hero`, `features`, `demos`, `app-ui` y `stage` | Contrastar con la distribución final. Actualizar solo los ejemplos afectados: compositor y selectores, contexto, bifurcaciones, planes/preguntas, Activity Center y tareas/subagentes. Mantener navegación, estructura, Graphite Glass, acento, Dominó V2, Aura y Flujo, adaptabilidad y movimiento reducido. |
 | `public/captures` | Sustituir únicamente las imágenes desactualizadas en ES/EN; conservar las que sigan siendo representativas. Usar perfil aislado, datos ficticios y la build de distribución verificada. |
-| Changelog y compatibilidad | Enlazar las notas bilingües de [CHANGELOG.md](../CHANGELOG.md) y la documentación de compatibilidad. Mantener los requisitos de Windows x64, WebView2 y CLI compatible. |
+| Changelog y compatibilidad | Enlazar las notas bilingües de [CHANGELOG.md](../../CHANGELOG.md) y la documentación de compatibilidad. Mantener los requisitos de Windows x64, WebView2 y CLI compatible. |
 
 Capturas prioritarias: hero con compositor definitivo, contexto y memoria, menú de conversación/bifurcación, aprobación de plan, pregunta interactiva y Activity Center con estados claramente diferenciados. Si se muestra progreso de Codex generado con fixtures, identificarlo como ejemplo. Conservar demostraciones de Worktrees, Live Preview, apariencia y apoyo.
 

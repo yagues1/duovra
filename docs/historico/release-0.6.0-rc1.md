@@ -45,13 +45,13 @@ Se probó la creación de las tablas desde un perfil con solo ajustes para redir
 
 La migración tomó el esquema del tag 0.5.1, con datos de conversaciones, agentes, modelos, sesiones, preferencias, cuentas, adjuntos, herramientas y uso. El respaldo incluyó el WAL con transacciones confirmadas. Las filas históricas se conservaron exactamente en dos reaperturas. Las columnas nuevas se inicializaron con valores vacíos y las métricas antiguas conservaron su procedencia. Los reinicios no duplicaron las proyecciones de estadísticas.
 
-La restauración de producción utiliza la [copia previa a la migración](distribution.md#upgrade-and-back-up). Se preservan por separado las transacciones realizadas después del cambio de esquema.
+La restauración de producción utiliza la [copia previa a la migración](../distribution.md#upgrade-and-back-up). Se preservan por separado las transacciones realizadas después del cambio de esquema.
 
 ## F. QA
 
 - `npm run typecheck`, build Vite y **131 pruebas frontend** en 26 archivos. **28 pruebas Rust** con `cargo test --locked --lib`.
 - **52 comprobaciones de integración** registradas. Cola, Steer y estadísticas (18), vistas y widgets (12), selector en frío (2), Workbench y rendimiento (16), e instalación y migración (4). El cierre forzado dejó una autorización pendiente y dos turnos activos. Los encargos y efectos se mantuvieron sin reenvíos y el turno confirmado por Codex se reconcilió por su ID.
-- WebView2 nativo con fixtures locales de Claude Code y Codex. La validación anterior del protocolo real de Steer está registrada en [Cola y Steer](execution-queue.md). Esta fase no realizó inferencias con proveedores reales.
+- WebView2 nativo con fixtures locales de Claude Code y Codex. La validación anterior del protocolo real de Steer está registrada en [Cola y Steer](../execution-queue.md). Esta fase no realizó inferencias con proveedores reales.
 - La revisión cubrió teclado, Shift+Tab, Escape, retorno de foco, colores forzados, modo estrecho y movimiento reducido. Quedaron sin ensayo un lector de pantalla, el cambio de DPI del sistema y un equipo sin WebView2 preinstalado. La matriz de robustez se probó con fallos de fixtures, no con una caída real de red o una sesión real caducada.
 
 ### Reproducción local

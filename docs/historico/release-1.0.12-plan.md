@@ -1,8 +1,8 @@
 # Duovra 1.0.12 — plan de publicación y despliegues
 
-**Stability & Quality · Telemetry & Analytics.** Revisado el 28/11/2026 (noche). **Nada de las fases B a E se ha ejecutado.** Cada operación externa (despliegue, Git remoto, firma, publicación) requiere autorización expresa. Procedimiento general: [RELEASE-WEB-SYNC.md](RELEASE-WEB-SYNC.md). Evidencias del instalador: [qa/installer-validation-1.0.12.md](qa/installer-validation-1.0.12.md). Analytics: [telemetry-analytics.md](telemetry-analytics.md).
+**Stability & Quality · Telemetry & Analytics.** Revisado el 28/11/2026 (noche). **Nada de las fases B a E se ha ejecutado.** Cada operación externa (despliegue, Git remoto, firma, publicación) requiere autorización expresa. Procedimiento general: [RELEASE-WEB-SYNC.md](../RELEASE-WEB-SYNC.md). Evidencias del instalador: [qa/installer-validation-1.0.12.md](../qa/installer-validation-1.0.12.md). Analytics: [telemetry-analytics.md](../telemetry-analytics.md).
 
-**Requisito vigente (29/11/2026, tarde):** Analytics v2, anonimizado desde el origen ([telemetry-analytics.md](telemetry-analytics.md)). La build firmada solo incrusta el endpoint cuando `legal-basis.json` declara cumplidos los requisitos generales; si no, 1.0.12 se publica con Analytics **inerte**, sin aviso ni envíos. La decisión sobre la identidad del responsable (§3.5) determina si se activa en 1.0.12. Lo que sigue en este apartado es el requisito anterior, sustituido.
+**Requisito vigente (29/11/2026, tarde):** Analytics v2, anonimizado desde el origen ([telemetry-analytics.md](../telemetry-analytics.md)). La build firmada solo incrusta el endpoint cuando `legal-basis.json` declara cumplidos los requisitos generales; si no, 1.0.12 se publica con Analytics **inerte**, sin aviso ni envíos. La decisión sobre la identidad del responsable (§3.5) determina si se activa en 1.0.12. Lo que sigue en este apartado es el requisito anterior, sustituido.
 
 **Requisito anterior (29/11/2026, mañana, sustituido):** se publica una única 1.0.12 con Analytics operativo desde el primer día y las 15 métricas. El objetivo es la recopilación automática con un aviso informativo único **en la medida en que exista base jurídica acreditada**; las métricas sin ella siguen con consentimiento. Con el manifiesto actual (`services/analytics/legal-basis.json`) ninguna métrica del cliente está acreditada, así que 1.0.12 se comporta con el régimen de consentimiento. No se publica ninguna 1.0.12 sin Analytics ni se aplaza a 1.0.13. Desplegar la infraestructura es una etapa previa al lanzamiento, no una funcionalidad aplazada.
 
@@ -11,7 +11,7 @@
 | Hecho | Consecuencia |
 | --- | --- |
 | El endpoint de Analytics se incrusta al compilar (`option_env!("STUDIO_TELEMETRY_ENDPOINT")`) y solo lo fija la build **firmada**, desde `scripts/release/production-endpoints.mjs`. Mientras `TELEMETRY_ENDPOINT` esté vacío, `build-windows.mjs` y el paso «Verificar los endpoints de producción» de `release.yml` **fallan a propósito**. | La fase C (Worker, D1, dominio, Access) debe terminar **antes** del commit final y de la firma: el valor del endpoint forma parte del commit que se compila. |
-| El régimen por métrica se incrusta al compilar (`option_env!("STUDIO_TELEMETRY_AUTOMATIC")`) y solo lo fija la build **firmada**, desde `scripts/release/telemetry-regime.mjs`. Un manifiesto incoherente o una métrica automática sin base acreditada, sin responsable identificado, sin acuerdo de encargado o con la política incompleta **bloquea** `build-windows.mjs` y el paso «Verificar el régimen jurídico de Analytics» de `release.yml`. | Activar una métrica automática exige cerrar antes los impedimentos de [telemetry-analytics.md](telemetry-analytics.md#régimen-jurídico-por-métrica-revisión-del-29112026), actualizar el manifiesto y la política, y que el cambio forme parte del commit que se firma. |
+| El régimen por métrica se incrusta al compilar (`option_env!("STUDIO_TELEMETRY_AUTOMATIC")`) y solo lo fija la build **firmada**, desde `scripts/release/telemetry-regime.mjs`. Un manifiesto incoherente o una métrica automática sin base acreditada, sin responsable identificado, sin acuerdo de encargado o con la política incompleta **bloquea** `build-windows.mjs` y el paso «Verificar el régimen jurídico de Analytics» de `release.yml`. | Activar una métrica automática exige cerrar antes los impedimentos de [telemetry-analytics.md](../telemetry-analytics.md#régimen-jurídico-por-métrica-revisión-del-29112026), actualizar el manifiesto y la política, y que el cambio forme parte del commit que se firma. |
 | El Worker de Analytics acepta solo su dominio propio (`ANALYTICS_ORIGIN`); rechaza `workers.dev` y `pages.dev`. Access protege todo el dominio salvo `POST /api/v1/ingest`. | Hace falta una zona (dominio) propia en la cuenta de Cloudflare. Si no existe, es la única decisión con posible coste (fase C). |
 | El paquete local es `--unsigned`: sin clave pública ni endpoints del actualizador, sin reportes y sin Analytics. | No es el binario que se publica. Lo publicable lo genera **Preparar release firmada de Windows** desde `main`; se valida otra vez en Windows Sandbox. |
 | `main` remoto sigue en `04f0281` (comprobado el 28/11 por la noche con `git fetch public main`): PR 23, solo documentación de 1.0.11 (`docs/distribution.md`, `release-1.0.11-validation.md`, `release-1.0.11-web-plan.md`). | Sin cambios de código, CI, migraciones, reportes, actualizador ni privacidad. Fusión simulada (`git merge-file`, finales de línea normalizados) sin conflictos: el único archivo común es `docs/distribution.md` y los cambios están en párrafos distintos. No invalida pruebas ni artefactos. |
@@ -20,7 +20,7 @@
 
 ## Fase A — Cierre local (completada el 28/11/2026, noche)
 
-1. Aviso de privacidad rediseñado (compacto, tres puntos con iconos, dos botones equivalentes, política resumida dentro del aviso). Detalle y evidencias en [telemetry-analytics.md](telemetry-analytics.md#aviso-de-consentimiento-1012).
+1. Aviso de privacidad rediseñado (compacto, tres puntos con iconos, dos botones equivalentes, política resumida dentro del aviso). Detalle y evidencias en [telemetry-analytics.md](../telemetry-analytics.md#aviso-de-consentimiento-1012).
 2. Aparición única por perfil: solo con Analytics configurado y decisión pendiente; aceptar o rechazar se guarda en `telemetry-v1.sqlite3`; Escape o un fallo al guardar no deciden.
 3. Persistencia, rechazo, aceptación, revocación y caída del servicio: Rust 206/206, Vitest 331/331, QA visual 107/107.
 4. Comprobaciones locales: TypeScript sin errores; contratos Node 27/27 (Worker 12, dashboard 12, endpoints 3); `git diff --check`.
@@ -29,16 +29,16 @@
 
 ### Cambio de modelo de telemetría (29/11/2026, local)
 
-7a. Régimen por métrica en el cliente Rust (consentimiento / automático tras aviso informativo / oposición), aviso informativo con un único «Continuar», Ajustes con oposición e información completa, política ES/EN, manifiesto de base jurídica y bloqueo de release. Detalle en [telemetry-analytics.md](telemetry-analytics.md#modelo-de-recopilación-por-régimen-cambio-de-requisitos-29112026).
-7b. Validación: TypeScript sin errores; Vitest 344/344; contratos Node 33/33; QA visual 182/182. **Rust no ejecutado** sobre el código nuevo: la guarda de recursos detuvo `rust-compile` en todos los intentos por falta de memoria ajena a la tarea. Validación preparada en GitHub Actions (`ci.yml`, job de Windows, con un paso dedicado a `telemetry::`) para cuando se autorice el push; alternativa local con margen de RAM. Ver [production-setup-1.0.12.md](production-setup-1.0.12.md#0-validación-rust-pendiente).
-7d. Configuración de producción preparada: `scripts/release/analytics-config.mjs` genera y valida la configuración privada del Worker de Analytics con las reglas del Worker y del cliente (contratos Node 36/36). Guía ordenada para el responsable: [production-setup-1.0.12.md](production-setup-1.0.12.md).
+7a. Régimen por métrica en el cliente Rust (consentimiento / automático tras aviso informativo / oposición), aviso informativo con un único «Continuar», Ajustes con oposición e información completa, política ES/EN, manifiesto de base jurídica y bloqueo de release. Detalle en [telemetry-analytics.md](../telemetry-analytics.md#modelo-de-recopilación-por-régimen-cambio-de-requisitos-29112026).
+7b. Validación: TypeScript sin errores; Vitest 344/344; contratos Node 33/33; QA visual 182/182. **Rust no ejecutado** sobre el código nuevo: la guarda de recursos detuvo `rust-compile` en todos los intentos por falta de memoria ajena a la tarea. Validación preparada en GitHub Actions (`ci.yml`, job de Windows, con un paso dedicado a `telemetry::`) para cuando se autorice el push; alternativa local con margen de RAM. Ver [production-setup-1.0.12.md](../production-setup-1.0.12.md#0-validación-rust-pendiente).
+7d. Configuración de producción preparada: `scripts/release/analytics-config.mjs` genera y valida la configuración privada del Worker de Analytics con las reglas del Worker y del cliente (contratos Node 36/36). Guía ordenada para el responsable: [production-setup-1.0.12.md](../production-setup-1.0.12.md).
 7c. Si alguna métrica llega a acreditarse antes de publicar: actualizar `legal-basis.json`, `docs/privacy.md` (fecha de activación) y las notas de `CHANGELOG.md`, que hoy describen el régimen de consentimiento.
 
 **Decisión anterior resuelta.** Sin servicio configurado el aviso ya no aparece y no se guarda ninguna decisión (`unconfigured_service_records_no_fictitious_decision`). Antes, la compilación sin endpoint mostraba un aviso con un único botón y guardaba un «no» que habría ocultado el aviso en la versión con servicio.
 
 ## Fase B — Servicio de reportes (DUO-AUD-0060)
 
-> **Completada el 29/11/2026.** Versión `97f86d14` al 100 %, validada en producción (ver [stability-1.0.12.md](stability-1.0.12.md)). Rollback `aa52f627…` no usado.
+> **Completada el 29/11/2026.** Versión `97f86d14` al 100 %, validada en producción (ver [stability-1.0.12.md](../stability-1.0.12.md)). Rollback `aa52f627…` no usado.
 
 7. **Autorización** para desplegar.
 8. **Desplegar** el Worker corregido.
@@ -64,13 +64,13 @@ npx wrangler@4 versions deploy --config services/bug-reports/wrangler.jsonc
 
 Verificación: `GET /report` → 405; `POST {}` → 400 (no crea nada); reporte sintético con `node scripts/qa/update-flow-lifecycle.mjs --live-report` → 201 con número de incidencia; reenvío del mismo UUID → 200 con el mismo número; cerrar la incidencia sintética en `yagues1/duovra-reports`. Vigilar 5xx durante 15 minutos con `npx wrangler@4 tail duovra-bug-reports` (sin guardar el registro). El fallo de borrado de D1 no se provoca en producción: esa rama queda acreditada en local.
 
-Rollback: `npx wrangler@4 rollback aa52f627-5c62-4036-90d9-22b89dd9f134 --name duovra-bug-reports`. No hay datos que revertir; las reservas bloqueadas antes del despliegue (`issue_number IS NULL`) se concilian buscando el UUID en GitHub ([distribution.md](distribution.md)).
+Rollback: `npx wrangler@4 rollback aa52f627-5c62-4036-90d9-22b89dd9f134 --name duovra-bug-reports`. No hay datos que revertir; las reservas bloqueadas antes del despliegue (`issue_number IS NULL`) se concilian buscando el UUID en GitHub ([distribution.md](../distribution.md)).
 
 ## Fase C — Infraestructura de Analytics
 
-> **29/11/2026: desplegada sin dominio propio y sin Zero Trust** (Zero Trust Free exige registrar un método de pago). Dos Workers en `duovra.workers.dev` con D1 `duovra-analytics`; panel privado con inicio de sesión de Google verificado por el propio Worker; recepción **cerrada** (`INGEST_ENABLED=false`) hasta cumplir la fase 0 legal. Endpoint fijado en `scripts/release/production-endpoints.mjs`. Detalle: [telemetry-analytics.md](telemetry-analytics.md#despliegue-de-producción-29112026). Los pasos 11-12 siguientes describen la variante anterior con dominio propio y Access, que el código sigue admitiendo.
+> **29/11/2026: desplegada sin dominio propio y sin Zero Trust** (Zero Trust Free exige registrar un método de pago). Dos Workers en `duovra.workers.dev` con D1 `duovra-analytics`; panel privado con inicio de sesión de Google verificado por el propio Worker; recepción **cerrada** (`INGEST_ENABLED=false`) hasta cumplir la fase 0 legal. Endpoint fijado en `scripts/release/production-endpoints.mjs`. Detalle: [telemetry-analytics.md](../telemetry-analytics.md#despliegue-de-producción-29112026). Los pasos 11-12 siguientes describen la variante anterior con dominio propio y Access, que el código sigue admitiendo.
 
-Procedimiento técnico detallado y comprobaciones de cada paso: [telemetry-analytics.md](telemetry-analytics.md#procedimiento-definitivo-de-despliegue-1012). Recursos **separados** de reportes y actualizaciones.
+Procedimiento técnico detallado y comprobaciones de cada paso: [telemetry-analytics.md](../telemetry-analytics.md#procedimiento-definitivo-de-despliegue-1012). Recursos **separados** de reportes y actualizaciones.
 
 11. **Autorizaciones**: dominio, despliegue y datos de la política.
 12. Worker dedicado `duovra-analytics` (`workers_dev=false`, `preview_urls=false`, observabilidad desactivada).
