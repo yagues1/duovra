@@ -8,6 +8,10 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { phase3Steps } from './phase3.mjs';
 
 export async function v1017Steps({ step, page, invoke, until, result, out, evidence, here }) {
+  // El runner Windows está en inglés; los selectores y las expectativas de este recorrido son ES.
+  await invoke('set_setting', {key:'ui.language',value:'es'});
+  await page.evaluate(()=>location.reload());
+  await until(()=>page.evaluate(()=>document.documentElement.lang==='es'),'idioma explícito del perfil QA',15000);
   const v = result.v1017 = { notTested: ['Cuota autenticada real: requiere autorización específica', 'Varios monitores y desconexión física', 'Reapertura del mismo perfil: el arnés exige un perfil nuevo por sesión'] };
   const prefix = join(out, basename(evidence, '.json') + '-1017-');
   const win = (action, extra = []) => JSON.parse(execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-File', join(here, 'window.ps1'), '-TargetPid', String(result.pid), '-Action', action, ...extra], { encoding: 'utf8', windowsHide: true, timeout: 20000 }).trim().split(/\r?\n/).at(-1));
