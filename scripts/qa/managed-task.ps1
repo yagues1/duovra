@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][ValidateSet('rust-tests','rust-compile','rust-run','rust-check','release')][string]$Task, [ValidatePattern('^[a-z0-9_:]*$')][string]$Filter='')
+param([Parameter(Mandatory=$true)][ValidateSet('rust-tests','rust-compile','rust-run','rust-check','release')][string]$Task, [ValidatePattern('^[a-z0-9_:]*$')][string]$Filter='', [switch]$Phase3Retry)
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'visual-stage-c/resources.ps1')
 . (Join-Path $PSScriptRoot 'native-isolated/supervisor.ps1')
@@ -25,4 +25,4 @@ $ticket=Join-Path $out ('preflight-'+[datetime]::UtcNow.ToString('yyyyMMdd-HHmms
 Write-Output "Evidencia: $ticket"
 if($reason){Write-Warning $reason;exit 2}
 $evidence=Join-Path $out (([IO.Path]::GetFileNameWithoutExtension($ticket))+'-session.json')
-exit (Invoke-QaSupervised -NodeScript (Join-Path $PSScriptRoot 'managed-task.mjs') -NodeArgs (@("--mode=$phase","--task=$Task","--preflight=$ticket") + $(if($Filter -and $Task -eq 'rust-run'){@("--filter=$Filter")}else{@()})) -Evidence $evidence -Root $root)
+exit (Invoke-QaSupervised -NodeScript (Join-Path $PSScriptRoot 'managed-task.mjs') -NodeArgs (@("--mode=$phase","--task=$Task","--preflight=$ticket") + $(if($Filter -and $Task -eq 'rust-run'){@("--filter=$Filter")}else{@()}) + $(if($Phase3Retry -and $Task -eq 'rust-run'){@('--phase3-retry')}else{@()})) -Evidence $evidence -Root $root)

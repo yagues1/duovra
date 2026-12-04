@@ -106,6 +106,8 @@ mod tests {
         blocked["moderation"] = json!({"display":{"mode":"block"}});
         db.tool_artifacts("m", "claude", &mut blocked).unwrap();
         db.update_message_progress("m", "", &json!([visible, blocked])).unwrap();
+        let saved=db.get_message("m").unwrap();
+        db.finish_message("m","",&saved.items,"done",None,&Value::Null,None).unwrap();
         let copy = dir.join("copy.duovra");
         crate::backup::write(&db, &copy).unwrap();
         db.delete_conversation("c").unwrap();
@@ -187,6 +189,10 @@ mod tests {
     #[test] fn copia_reapertura_borrado_y_restauracion() {
         let db=setup(); let data=image(image::ImageFormat::Png); let mut event=item("claude",&data); db.tool_artifacts("m","claude",&mut event).unwrap();
         let id=event["artifacts"][0]["id"].as_str().unwrap().to_owned(); db.update_message_progress("m","",&json!([event])).unwrap();
+        for mid in ["m","n"] {
+            let saved=db.get_message(mid).unwrap();
+            db.finish_message(mid,"",&saved.items,"done",None,&Value::Null,None).unwrap();
+        }
         let dir=std::env::temp_dir().join(format!("duovra-artifacts-{}",crate::util::new_id())); std::fs::create_dir(&dir).unwrap(); let backup=dir.join("backup.sqlite3"); db.snapshot_to(&backup).unwrap();
         db.delete_conversation("c").unwrap(); assert!(db.read_tool_artifact(&id,"c","m","p").is_err());
         let restored=Db::open(&backup).unwrap(); assert!(restored.read_tool_artifact(&id,"c","m","p").unwrap()["dataUrl"].as_str().unwrap().ends_with(&data));

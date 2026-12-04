@@ -60,7 +60,7 @@ jobs:
             $code = 2
             for ($i=0; $i -lt 3 -and $code -eq 2; $i++) {
               if ($i) { Start-Sleep -Seconds 30 }
-              powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/qa/managed-task.ps1 -Task $task
+              powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/qa/managed-task.ps1 -Task $task -Phase3Retry
               $code=$LASTEXITCODE
             }
             if ($code) { exit $code }
