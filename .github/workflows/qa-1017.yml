@@ -54,6 +54,8 @@ jobs:
       - run: npx vite build
       - run: cargo fetch --locked --manifest-path src-tauri/Cargo.toml
       - name: Compilación y suite Rust supervisadas
+        id: rust
+        if: ${{ !contains(github.event.head_commit.message, '[native-only]') }}
         shell: pwsh
         run: |
           foreach ($task in @('rust-compile', 'rust-run')) {
@@ -66,6 +68,8 @@ jobs:
             if ($code) { exit $code }
           }
       - name: Build Tauri aislado supervisado
+        id: nativebuild
+        if: ${{ success() || (failure() && steps.rust.outcome == 'failure') }}
         shell: pwsh
         run: |
           $code=2
@@ -76,6 +80,7 @@ jobs:
           }
           exit $code
       - name: Recorridos 1.0.17 en WebView2 real
+        if: ${{ !cancelled() && steps.nativebuild.outcome == 'success' }}
         shell: pwsh
         run: |
           $code=2

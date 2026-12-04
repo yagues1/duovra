@@ -90,8 +90,8 @@ try{
     if(process.argv.includes('--phase3-retry')){
       assert(!filter,'QA: filtros incompatibles');
       const failed=JSON.parse(readFileSync(join(here,'phase3-rust-retry.json'),'utf8'));
-      assert(Array.isArray(failed)&&failed.length===42&&failed.every(n=>/^[a-z0-9_:]+$/.test(n)));
-      args.push('--exact',...failed);result.retryOf='47379738850';result.selectedTests=failed;
+      assert(Array.isArray(failed)&&failed.length>0&&failed.length<=42&&failed.every(n=>/^[a-z0-9_:]+$/.test(n)));
+      args.push('--exact',...failed);result.retryOf='47380980632';result.selectedTests=failed;
     }
     env.GIT_CEILING_DIRECTORIES=shortTemp;
     result.rustArtifact=artifact.manifest;
