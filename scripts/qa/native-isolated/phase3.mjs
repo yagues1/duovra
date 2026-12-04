@@ -56,6 +56,22 @@ export async function phase3Steps({step,page,invoke,until,result,out,evidence,he
     await until(()=>page.evaluate(()=>document.querySelector('#workbench .code-view')?.textContent.includes('native')),'JSON real',8000);
     await click('.turn-body button','Imagen');
     await until(()=>page.evaluate(()=>!!document.querySelector('#workbench .visual-image img')),'PNG real',8000);
+    // Demora únicamente la entrega de una respuesta real; no sustituye datos ni autorización.
+    await page.evaluate(()=>{
+      const original=window.__TAURI_INTERNALS__.invoke;window.__fileRace={requested:false,returned:false};
+      window.__TAURI_INTERNALS__.invoke=async function(c,a,...rest){
+        const hold=c==='workspace_read'&&a.path==='native.md'&&!window.__fileRace.requested;
+        if(hold)window.__fileRace.requested=true;
+        const value=await original(c,a,...rest);
+        if(hold){await new Promise(r=>setTimeout(r,1200));window.__fileRace.returned=true;}
+        return value;
+      };
+    });
+    await click('.turn-body button','Documento');
+    await until(()=>page.evaluate(()=>window.__fileRace.requested),'lectura antigua iniciada',5000);
+    await click('.turn-body button','Código');
+    await until(()=>page.evaluate(()=>window.__fileRace.returned&&document.querySelector('#workbench .code-view')?.textContent.includes('native')),'respuesta obsoleta descartada',8000);
+    assert.equal(await page.evaluate(()=>document.querySelector('#workbench .workspace-toolbar strong')?.textContent),'native.json');
     await shot('enlaces');
     const outside=join(result.root,'outside.txt');writeFileSync(outside,'fuera del proyecto sintético');
     linkSync(outside,join(project,'hardlink.txt'));
@@ -64,7 +80,7 @@ export async function phase3Steps({step,page,invoke,until,result,out,evidence,he
     for(const path of ['../outside.txt',outside,'hardlink.txt','junction/secret.txt','.git/config','native.txt:stream','missing.txt'])
       await assert.rejects(invoke('workspace_read',{projectId:'qa-project',path,revision:null}));
     await assert.rejects(invoke('workspace_read',{projectId:'other-project',path:'native.md',revision:null}));
-    v.fileSecurity={rejected:8,markdown:true,json:true,png:true,reusedTab:true};
+    v.fileSecurity={rejected:8,markdown:true,json:true,png:true,reusedTab:true,staleResponseDiscarded:true,controlledDeliveryDelayMs:1200};
     await page.evaluate(()=>document.querySelector('[aria-label="Cerrar Workbench"]')?.click());
   });
   await step('Fase 3 · arrastre OLE y autorización efectiva del adjunto',async()=>{
@@ -143,10 +159,29 @@ export async function phase3Steps({step,page,invoke,until,result,out,evidence,he
     const tracked=await invoke('workspace_git_status',{projectId:'qa-project',untracked:false});
     const untracked=await invoke('workspace_git_status',{projectId:'qa-project',untracked:true});
     assert.equal(tracked.entries.length,4);assert.equal(untracked.entries.length,996);
+    await page.evaluate(()=>{
+      const original=window.__TAURI_INTERNALS__.invoke;window.__gitRace={requested:false,returned:false};
+      window.__TAURI_INTERNALS__.invoke=async function(c,a,...rest){
+        const hold=c==='workspace_git_diff'&&a.path==='tracked0.txt'&&!window.__gitRace.requested;
+        if(hold)window.__gitRace.requested=true;
+        const value=await original(c,a,...rest);
+        if(hold){await new Promise(r=>setTimeout(r,1200));window.__gitRace.returned=true;}
+        return value;
+      };
+      document.querySelector('.workspace-row button[title="tracked0.txt"]').click();
+    });
+    await until(()=>page.evaluate(()=>window.__gitRace.requested),'diff antiguo iniciado',5000);
+    await click('#workbench [role="tab"]','Cambios');
+    await until(()=>page.evaluate(()=>!!document.querySelector('.workspace-row button[title="tracked1.txt"]')),'lista Git',5000);
+    await page.evaluate(()=>document.querySelector('.workspace-row button[title="tracked1.txt"]').click());
+    await until(()=>page.evaluate(()=>window.__gitRace.returned&&document.querySelector('#workbench')?.textContent.includes('after 1')),'diff obsoleto descartado',8000);
+    assert(!await page.evaluate(()=>document.querySelector('#workbench .diff-view')?.textContent.includes('after 0')));
+    measure.staleResponseDiscarded=true;
     assert(!(await invoke('workspace_git_diff',{projectId:'qa-project',path:'tracked1.txt',scope:'unstaged'})).diff.includes('new 3999'));
     git(['add','tracked1.txt']);
     assert.equal((await invoke('workspace_git_diff',{projectId:'qa-project',path:'tracked1.txt',scope:'unstaged'})).diff,'');
     assert((await invoke('workspace_git_diff',{projectId:'qa-project',path:'tracked1.txt',scope:'staged'})).diff.includes('after 1'));
+    await click('#workbench [role="tab"]','Cambios');
     v.git=measure;await shot('git-4-996');
   });
 }
