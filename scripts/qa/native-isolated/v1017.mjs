@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import { writeFileSync } from 'node:fs';
 import { join, basename } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { phase3Steps } from './phase3.mjs';
 
 export async function v1017Steps({ step, page, invoke, until, result, out, evidence, here }) {
   const v = result.v1017 = { notTested: ['Cuota autenticada real: requiere autorización específica', 'Varios monitores y desconexión física', 'Reapertura del mismo perfil: el arnés exige un perfil nuevo por sesión'] };
@@ -75,6 +76,18 @@ export async function v1017Steps({ step, page, invoke, until, result, out, evide
       await page.screenshot({ path: prefix + 'nota-760.png' });
       await page.evaluate(() => document.querySelector('.lp-ref button').click());
       assert.equal((await invoke('list_messages', { conversationId: latest, includeSessions: false })).messages.length, before);
+      await click('.lp-tools button', '^Señalar$'); await delay(300);
+      win('Click', ['-X', String(point.x), '-Y', String(point.y)]);
+      await until(() => page.evaluate(() => !!document.querySelector('.lp-note textarea')), 'segunda selección', 10000);
+      await page.evaluate(() => document.querySelector('.lp-note input').click());
+      await click('.lp-note button', '^Previsualizar captura$');
+      await until(() => page.evaluate(() => !!document.querySelector('.lp-note-capture img')), 'captura nativa del elemento', 12000);
+      assert.equal(await page.evaluate(() => [...document.querySelectorAll('.lp-note button')].find(e=>e.textContent==='Añadir al chat').disabled), true);
+      await page.evaluate(() => document.querySelector('.lp-note-capture input').click());
+      await click('.lp-note button', '^Añadir al chat$');
+      assert.equal(await page.evaluate(() => document.querySelectorAll('.lp-ref').length), 1);
+      await page.screenshot({path:prefix+'nota-captura.png'});
+      await page.evaluate(() => document.querySelector('.lp-ref button').click());
     } finally { await invoke('live_preview_close', { space: 'qa-project' }); await new Promise((ok) => server.close(ok)); }
   });
   await step('1.0.17 · objetivo parcial, revisión con notas y respuestas completas', async () => {
@@ -91,4 +104,5 @@ export async function v1017Steps({ step, page, invoke, until, result, out, evide
     assert(read.responses.some((r) => r.agent === 'codex' && r.prose.includes('Hecho.')));
     v.duo = read; await page.screenshot({ path: prefix + 'duo.png' });
   });
+  await phase3Steps({step,page,invoke,until,result,out,evidence,here});
 }

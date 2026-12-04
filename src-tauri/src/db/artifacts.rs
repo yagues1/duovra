@@ -77,6 +77,56 @@ pub(crate) fn validate_backup(conn: &rusqlite::Connection) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn migracion_1_0_16_imagenes_y_restauracion_por_el_flujo_real() {
+        let dir = std::env::temp_dir().join(format!("dqa-migration-{}", crate::util::new_id()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("studio.sqlite3");
+        let old = rusqlite::Connection::open(&path).unwrap();
+        old.execute_batch(include_str!("fixtures/schema-1.0.16.sql")).unwrap();
+        old.execute_batch("INSERT INTO projects VALUES('p','QA','C:/fixture',1,2);
+          INSERT INTO conversations(id,project_id,title,created_at,updated_at,draft) VALUES('c','p','Anterior',1,2,'borrador anterior');
+          INSERT INTO messages(id,conversation_id,seq,role,content,created_at) VALUES('old','c',1,'user','contenido anterior',1);
+          INSERT INTO settings VALUES('ui.language','\"en\"');
+          INSERT INTO provider_sessions(conversation_id,agent,session_id,last_seq,updated_at) VALUES('c','claude','sesion-anterior',1,2);").unwrap();
+        assert_eq!(old.query_row("SELECT count(*) FROM sqlite_schema WHERE name='tool_artifacts'", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+        drop(old);
+        let db = Db::open(&path).unwrap();
+        assert_eq!(db.get_message("old").unwrap().content, "contenido anterior");
+        assert_eq!(db.get_setting("ui.language"), Some(json!("en")));
+        assert_eq!(db.conn.lock().query_row("SELECT draft FROM conversations WHERE id='c'", [], |r| r.get::<_, String>(0)).unwrap(), "borrador anterior");
+        assert_eq!(db.conn.lock().query_row("SELECT session_id FROM provider_sessions WHERE conversation_id='c'", [], |r| r.get::<_, String>(0)).unwrap(), "sesion-anterior");
+        db.insert_message("m","c","assistant",Some("claude"),None,None,"","running",&Value::Null,&json!([])).unwrap();
+        let data = image(image::ImageFormat::Png);
+        let mut visible = item("claude", &data);
+        db.tool_artifacts("m", "claude", &mut visible).unwrap();
+        let id = visible["artifacts"][0]["id"].as_str().unwrap().to_owned();
+        let mut blocked = item("claude", &data); blocked["id"] = json!("blocked");
+        db.tool_artifacts("m", "claude", &mut blocked).unwrap();
+        blocked["moderation"] = json!({"display":{"mode":"block"}});
+        db.tool_artifacts("m", "claude", &mut blocked).unwrap();
+        db.update_message_progress("m", "", &json!([visible, blocked])).unwrap();
+        let copy = dir.join("copy.duovra");
+        crate::backup::write(&db, &copy).unwrap();
+        db.delete_conversation("c").unwrap();
+        assert!(db.read_tool_artifact(&id,"c","m","p").is_err());
+        drop(db);
+        crate::backup::stage(&copy, &dir).unwrap();
+        let restored = Db::open(&path).unwrap();
+        assert!(restored.read_tool_artifact(&id,"c","m","p").unwrap()["dataUrl"].as_str().unwrap().ends_with(&data));
+        assert!(restored.read_tool_artifact(&id,"c","m","other-project").is_err());
+        let mut replay = item("claude", &data); replay["id"] = json!("blocked");
+        restored.tool_artifacts("m", "claude", &mut replay).unwrap();
+        assert_eq!(replay["artifacts"], json!([]));
+        assert_eq!(restored.get_message("old").unwrap().content, "contenido anterior");
+        assert_eq!(crate::backup::take_notice(&restored).unwrap()["status"], "restored");
+        drop(restored);
+        let reopened = Db::open(&path).unwrap();
+        assert_eq!(reopened.conn.lock().pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), 2);
+        assert!(reopened.read_tool_artifact(&id,"c","m","p").is_ok());
+        drop(reopened);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
     fn setup() -> Db {
         let db=Db::open_memory().unwrap();
         db.create_project("p","Fixture","C:/fixture").unwrap();

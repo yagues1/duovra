@@ -151,6 +151,10 @@ try {
     const port=socket.address().port;await new Promise((res,rej)=>socket.close(e=>e?rej(e):res()));
     cdpPort=port;
     const spec=launchSpec({temp:realpathSync(tmpdir()),node:realpathSync(process.execPath),port,parentEnv:process.env});
+    // Solo Git para las lecturas reales de Workbench. No heredar PATH de las CLI personales.
+    const gitExe=execFileSync('where.exe',['git.exe'],{encoding:'utf8',windowsHide:true}).trim().split(/\r?\n/)[0];
+    assert(existsSync(gitExe)&&basename(gitExe).toLowerCase()==='git.exe');
+    spec.env.PATH=dirname(realpathSync(gitExe));
     assert(!existsSync(spec.root),'QA: raíz ya existente');
     safe();
     child=spawn(exe,[],{cwd:root,env:spec.env,windowsHide:true,stdio:['ignore','ignore','pipe']});

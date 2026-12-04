@@ -285,6 +285,12 @@ impl Session {
             ensure!(loopback_preview(args["url"].as_str().unwrap_or_default()), "QA: Live Preview solo en loopback");
             ensure!(!args["external"].as_bool().unwrap_or(false), "QA: Live Preview externo no autorizado");
         }
+        if command == "live_preview_capture" {
+            ensure!(args["space"] == PROJECT_ID, "QA: captura fuera del proyecto sintético");
+        }
+        if command.starts_with("workspace_") {
+            ensure!(args["projectId"] == PROJECT_ID, "QA: consulta fuera del proyecto sintético");
+        }
         self.safe_attachments(&args["attachments"])?;
         self.safe_attachments(&args["paths"])?;
         self.safe_attachments(&args["request"]["attachments"])?;
@@ -385,7 +391,8 @@ fn allowed(command: &str) -> bool {
         "live_preview_server" | "live_preview_console" | "live_preview_network" |
         "live_preview_open" | "live_preview_bounds" | "live_preview_action" | "live_preview_close" |
         "live_preview_clear" | "live_preview_inspect" | "live_preview_select_relative" |
-        "live_preview_port_open" | "live_preview_focus_main" |
+        "live_preview_port_open" | "live_preview_focus_main" | "live_preview_capture" |
+        "workspace_list" | "workspace_catalog" | "workspace_read" | "workspace_git_status" | "workspace_git_diff" |
         "duo_start" | "duo_action" | "duo_list" | "duo_recent" | "set_conversation_duo")
 }
 
@@ -697,7 +704,7 @@ mod tests {
     fn contrato_qa_impide_mutar_las_fronteras_de_aislamiento() {
         for cmd in ["create_project", "worktree_import", "import_sessions", "add_account", "remove_account", "start_login",
             "backup_confirm_restore", "submit_report", "install_update", "live_preview_open_external", "live_preview_server_start",
-            "live_preview_detach", "live_preview_capture", "live_preview_save_capture", "live_preview_emulate"] {
+            "live_preview_detach", "live_preview_save_capture", "live_preview_emulate"] {
             assert!(!allowed(cmd), "{cmd}");
         }
         for cmd in ["bootstrap", "submit_message", "enqueue_message", "respond_approval", "qa_attestation"] { assert!(allowed(cmd)); }
