@@ -5,7 +5,6 @@ import { createServer } from 'node:http';
 import { writeFileSync } from 'node:fs';
 import { join, basename } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { phase3Steps } from './phase3.mjs';
 
 export async function v1017Steps({ step, page, invoke, until, result, out, evidence, here }) {
   // El runner Windows está en inglés; los selectores y las expectativas de este recorrido son ES.
@@ -91,8 +90,12 @@ export async function v1017Steps({ step, page, invoke, until, result, out, evide
       win('Click', ['-X', String(secondPoint.x), '-Y', String(secondPoint.y)]);
       await until(() => page.evaluate(() => !!document.querySelector('.lp-note textarea')), 'segunda selección', 10000);
       await page.evaluate(() => document.querySelector('.lp-note input').click());
+      await page.evaluate(()=>{
+        const original=window.__TAURI_INTERNALS__.invoke;window.__captureErrors=[];
+        window.__TAURI_INTERNALS__.invoke=async function(c,a,...rest){try{return await original(c,a,...rest);}catch(e){if(c==='live_preview_capture')window.__captureErrors.push(String(e));throw e;}};
+      });
       await click('.lp-note button', '^Previsualizar captura$');
-      await until(() => page.evaluate(() => !!document.querySelector('.lp-note-capture img')), 'captura nativa del elemento', 12000);
+      await until(() => page.evaluate(() => !!document.querySelector('.lp-note-capture img')), 'captura nativa del elemento', 12000).catch(async error=>{result.captureErrors=await page.evaluate(()=>window.__captureErrors);throw error;});
       assert.equal(await page.evaluate(() => [...document.querySelectorAll('.lp-note button')].find(e=>e.textContent==='Añadir al chat').disabled), true);
       await page.evaluate(() => document.querySelector('.lp-note-capture input').click());
       await click('.lp-note button', '^Añadir al chat$');
@@ -115,5 +118,4 @@ export async function v1017Steps({ step, page, invoke, until, result, out, evide
     assert(read.responses.some((r) => r.agent === 'codex' && r.prose.includes('Hecho.')));
     v.duo = read; await page.screenshot({ path: prefix + 'duo.png' });
   });
-  await phase3Steps({step,page,invoke,until,result,out,evidence,here});
 }

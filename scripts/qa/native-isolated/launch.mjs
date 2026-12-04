@@ -18,6 +18,7 @@ import { assertProviderRun } from './provider-oracle.mjs';
 import { finalStatus } from './cleanup-contract.mjs';
 import { advanceWatchdog } from '../managed-watchdog.mjs';
 import { v1017Steps } from './v1017.mjs';
+import { phase3Steps } from './phase3.mjs';
 import { v1016Steps } from './v1016.mjs';
 
 const here=dirname(fileURLToPath(import.meta.url)), root=resolve(here,'../../..');
@@ -202,7 +203,9 @@ try {
     assert(boot.qaMode==='fixture'&&boot.projects.length===1&&boot.projects[0].id==='qa-project'&&boot.accounts.length===4);
     const distribution=await invoke('distribution_info');
     assert(!distribution.reportingEnabled&&!distribution.updaterEnabled);
-    if (process.argv.includes('--daily')) {
+    if (process.argv.includes('--workbench')) {
+      await phase3Steps({step,page,invoke,until,result,out,evidence,here});
+    } else if (process.argv.includes('--daily')) {
       await v1017Steps({ step, page, invoke, until, result, out, evidence, here });
     } else {
     await step('cuenta explícita y cambio persistido',async()=>{

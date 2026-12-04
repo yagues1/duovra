@@ -90,6 +90,17 @@ jobs:
             $code=$LASTEXITCODE
           }
           exit $code
+      - name: Workbench en otro perfil aislado del mismo binario
+        if: ${{ !cancelled() && steps.nativebuild.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $code=2
+          for ($i=0; $i -lt 4 -and $code -eq 2; $i++) {
+            Start-Sleep -Seconds 30
+            powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/qa/native-isolated/launch.ps1 -Mode Run -Workbench
+            $code=$LASTEXITCODE
+          }
+          exit $code
       - name: Evidencias sintéticas y recursos
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

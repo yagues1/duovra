@@ -21,6 +21,12 @@ export async function phase3Steps({step,page,invoke,until,result,out,evidence,he
     await until(async()=>((await invoke('list_messages',{conversationId:c.id,includeSessions:false})).messages.some(m=>m.role==='assistant'&&m.status==='done')),'fixture '+tag,25000);
     await open(c.id,tag);return c;
   };
+  await invoke('set_setting',{key:'ui.language',value:'es'});
+  const initial=await invoke('create_conversation',{projectId:'qa-project',title:'Workbench QA',worktreeId:null});
+  await invoke('set_setting',{key:'ui.lastConversationId',value:initial.id});
+  await page.evaluate(()=>location.reload());
+  await until(()=>page.evaluate(()=>document.documentElement.lang==='es'&&!!document.querySelector('.composer-input')),'perfil Workbench preparado',20000);
+  execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-File',join(here,'window.ps1'),'-TargetPid',String(result.pid),'-Action','Size','-Width','760','-Height','520'],{windowsHide:true,timeout:20000});
   await step('Fase 3 · Datos y diagnóstico y selector Duo en ventana pequeña',async()=>{
     await page.keyboard.press('Control+Comma');
     await until(()=>click('.settings-nav-list button','Datos y diagnóstico'),'Datos',8000);
