@@ -188,6 +188,7 @@ pub struct Preview {
     /// Último aviso de posición aplicado: las órdenes llegan por hilos distintos y una antigua
     /// (p. ej. «ocultar» de una vista ya sustituida) no debe pisar a una posterior.
     bounds_seq: AtomicU64,
+    capture_gate: tokio::sync::Mutex<()>,
 }
 
 #[derive(Default)]
@@ -675,6 +676,7 @@ async fn create(app: &AppHandle, space: &str, bounds: &Bounds) -> Result<Arc<Pre
         mobile: AtomicBool::new(false),
         selected: Mutex::new(None), document: AtomicU64::new(0),
         bounds_seq: AtomicU64::new(0),
+        capture_gate: tokio::sync::Mutex::new(()),
     });
     let (position, size) = logical_bounds(app, bounds)?;
     let window = app.get_window("main").ok_or_else(|| anyhow!("Ventana principal no disponible."))?;
@@ -1148,6 +1150,10 @@ pub fn prune_all(app: &AppHandle) {
 #[tauri::command]
 pub async fn live_preview_capture(app: AppHandle, space: String, kind: String) -> Res<Value> {
     let (preview, webview) = preview_of(&app, &space).map_err(err)?;
+    let _capture=preview.capture_gate.lock().await;
+    let seq=preview.bounds_seq.load(Ordering::SeqCst);
+    let owner=preview.clone();
+    let _view=cdp::prepare_capture(&webview,std::sync::Arc::new(move||owner.bounds_seq.load(Ordering::SeqCst)==seq)).await.map_err(err)?;
     let _ = cdp::call(&webview, "Overlay.hideHighlight", json!({})).await;
     let params = match kind.as_str() {
         "viewport" => json!({ "format": "png" }),

@@ -14,6 +14,7 @@ pub struct Session {
     pub webview: PathBuf,
     nonce: String,
     node: PathBuf,
+    git: PathBuf,
     activation_token: String,
     activated: AtomicBool,
     /// Argumentos WebView2 acreditados; se aplican mediante la API del entorno (DUO-AUD-0047).
@@ -100,6 +101,8 @@ pub fn prepare(config: &tauri::utils::config::Config) -> Result<()> {
         }
         let node = clean_path(Path::new(&std::env::var_os("DUOVRA_ISOLATED_QA_NODE").ok_or_else(|| anyhow!("QA: falta Node"))?))?;
         ensure!(node.is_file() && node.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.eq_ignore_ascii_case("node.exe")), "QA: ejecutable de fixture inválido");
+        let git=clean_path(Path::new(&std::env::var_os("DUOVRA_ISOLATED_QA_GIT").ok_or_else(||anyhow!("QA: falta Git acreditado"))?))?;
+        ensure!(git.is_file()&&git.file_name().and_then(|n|n.to_str()).is_some_and(|n|n.eq_ignore_ascii_case("git.exe")),"QA: Git inválido");
         // create_dir, nunca create_dir_all: una raíz existente no se reutiliza.
         fs::create_dir(&root)?;
         exact(&root, &root)?;
@@ -123,7 +126,7 @@ pub fn prepare(config: &tauri::utils::config::Config) -> Result<()> {
             fs::write(root.join(name), source.as_bytes())?;
         }
         fs::write(root.join("project").join("README.md"), "# Proyecto sintético de QA\n")?;
-        SESSION.set(Session { root, webview, nonce, node, activation_token, activated: AtomicBool::new(false), browser_args, bridge_port: port }).map_err(|_| anyhow!("QA: sesión duplicada"))?;
+        SESSION.set(Session { root, webview, nonce, node, git, activation_token, activated: AtomicBool::new(false), browser_args, bridge_port: port }).map_err(|_| anyhow!("QA: sesión duplicada"))?;
     }
     Ok(())
 }
@@ -261,6 +264,20 @@ impl Session {
         cmd
     }
 
+    /// Solo Workspace usa esta excepción de lectura; el lanzador genérico sigue denegando Git.
+    pub fn workspace_git(&self, program:&Path)->Result<tokio::process::Command> {
+        ensure!(clean_path(program)?==self.git,"QA: Git no acreditado");
+        let mut cmd=tokio::process::Command::new(&self.git);
+        cmd.env_clear();
+        for key in ["SystemRoot","WINDIR"] { if let Some(value)=std::env::var_os(key) {cmd.env(key,value);} }
+        cmd.env("HOME",&self.root).env("USERPROFILE",&self.root)
+            .env("GIT_CONFIG_NOSYSTEM","1").env("GIT_CONFIG_GLOBAL",self.root.join("empty.gitconfig"))
+            .env("GIT_CEILING_DIRECTORIES",&self.root)
+            .env("TEMP",self.root.join("tmp")).env("TMP",self.root.join("tmp"));
+        #[cfg(windows)] cmd.creation_flags(0x08000000);
+        Ok(cmd)
+    }
+
     fn safe_attachments(&self, paths: &Value) -> Result<()> {
         if paths.is_null() { return Ok(()); }
         for path in paths.as_array().ok_or_else(|| anyhow!("QA: adjuntos inválidos"))? {
@@ -310,7 +327,7 @@ impl Session {
             "root": self.root, "database": clean_path(&db.database_path()?)?, "webview": self.webview,
             "executable": clean_path(&std::env::current_exe()?)?, "node": self.node,
             "project": self.project(), "accounts": db.list_accounts()?,
-            "executables": { "claude": self.root.join("claude-fixture.mjs"), "codex": self.root.join("codex-fixture.mjs") },
+            "executables": { "claude": self.root.join("claude-fixture.mjs"), "codex": self.root.join("codex-fixture.mjs"), "git": self.git },
             "defaultProfiles": { "claude": self.profile("claude", "default"), "codex": self.profile("codex", "default") },
             "providerTransport": "local-stdio-fixtures", "reportingEnabled": false, "updaterEnabled": false,
             "personalFallback": false, "webviewDirectoryConfigured": true

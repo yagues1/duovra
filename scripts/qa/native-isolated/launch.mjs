@@ -156,6 +156,7 @@ try {
     const gitExe=execFileSync('where.exe',['git.exe'],{encoding:'utf8',windowsHide:true}).trim().split(/\r?\n/)[0];
     assert(existsSync(gitExe)&&basename(gitExe).toLowerCase()==='git.exe');
     spec.env.PATH=dirname(realpathSync(gitExe));
+    spec.env.DUOVRA_ISOLATED_QA_GIT=realpathSync(gitExe);
     assert(!existsSync(spec.root),'QA: raíz ya existente');
     safe();
     child=spawn(exe,[],{cwd:root,env:spec.env,windowsHide:true,stdio:['ignore','ignore','pipe']});
@@ -165,7 +166,7 @@ try {
     const appErr=[];child.stderr.on('data',d=>{appErr.push(String(d));if(appErr.length>40)appErr.shift();});
     child.once('exit',(code,signal)=>{result.appExit={code,signal,stderr:appErr.join('').slice(-4000)};});
     result.pid=child.pid;result.root=spec.root;result.nonce=spec.nonce;persist();
-    const expected={...spec,pid:child.pid,executable:realpathSync(exe),node:realpathSync(process.execPath)};
+    const expected={...spec,pid:child.pid,executable:realpathSync(exe),node:realpathSync(process.execPath),git:realpathSync(gitExe)};
     const proofPath=join(spec.root,'attestation.json');
     await step('backend acredita antes de crear ventana',async()=>{
       const proof=await until(()=>existsSync(proofPath)?JSON.parse(readFileSync(proofPath,'utf8')):null,'attestation');

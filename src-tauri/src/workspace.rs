@@ -313,7 +313,7 @@ impl Workspace {
         let exe = which::which("git.exe").context("No se encontró Git en PATH")?;
         #[cfg(not(windows))]
         let exe = which::which("git").context("No se encontró Git en PATH")?;
-        let mut command = crate::util::hidden_command(&exe);
+        let mut command = if let Some(session)=crate::qa_isolation::current() {session.workspace_git(&exe)?} else {crate::util::hidden_command(&exe)};
         for (key, _) in std::env::vars_os() {
             if key.to_string_lossy().to_ascii_uppercase().starts_with("GIT_") {
                 command.env_remove(key);

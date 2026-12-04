@@ -62,11 +62,12 @@ export function launchSpec({temp,node,port,parentEnv={},nonce=randomUUID(),activ
   });
   return {root,nonce,port,env,activationToken};
 }
-export function validateProof(proof,{root,nonce,pid,activated,executable,node}) {
+export function validateProof(proof,{root,nonce,pid,activated,executable,node,git}) {
   assert(proof?.schema===1&&proof.identifier===identifier&&proof.nonce===nonce&&proof.pid===pid&&Number.isInteger(pid)&&pid>0,'QA: identidad de proceso incorrecta');
   same(proof.root,root,'raíz');same(proof.database,path.join(root,'data','studio.sqlite3'),'SQLite');
   same(proof.webview,path.join(root,'webview'),'WebView');same(proof.project,path.join(root,'project'),'proyecto');
   same(proof.executable,executable,'ejecutable efectivo');same(proof.node,node,'Node efectivo');
+  if(git)same(proof.executables?.git,git,'Git efectivo');
   assert(proof.providerTransport==='local-stdio-fixtures'&&proof.reportingEnabled===false&&proof.updaterEnabled===false&&proof.personalFallback===false&&proof.webviewDirectoryConfigured===true,'QA: políticas no acreditadas');
   assert(typeof proof.activated==='boolean'&&(activated===undefined||proof.activated===activated),'QA: estado de activación incorrecto');
   assert(Array.isArray(proof.accounts)&&proof.accounts.length===4,'QA: cuentas');

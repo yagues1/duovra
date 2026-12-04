@@ -98,6 +98,13 @@ export async function v1017Steps({ step, page, invoke, until, result, out, evide
         result.captureErrors=await page.evaluate(()=>window.__DUOVRA_NATIVE_QA_IPC__.events.filter(e=>e.command==='live_preview_capture'));
         result.directCapture=await invoke('live_preview_capture',{space:'qa-project',kind:'element'}).then(v=>({width:v.width,height:v.height,path:v.path}),e=>({error:String(e)}));throw error;
       });
+      v.capture=await page.evaluate(()=>{
+        const img=document.querySelector('.lp-note-capture img');const canvas=document.createElement('canvas');canvas.width=img.naturalWidth;canvas.height=img.naturalHeight;
+        const ctx=canvas.getContext('2d');ctx.drawImage(img,0,0);const data=ctx.getImageData(0,0,canvas.width,canvas.height).data;
+        let light=0;for(let i=0;i<data.length;i+=4)if(data[i]>140&&data[i+1]>140&&data[i+2]>140)light++;
+        return {width:canvas.width,height:canvas.height,lightFraction:light/(data.length/4)};
+      });
+      assert(v.capture.width>=130&&v.capture.width<=150&&v.capture.height>=30&&v.capture.height<=45&&v.capture.lightFraction>0.4,JSON.stringify(v.capture));
       assert.equal(await page.evaluate(() => [...document.querySelectorAll('.lp-note button')].find(e=>e.textContent==='Añadir al chat').disabled), true);
       await page.evaluate(() => document.querySelector('.lp-note-capture input').click());
       await click('.lp-note button', '^Añadir al chat$');
