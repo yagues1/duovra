@@ -5,6 +5,8 @@ use tauri::{PhysicalSize, WebviewWindow};
 mod native {
     use std::{ffi::c_void, io};
     #[repr(C)] #[derive(Default)] struct Rect { left:i32, top:i32, right:i32, bottom:i32 }
+    #[repr(C)] #[derive(Default)] struct Point { x:i32,y:i32 }
+    #[repr(C)] struct Placement { size:u32,flags:u32,show:u32,min:Point,max:Point,normal:Rect }
     #[repr(C)] struct MonitorInfo { size:u32, monitor:Rect, work:Rect, flags:u32 }
     #[link(name="user32")]
     extern "system" {
@@ -13,7 +15,8 @@ mod native {
         fn GetDpiForWindow(hwnd:*mut c_void)->u32;
         fn GetWindowRect(hwnd:*mut c_void, rect:*mut Rect)->i32;
         fn GetClientRect(hwnd:*mut c_void, rect:*mut Rect)->i32;
-        fn SetWindowPos(hwnd:*mut c_void, after:*mut c_void, x:i32,y:i32,w:i32,h:i32,flags:u32)->i32;
+        fn GetWindowPlacement(hwnd:*mut c_void, placement:*mut Placement)->i32;
+        fn SetWindowPlacement(hwnd:*mut c_void, placement:*const Placement)->i32;
     }
     type Geometry = ((i32,i32,u32,u32),f64,(u32,u32));
     pub fn geometry(hwnd:*mut c_void)->io::Result<Geometry> {
@@ -28,10 +31,18 @@ mod native {
                 (width(&outer).saturating_sub(width(&inner)),height(&outer).saturating_sub(height(&inner)))))
         }
     }
-    pub fn place(hwnd:*mut c_void,x:i32,y:i32,w:u32,h:u32)->io::Result<()> {
-        // Síncrono y oculto: el runtime aún no ha despachado su cola de ventana durante setup.
-        // La maximización posterior debe conservar ya este rectángulo como tamaño restaurable.
-        if unsafe { SetWindowPos(hwnd,std::ptr::null_mut(),x,y,w as i32,h as i32,0x0214) }==0 { return Err(io::Error::last_os_error()); }
+    pub fn restore_rect(hwnd:*mut c_void,x:i32,y:i32,w:u32,h:u32)->io::Result<()> {
+        let mut info=MonitorInfo{size:std::mem::size_of::<MonitorInfo>() as u32,monitor:Rect::default(),work:Rect::default(),flags:0};
+        let mut placement=Placement{size:std::mem::size_of::<Placement>() as u32,flags:0,show:3,min:Point::default(),max:Point::default(),normal:Rect::default()};
+        unsafe {
+            let monitor=MonitorFromWindow(hwnd,2);
+            if monitor.is_null() || GetMonitorInfoW(monitor,&mut info)==0 || GetWindowPlacement(hwnd,&mut placement)==0 { return Err(io::Error::last_os_error()); }
+            // WINDOWPLACEMENT usa coordenadas de área de trabajo para esta ventana de nivel superior.
+            let left=x-(info.work.left-info.monitor.left);let top=y-(info.work.top-info.monitor.top);
+            placement.normal=Rect{left,top,right:left+w as i32,bottom:top+h as i32};
+            placement.show=3; // SW_SHOWMAXIMIZED: cambiar la restauración sin presentar una ventana flotante.
+            if SetWindowPlacement(hwnd,&placement)==0 { return Err(io::Error::last_os_error()); }
+        }
         Ok(())
     }
 }
@@ -55,9 +66,13 @@ pub fn present(window: &WebviewWindow) -> tauri::Result<()> {
         let min_w=((760.0*scale).round() as u32).min(width);
         let min_h=((520.0*scale).round() as u32).min(height);
         window.set_min_size(Some(PhysicalSize::new(min_w,min_h)))?;
-        native::place(hwnd,x,y,width+frame.0,height+frame.1)?;
         window.maximize()?;
+        window.show()?;
+        // tao modifica WS_MAXIMIZE al presentar la ventana oculta; fijar después su normalPosition.
+        native::restore_rect(hwnd,x,y,width+frame.0,height+frame.1)?;
+        return Ok(());
     }
+    #[cfg(not(windows))]
     window.show()
 }
 
