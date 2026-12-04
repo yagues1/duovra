@@ -43,7 +43,10 @@ mod imp {
         fn drop(&mut self) {
             let Some(bounds)=self.bounds.take() else{return};
             if !(self.current)(){return;}
+            let current=self.current.clone();
             let _=self.webview.with_webview(move |platform| unsafe {
+                // Una orden de bounds puede adelantarse mientras se despacha a UI.
+                if !current(){return;}
                 let controller=platform.controller();
                 let _=controller.SetIsVisible(false);
                 let _=controller.SetBounds(bounds);
@@ -56,6 +59,7 @@ mod imp {
         webview.with_webview(move |platform| unsafe {
             let controller=platform.controller();
             let mut guard=CaptureView{webview:owned,bounds:None,current};
+            if !(guard.current)() {let _=tx.send(Err("La vista cambió antes de capturar.".to_string()));return;}
             let result=(||->windows::core::Result<()> {
                 let mut visible=BOOL::default();controller.IsVisible(&mut visible)?;
                 if !visible.as_bool() {

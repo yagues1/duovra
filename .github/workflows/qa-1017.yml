@@ -91,7 +91,7 @@ jobs:
           }
           exit $code
       - name: Workbench en otro perfil aislado del mismo binario
-        if: ${{ !cancelled() && steps.nativebuild.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.nativebuild.outcome == 'success' && !contains(github.event.head_commit.message, '[daily-only]') }}
         shell: pwsh
         run: |
           $code=2
