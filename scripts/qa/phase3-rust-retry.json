@@ -1,4 +1,3 @@
 [
-  "telemetry::e2e_tests::el_cliente_real_y_el_worker_real_comparten_contrato_reintento_y_revocacion",
-  "telemetry::e2e_tests::el_worker_acepta_el_lote_pendiente_anterior_y_las_filas_de_la_version_actual"
+  "window_geometry::tests::restaurar_se_mantiene_en_el_monitor_y_respeta_dpi_y_barra_de_tareas"
 ]

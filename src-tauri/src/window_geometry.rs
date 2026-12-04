@@ -1,5 +1,40 @@
 //! Geometría de restauración dentro del área útil; la primera presentación ya está maximizada.
-use tauri::{PhysicalPosition, PhysicalSize, WebviewWindow};
+use tauri::{PhysicalSize, WebviewWindow};
+
+#[cfg(windows)]
+mod native {
+    use std::{ffi::c_void, io};
+    #[repr(C)] #[derive(Default)] struct Rect { left:i32, top:i32, right:i32, bottom:i32 }
+    #[repr(C)] struct MonitorInfo { size:u32, monitor:Rect, work:Rect, flags:u32 }
+    #[link(name="user32")]
+    extern "system" {
+        fn MonitorFromWindow(hwnd:*mut c_void, flags:u32)->*mut c_void;
+        fn GetMonitorInfoW(monitor:*mut c_void, info:*mut MonitorInfo)->i32;
+        fn GetDpiForWindow(hwnd:*mut c_void)->u32;
+        fn GetWindowRect(hwnd:*mut c_void, rect:*mut Rect)->i32;
+        fn GetClientRect(hwnd:*mut c_void, rect:*mut Rect)->i32;
+        fn SetWindowPos(hwnd:*mut c_void, after:*mut c_void, x:i32,y:i32,w:i32,h:i32,flags:u32)->i32;
+    }
+    type Geometry = ((i32,i32,u32,u32),f64,(u32,u32));
+    pub fn geometry(hwnd:*mut c_void)->io::Result<Geometry> {
+        let mut info=MonitorInfo{size:std::mem::size_of::<MonitorInfo>() as u32,monitor:Rect::default(),work:Rect::default(),flags:0};
+        let (mut outer,mut inner)=(Rect::default(),Rect::default());
+        unsafe {
+            let monitor=MonitorFromWindow(hwnd,2); // MONITOR_DEFAULTTONEAREST, también antes de presentar.
+            if monitor.is_null() || GetMonitorInfoW(monitor,&mut info)==0 || GetWindowRect(hwnd,&mut outer)==0 || GetClientRect(hwnd,&mut inner)==0 { return Err(io::Error::last_os_error()); }
+            let width=|r:&Rect| r.right.saturating_sub(r.left).max(0) as u32;
+            let height=|r:&Rect| r.bottom.saturating_sub(r.top).max(0) as u32;
+            Ok(((info.work.left,info.work.top,width(&info.work),height(&info.work)),f64::from(GetDpiForWindow(hwnd).max(96))/96.0,
+                (width(&outer).saturating_sub(width(&inner)),height(&outer).saturating_sub(height(&inner)))))
+        }
+    }
+    pub fn place(hwnd:*mut c_void,x:i32,y:i32,w:u32,h:u32)->io::Result<()> {
+        // Síncrono y oculto: el runtime aún no ha despachado su cola de ventana durante setup.
+        // La maximización posterior debe conservar ya este rectángulo como tamaño restaurable.
+        if unsafe { SetWindowPos(hwnd,std::ptr::null_mut(),x,y,w as i32,h as i32,0x0214) }==0 { return Err(io::Error::last_os_error()); }
+        Ok(())
+    }
+}
 
 fn restored(work: (i32,i32,u32,u32), scale: f64, frame: (u32,u32)) -> (u32,u32,i32,i32) {
     let scale = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
@@ -14,18 +49,13 @@ fn restored(work: (i32,i32,u32,u32), scale: f64, frame: (u32,u32)) -> (u32,u32,i
 pub fn present(window: &WebviewWindow) -> tauri::Result<()> {
     #[cfg(windows)]
     {
-        // El JSON mantiene la ventana oculta hasta completar estos pasos; no hay transición visible.
-        if let Some(monitor)=window.current_monitor()?.or(window.primary_monitor()?) {
-            let work=monitor.work_area();
-            let inner=window.inner_size()?; let outer=window.outer_size()?;
-            let frame=(outer.width.saturating_sub(inner.width),outer.height.saturating_sub(inner.height));
-            let (width,height,x,y)=restored((work.position.x,work.position.y,work.size.width,work.size.height),monitor.scale_factor(),frame);
-            let min_w=((760.0*monitor.scale_factor()).round() as u32).min(width);
-            let min_h=((520.0*monitor.scale_factor()).round() as u32).min(height);
-            window.set_min_size(Some(PhysicalSize::new(min_w,min_h)))?;
-            window.set_size(PhysicalSize::new(width,height))?;
-            window.set_position(PhysicalPosition::new(x,y))?;
-        }
+        let hwnd=window.hwnd()?.0 as *mut std::ffi::c_void;
+        let (work,scale,frame)=native::geometry(hwnd)?;
+        let (width,height,x,y)=restored(work,scale,frame);
+        let min_w=((760.0*scale).round() as u32).min(width);
+        let min_h=((520.0*scale).round() as u32).min(height);
+        window.set_min_size(Some(PhysicalSize::new(min_w,min_h)))?;
+        native::place(hwnd,x,y,width+frame.0,height+frame.1)?;
         window.maximize()?;
     }
     window.show()

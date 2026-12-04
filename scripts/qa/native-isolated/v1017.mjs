@@ -33,6 +33,7 @@ export async function v1017Steps({ step, page, invoke, until, result, out, evide
     const initial = win('Info'); assert.equal(initial.maximized, true);
     assert(Math.abs(initial.clientHeight - initial.work.height) <= 16, JSON.stringify(initial));
     const restored = win('Restore'); assert.equal(restored.maximized, false);
+    assert(restored.x>=restored.work.x&&restored.y>=restored.work.y&&restored.x+restored.width<=restored.work.x+restored.work.width&&restored.y+restored.height<=restored.work.y+restored.work.height,JSON.stringify(restored));
     const maximized = win('Maximize'); assert.equal(maximized.maximized, true);
     v.window = { initial, restored, maximized }; win('Size', ['-Width', '760', '-Height', '520']);
   });
