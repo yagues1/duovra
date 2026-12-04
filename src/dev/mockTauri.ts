@@ -1,3 +1,4 @@
+import dailyImages from '../../scripts/qa/daily-images.json';
 // Arnés de desarrollo para revisar la interfaz en un navegador normal (vite dev, sin Tauri).
 // Solo se carga con `import.meta.env.DEV` y fuera de Tauri (ver main.tsx): nunca forma parte de
 // la compilación de producción. NO sustituye a las pruebas con los agentes reales; sirve para
@@ -288,6 +289,13 @@ export function install(native = false) {
       const duo = duoCommand(cmd, a);
       if (duo !== undefined) return duo;
       switch (cmd) {
+        case 'claude_quota_refresh': return { status: 'validationRequired' };
+        case 'tool_artifact_read': return { dataUrl: 'data:image/png;base64,' + dailyImages.png };
+        case 'live_preview_console': case 'live_preview_network': return [];
+        case 'live_preview_server': return null;
+        case 'live_preview_state': return { space: a.space, alive: true, instance: 'daily-preview', document: 1 };
+        case 'live_preview_bounds': case 'live_preview_inspect': case 'live_preview_close': return null;
+        case 'live_preview_capture': return { path: 'C:/fixture/capture.png', width: 24, height: 16, bytes: 100, kind: 'element', dataUrl: 'data:image/png;base64,' + dailyImages.png };
         case 'distribution_info':
           return { version: '0.1.1', platform: 'Windows (x86_64)', reportingEnabled: false, updaterEnabled: MOCK_UPDATE };
         // Solo para revisar la interfaz (?update=1): simula el canal, no verifica nada.

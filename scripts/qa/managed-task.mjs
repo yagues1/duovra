@@ -12,13 +12,14 @@ import {sourceProof,readRustArtifact,makeRustCandidate,verifyRustCandidate,RUST_
 const here=dirname(fileURLToPath(import.meta.url)),root=resolve(here,'../..'),out=join(root,'output','qa','managed');
 const get=name=>process.argv.find(a=>a.startsWith('--'+name+'='))?.slice(name.length+3);
 const task=get('task'),ticket=resolve(get('preflight')??'missing'),evidence=resolve(get('session-evidence')??'missing');
-assert(['rust-tests','rust-compile','rust-run','release'].includes(task)&&get('mode')==='build');
+assert(['rust-tests','rust-compile','rust-run','rust-check','release'].includes(task)&&get('mode')==='build');
 assert(dirname(ticket)===out&&/^preflight-\d{8}-\d{6}-\d{3}\.json$/.test(basename(ticket)));
 assert(evidence===join(out,basename(ticket,'.json')+'-session.json'));
 const p=JSON.parse(readFileSync(ticket,'utf8').replace(/^\uFEFF/,''));
 validateTicket(p,{root,parentPid:process.ppid});assert(p.operation==='build'&&p.task===task);
 const git=args=>execFileSync('git',args,{cwd:root,encoding:'utf8',windowsHide:true}).trim();
-assert(git(['branch','--show-current'])==='feat/duovra-1.0.12'&&git(['rev-parse','HEAD'])==='9b03151d7a52dc5e5bd27bcd911aaec54c1d5e4e');
+assert(git(['branch','--show-current'])==='feat/duovra-1.0.17');
+execFileSync('git',['merge-base','--is-ancestor','359ac7a233dba95f4d13cb9240ef10597b46f5c3','HEAD'],{cwd:root,windowsHide:true});
 assert(realpathSync(git(['rev-parse','--show-toplevel']))===realpathSync(root));
 assert(realpathSync(process.env.TEMP)===realpathSync(evidence+'.scratch'));
 const result={mode:'managed',task,status:'starting',supervisedPid:process.pid,cleanup:[],startedAt:new Date().toISOString()};
@@ -74,6 +75,7 @@ try{
   let executable=task==='release'?process.execPath:'powershell.exe';
   let args=task==='release'?[join(root,'scripts','release','build-windows.mjs'),'--unsigned']:['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',join(here,'rust-cached-tests.ps1'),'-Scratch',scratch];
   if(task==='rust-compile')args.push('-CompileOnly');
+  if(task==='rust-check')args.push('-CheckOnly');
   if(task==='rust-run'){
     const artifact=readRustArtifact(root);
     for(const name of Object.keys(artifact.manifest.files))copyFileSync(join(artifact.dir,name),join(scratch,name));
@@ -82,7 +84,7 @@ try{
     args=['--test-threads=1'];
     // Mediciones (`#[ignore]`): una sola prueba exacta, con su salida, sobre el mismo artefacto acreditado.
     const filter=get('filter');
-    if(filter){assert(/^[a-z0-9_:]+$/.test(filter),'QA: filtro no válido');args=['--test-threads=1','--ignored','--exact',filter,'--nocapture'];result.filter=filter;}
+    if(filter){assert(/^[a-z0-9_:]+$/.test(filter),'QA: filtro no válido');args=['--ignored','--exact',filter,'--nocapture','--test-threads=1'];result.filter=filter;}
     env.PATH=scratch+';'+env.PATH;
     env.GIT_CEILING_DIRECTORIES=shortTemp;
     result.rustArtifact=artifact.manifest;

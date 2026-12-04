@@ -1,0 +1,94 @@
+// Recorridos focalizados sobre Tauri/WebView2 reales y proveedores sintéticos del arnés existente.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { createServer } from 'node:http';
+import { writeFileSync } from 'node:fs';
+import { join, basename } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+
+export async function v1017Steps({ step, page, invoke, until, result, out, evidence, here }) {
+  const v = result.v1017 = { notTested: ['Cuota autenticada real: requiere autorización específica', 'Varios monitores y desconexión física', 'Reapertura del mismo perfil: el arnés exige un perfil nuevo por sesión'] };
+  const prefix = join(out, basename(evidence, '.json') + '-1017-');
+  const win = (action, extra = []) => JSON.parse(execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-File', join(here, 'window.ps1'), '-TargetPid', String(result.pid), '-Action', action, ...extra], { encoding: 'utf8', windowsHide: true, timeout: 20000 }).trim().split(/\r?\n/).at(-1));
+  const click = (selector, pattern) => page.evaluate(([selector, pattern]) => {
+    const b = [...document.querySelectorAll(selector)].find((e) => new RegExp(pattern).test(e.textContent.trim()) && !e.disabled);
+    if (!b) return false; b.click(); return true;
+  }, [selector, pattern]);
+  const fill = (selector, text) => page.evaluate(([selector, text]) => {
+    const el = document.querySelector(selector); el.focus();
+    const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, text); el.dispatchEvent(new Event('input', { bubbles: true }));
+  }, [selector, text]);
+  const reopen = async (cid, marker) => {
+    await invoke('set_setting', { key: 'ui.lastConversationId', value: cid });
+    await page.evaluate(() => { location.reload(); }); await delay(500);
+    await until(() => page.evaluate((marker) => !!document.querySelector('.composer-input') && document.querySelector('.chat-scroll')?.textContent.includes(marker), marker), 'conversación reabierta', 25000);
+  };
+  await step('1.0.17 · arranque maximizado, restauración y maximización nativas', async () => {
+    const initial = win('Info'); assert.equal(initial.maximized, true);
+    assert(Math.abs(initial.clientHeight - initial.work.height) <= 16, JSON.stringify(initial));
+    const restored = win('Restore'); assert.equal(restored.maximized, false);
+    const maximized = win('Maximize'); assert.equal(maximized.maximized, true);
+    v.window = { initial, restored, maximized }; win('Size', ['-Width', '760', '-Height', '520']);
+  });
+  await step('1.0.17 · cuota experimental permanece condicionada sin abrir una cuenta real', async () => {
+    assert.equal((await invoke('claude_quota_refresh')).status, 'validationRequired');
+  });
+  let latest;
+  for (const agent of ['claude', 'codex']) await step('1.0.17 · imagen de ' + agent + ': protocolo, ampliación, foco y reapertura', async () => {
+    const c = await invoke('create_conversation', { projectId: 'qa-project', title: 'Imagen ' + agent, worktreeId: null });
+    await invoke('submit_message', { id: crypto.randomUUID(), accountId: null, request: { conversationId: c.id, agent, model: agent === 'claude' ? 'haiku' : 'gpt-6-luna', effort: agent === 'claude' ? 'medium' : 'high', text: '[QA:IMAGE-1017]', attachments: [], permissions: agent === 'claude' ? { mode: 'manual' } : { sandbox: 'read-only', approval: 'never' } } });
+    const messages = await until(async () => { const m = (await invoke('list_messages', { conversationId: c.id, includeSessions: false })).messages; return m.some((m) => m.role === 'assistant' && m.status === 'done') ? m : null; }, 'imagen persistida', 20000);
+    const assistant = messages.find((m) => m.role === 'assistant'); const refs = assistant.items.flatMap((i) => i.artifacts ?? []);
+    assert.equal(refs.length, 1); assert(!JSON.stringify(assistant.items).includes('base64'));
+    await reopen(c.id, 'IMAGE-1017'); await until(() => page.evaluate(() => document.querySelectorAll('.tool-image img').length === 1), 'imagen en el chat', 15000);
+    const original = await page.evaluate(() => document.querySelector('.tool-image img').src);
+    await page.evaluate(() => { const b = document.querySelector('.tool-image-open'); b.focus(); b.click(); });
+    await until(() => page.evaluate(() => !!document.querySelector('.tool-image-dialog[open]')), 'imagen ampliada', 5000);
+    assert.equal(await page.evaluate(() => document.querySelector('.tool-image-dialog img').src), original);
+    await page.keyboard.press('Escape'); await until(() => page.evaluate(() => document.activeElement?.classList.contains('tool-image-open')), 'foco restituido', 5000);
+    assert.equal((await invoke('tool_artifact_read', { id: refs[0].id, conversationId: c.id, messageId: assistant.id, space: 'qa-project' })).dataUrl, original);
+    await assert.rejects(invoke('tool_artifact_read', { id: refs[0].id, conversationId: 'otra', messageId: assistant.id, space: 'qa-project' }));
+    await page.screenshot({ path: prefix + agent + '-imagen.png' }); latest = c.id;
+  });
+  await step('1.0.17 · Señalar en WebView2 y preparar la nota en el compositor a 760×520', async () => {
+    const server = createServer((_req, res) => res.writeHead(200, { 'content-type': 'text/html' }).end('<!doctype html><html><style>body{margin:0;background:#17352f}button{position:absolute;left:20px;top:20px;width:140px;height:36px}</style><button class="submit">Registrarse</button></html>'));
+    await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+    try {
+      await fill('.composer-input', 'Borrador previo');
+      await page.evaluate(() => document.querySelector('#workbench-toggle').click());
+      await until(() => click('#workbench [role="tab"]', '^Live Preview$'), 'Live Preview', 8000);
+      const url = `http://127.0.0.1:${server.address().port}/`;
+      await until(() => page.evaluate(() => !!document.querySelector('.lp-address input')), 'dirección', 8000); await fill('.lp-address input', url);
+      await page.evaluate(() => document.querySelector('.lp-address').requestSubmit());
+      await until(async () => { const s = await invoke('live_preview_state', { space: 'qa-project' }); return s.alive && !s.nav.loading && s.nav.url.startsWith(url); }, 'documento nativo', 15000);
+      await until(() => click('.lp-tools button', '^Señalar$'), 'Señalar', 5000); await delay(300);
+      const point = await page.evaluate(() => { const r = document.querySelector('.lp-frame').getBoundingClientRect(); return { x: Math.round((r.x + 90) * devicePixelRatio), y: Math.round((r.y + 38) * devicePixelRatio) }; });
+      win('Click', ['-X', String(point.x), '-Y', String(point.y)]);
+      await until(() => page.evaluate(() => !!document.querySelector('.lp-note textarea')), 'nota en el compositor', 10000);
+      await fill('.lp-note textarea', 'Se corta en móvil');
+      assert.equal(await page.evaluate(() => document.querySelector('.lp-note input').checked), false);
+      await click('.lp-note button', '^Añadir al chat$');
+      assert.equal(await page.evaluate(() => document.querySelector('.composer-input').value), 'Borrador previo');
+      assert.equal(await page.evaluate(() => document.querySelectorAll('.lp-ref').length), 1);
+      const before = (await invoke('list_messages', { conversationId: latest, includeSessions: false })).messages.length;
+      await page.screenshot({ path: prefix + 'nota-760.png' });
+      await page.evaluate(() => document.querySelector('.lp-ref button').click());
+      assert.equal((await invoke('list_messages', { conversationId: latest, includeSessions: false })).messages.length, before);
+    } finally { await invoke('live_preview_close', { space: 'qa-project' }); await new Promise((ok) => server.close(ok)); }
+  });
+  await step('1.0.17 · objetivo parcial, revisión con notas y respuestas completas', async () => {
+    const c = await invoke('create_conversation', { projectId: 'qa-project', title: 'Daily Duo', worktreeId: null });
+    writeFileSync(join(result.root, 'DUO-PARTIAL-BUILD.release'), '');
+    await invoke('duo_start', { request: { conversationId: c.id, text: '[QA:DUO-PARTIAL] Crea hola.txt', modality: 'verified', config: { architect: { model: 'haiku', effort: 'medium' }, builder: { model: 'gpt-6-luna', effort: 'high' }, reviewer: { model: 'haiku', effort: 'medium' }, approval: 'auto' } } });
+    await until(async () => (await invoke('duo_list', { conversationId: c.id }))[0]?.run.state === 'incomplete', 'Duo parcial', 25000);
+    await reopen(c.id, 'DUO-PARTIAL'); await until(() => page.evaluate(() => !!document.querySelector('.duo-card')), 'tarjeta Duo', 10000);
+    const read = await page.evaluate(() => ({ card: document.querySelector('.duo-card').textContent, height: document.querySelector('.duo-card').getBoundingClientRect().height, responses: [...document.querySelectorAll('.turn')].map((e) => ({ agent: e.dataset.agent, prose: e.querySelector('.turn-body')?.textContent })) }));
+    assert.equal(read.card.split('Objetivo parcialmente cumplido').length - 1, 1);
+    assert(read.card.includes('Revisión aprobada con observaciones no bloqueantes'));
+    assert(!/Ver respuesta completa|Contraer respuesta/.test(read.card));
+    assert(read.responses.some((r) => r.agent === 'claude' && r.prose.includes('Revisión hecha')));
+    assert(read.responses.some((r) => r.agent === 'codex' && r.prose.includes('Hecho.')));
+    v.duo = read; await page.screenshot({ path: prefix + 'duo.png' });
+  });
+}

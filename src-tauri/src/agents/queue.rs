@@ -77,6 +77,7 @@ impl Studio {
             _ => bail!("La selección de cuenta no es válida."),
         };
         self.provider_target(agent, id)?;
+        if agent == "claude" { self.claude_quota.invalidate(); }
         self.db.set_setting(&format!("accounts.active.{agent}"), value)
     }
 

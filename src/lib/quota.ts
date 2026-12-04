@@ -16,6 +16,8 @@ export interface QuotaWindowView {
   /** Segundos Unix de la renovación, si el proveedor la informa. */
   resetsAt: number | null;
   windowDurationMins: number | null;
+  receivedAt?: number;
+  scope?: 'specific';
 }
 
 export type QuotaTone = 'ok' | 'warn' | 'low';
@@ -74,7 +76,7 @@ export interface ClaudeSnapshot {
   accountLabel: string | null;
   receivedAt: number;
   status?: string | null;
-  windows: Record<string, { usedPercent: number; resetsAt: number | null; status?: string | null }>;
+  windows: Record<string, { receivedAt?: number; usedPercent: number; resetsAt: number | null; status?: string | null }>;
 }
 
 /** Ventanas de la instantánea de Claude Code, en el orden en que llegan (5 h antes que 7 días). */
@@ -85,7 +87,7 @@ export function claudeWindows(snapshot: ClaudeSnapshot | null | undefined): Quot
     const used = num(w?.usedPercent);
     if (used == null) continue;
     const known = CLAUDE_WINDOW[key];
-    out.push(view(key, known ? known.label() : key, used, w.resetsAt, known?.mins ?? null));
+    out.push({ ...view(key, known ? known.label() : key, used, w.resetsAt, known?.mins ?? null), receivedAt: w.receivedAt ?? snapshot.receivedAt, ...(key !== 'five_hour' && key !== 'seven_day' ? { scope: 'specific' as const } : {}) });
   }
   return out;
 }
@@ -119,11 +121,26 @@ export function codexPlan(data: unknown): { planType?: string; credits?: { hasCr
 }
 
 export function summarize(windows: QuotaWindowView[], opts: { loading?: boolean; error?: boolean; now: number }): QuotaSummary {
-  if (!windows.length) {
+  const general = windows.filter((w) => w.scope !== 'specific');
+  if (!general.length) {
     const state: QuotaState = opts.loading ? 'loading' : opts.error ? 'error' : 'empty';
     return { state, windows, remaining: null, tone: null };
   }
-  const remaining = Math.min(...windows.map((w) => w.remaining));
-  const stale = windows.some((w) => w.resetsAt != null && w.resetsAt * 1000 < opts.now);
+  const remaining = Math.min(...general.map((w) => w.remaining));
+  const stale = !!opts.error || windows.some((w) => (w.resetsAt != null && w.resetsAt * 1000 < opts.now) || (w.receivedAt != null && opts.now - w.receivedAt > 10 * 60_000));
   return { state: stale ? 'stale' : 'fresh', windows, remaining, tone: quotaTone(remaining) };
+}
+
+/** Eventos de cuentas o ventanas distintas no se pisan aunque lleguen fuera de orden. */
+export function mergeClaudeSnapshots(current: unknown, incoming: unknown): Record<string, ClaudeSnapshot> {
+  const out = { ...(current && typeof current === 'object' ? current as Record<string, ClaudeSnapshot> : {}) };
+  if (!incoming || typeof incoming !== 'object') return out;
+  for (const [account, next] of Object.entries(incoming as Record<string, ClaudeSnapshot>)) {
+    if (!next?.windows || typeof next.receivedAt !== 'number') continue;
+    const old = out[account];
+    const windows = { ...old?.windows };
+    for (const [key, w] of Object.entries(next.windows)) if (w && (!windows[key] || (w.receivedAt ?? next.receivedAt) >= (windows[key].receivedAt ?? old?.receivedAt ?? 0))) windows[key] = w;
+    out[account] = { ...(!old || next.receivedAt >= old.receivedAt ? next : old), windows };
+  }
+  return out;
 }

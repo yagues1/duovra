@@ -408,6 +408,7 @@ button.bubble-file:hover { background: var(--surface-hover); }
   font-size: 12px;
 }
 .changes-all:hover { background: rgb(150 195 255 / 0.12); color: var(--text-strong); }
+.changes-toggle { display: inline-flex; align-items: center; gap: 4px; margin: 0 4px 4px; }
 .changes-list { padding: 0 4px 4px; }
 .file-line {
   display: flex;

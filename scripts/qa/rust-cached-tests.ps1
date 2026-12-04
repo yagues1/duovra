@@ -2,7 +2,7 @@
 # Usa Cargo de forma incremental (caché propia src-tauri/target, un trabajo, sin red) con el
 # enlazador autocontenido del toolchain GNU, igual que scripts/tauri.mjs. El ejecutable
 # resultante se copia al scratch de la sesión con un nombre estable; -CompileOnly no lo ejecuta.
-param([Parameter(Mandatory=$true)][string]$Scratch,[switch]$CompileOnly)
+param([Parameter(Mandatory=$true)][string]$Scratch,[switch]$CompileOnly,[switch]$CheckOnly)
 $ErrorActionPreference='Stop'
 $root=(Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $scratchPath=(Resolve-Path -LiteralPath $Scratch).Path
@@ -11,11 +11,18 @@ Set-Location (Join-Path $root 'src-tauri')
 $env:Path="$HOME\.cargo\bin;$env:Path"
 $sysroot=(& rustc --print sysroot).Trim()
 if(!$sysroot.StartsWith((Join-Path $env:USERPROFILE '.rustup\toolchains\'),[StringComparison]::OrdinalIgnoreCase)){throw 'Toolchain no acreditado'}
-$env:CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=Join-Path $sysroot 'lib\rustlib\x86_64-pc-windows-gnu\bin\self-contained\x86_64-w64-mingw32-gcc.exe'
-$env:CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS='-C link-self-contained=yes'
+$linker=Join-Path $sysroot 'lib\rustlib\x86_64-pc-windows-gnu\bin\self-contained\x86_64-w64-mingw32-gcc.exe'
+if(Test-Path -LiteralPath $linker){
+    $env:CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=$linker
+    $env:CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS='-C link-self-contained=yes'
+}
 $env:CARGO_PROFILE_DEV_DEBUG='0'
 $env:CARGO_NET_OFFLINE='true'
 if(!$env:CARGO_BUILD_JOBS){$env:CARGO_BUILD_JOBS='1'}
+if($CheckOnly){
+    & cargo check --lib --tests --locked
+    exit $LASTEXITCODE
+}
 # Los mensajes JSON van a stdout; los diagnósticos legibles, a stderr (registro de la sesión).
 $messages=& cargo test --lib --no-run --locked --message-format=json-render-diagnostics
 if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
@@ -26,9 +33,12 @@ $source=(Resolve-Path -LiteralPath $built[0].executable).Path
 if(!$source.StartsWith((Join-Path $root 'src-tauri\target\debug\deps\'),[StringComparison]::OrdinalIgnoreCase)){throw 'Ejecutable fuera de la caché del worktree'}
 $testExe=Join-Path $scratchPath 'duovra_lib-tests.exe'
 Copy-Item -LiteralPath $source -Destination $testExe
-$loader=(Resolve-Path target/debug/WebView2Loader.dll).Path
-if((Get-FileHash -Algorithm SHA256 -LiteralPath $loader).Hash.ToLowerInvariant() -ne '86545b66cdb0603bc26b626fb9ad610cb6e71f28d468f5ea66df23b03dda96d5'){throw 'DLL de WebView2 inesperada'}
-Copy-Item -LiteralPath $loader -Destination (Join-Path $scratchPath 'WebView2Loader.dll')
+# GNU usa DLL; MSVC enlaza el cargador est?ticamente. No exigir una DLL inexistente en CI.
+$loader=Join-Path $root 'src-tauri/target/debug/WebView2Loader.dll'
+if(Test-Path -LiteralPath $loader){
+    if((Get-FileHash -Algorithm SHA256 -LiteralPath $loader).Hash.ToLowerInvariant() -ne '86545b66cdb0603bc26b626fb9ad610cb6e71f28d468f5ea66df23b03dda96d5'){throw 'DLL de WebView2 inesperada'}
+    Copy-Item -LiteralPath $loader -Destination (Join-Path $scratchPath 'WebView2Loader.dll')
+}
 if($CompileOnly){
     $hash=(Get-FileHash -Algorithm SHA256 -LiteralPath $testExe).Hash
     Write-Output "RUST_COMPILE_ONLY_SHA256=$hash"

@@ -16,8 +16,8 @@ export function ensurePreviewEvents() {
       lp.setLive(summary);
       if (!summary.alive && lp.open[summary.space]) lp.setOpen(summary.space, false);
     });
-    await listen<{ space: string; node?: number; info?: ElementInfo; error?: string }>('live-preview://element', (event) => {
-      const { space, node, info, error } = event.payload;
+    await listen<{ space: string; node?: number; info?: ElementInfo; instance?: string; document?: number; error?: string }>('live-preview://element', (event) => {
+      const { space, node, info, error, instance, document: doc } = event.payload;
       if (error) {
         useStore.getState().toast(errorText(error), 'error');
         return;
@@ -25,7 +25,7 @@ export function ensurePreviewEvents() {
       if (node == null || !info) return;
       const lp = useLivePreview.getState();
       lp.setElement(space, { node, info });
-      lp.setDrawer(space, 'element');
+      if (instance && doc != null) lp.prepareNote(space, instance, doc, info);
     });
   }).catch(() => {
     started = false;

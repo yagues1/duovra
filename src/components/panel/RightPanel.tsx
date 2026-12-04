@@ -9,11 +9,13 @@ import { spaceOf } from '../../lib/worktrees';
 import { api, errorText, type GitScope, type WorkspaceDocument } from '../../lib/ipc';
 import { highlight, escapeHtml } from '../../lib/highlight';
 import { asText, basename, displayCommand, langFromPath, relativeTo } from '../../lib/format';
-import { diffStats, firstChangedLine, parseUnified, TURN_DIFF_PATH } from '../../lib/diff';
+import { firstChangedLine, parseUnified, TURN_DIFF_PATH } from '../../lib/diff';
 import type { FileChange, TimelineItem } from '../../lib/types';
-import { CopyButton, openFileTab } from '../chat/Markdown';
+import { CopyButton, Markdown, openFileTab } from '../chat/Markdown';
+import { VisualCanvas } from '../visual/VisualCanvas';
 import { changeLines } from '../chat/TimelineItems';
-import { collectChanges } from '../chat/Messages';
+import { changeInfo, collectChanges, unifiedInfo } from '../../lib/changes';
+import { ChangeStats, DiffNotice } from './ChangeStats';
 
 import { RefreshButton, WorkspaceFiles, WorkspaceGit, useWorkspaceQuery } from './WorkspaceViews';
 import { DiffRows, InlineChanges, MAX_LINES } from './DiffParts';
@@ -52,7 +54,7 @@ export function RightPanel({ mode }: { mode: 'inline' | 'overlay' }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const latest = useLatestChanges();
   const git = useGitStatus(projectId, panel.open);
-  const changeCount = git.result.data?.entries.length ?? 0;
+  const changeCount = git.result.pending || git.result.untrackedPending || git.result.untrackedError || git.result.error || git.result.data?.limited || git.result.untrackedLimited ? undefined : git.result.data?.entries.length;
 
   useLayoutEffect(() => {
     const shell = dialog.current;
@@ -148,7 +150,17 @@ function useGitStatus(projectId: string | null | undefined, active: boolean) {
   const [revision, setRevision] = useState(0);
   const busy = useStore((s) => Object.keys(s.runs).some((id) => s.conversations.some((c) => c.id === id && spaceOf(c) === projectId)));
   const read = useMemo(() => () => api.gitStatus(projectId!), [projectId]);
-  const result = useWorkspaceQuery(read, revision, active && !!projectId);
+  const tracked = useWorkspaceQuery(read, revision, active && !!projectId);
+  const readNew = useMemo(() => () => api.gitStatus(projectId!, true), [projectId]);
+  const untracked = useWorkspaceQuery(readNew, revision, active && !!projectId && !tracked.pending && !!tracked.data?.repository);
+  const data = useMemo(() => tracked.data ? { ...tracked.data, entries: [...new Map([...tracked.data.entries, ...(!untracked.pending ? untracked.data?.entries ?? [] : [])].map((entry) => [entry.path, entry])).values()] } : undefined, [tracked.data, untracked.data, untracked.pending]);
+  const result = { ...tracked, data, untrackedPending: untracked.pending, untrackedError: untracked.error, untrackedLimited: untracked.data?.limited ?? false };
+  useEffect(() => {
+    const refresh = () => setRevision((n) => n + 1);
+    window.addEventListener('duovra:git-refresh', refresh);
+    window.addEventListener('focus', refresh);
+    return () => { window.removeEventListener('duovra:git-refresh', refresh); window.removeEventListener('focus', refresh); };
+  }, []);
   const wasBusy = useRef(busy);
   useEffect(() => {
     if (wasBusy.current && !busy) setRevision((n) => n + 1);
@@ -184,15 +196,16 @@ function useLatestChanges() {
   const agent = useStore((s) => id && liveItems.length ? s.runs[id]?.agent : undefined);
   const live = !!liveItems.length;
   const items = live ? liveItems : history?.items;
+  const root = useStore(activeRoot);
   return useMemo(() => {
     if (!items) return undefined;
-    let changes = collectChanges(items);
+    let changes = collectChanges(items, root);
     if (!changes.length) {
       const diff = items.findLast((i) => i.kind === 'diff' && i.diff)?.diff;
       if (diff) changes = [{ path: TURN_DIFF_PATH, kind: 'update', diff }];
     }
     return { changes, agent: live ? agent : history?.agent, live };
-  }, [items, agent, live, history?.agent]);
+  }, [items, agent, live, history?.agent, root]);
 }
 
 function LatestChanges({ latest }: { latest: ReturnType<typeof useLatestChanges> }) {
@@ -218,7 +231,7 @@ function TabBody({ tab }: { tab: PanelTab }) {
     case 'widget':
       return <Suspense fallback={loadingVisual}><WidgetViewer view={tab.payload.view} /></Suspense>;
     case 'gitDiff':
-      return <GitDiffView projectId={String(tab.payload.projectId)} path={String(tab.payload.path)} scope={tab.payload.scope as GitScope} />;
+      return <GitDiffView key={String(tab.payload.selectedAt)} projectId={String(tab.payload.projectId)} path={String(tab.payload.path)} scope={tab.payload.scope as GitScope} />;
     case 'diff':
       return <DiffView change={tab.payload.change as FileChange} root={tab.payload.root as string | undefined} />;
     case 'terminal':
@@ -282,6 +295,8 @@ const CodeLines = memo(function CodeLines({ text, lang, mark }: { text: string; 
 
 function FileView({ path, projectId, line, initialPreview }: { path: string; projectId: string; line?: number; initialPreview?: boolean }) {
   const [state, setState] = useState<WorkspaceDocument | { error: string } | null>(null);
+  const [renderMarkdown, setRenderMarkdown] = useState(!line);
+  useEffect(() => { setRenderMarkdown(!line); }, [path, line]);
   const reload = useRef<() => void>(() => {});
   useEffect(() => {
     let alive = true;
@@ -336,6 +351,8 @@ function FileView({ path, projectId, line, initialPreview }: { path: string; pro
       <Toolbar title={basename(path)} sub={file?.relative ?? path}>
         <RefreshButton label={tr('Recargar archivo')} onClick={() => reload.current()} />
         {file && <>
+          {/\.(md|markdown)$/i.test(path) && !file.binary && <button type="button" className="changes-all" aria-pressed={renderMarkdown}
+            onClick={() => setRenderMarkdown((value) => !value)}>{renderMarkdown ? tr('Ver original') : tr('Vista renderizada')}</button>}
           {!file.binary && <CopyButton text={file.content} label={tr('Copiar contenido')} />}
           {fileActions}
         </>}
@@ -343,11 +360,13 @@ function FileView({ path, projectId, line, initialPreview }: { path: string; pro
       <div className="min-h-0 flex-1 overflow-auto">
         {!state && <p className="workspace-note" role="status">Cargando…</p>}
         {state && 'error' in state && <p className="workspace-note" role="status">{state.error}</p>}
-        {file && (file.binary ? (
-          <p className="workspace-note">Archivo binario ({file.size} bytes).</p>
+        {file?.truncated && <p className="workspace-note" role="status">{tr('Vista limitada al primer MB del archivo.')}</p>}
+        {file && (file.image ? <VisualCanvas content={{ type: 'image', src: file.image, width: null, height: null }} title={basename(path)} zoom={null} viewport="fit" backdrop="dark" /> : file.binary ? (
+          <p className="workspace-note">{tr('Archivo binario')} ({file.size} bytes).</p>
         ) : <>
-          {file.truncated && <p className="workspace-note">{tr('Vista limitada al primer MB del archivo.')}</p>}
-          <CodeLines text={file.content} lang={langFromPath(path)} mark={line} />
+          {/\.(md|markdown)$/i.test(path) && renderMarkdown
+            ? <div className="workspace-markdown selectable"><Markdown text={file.content} basePath={file.relative} /></div>
+            : <CodeLines text={file.content} lang={langFromPath(path)} mark={line} />}
         </>)}
       </div>
     </div>
@@ -358,41 +377,55 @@ const gitView = (scope: GitScope) => ({ staged: tr('Preparado (staged)'), unstag
 
 function GitDiffView({ projectId, path, scope }: { projectId: string; path: string; scope: GitScope }) {
   const [revision, setRevision] = useState(0);
-  const read = useMemo(() => () => api.gitDiff(projectId, path, scope), [projectId, path, scope]);
+  useEffect(() => {
+    const refresh = () => setRevision((n) => n + 1);
+    window.addEventListener('focus', refresh);
+    return () => window.removeEventListener('focus', refresh);
+  }, []);
+  const read = useMemo(() => async () => {
+    // Siempre es el Git actual; el diff histórico del agente no interviene aquí.
+    const status = await api.gitStatus(projectId, scope === 'untracked');
+    const entry = status.entries.find((entry) => entry.path === path);
+    const present = entry && (scope === 'staged' ? entry.index !== '.' : scope === 'untracked' ? entry.worktree === '?' : !['.', '?'].includes(entry.worktree));
+    if (!present && !status.limited) return { diff: '', limited: false, gone: true };
+    const patch = await api.gitDiff(projectId, path, scope);
+    return { ...patch, gone: !patch.diff && !patch.limited };
+  }, [projectId, path, scope]);
   const result = useWorkspaceQuery(read, revision);
-  const lines = useMemo(() => parseUnified(result.data?.diff ?? ''), [result.data]);
-  const stats = diffStats(lines);
+  useEffect(() => {
+    if ((result.data?.gone || result.error) && !result.pending) window.dispatchEvent(new Event('duovra:git-refresh'));
+  }, [result.data, result.error, result.pending]);
+  const patch = !result.pending ? result.data : undefined;
+  const lines = useMemo(() => parseUnified(patch?.diff ?? ''), [patch]);
+  const info = result.data ? unifiedInfo(result.data.diff) : { state: 'unavailable' as const };
   return <div className="flex h-full flex-col">
     <Toolbar title={basename(path)} sub={`Git · ${gitView(scope)} · ${path}`}>
-      {result.data && <>
-        <span className="text-[12px]" style={{ color: 'var(--success)' }}>+{stats.added}</span>
-        <span className="text-[12px]" style={{ color: 'var(--danger)' }}>−{stats.removed}</span>
-        <CopyButton text={result.data.diff} label={tr('Copiar diff Git')} />
+      {patch && !patch.gone && <>
+        <ChangeStats info={patch.limited ? { ...info, state: 'partial' } : info} />
+        <CopyButton text={patch.diff} label={tr('Copiar diff Git')} />
       </>}
       <RefreshButton label={tr('Recargar diff Git')} onClick={() => setRevision((n) => n + 1)} />
     </Toolbar>
     <div className="min-h-0 flex-1 overflow-auto" aria-busy={result.pending || undefined}>
-      {result.pending && !result.data && <p className="workspace-note" role="status">Cargando diff…</p>}
+      {result.pending && <p className="workspace-note" role="status">{tr('Cargando diff…')}</p>}
       {result.error && <p className="workspace-note" role="status">{result.error}</p>}
-      {result.data?.limited && <p className="workspace-note">{tr('El diff supera el límite de vista.')}</p>}
-      {result.data && (lines.length ? <DiffRows lines={lines} /> : (
-        <p className="workspace-note">{result.data.diff || tr('Sin diferencias de texto que mostrar.')}</p>
-      ))}
+      {patch?.limited && <p className="workspace-note">{tr('El diff supera el límite de vista.')}</p>}
+      {patch?.gone && <p className="workspace-note" role="status">{tr('El archivo ya no presenta cambios en este ámbito. Se ha actualizado Git; consulta su estado actual en Cambios.')}</p>}
+      {patch && !patch.gone && <><DiffNotice info={info} />{lines.length > 0 && <DiffRows lines={lines} />}</>}
     </div>
   </div>;
 }
 
 function DiffView({ change, root }: { change: FileChange; root?: string }) {
   const lines = useMemo(() => changeLines(change), [change]);
-  const st = diffStats(lines);
+  const info = changeInfo(change);
   const text = change.diff ?? lines.map((l) => ('oldNo' in l ? (l.type === 'add' ? '+' : l.type === 'del' ? '-' : ' ') : '') + l.text).join('\n');
   // Pestañas guardadas antes de 1.0.3 usan la etiqueta española como ruta del diff completo.
   const isFile = change.path !== TURN_DIFF_PATH && !change.path.startsWith('Diff completo');
   return (
     <div className="flex h-full flex-col">
       <Toolbar title={isFile ? basename(change.path) : tr('Diff completo del turno')} sub={isFile ? relativeTo(change.path, root) : undefined}>
-        <span className="text-[12px]" style={{ color: 'var(--success)' }}>+{st.added}</span>
-        <span className="text-[12px]" style={{ color: 'var(--danger)' }}>−{st.removed}</span>
+        <ChangeStats info={info} />
         <CopyButton text={text} label={tr('Copiar diff')} />
         {isFile && (
           <button
@@ -406,7 +439,7 @@ function DiffView({ change, root }: { change: FileChange; root?: string }) {
         )}
       </Toolbar>
       <div className="min-h-0 flex-1 overflow-auto">
-        {lines.length ? <DiffRows lines={lines} /> : <div className="p-4 text-[13px] muted">{tr('Sin diferencias de texto que mostrar.')}</div>}
+        <DiffNotice info={info} />{lines.length > 0 && <DiffRows lines={lines} />}
       </div>
     </div>
   );

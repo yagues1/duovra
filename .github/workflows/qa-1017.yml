@@ -1,0 +1,102 @@
+name: Duovra 1.0.17 · validación Windows
+
+on:
+  push:
+    branches: ['qa/duovra-1.0.17-phase3']
+    paths-ignore: ['docs/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qa-1017-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validation:
+    runs-on: windows-2025
+    timeout-minutes: 100
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_BUILD_JOBS: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Acreditar fuentes exactas 1.0.17
+        shell: pwsh
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          if ((git rev-parse HEAD) -ne $env:EXPECTED_SHA) { throw 'Commit incorrecto' }
+          git switch -c feat/duovra-1.0.17
+          git merge-base --is-ancestor 359ac7a233dba95f4d13cb9240ef10597b46f5c3 HEAD
+          if ($LASTEXITCODE) { throw 'Base incorrecta' }
+          if ((Get-Content package.json -Raw | ConvertFrom-Json).version -ne '1.0.17') { throw 'Versión incorrecta' }
+          New-Item output/qa/phase3 -ItemType Directory -Force | Out-Null
+          @{sha=(git rev-parse HEAD); tree=(git rev-parse 'HEAD^{tree}'); runner=$env:ImageVersion; run=$env:GITHUB_RUN_ID} | ConvertTo-Json | Set-Content output/qa/phase3/source.json
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: src-tauri
+          key: qa-1017-msvc-debug0
+          cache-on-failure: true
+      - run: npm ci
+      # Assets necesarios para generate_context!; las suites frontend ya están acreditadas.
+      - run: npx vite build
+      - run: cargo fetch --locked --manifest-path src-tauri/Cargo.toml
+      - name: Compilación y suite Rust supervisadas
+        shell: pwsh
+        run: |
+          foreach ($task in @('rust-compile', 'rust-run')) {
+            $code = 2
+            for ($i=0; $i -lt 3 -and $code -eq 2; $i++) {
+              if ($i) { Start-Sleep -Seconds 30 }
+              powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/qa/managed-task.ps1 -Task $task
+              $code=$LASTEXITCODE
+            }
+            if ($code) { exit $code }
+          }
+      - name: Build Tauri aislado supervisado
+        shell: pwsh
+        run: |
+          $code=2
+          for ($i=0; $i -lt 3 -and $code -eq 2; $i++) {
+            if ($i) { Start-Sleep -Seconds 30 }
+            powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/qa/native-isolated/launch.ps1 -Mode Build -Daily
+            $code=$LASTEXITCODE
+          }
+          exit $code
+      - name: Recorridos 1.0.17 en WebView2 real
+        shell: pwsh
+        run: |
+          $code=2
+          for ($i=0; $i -lt 4 -and $code -eq 2; $i++) {
+            Start-Sleep -Seconds 30
+            powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/qa/native-isolated/launch.ps1 -Mode Run -Daily
+            $code=$LASTEXITCODE
+          }
+          exit $code
+      - name: Evidencias sintéticas y recursos
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: qa-1017-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            output/qa/phase3/*.json
+            output/qa/managed/*.json
+            output/qa/managed/*.jsonl
+            output/qa/managed/*.log
+            output/qa/native-isolated/*.json
+            output/qa/native-isolated/*.jsonl
+            output/qa/native-isolated/*.png
+          retention-days: 30
+          if-no-files-found: error

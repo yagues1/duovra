@@ -8,6 +8,8 @@
 
 pub mod capabilities;
 pub mod claude;
+pub mod claude_quota;
+mod protocol;
 pub mod codex;
 pub mod context;
 mod insights;
@@ -450,6 +452,7 @@ pub struct Studio {
     shutting_down: AtomicBool,
     pub codex: tokio::sync::Mutex<HashMap<(PathBuf, Option<String>), Arc<codex::CodexServer>>>,
     pub registry: capabilities::Registry,
+    pub(crate) claude_quota: claude_quota::Probe,
     /// Compactaciones nativas en curso por conversación, con propietario único.
     compactions: Mutex<HashMap<String, shared_context::CompactionOwner>>,
     /// Coordinador de Duo Mode (1.0.13).
@@ -491,6 +494,7 @@ impl Studio {
             shutting_down: AtomicBool::new(false),
             codex: tokio::sync::Mutex::new(HashMap::new()),
             registry: capabilities::Registry::default(),
+            claude_quota: claude_quota::Probe::default(),
             compactions: Mutex::new(HashMap::new()),
             duo: crate::duo::Coordinator::default(),
         })
@@ -646,6 +650,7 @@ impl Studio {
         if *self.installing_update.lock() || self.shutting_down.load(Ordering::SeqCst) {
             return Err(anyhow!("La aplicación está cerrándose o iniciando el instalador de la actualización."));
         }
+        self.claude_quota.invalidate();
         self.freeze_permissions(&mut req)?;
         if self.conv_runs.lock().contains_key(&req.conversation_id) || self.steering.lock().contains(&req.conversation_id) {
             return Err(anyhow!("Ya hay un agente trabajando en esta conversación. Espera a que termine o detenlo."));
@@ -864,7 +869,20 @@ impl Studio {
 
     // ---------- Eventos de progreso desde los adaptadores ----------
 
-    pub fn item(&self, run: &Run, item: Value) {
+    pub fn item(&self, run: &Run, mut item: Value) {
+        if run.is_finished() { return; }
+        if run.agent == "claude" && item.get("imageContent").is_some() {
+            let opened = run.state.lock().get(item["id"].as_str().unwrap_or("")).is_some_and(|v| v["tool"] == "Read");
+            if opened { item["imageProvenance"] = json!("opened"); }
+        }
+        if item.get("imageContent").is_some() || item.get("result").is_some() || item.get("moderation").is_some() {
+            if self.db.tool_artifacts(&run.message_id, &run.agent, &mut item).is_err() {
+                item.as_object_mut().map(|m| m.remove("imageContent"));
+                crate::db::artifacts::scrub(&mut item);
+                item["artifacts"] = json!([]);
+                item["artifactError"] = json!(true);
+            }
+        }
         let merged = {
             let mut state = run.state.lock();
             if run.is_finished() { return; }
@@ -1299,6 +1317,7 @@ impl Studio {
     pub fn shutdown(&self) {
         let _gate = self.lifecycle.lock();
         self.shutting_down.store(true, Ordering::SeqCst);
+        self.claude_quota.invalidate();
         let runs: Vec<Arc<Run>> = self.runs.lock().values().cloned().collect();
         for run in runs {
             if let Control::Claude { kill, .. } = &mut *run.control.lock() {

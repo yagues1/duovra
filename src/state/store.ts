@@ -32,6 +32,7 @@ import type {
   Settings,
   TimelineItem,
 } from '../lib/types';
+import { mergeClaudeSnapshots } from '../lib/quota';
 import { getLocale, tr } from '../i18n';
 import { displayTitle } from '../lib/format';
 import { useActivityCenter } from './activityCenter';
@@ -241,6 +242,7 @@ export type RunEvent =
   | { type: 'finished'; runId: string; conversationId: string; status: string; message: Message | null }
   | { type: 'persistencePending'; runId: string; conversationId: string; items: TimelineItem[] }
   | { type: 'rateLimits'; agent: AgentId; data: unknown }
+  | { type: 'artifactVisibility'; conversationId: string; messageId: string; itemId: string }
   /** El registro confirmó datos nuevos de un agente (catálogo o capacidades). */
   | { type: 'capabilitiesChanged'; agent: AgentId; checkedAt: number }
   /** Compactación nativa (1.0.11): la atiende el store de contexto. */
@@ -1508,10 +1510,17 @@ export const useStore = create<State>((set, get) => ({
       }
       case 'rateLimits': {
         // Última instantánea de cuota que entregó la CLI (Claude Code: rate_limit_event).
-        if (ev.agent === 'claude') set((st) => ({ settings: { ...st.settings, 'quota.claude': ev.data } }));
+        if (ev.agent === 'claude') set((st) => ({ settings: { ...st.settings, 'quota.claude': mergeClaudeSnapshots(st.settings['quota.claude'], ev.data) } }));
         // Codex (account/rateLimits/updated): actualiza el orbe del Dock si es la cuenta activa.
         else if (ev.agent === 'codex' && !accountSelectionPending('codex'))
           useQuota.getState().applyCodexEvent((state.settings['accounts.active.codex'] as string | null | undefined) || null, ev.data);
+        return;
+      }
+      case 'artifactVisibility': {
+        const cid = ev.conversationId!;
+        const strip = (items: TimelineItem[]) => items.map((item) => item.id === ev.itemId ? { ...item, artifacts: [] } : item);
+        set((st) => ({ messages: { ...st.messages, [cid]: (st.messages[cid] ?? []).map((m) => m.id === ev.messageId ? { ...m, items: strip(m.items ?? []) } : m) },
+          runs: st.runs[cid]?.messageId === ev.messageId ? { ...st.runs, [cid]: { ...st.runs[cid], items: strip(st.runs[cid].items) } } : st.runs }));
         return;
       }
       case 'contextNote': {

@@ -30,6 +30,10 @@ interface LpState {
   open: Record<string, boolean>;
   element: Record<string, { node: number; info: ElementInfo } | null>;
   captures: Record<string, Capture[]>;
+  pointing: { conversationId: string; space: string; instance: string; document: number } | null;
+  selection: { conversationId: string; space: string; instance: string; document: number; info: ElementInfo } | null;
+  prepareNote: (space: string, instance: string, document: number, info: ElementInfo) => void;
+  cancelNote: () => void;
   drawer: Record<string, Drawer>;
   expanded: boolean;
   /** Dirección que el usuario pidió abrir desde la conversación (se abre al mostrar la vista). */
@@ -81,6 +85,20 @@ export const useLivePreview = create<LpState>((set, get) => ({
   open: {},
   element: {},
   captures: {},
+  selection: null,
+  pointing: null,
+  cancelNote() { set({ selection: null }); },
+  prepareNote(space, instance, document, info) {
+    const app = useStore.getState();
+    const conv = app.conversations.find((c) => c.id === app.activeConversationId);
+    const live = get().live[space];
+    const pointing = get().pointing;
+    if (!pointing || pointing.conversationId !== conv?.id || pointing.instance !== instance || pointing.document !== document) return;
+    if (!conv || spaceOf(conv) !== space || !live?.alive || live.instance !== instance || live.document !== document) return;
+    set({ selection: { conversationId: conv.id, space, instance, document, info: sanitizeElementInfo(info) } });
+    get().setExpanded(false);
+    app.closePanel();
+  },
   drawer: {},
   expanded: false,
   pending: {},
@@ -100,7 +118,14 @@ export const useLivePreview = create<LpState>((set, get) => ({
     get().setConfig(space, { url, recent: [url, ...current.recent.filter((u) => u !== url)].slice(0, 8) });
   },
   setLive(summary) {
-    set((s) => ({ live: { ...s.live, [summary.space]: summary } }));
+    const app = useStore.getState();
+    const conv = app.conversations.find((c) => c.id === app.activeConversationId);
+    const start = summary.inspecting && !get().live[summary.space]?.inspecting && conv && spaceOf(conv) === summary.space && summary.instance && summary.document != null;
+    set((s) => ({ live: { ...s.live, [summary.space]: summary },
+      pointing: start ? { conversationId: conv.id, space: summary.space, instance: summary.instance!, document: summary.document! } : s.pointing,
+      selection: s.selection?.space === summary.space && (!summary.alive || s.selection.instance !== summary.instance || s.selection.document !== summary.document) ? null : s.selection,
+      refs: Object.fromEntries(Object.entries(s.refs).map(([cid, refs]) => [cid, refs.filter((ref) => ref.kind !== 'element' || ref.space !== summary.space || !ref.instance || (summary.alive && ref.instance === summary.instance && ref.document === summary.document))])),
+    }));
   },
   setOpen(space, open) {
     set((s) => ({ open: { ...s.open, [space]: open } }));
@@ -128,6 +153,7 @@ export const useLivePreview = create<LpState>((set, get) => ({
       app.toast(tr('La conversación activa pertenece a otro espacio: no se mezcla el contexto entre worktrees.'), 'error');
       return false;
     }
+    if (ref.kind === 'element' && ref.instance && (get().live[ref.space]?.instance !== ref.instance || get().live[ref.space]?.document !== ref.document)) return false;
     const full = { ...ref, ...(ref.kind === 'element' ? { info: sanitizeElementInfo(ref.info) } : {}), id: `lp-${++nextRef}` } as PreviewRef;
     set((s) => ({ refs: { ...s.refs, [conv.id]: [...(s.refs[conv.id] ?? []), full].slice(-8) } }));
     return true;

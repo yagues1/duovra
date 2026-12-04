@@ -17,6 +17,8 @@ export interface LpServerBrief { running: boolean; urls: string[]; exitCode: num
 export interface LpSummary {
   space: string;
   alive: boolean;
+  instance?: string;
+  document?: number;
   nav?: LpNav;
   counts?: { errors: number; warnings: number; failed: number };
   seq?: number;
@@ -217,7 +219,7 @@ export function fitViewport(v: Viewport, room: { width: number; height: number }
 // ── Contexto para el agente ─────────────────────────────────────────────────────────────────
 
 export type PreviewRef =
-  | { id: string; space: string; kind: 'element'; info: ElementInfo; capture: Capture | null }
+  | { id: string; space: string; kind: 'element'; info: ElementInfo; capture: Capture | null; note?: string; instance?: string; document?: number }
   | { id: string; space: string; kind: 'console'; entry: ConsoleEntry; page: string }
   | { id: string; space: string; kind: 'network'; entry: NetEntry; page: string }
   | { id: string; space: string; kind: 'capture'; capture: Capture; page: string };
@@ -265,6 +267,7 @@ export function contextText(refs: PreviewRef[], place: { label: string; root: st
     lines.push('');
     if (ref.kind === 'element') {
       const i = sanitizeElementInfo(ref.info);
+      if (ref.note) lines.push(`${tr('Nota para el agente')}: ${ref.note}`);
       lines.push(`### ${tr('Elemento')}: \`${i.selector}\``);
       lines.push(`- URL: ${i.url}`);
       lines.push(`- ${tr('Etiqueta')}: <${i.tag}>${i.id ? ` · id="${i.id}"` : ''}${i.classes.length ? ` · class="${i.classes.join(' ')}"` : ''}`);

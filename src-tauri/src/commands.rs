@@ -480,9 +480,9 @@ pub async fn workspace_read(studio: S<'_>, project_id: String, path: String, rev
 }
 
 #[tauri::command]
-pub async fn workspace_git_status(studio: S<'_>, project_id: String) -> Res<GitStatus> {
+pub async fn workspace_git_status(studio: S<'_>, project_id: String, untracked: Option<bool>) -> Res<GitStatus> {
     let root = project_path(&studio, &project_id)?;
-    Workspace::open(&root).map_err(e)?.git_status().await.map_err(e)
+    Workspace::open(&root).map_err(e)?.git_status_kind(untracked).await.map_err(e)
 }
 
 #[tauri::command]
@@ -1032,4 +1032,14 @@ pub fn duo_recent(studio: S<'_>) -> Res<Vec<Value>> {
 #[tauri::command]
 pub fn set_conversation_duo(studio: S<'_>, conversation_id: String, enabled: bool) -> Res<()> {
     studio.db.set_conversation_duo(&conversation_id, enabled).map_err(e)
+}
+
+#[tauri::command]
+pub async fn tool_artifact_read(studio: S<'_>, id: String, conversation_id: String, message_id: String, space: String) -> Res<Value> {
+    studio.db.read_tool_artifact(&id, &conversation_id, &message_id, &space).map_err(e)
+}
+
+#[tauri::command]
+pub async fn claude_quota_refresh(studio: S<'_>) -> Res<Value> {
+    crate::agents::claude_quota::refresh(studio.inner().clone()).await.map_err(e)
 }

@@ -18,9 +18,17 @@ use tokio::process::{Child, Command};
 
 pub struct TreeChild {
     child: Child,
+    strict: bool,
     #[cfg(windows)]
-    job: Option<job::Job>,
+    job: Option<std::sync::Arc<job::Job>>,
 }
+
+/// Terminación síncrona del árbol, sin esperar al hilo Tokio que lee stdout.
+pub struct TreeKiller {
+    #[cfg(windows)]
+    job: std::sync::Arc<job::Job>,
+}
+impl TreeKiller { pub fn terminate(&self) { #[cfg(windows)] self.job.terminate(); } }
 
 impl Deref for TreeChild {
     type Target = Child;
@@ -36,6 +44,11 @@ impl DerefMut for TreeChild {
 }
 
 impl TreeChild {
+    pub fn terminator(&self) -> Option<TreeKiller> {
+        #[cfg(windows)] { return self.job.as_ref().map(|job| TreeKiller { job: job.clone() }); }
+        #[cfg(not(windows))] { None }
+    }
+
     fn running(&mut self) -> bool {
         matches!(self.child.try_wait(), Ok(None))
     }
@@ -75,7 +88,7 @@ impl Drop for TreeChild {
     fn drop(&mut self) {
         #[cfg(windows)]
         if let Some(job) = self.job.take() {
-            if self.running() {
+            if self.strict || self.running() {
                 job.terminate();
             } else {
                 job.release();
@@ -85,7 +98,12 @@ impl Drop for TreeChild {
 }
 
 /// Lanza `command` dentro de su propio árbol controlado.
-pub fn spawn(command: &mut Command) -> io::Result<TreeChild> {
+pub fn spawn(command: &mut Command) -> io::Result<TreeChild> { spawn_policy(command, false) }
+
+/// El sondeo no admite el respaldo de proceso directo: se aborta antes de ResumeThread.
+pub fn spawn_contained(command: &mut Command) -> io::Result<TreeChild> { spawn_policy(command, true) }
+
+fn spawn_policy(command: &mut Command, strict: bool) -> io::Result<TreeChild> {
     #[cfg(windows)]
     {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -94,14 +112,18 @@ pub fn spawn(command: &mut Command) -> io::Result<TreeChild> {
         let mut child = command.spawn()?;
         let job = match child.raw_handle() {
             Some(handle) => match job::Job::adopt(handle) {
-                Ok(job) => Some(job),
+                Ok(job) => Some(std::sync::Arc::new(job)),
                 Err(error) => {
-                    eprintln!("[duovra] Job Object no disponible; se conserva el control del proceso directo: {error}");
+                    if !strict { eprintln!("[duovra] Job Object no disponible; se conserva el control del proceso directo: {error}"); }
                     None
                 }
             },
             None => None,
         };
+        if strict && job.is_none() {
+            let _ = child.start_kill();
+            return Err(io::Error::other("Job Object obligatorio no disponible"));
+        }
         let resumed = child.id().map(job::resume).unwrap_or(Ok(()));
         if let Err(error) = resumed {
             // Un proceso que no se puede reanudar quedaría colgado: se termina y se informa.
@@ -111,11 +133,12 @@ pub fn spawn(command: &mut Command) -> io::Result<TreeChild> {
             let _ = child.start_kill();
             return Err(error);
         }
-        Ok(TreeChild { child, job })
+        Ok(TreeChild { child, job, strict })
     }
     #[cfg(not(windows))]
     {
-        Ok(TreeChild { child: command.spawn()? })
+        if strict { return Err(io::Error::other("El sondeo requiere contención Windows")); }
+        Ok(TreeChild { child: command.spawn()?, strict })
     }
 }
 
@@ -185,7 +208,7 @@ mod job {
         }
 
         /// Cierra el job sin terminar los procesos que queden (salida natural).
-        pub fn release(self) {
+        pub fn release(&self) {
             let _ = limits(self.0, JOB_OBJECT_LIMIT(0));
         }
 
@@ -343,6 +366,25 @@ mod tests {
             let out = output(&mut command).await.unwrap();
             assert!(out.status.success());
             assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "listo");
+        });
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn sondeo_exige_job_y_termina_el_arbol_sincronicamente() {
+        let dir = fixture();
+        runtime().block_on(async {
+            let mut child = spawn_contained(&mut parent_with_grandchild(&dir.join("marker"))).unwrap();
+            assert!(child.contained());
+            wait_for_grandchild(&child).await;
+            let killer = child.terminator().unwrap();
+            killer.terminate();
+            let _ = child.wait().await;
+            for _ in 0..50 {
+                if child.job.as_ref().unwrap().active() == 0 { break; }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            assert_eq!(child.job.as_ref().unwrap().active(), 0);
         });
         let _ = std::fs::remove_dir_all(dir);
     }

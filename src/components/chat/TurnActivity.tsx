@@ -3,7 +3,7 @@ import { ChevronRight, CircleAlert, Layers } from 'lucide-react';
 import { useContext, useEffect, useMemo, useState } from 'react';
 import type { RunView, TimelineItem } from '../../lib/types';
 import { activityLabel, deriveActivity } from '../../lib/activity';
-import { groupHeadline, pinned, summarizeActivity } from '../../lib/turnActivity';
+import { groupHeadline, summarizeActivity } from '../../lib/turnActivity';
 import { fmtDuration } from '../../lib/format';
 import { FindSelection, RevealStep, findId } from '../../lib/conversationFind';
 import { SPRING } from '../../lib/motion';
@@ -14,8 +14,7 @@ import { tr } from '../../i18n';
  * Grupo compacto de operaciones técnicas consecutivas, igual para Claude Code y Codex. Los mensajes
  * de progreso del agente no entran aquí: se muestran en la conversación, entre los grupos.
  * - Contraído por defecto: un resumen («3 archivos consultados», «1 archivo modificado · 2 comandos ejecutados»).
- * - Si es el último tramo de un turno en curso: «Trabajando · Editando archivos» y la operación actual debajo.
- * - Los fallos y los rechazos se ven siempre, aunque el grupo esté contraído.
+ * - En curso conserva el resumen vivo; los resultados no fuerzan su expansión.
  * - Al desplegar: todas las entradas reales en orden, con salidas, diffs, duraciones y errores.
  *
  * `run` solo lo recibe el grupo que está en curso; `turnLive` indica que el turno sigue activo.
@@ -31,10 +30,9 @@ export function TurnActivity({ items, run, turnLive = !!run, messageId }: { item
   if (!items.length && !live) return null;
 
   const expanded = open || reveal;
-  const current = live ? items[items.length - 1] : undefined;
   const status = live && run ? activityLabel(run, deriveActivity(run, undefined, 0)).label : null;
-  // Contraída: en curso se ve la última entrada; terminada, solo lo que no debe quedar oculto.
-  const visible = expanded ? items : items.filter((item) => pinned(item) || (live && item === current));
+  // Las decisiones y aprobaciones pendientes se representan fuera de este grupo.
+  const visible = expanded ? items : [];
   const failed = summary.failed + summary.declined;
   return (
     <div className="activity" data-live={live || undefined} data-open={expanded || undefined}>

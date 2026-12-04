@@ -7,7 +7,7 @@ try {
   if ($Phase -eq 'build') {
     $cmd = (Get-CimInstance Win32_Process -Filter "ProcessId=$Owner" -ErrorAction Stop).CommandLine
     $native=$cmd -match 'native-isolated[\\/]launch\.mjs'
-    $managed=$cmd -match 'scripts[\\/]qa[\\/]managed-task\.mjs' -and $cmd -match '--task=(rust-tests|rust-compile|rust-run|release)(\s|"|$)'
+    $managed=$cmd -match 'scripts[\\/]qa[\\/]managed-task\.mjs' -and $cmd -match '--task=(rust-tests|rust-compile|rust-run|rust-check|release)(\s|"|$)'
     if (!$cmd -or (!$native -and !$managed) -or $cmd -notmatch '--mode=build(\s|"|$)' -or $cmd -match '--mode=run') { throw 'Perfil build no autorizado para este propietario' }
   }
   $ticket=Get-Content -LiteralPath $Preflight -Raw | ConvertFrom-Json

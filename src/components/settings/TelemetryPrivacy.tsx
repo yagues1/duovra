@@ -228,7 +228,7 @@ export function TelemetryPrivacyCard() {
       <button className="btn" type="button" onClick={openPolicy}>{tr('Política de privacidad completa')}<ExternalLink size={12} aria-hidden /></button>
     </div>
     <details className="settings-advanced telemetry-more">
-      <summary>{tr('Más detalles')}</summary>
+      <summary>{tr('Tratamiento de datos')}</summary>
       <dl className="telemetry-privacy-facts">
         {rows.filter(([term]) => term !== tr('Estado del servicio')).map(([term, detail]) => <div key={term}><dt>{term}</dt><dd>{detail}</dd></div>)}
       </dl>

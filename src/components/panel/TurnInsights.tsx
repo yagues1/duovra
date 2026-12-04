@@ -140,6 +140,22 @@ function TurnSummary({ turn, messages }: { turn: Message; messages: Message[] })
         </dl>
       </header>
 
+      {(kinds.length > 0 || extras.length > 0) && (
+        <section className="ap-composition" aria-label={tr('Operaciones')}>
+          <div className="ap-section">
+          {kinds.length > 0 && <>
+            <div className="ap-bar" role="img" aria-label={kinds.map((k) => k.label).join(', ')}>
+              {kinds.map((k) => <span key={k.kind} data-kind={k.kind} style={{ flexGrow: k.count }} />)}
+            </div>
+            <ul className="ap-legend">
+              {kinds.map((k) => <li key={k.kind} data-kind={k.kind}><i aria-hidden />{k.label}</li>)}
+            </ul>
+          </>}
+          {extras.length > 0 && <p className="ap-note">{extras.join(' · ')}</p>}
+          </div>
+        </section>
+      )}
+
       <div className="ap-body">
       {!!run?.approvals.length && (
         <div className="ap-callout" data-tone="warn" role="status">
@@ -190,22 +206,6 @@ function TurnSummary({ turn, messages }: { turn: Message; messages: Message[] })
         </section>
       )}
 
-      {(kinds.length > 0 || extras.length > 0) && (
-        <details className="ap-fold ap-composition">
-          <summary><ChevronRight size={13} aria-hidden />{tr('Desglose de operaciones')}</summary>
-          <div className="ap-section">
-          {kinds.length > 0 && <>
-            <div className="ap-bar" role="img" aria-label={kinds.map((k) => k.label).join(', ')}>
-              {kinds.map((k) => <span key={k.kind} data-kind={k.kind} style={{ flexGrow: k.count }} />)}
-            </div>
-            <ul className="ap-legend">
-              {kinds.map((k) => <li key={k.kind} data-kind={k.kind}><i aria-hidden />{k.label}</li>)}
-            </ul>
-          </>}
-          {extras.length > 0 && <p className="ap-note">{extras.join(' · ')}</p>}
-          </div>
-        </details>
-      )}
 
       {operations.length > 0 && (
         <section className="ap-section">

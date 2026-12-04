@@ -19,6 +19,8 @@ interface CodexQuota {
 
 interface QuotaStore {
   codex: CodexQuota;
+  claude: { accountId: string | null; loading: boolean; status: string | null; epoch: number };
+  refreshClaude: () => Promise<void>;
   refreshCodex: (accountId: string | null) => Promise<void>;
   /** Publica una lectura hecha por otra vista (Ajustes) para no repetir la consulta. */
   publishCodex: (accountId: string | null, value: Record<string, unknown> | { error: string }) => void;
@@ -26,10 +28,33 @@ interface QuotaStore {
   resetCodex: (accountId: string | null) => void;
 }
 
+let claudePending: Promise<{ status: string }> | null = null;
+
 const EMPTY: CodexQuota = { data: null, error: null, loading: false, accountId: null, receivedAt: null, epoch: 0 };
 
 export const useQuota = create<QuotaStore>((set, get) => ({
   codex: EMPTY,
+  claude: { accountId: null, loading: false, status: null, epoch: 0 },
+  async refreshClaude() {
+    const { useStore } = await import('./store');
+    const accountId = (useStore.getState().settings['accounts.active.claude'] as string | null) || null;
+    if (get().claude.loading) {
+      if (get().claude.accountId === accountId) return;
+      await claudePending?.catch(() => undefined);
+      if (get().claude.loading && get().claude.accountId === accountId) return;
+      if (((useStore.getState().settings['accounts.active.claude'] as string | null) || null) !== accountId) return;
+    }
+    const epoch = get().claude.epoch + 1;
+    set({ claude: { accountId, loading: true, status: null, epoch } });
+    try {
+      const pending = api.claudeQuotaRefresh(); claudePending = pending;
+      const result = await pending;
+      if (get().claude.epoch !== epoch || ((useStore.getState().settings['accounts.active.claude'] as string | null) || null) !== accountId) return;
+      set({ claude: { accountId, loading: false, status: result.status, epoch } });
+      // Los datos se publican exclusivamente mediante el evento ordenado del backend.
+    } catch { if (get().claude.epoch === epoch) set({ claude: { accountId, loading: false, status: 'failed', epoch } }); }
+    finally { if (get().claude.epoch === epoch && get().claude.loading) set((s) => ({ claude: { ...s.claude, loading: false } })); }
+  },
   async refreshCodex(accountId) {
     const epoch = get().codex.epoch + 1;
     set((s) => ({ codex: { ...s.codex, loading: true, error: null, accountId, epoch, ...(s.codex.accountId === accountId ? {} : { data: null, receivedAt: null }) } }));

@@ -1,5 +1,5 @@
 import { createContext, lazy, memo, Suspense, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import ReactMarkdown, { type Components } from 'react-markdown';
+import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { AppWindow, Check, CodeXml, Copy, Eye, Maximize, Maximize2, Network, PanelRightOpen } from 'lucide-react';
 import { openUrl } from '@tauri-apps/plugin-opener';
@@ -7,7 +7,7 @@ import { useReducedMotionConfig } from 'motion/react';
 import { nextLength, safeCut } from '../../lib/smoothText';
 import { highlight } from '../../lib/highlight';
 import { activeRoot, activeSpace, useStore } from '../../state/store';
-import { basename, relativeTo } from '../../lib/format';
+import { basename } from '../../lib/format';
 
 import { fenceComplete, visualFile, visualLanguage } from '../../lib/visual/types';
 import { useVisual } from '../visual/useVisual';
@@ -16,6 +16,7 @@ import { WIDGET_LANGUAGE } from '../../lib/widgets/view';
 import { tr, useTr } from '../../i18n';
 import { isLocalUrl } from '../../lib/livePreview';
 import { useLivePreview } from '../../state/livePreview';
+import { fileTabPath, localLink } from '../../lib/localLinks';
 
 const InteractiveFence = lazy(() => import('../widgets/InteractiveFence'));
 
@@ -27,8 +28,9 @@ export function openFileTab(path: string, line?: number, preview = false) {
   const root = activeRoot(s);
   const space = activeSpace(s);
   if (!root || !space) return;
-  const file = relativeTo(path, root);
-  s.openTab({ id: `file:${file}`, kind: 'file', title: basename(file), payload: { path: file, projectId: space, line, preview } });
+  const file = fileTabPath(path, root);
+  const identity = /^[a-z]:[\\/]/i.test(root) ? file.toLowerCase() : file;
+  s.openTab({ id: `file:${space}:${identity}`, kind: 'file', title: basename(file), payload: { path: file, projectId: space, line, preview } });
 }
 
 export function CopyButton({ text, label = tr('Copiar'), announcement }: { text: string; label?: string; announcement?: string }) {
@@ -159,7 +161,7 @@ function WidgetMount({ source, complete, streaming }: { source: string; complete
   </div>;
 }
 
-const MarkdownSource = createContext({ text: '', streaming: false });
+const MarkdownSource = createContext({ text: '', streaming: false, basePath: '' });
 const MarkdownCode: NonNullable<Components['code']> = ({ className, children, node }) => {
   const source = useContext(MarkdownSource);
   const text = String(children ?? '');
@@ -208,25 +210,31 @@ function PreviewLinkAction({ url }: { url: string }) {
 const components: Components = {
   pre: ({ children }) => <>{children}</>,
   code: MarkdownCode,
-  a: ({ href, children }) => (
-    <>
-      <a
-        href={href}
-        onClick={(e) => {
-          e.preventDefault();
-          if (href && /^https?:/.test(href)) void openUrl(href);
-        }}
-      >
-        {children}
-      </a>
-      {href && isLocalUrl(href) && <PreviewLinkAction url={href} />}
-    </>
-  ),
+  a: MarkdownLink,
+  img: MarkdownImage,
 };
 
-export const Markdown = memo(function Markdown({ text, streaming = false }: { text: string; streaming?: boolean }) {
+function MarkdownImage({ src, alt }: { src?: string; alt?: string }) {
+  const { basePath } = useContext(MarkdownSource);
+  if (!basePath) return <img src={src} alt={alt ?? ''} />;
+  const local = src ? localLink(src, basePath) : undefined;
+  return local ? <button type="button" className="file-ref" onClick={() => openFileTab(local.path, undefined, true)}>{alt || basename(local.path)}</button> : <span>{alt}</span>;
+}
+
+function MarkdownLink({ href, children }: { href?: string; children?: ReactNode }) {
+  const { basePath } = useContext(MarkdownSource);
+  const local = href ? localLink(href, basePath) : undefined;
+  if (local) return <button type="button" className="file-ref" data-tip={local.path}
+    onClick={() => openFileTab(local.path, local.line, !local.line)}>{children}</button>;
+  return <><a href={href} onClick={(event) => {
+    event.preventDefault();
+    if (href && /^https?:/i.test(href)) void openUrl(href);
+  }}>{children}</a>{href && isLocalUrl(href) && <PreviewLinkAction url={href} />}</>;
+}
+
+export const Markdown = memo(function Markdown({ text, streaming = false, basePath = '' }: { text: string; streaming?: boolean; basePath?: string }) {
   const shown = useSmoothText(text, streaming);
-  return <MarkdownBody text={shown} streaming={streaming || shown.length < text.length} />;
+  return <MarkdownBody text={shown} streaming={streaming || shown.length < text.length} basePath={basePath} />;
 });
 
 /**
@@ -270,13 +278,14 @@ function useSmoothText(text: string, streaming: boolean): string {
 }
 
 const markdownPlugins = [remarkGfm];
-const MarkdownBody = memo(function MarkdownBody({ text, streaming }: { text: string; streaming: boolean }) {
+const MarkdownBody = memo(function MarkdownBody({ text, streaming, basePath }: { text: string; streaming: boolean; basePath: string }) {
   useTr();
-  const source = useMemo(() => ({ text, streaming }), [text, streaming]);
+  const source = useMemo(() => ({ text, streaming, basePath }), [text, streaming, basePath]);
   return (
     <div className="md">
       <MarkdownSource.Provider value={source}>
-        <ReactMarkdown remarkPlugins={markdownPlugins} components={components}>
+        <ReactMarkdown remarkPlugins={markdownPlugins} components={components}
+          urlTransform={(url, key, node) => key === 'href' && node.tagName === 'a' && localLink(url) ? url : defaultUrlTransform(url)}>
           {text}
         </ReactMarkdown>
       </MarkdownSource.Provider>

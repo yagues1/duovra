@@ -1,5 +1,5 @@
 import {
-  ArrowLeft, ArrowRight, Camera, ExternalLink, Globe, Images, Laptop, Maximize2, Minimize2, Monitor,
+  Activity, ArrowLeft, ArrowRight, Camera, ExternalLink, Globe, Images, Laptop, Maximize2, Minimize2, Monitor,
   MousePointerClick, Network, PictureInPicture2, Play, RotateCcw, RotateCw, ScrollText, Server, ShieldCheck,
   Smartphone, Tablet, TriangleAlert, X,
 } from 'lucide-react';
@@ -406,6 +406,7 @@ function ToolStrip({ space, drawer, toggleDrawer, responsive, setResponsive }: {
   const inspecting = !!live?.inspecting;
   const counts = live?.counts;
   const server = live?.server;
+  const [diagnostics, setDiagnostics] = useState(false);
   const shoot = async () => {
     try {
       addCapture(space, await lpApi.capture(space, 'viewport'));
@@ -419,7 +420,7 @@ function ToolStrip({ space, drawer, toggleDrawer, responsive, setResponsive }: {
       <div className="lp-tool-group" role="group" aria-label={tr('Inspección')}>
       <ToolButton on={inspecting} label={inspecting ? tr('Salir de la selección (Esc)') : tr('Seleccionar un elemento de la página')}
         onClick={() => void lpApi.inspect(space, !inspecting).catch((e) => toast(errorText(e), 'error'))}>
-        <MousePointerClick size={13} /><span>{inspecting ? tr('Seleccionando…') : tr('Inspeccionar')}</span>
+        <MousePointerClick size={13} /><span>{inspecting ? tr('Seleccionando…') : tr('Señalar')}</span>
       </ToolButton>
       <ToolButton label={tr('Capturar el área visible')} onClick={() => void shoot()}><Camera size={13} /></ToolButton>
       <ToolButton on={responsive} label={tr('Tamaños de pantalla')} onClick={() => setResponsive(!responsive)}><Smartphone size={13} /></ToolButton>
@@ -427,10 +428,12 @@ function ToolStrip({ space, drawer, toggleDrawer, responsive, setResponsive }: {
         <Images size={13} />{!!captures && <Badge>{captures}</Badge>}
       </ToolButton>
       {drawer !== 'element' && useLivePreview.getState().element[space] && (
-        <ToolButton label={tr('Elemento seleccionado')} onClick={() => toggleDrawer('element')}><MousePointerClick size={13} /><span>{tr('Elemento')}</span></ToolButton>
+        <ToolButton label={tr('Elemento seleccionado')} onClick={() => { const state = useLivePreview.getState(); const info = state.element[space]?.info; if (info && live?.instance && live.document != null) state.prepareNote(space, live.instance, live.document, info); }}><MousePointerClick size={13} /><span>{tr('Elemento')}</span></ToolButton>
       )}
       </div>
-      <div className="lp-tool-group" role="group" aria-label={tr('Diagnóstico')}>
+      <div className="lp-tool-group lp-diagnostics" role="group" aria-label={tr('Diagnóstico')}>
+        <ToolButton on={diagnostics} label={tr('Diagnóstico')} onClick={() => setDiagnostics(!diagnostics)}><Activity size={13} /><span>{tr('Diagnóstico')}</span>{!!((counts?.errors ?? 0) + (counts?.failed ?? 0) + (counts?.warnings ?? 0)) && <Badge tone="warn">{(counts?.errors ?? 0) + (counts?.failed ?? 0) + (counts?.warnings ?? 0)}</Badge>}</ToolButton>
+        {diagnostics && <div className="lp-diagnostic-actions">
       <ToolButton on={drawer === 'console'} label={tr('Consola')} onClick={() => toggleDrawer('console')}>
         <ScrollText size={13} />{!!counts?.errors && <Badge tone="error">{counts.errors}</Badge>}
         {!counts?.errors && !!counts?.warnings && <Badge tone="warn">{counts.warnings}</Badge>}
@@ -441,6 +444,7 @@ function ToolStrip({ space, drawer, toggleDrawer, responsive, setResponsive }: {
       <ToolButton on={drawer === 'server'} label={server?.running ? tr('Servidor iniciado por Duovra') : tr('Servidor de desarrollo')} onClick={() => toggleDrawer('server')}>
         <Server size={13} />{server?.running && <span className="lp-dot" aria-label={tr('En marcha')} />}
       </ToolButton>
+</div>}
 
       </div>
     </div>

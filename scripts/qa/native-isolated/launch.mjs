@@ -17,6 +17,7 @@ import { connectBridge } from './bridge.mjs';
 import { assertProviderRun } from './provider-oracle.mjs';
 import { finalStatus } from './cleanup-contract.mjs';
 import { advanceWatchdog } from '../managed-watchdog.mjs';
+import { v1017Steps } from './v1017.mjs';
 import { v1016Steps } from './v1016.mjs';
 
 const here=dirname(fileURLToPath(import.meta.url)), root=resolve(here,'../../..');
@@ -38,8 +39,8 @@ assert(preflight.profile==='standard'&&preflight.operation===mode&&freemem()>=cr
 const git=args=>execFileSync('git',args,{cwd:root,encoding:'utf8',windowsHide:true}).trim();
 // 1.0.16: rama de Clarity & Refinement sobre la base acreditada (main 4d2b3f9). La procedencia del
 // binario la acredita el resumen de fuentes (sourceDigest) del build propio, no un commit fijo.
-assert(git(['branch','--show-current'])==='feat/duovra-1.0.16','QA: worktree no autorizado');
-execFileSync('git',['merge-base','--is-ancestor','4d2b3f9','HEAD'],{cwd:root,windowsHide:true});
+assert(git(['branch','--show-current'])==='feat/duovra-1.0.17','QA: worktree no autorizado');
+execFileSync('git',['merge-base','--is-ancestor','359ac7a233dba95f4d13cb9240ef10597b46f5c3','HEAD'],{cwd:root,windowsHide:true});
 assert(realpathSync(git(['rev-parse','--show-toplevel']))===realpathSync(root));
 const hashFile=async path=>{
   const hash=createHash('sha256');
@@ -47,7 +48,7 @@ const hashFile=async path=>{
   return hash.digest('hex');
 };
 const sourceDigest=async()=>{
-  const files=git(['ls-files','-co','--exclude-standard','--','src','src-tauri','scripts/qa/native-isolated','scripts/qa/execution-queue-agent.mjs','scripts/qa/visual-previews-content.mjs','scripts/qa/interactive-views-content.mjs','package.json','package-lock.json','tsconfig.json','vite.config.ts','index.html','public','assets']).split(/\r?\n/).filter(Boolean);
+  const files=git(['ls-files','-co','--exclude-standard','--','src','src-tauri','scripts/qa/native-isolated','scripts/qa/execution-queue-agent.mjs','scripts/qa/daily-images.json','scripts/qa/visual-previews-content.mjs','scripts/qa/interactive-views-content.mjs','package.json','package-lock.json','tsconfig.json','vite.config.ts','index.html','public','assets']).split(/\r?\n/).filter(Boolean);
   const hash=createHash('sha256');
   for(const f of [...new Set(files)].sort()){hash.update(f+'\0');hash.update(await hashFile(join(root,f)));}
   return hash.digest('hex');
@@ -197,6 +198,9 @@ try {
     assert(boot.qaMode==='fixture'&&boot.projects.length===1&&boot.projects[0].id==='qa-project'&&boot.accounts.length===4);
     const distribution=await invoke('distribution_info');
     assert(!distribution.reportingEnabled&&!distribution.updaterEnabled);
+    if (process.argv.includes('--daily')) {
+      await v1017Steps({ step, page, invoke, until, result, out, evidence, here });
+    } else {
     await step('cuenta explícita y cambio persistido',async()=>{
       const a=await invoke('agent_account',{agent:'codex',accountId:'qa-codex-a'});
       await invoke('set_setting',{key:'accounts.active.codex',value:'qa-codex-b'});
@@ -883,6 +887,7 @@ try {
     await v1016Steps({step,page,invoke,until,result,out,evidence,here,closeOverlays,openSettings,settingsNav,closeSettings,
       newChat14,newDuoChat,typeComposer,sendComposer,clickText});
     persist();
+    }
     result.status='native-smoke-passed';
   }
 } catch(error) {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {createHash,randomUUID} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
-import {readFileSync,writeFileSync,lstatSync,realpathSync,mkdirSync,copyFileSync,renameSync,rmSync} from 'node:fs';
+import {readFileSync,writeFileSync,lstatSync,realpathSync,mkdirSync,copyFileSync,renameSync,rmSync,existsSync} from 'node:fs';
 import {join,resolve,dirname,basename} from 'node:path';
 import {assertSupervisedRelease} from './native-isolated/cleanup-contract.mjs';
 
@@ -34,7 +34,7 @@ export function sourceProof(root){
   return {head,branch,sourceHash:hash.digest('hex'),invocation,configuration:'cargo-test-no-run-single-job-v2'};
 }
 function requireSeparator(root){return resolve(root).includes('\\')?'\\':'/';}
-function fileProof(dir){return Object.fromEntries(names.map(name=>[name,digest(regular(join(dir,name)))]));}
+function fileProof(dir){return Object.fromEntries(names.filter(name=>name===RUST_TEST_EXE||existsSync(join(dir,name))).map(name=>[name,digest(regular(join(dir,name)))]));}
 export function makeRustCandidate(root,scratch,before){
   assert.deepEqual(sourceProof(root),before,'Rust: fuentes cambiaron durante compilación');
   return {schema:1,proof:before,files:fileProof(scratch)};
@@ -53,7 +53,7 @@ export function publishRustArtifact(root,scratch,manifest,session){
   const staging=dir+'.partial';
   mkdirSync(staging);
   try{
-    for(const name of names)copyFileSync(join(scratch,name),join(staging,name));
+    for(const name of Object.keys(manifest.files))copyFileSync(join(scratch,name),join(staging,name));
     const published={...manifest,session};
     verifyRustCandidate(root,staging,published);
     writeFileSync(join(staging,'manifest.json'),JSON.stringify(published,null,2),{flag:'wx'});

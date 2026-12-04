@@ -1,0 +1,79 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { useStore } from './store';
+import { useLivePreview } from './livePreview';
+import { useQuota } from './quota';
+import { api } from '../lib/ipc';
+import { contextText, refAttachments, type ElementInfo } from '../lib/livePreview';
+import { claudeWindows, mergeClaudeSnapshots, summarize } from '../lib/quota';
+import { duoReviewStatus, goalLabel, goalOf, resolveRole, roleAgent, type DuoView } from '../lib/duo';
+
+const original = useStore.getState(), lpOriginal = useLivePreview.getState(), quotaOriginal = useQuota.getState();
+const info: ElementInfo = { tag: 'button', id: null, classes: ['submit'], text: 'Registrarse', selector: 'button.submit', unique: true, attrs: {}, styles: {}, html: '<button>Registrarse</button>', rect: { x: 1, y: 1, width: 100, height: 30 }, viewport: { width: 760, height: 520, dpr: 1 }, hasParent: false, hasChild: false, frameworks: [], component: null, source: null, url: 'http://localhost:3000/' };
+function prepare() {
+  useStore.setState({ conversations: [{ id: 'c', projectId: 'p', draft: 'Borrador previo' } as never], activeConversationId: 'c', closePanel: vi.fn() });
+  const lp = useLivePreview.getState();
+  lp.setLive({ space: 'p', alive: true, instance: 'i', document: 1, inspecting: true });
+  lp.prepareNote('p', 'i', 1, info);
+  return lp;
+}
+afterEach(() => { useStore.setState(original); useLivePreview.setState(lpOriginal); useQuota.setState(quotaOriginal); vi.restoreAllMocks(); });
+
+describe('Daily Experience · selección ligada al borrador', () => {
+  it('prepara, añade y retira contexto sin enviar ni perder el borrador', () => {
+    const send = vi.spyOn(api, 'sendMessage'); const lp = prepare();
+    expect(useLivePreview.getState().selection?.conversationId).toBe('c');
+    expect(lp.addRef({ kind: 'element', space: 'p', instance: 'i', document: 1, info, note: 'Se corta en móvil', capture: null })).toBe(true);
+    const refs = useLivePreview.getState().refs.c;
+    expect(contextText(refs, { label: 'Fixture', root: undefined })).toContain('Se corta en móvil');
+    expect(refAttachments(refs)).toEqual([]);
+    expect(useStore.getState().conversations[0].draft).toBe('Borrador previo');
+    lp.removeRef('c', refs[0].id); lp.cancelNote();
+    expect(useLivePreview.getState().refs.c).toEqual([]); expect(send).not.toHaveBeenCalled();
+  });
+  it('un documento nuevo invalida selección y contexto, incluso con la misma URL', () => {
+    const lp = prepare(); lp.addRef({ kind: 'element', space: 'p', instance: 'i', document: 1, info, capture: null });
+    lp.setLive({ space: 'p', alive: true, instance: 'i', document: 2 });
+    expect(useLivePreview.getState().selection).toBeNull(); expect(useLivePreview.getState().refs.c).toEqual([]);
+    expect(lp.addRef({ kind: 'element', space: 'p', instance: 'i', document: 1, info, capture: null })).toBe(false);
+  });
+  it('una selección tardía no pasa a otra conversación del mismo proyecto', () => {
+    const lp = prepare(); lp.cancelNote();
+    useStore.setState({ conversations: [...useStore.getState().conversations, { id: 'd', projectId: 'p' } as never], activeConversationId: 'd' });
+    lp.prepareNote('p', 'i', 1, info); expect(useLivePreview.getState().selection).toBeNull();
+  });
+});
+
+describe('Daily Experience · cuotas y responsables', () => {
+  it('retiene ventanas ausentes con su antigüedad y eventos desordenados', () => {
+    const old = { a: { accountId: 'a', accountLabel: null, receivedAt: 10, windows: { five_hour: { usedPercent: 70, resetsAt: null, receivedAt: 10 }, seven_day: { usedPercent: 20, resetsAt: null, receivedAt: 1 } } } };
+    const merged = mergeClaudeSnapshots(old, { a: { ...old.a, receivedAt: 5, windows: { five_hour: { usedPercent: 0, resetsAt: null, receivedAt: 5 } } } });
+    expect(merged.a.windows.five_hour.usedPercent).toBe(70);
+    expect(merged.a.windows.seven_day.receivedAt).toBe(1);
+    expect(summarize(claudeWindows(merged.a), { now: 700_000 }).state).toBe('stale');
+    expect(summarize([], { now: 1 }).remaining).toBeNull();
+  });
+  it('no extrapola la cuota de un modelo al conjunto del plan', () => {
+    const windows = claudeWindows({ accountId: null, accountLabel: null, receivedAt: Date.now(), windows: { five_hour: { usedPercent: 20, resetsAt: null }, seven_day_opus: { usedPercent: 100, resetsAt: null } } });
+    expect(summarize(windows, { now: Date.now() }).remaining).toBe(80);
+    expect(summarize(windows.slice(1), { now: Date.now() }).remaining).toBeNull();
+  });
+  it('agrupa consultas simultáneas y descarta el estado de otra cuenta', async () => {
+    let done!: (value: { status: string }) => void;
+    const call = vi.spyOn(api, 'claudeQuotaRefresh').mockImplementation(() => new Promise((resolve) => { done = resolve; }));
+    useStore.setState({ settings: { 'accounts.active.claude': 'a' } });
+    const first = useQuota.getState().refreshClaude(); await vi.waitFor(() => expect(call).toHaveBeenCalledOnce());
+    await useQuota.getState().refreshClaude(); expect(call).toHaveBeenCalledOnce();
+    useStore.setState({ settings: { 'accounts.active.claude': 'b' } }); done({ status: 'failed' }); await first;
+    expect(useQuota.getState().claude.loading).toBe(false); expect(useQuota.getState().claude.status).toBeNull();
+  });
+  it('cambiar proveedor exige elegir un modelo y conserva la identidad de fase', () => {
+    const settings = { 'duo.architect': { agent: 'codex', model: '', effort: null } };
+    expect(roleAgent('architect', settings)).toBe('codex');
+    expect(resolveRole('architect', [{ id: 'gpt-6-luna', label: 'Luna', efforts: [] }], settings).status).toBe('unavailable');
+  });
+  it('objetivo parcial y revisión aprobada con notas son estados independientes', () => {
+    const view = { run: { state: 'incomplete', modality: 'verified', summary: { goal: 'partial' } }, phases: [{ kind: 'build', status: 'done' }, { kind: 'review', status: 'done', contract: { verdict: 'approved_with_notes' } }] } as unknown as DuoView;
+    expect(goalLabel(goalOf(view.run.summary!))).toBe('Objetivo parcialmente cumplido');
+    expect(duoReviewStatus(view).label).toBe('Revisión aprobada con observaciones no bloqueantes');
+  });
+});

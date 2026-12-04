@@ -25,6 +25,7 @@ mod telemetry;
 mod util;
 mod workspace;
 mod worktrees;
+mod window_geometry;
 
 use std::sync::Arc;
 use tauri::Manager;
@@ -96,6 +97,7 @@ pub fn run() {
                     .on_navigation(qa_isolation::origin_allowed)
                     .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
                     .build()?;
+                window_geometry::present(&_window_handle)?;
                 #[cfg(feature = "qa-isolation")]
                 qa_isolation::start_bridge(_window_handle)?;
                 return Ok(());
@@ -127,6 +129,7 @@ pub fn run() {
                 let _ = db.purge_empty_conversations();
                 app.manage(agents::Studio::new(app.handle().clone(), Arc::new(db)));
             }
+            if let Some(window) = app.get_webview_window("main") { window_geometry::present(&window)?; }
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -225,6 +228,8 @@ pub fn run() {
             commands::agent_capabilities,
             commands::agent_account,
             commands::codex_rate_limits,
+            commands::claude_quota_refresh,
+            commands::tool_artifact_read,
             commands::start_login,
             commands::usage_summary,
             commands::run_insights,

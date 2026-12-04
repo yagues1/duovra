@@ -173,6 +173,7 @@ pub fn inspect(path: &Path) -> Result<Summary> {
             bail!(NOT_A_BACKUP);
         }
     }
+    crate::db::artifacts::validate_backup(&conn)?;
     let backgrounds = if table_exists(&conn, "background_images")? { count(&conn, "background_images")? } else { 0 };
     Ok(Summary {
         created_at: meta.get("createdAt").and_then(|value| value.parse().ok()),

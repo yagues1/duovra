@@ -79,9 +79,16 @@ export interface FileChange {
   diff?: string | null;
   oldText?: string | null;
   newText?: string | null;
+  /** Ediciones históricas ordenadas; nunca se interpretan como un único parche. */
+  edits?: FileChange[];
+  partial?: boolean;
 }
 
+export interface ArtifactRef { id: string; mime: string; width: number; height: number; provenance: 'tool' | 'capture' | 'opened' }
+
 export interface TimelineItem {
+  artifacts?: ArtifactRef[];
+  artifactError?: boolean;
   id: string;
   kind: ItemKind;
   status: ItemStatus;

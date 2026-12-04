@@ -29,6 +29,7 @@ import { permissionsFor, permissionSummary, samePermissions } from '../../lib/pe
 import { rootOf, spaceOf } from '../../lib/worktrees';
 import { useLivePreview } from '../../state/livePreview';
 import { contextText, refAttachments, type PreviewRef } from '../../lib/livePreview';
+import { PreviewNote } from '../livepreview/PreviewNote';
 import { PreviewRefChips } from '../livepreview/PreviewRefChips';
 import { CANCEL_ARM_MS, primaryAction } from './primaryAction';
 import { tr, useTr } from '../../i18n';
@@ -36,6 +37,7 @@ import { ContextIndicator } from '../context/ContextIndicator';
 import { PlanReplyChip } from '../chat/Interactions';
 import type { WorkMode } from '../../lib/interactions';
 import { DuoComposerControl, useDuoEnabled } from '../duo/DuoComposerControl';
+import { duoModality } from '../../lib/duo';
 import { activeDuo, duoRoles, useDuo } from '../../state/duo';
 
 export const Composer = memo(function Composer({ conv, attachments, setAttachments, activity, inputRef: ta }: {
@@ -142,7 +144,8 @@ export const Composer = memo(function Composer({ conv, attachments, setAttachmen
   const duoOn = useDuoEnabled(conv);
   const duoActive = useDuo((s) => activeDuo(s.byConversation[conv.id]));
   const duoStarting = useDuo((s) => !!s.busy[conv.id]);
-  const duoReady = duoOn && (Object.values(duoRoles(settings)) as { status: string }[]).every((r) => r.status === 'ok');
+  const selectedDuoMode = useDuo((s) => s.modality[conv.id]);
+  const duoReady = duoOn && Object.entries(duoRoles(settings)).every(([role, r]) => (role === 'reviewer' && (selectedDuoMode ?? duoModality(settings)) === 'quick') || r.status === 'ok');
   useStore((s) => (duoOn ? s.catalogs : null));
   const shield = shieldFor(agent, permissions);
   const models = catalogModels(catalog);
@@ -489,6 +492,7 @@ export const Composer = memo(function Composer({ conv, attachments, setAttachmen
           menuId={reviewId} role="dialog" ariaLabel={tr('Revisión de código')} className="composer-popup goal-pop">
           {reviewOpen && <ReviewForm agent={agent} onCancel={() => { setReviewOpen(false); focusInput(); }} onStart={(t) => void startReview(t)} />}
         </Popover>
+        <PreviewNote conv={conv} />
         {hasRefs && <PreviewRefChips conversationId={conv.id} refs={previewRefs} />}
         <AnimatePresence initial={false}>
           {attachments.length > 0 && (

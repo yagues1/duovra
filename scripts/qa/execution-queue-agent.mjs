@@ -1,3 +1,4 @@
+import dailyImages from './daily-images.json' with { type: 'json' };
 // Dos adaptadores de protocolo locales. Nunca llaman a un proveedor ni ejecutan herramientas.
 import { streamStart, streamEnd, toolOutput, visualResponse } from './visual-previews-content.mjs';
 import { firstChunk, throughFence, followingText, interactiveResponse } from './interactive-views-content.mjs';
@@ -177,7 +178,13 @@ if (mode === '--version') {
       log({ type: 'start', tag, model, effort: getFlag('--effort'), settings: getFlag('--settings'), cwd: process.cwd(), prompt: markers(prompt), sessionId });
       const insights = tag.startsWith('INSIGHTS-CLAUDE');
       emit({ type: 'system', subtype: 'init', session_id: sessionId, model: insights || tag === 'CTX-1014' ? 'claude-haiku-5-5' : model });
-      if (tag.startsWith('DUO-')) {
+      if (tag === 'IMAGE-1017') {
+        const id='qa-image-1017';
+        emit({type:'assistant',message:{id:randomUUID(),content:[{type:'tool_use',id,name:'RenderFixture',input:{}}]}});
+        const result={type:'user',message:{content:[{type:'tool_result',tool_use_id:id,content:[{type:'image',source:{type:'base64',media_type:'image/png',data:dailyImages.png}}]}]}};
+        emit(result); emit(result);
+        finish('Imagen PNG recibida de la herramienta.');
+      } else if (tag.startsWith('DUO-')) {
         const body = duoClaude(tag, prompt);
         setTimeout(() => finish(body), 220);
       } else if (insights) {
@@ -343,6 +350,7 @@ if (mode === '--version') {
     const reply = (result) => emit({ id, result });
     const reject = (code, message) => emit({ id, error: { code, message } });
     if (method === 'initialize') reply({ userAgent: 'duovra-queue-fixture' });
+    else if (method === 'config/read') reply({config:{mcp_servers:{}}});
     else if (method === 'account/read') reply({ account: settings().offline ? null : {
       type: 'chatgpt', email: (settings().identity ?? account) + '@qa.invalid',
     }, requiresOpenaiAuth: true });
@@ -392,6 +400,11 @@ if (mode === '--version') {
       if (old) {
         notify('turn/completed', old);
         log({ type: 'duplicate', tag, oldTurn: old.turn.id });
+      }
+      if (tag === 'IMAGE-1017') {
+        const item={id:run.id+'-image',type:'mcpToolCall',server:'fixture',tool:'render',status:'completed',result:{content:[{type:'image',mimeType:'image/jpeg',data:dailyImages.jpeg}]}};
+        notify('item/completed',{threadId,turnId:run.id,item}); notify('item/completed',{threadId,turnId:run.id,item});
+        finish(run,'completed','Imagen JPEG recibida de la herramienta.'); continue;
       }
       if (tag.startsWith('DUO-')) {
         const phase = duoPhase(prompt);

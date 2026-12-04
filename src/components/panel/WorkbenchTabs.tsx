@@ -21,7 +21,7 @@ interface Props {
   items: WorkbenchTabItem[];
   active: string | null;
   icons: Record<string, LucideIcon>;
-  changeCount: number;
+  changeCount?: number;
   listRef: RefObject<HTMLDivElement | null>;
   select: (id: string | null) => void;
   close: (id: string) => void;
@@ -80,7 +80,7 @@ export function WorkbenchTabs({ baseId, items, active, icons, changeCount, listR
     const Icon = icons[item.kind];
     const on = !measuring && item.id === active;
     const compact = !measuring && compactFixed(item);
-    const badge = item.id === 'git' && changeCount > 0 && <span className="panel-tab-badge"
+    const badge = item.id === 'git' && changeCount != null && changeCount > 0 && <span className="panel-tab-badge"
       aria-label={tr('Git · {n} archivos', { n: changeCount })}>{changeCount}</span>;
     if (measuring) {
       return <span key={item.id ?? 'overview'} className="panel-tab" data-opened={item.opened || undefined}>
@@ -95,7 +95,7 @@ export function WorkbenchTabs({ baseId, items, active, icons, changeCount, listR
         role="tab"
         tabIndex={on ? 0 : -1}
         aria-selected={on}
-        aria-label={item.id === 'git' ? tr('Git · {n} archivos', { n: changeCount }) : label(item)}
+        aria-label={item.id === 'git' && changeCount != null ? tr('Git · {n} archivos', { n: changeCount }) : label(item)}
         aria-description={item.description}
         aria-controls={`${baseId}-view`}
         className="panel-tab"

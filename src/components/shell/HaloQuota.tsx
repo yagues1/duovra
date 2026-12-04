@@ -1,8 +1,9 @@
 import { RefreshCw } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useStore, accountSelectionPending } from '../../state/store';
+import { useClaudeQuota as useSharedClaudeQuota } from '../../hooks/useClaudeQuota';
 import { useQuota } from '../../state/quota';
-import { claudeWindows, codexPlan, codexWindows, summarize, quotaTone, formatQuotaPercent, type ClaudeSnapshot, type QuotaSummary, type QuotaWindowView } from '../../lib/quota';
+import { codexPlan, codexWindows, summarize, quotaTone, formatQuotaPercent, type QuotaSummary, type QuotaWindowView } from '../../lib/quota';
 import type { AgentId } from '../../lib/types';
 import { AGENT_NAME, fmtRelative } from '../../lib/format';
 import { besideDock } from '../activity/ActivityCenter';
@@ -44,23 +45,10 @@ function useNow(open: boolean) {
 }
 
 function useClaudeQuota(): Detail {
-  const stored = useStore((s) => s.settings['quota.claude']) as Record<string, ClaudeSnapshot> | undefined;
-  const activeId = useStore((s) => s.settings['accounts.active.claude']) as string | null | undefined;
-  const snapshot = stored?.[activeId ?? 'default'];
-  // Las etiquetas se traducen al calcular el resumen: el idioma forma parte de la memoización.
-  const locale = useLocale();
-  const now = useNow(!!snapshot);
-  return useMemo(() => {
-    const windows = claudeWindows(snapshot);
-    return {
-      summary: summarize(windows, { now }),
-      receivedAt: snapshot?.receivedAt ?? null,
-      source: snapshot ? snapshot.accountLabel ?? tr('Configuración predeterminada de Claude Code') : null,
-      note: !snapshot
-        ? tr('Claude Code comunica el uso de la suscripción al terminar cada respuesta. Aparecerá aquí después del primer turno con esta cuenta.')
-        : !windows.length ? tr('El último evento no incluía porcentajes de uso (estado: {status}).', { status: snapshot.status ?? tr('desconocido') }) : null,
-    };
-  }, [snapshot, now, locale]);
+  const q = useSharedClaudeQuota(true);
+  return { summary: q.summary, receivedAt: q.snapshot?.receivedAt ?? null,
+    source: q.snapshot?.accountLabel ?? null, note: q.note,
+    refresh: () => void q.refresh(), refreshing: q.loading };
 }
 
 function useCodexQuota(): Detail {
@@ -99,6 +87,7 @@ function useCodexQuota(): Detail {
 const fmtPct = formatQuotaPercent;
 
 function stateText(summary: QuotaSummary) {
+  if (summary.remaining == null && summary.windows.length) return tr('Cuota global desconocida');
   switch (summary.state) {
     case 'loading': return tr('Consultando…');
     case 'error': return tr('No se pudo consultar');
@@ -125,7 +114,7 @@ function HaloOrb({ agent, summary, detail }: { agent: AgentId; summary: QuotaSum
   const ref = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const point = useMemo(() => (open ? besideDock(ref.current, 'bottom') : undefined), [open]);
-  const [outer, inner] = summary.windows;
+  const [outer, inner] = summary.windows.filter((w) => w.scope !== 'specific');
   const label = orbLabel(agent, summary);
   const showData = summary.state === 'fresh' || summary.state === 'stale';
   return (
@@ -188,6 +177,7 @@ function QuotaPanel({ agent, detail }: { agent: AgentId; detail: Detail }) {
             </div>
             <div className="halo-bar"><span data-tone={summary.state === 'stale' ? undefined : tone} style={{ transform: `scaleX(${w.remaining / 100})` }} /></div>
             <div className="halo-row-sub">
+              {w.receivedAt && <span>{tr('Última lectura: {date}', { date: fmtRelative(w.receivedAt) })} · </span>}
               {w.resetsAt == null ? tr('{agent} no informa la renovación', { agent: AGENT_NAME[agent] })
                 : renewed ? tr('Se renovó {date}', { date: fmtRelative(w.resetsAt * 1000) })
                 : tr('Se renueva {date}', { date: `${fmtRelative(w.resetsAt * 1000)} · ${fmt.dateTime(w.resetsAt * 1000, { weekday: 'short', hour: '2-digit', minute: '2-digit' })}` })}

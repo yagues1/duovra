@@ -41,6 +41,7 @@ const INTERNAL_HOSTS: [&str; 3] = ["tauri.localhost", "ipc.localhost", "asset.lo
 
 /// Eventos CDP suscritos. Sin `Network` no habría tiempos ni estados; no se leen cuerpos ni cabeceras.
 const EVENTS: &[&str] = &[
+    "DOM.documentUpdated",
     "Runtime.consoleAPICalled",
     "Runtime.exceptionThrown",
     "Log.entryAdded",
@@ -183,6 +184,7 @@ pub struct Preview {
     inspecting: AtomicBool,
     mobile: AtomicBool,
     selected: Mutex<Option<i64>>,
+    document: AtomicU64,
     /// Último aviso de posición aplicado: las órdenes llegan por hilos distintos y una antigua
     /// (p. ej. «ocultar» de una vista ya sustituida) no debe pisar a una posterior.
     bounds_seq: AtomicU64,
@@ -345,7 +347,7 @@ impl LivePreview {
         let d = p.data.lock();
         json!({
             "space": space,
-            "alive": true,
+            "alive": true, "instance": p.label, "document": p.document.load(Ordering::SeqCst),
             "nav": d.nav,
             "counts": { "errors": d.errors, "warnings": d.warnings, "failed": d.failed },
             "seq": d.seq,
@@ -430,6 +432,7 @@ fn on_event(app: &AppHandle, space: &str, preview: &Arc<Preview>, name: &str, pa
     {
         let mut d = preview.data.lock();
         match name {
+            "DOM.documentUpdated" => { preview.document.fetch_add(1, Ordering::SeqCst); *preview.selected.lock() = None; }
             "Runtime.consoleAPICalled" => {
                 let kind = params.get("type").and_then(Value::as_str).unwrap_or("log");
                 let level = match kind { "error" | "assert" => "error", "warning" => "warn", "info" => "info", "debug" => "debug", _ => "log" };
@@ -470,6 +473,8 @@ fn on_event(app: &AppHandle, space: &str, preview: &Arc<Preview>, name: &str, pa
                     && str_of(&params, "loaderId").as_deref() == Some(id.as_str())
                     && d.main_frame.is_some() && str_of(&params, "frameId") == d.main_frame;
                 if navigation {
+                    preview.document.fetch_add(1, Ordering::SeqCst);
+                    *preview.selected.lock() = None;
                     d.main_request = Some(id.clone());
                     d.nav.error = None;
                 }
@@ -668,7 +673,7 @@ async fn create(app: &AppHandle, space: &str, bounds: &Bounds) -> Result<Arc<Pre
         detached: AtomicBool::new(false),
         inspecting: AtomicBool::new(false),
         mobile: AtomicBool::new(false),
-        selected: Mutex::new(None),
+        selected: Mutex::new(None), document: AtomicU64::new(0),
         bounds_seq: AtomicU64::new(0),
     });
     let (position, size) = logical_bounds(app, bounds)?;
@@ -1015,10 +1020,12 @@ async fn describe(webview: &Webview, node: i64) -> Result<Value> {
 async fn select_node(app: &AppHandle, space: &str, node: i64) -> Result<()> {
     let (preview, webview) = preview_of(app, space)?;
     let _ = cdp::call(&webview, "Overlay.setInspectMode", json!({ "mode": "none", "highlightConfig": highlight() })).await;
+    let document = preview.document.load(Ordering::SeqCst);
     let info = describe(&webview, node).await?;
+    if document != preview.document.load(Ordering::SeqCst) { return Err(anyhow!("El documento cambió durante la selección.")); }
     let _ = cdp::call(&webview, "Overlay.highlightNode", json!({ "highlightConfig": highlight(), "backendNodeId": node })).await;
     *preview.selected.lock() = Some(node);
-    let _ = app.emit_to("main", "live-preview://element", json!({ "space": space, "node": node, "info": info }));
+    let _ = app.emit_to("main", "live-preview://element", json!({ "space": space, "instance": preview.label, "document": document, "node": node, "info": info }));
     LivePreview::changed(app, space);
     Ok(())
 }

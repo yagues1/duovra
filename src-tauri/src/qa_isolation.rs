@@ -118,6 +118,7 @@ pub fn prepare(config: &tauri::utils::config::Config) -> Result<()> {
             ("codex-fixture.mjs", include_str!("../../scripts/qa/execution-queue-agent.mjs")),
             ("visual-previews-content.mjs", include_str!("../../scripts/qa/visual-previews-content.mjs")),
             ("interactive-views-content.mjs", include_str!("../../scripts/qa/interactive-views-content.mjs")),
+            ("daily-images.json", include_str!("../../scripts/qa/daily-images.json")),
         ] {
             fs::write(root.join(name), source.as_bytes())?;
         }
@@ -151,6 +152,7 @@ impl Session {
             for (name, source) in [
                 ("visual-previews-content.mjs", include_str!("../../scripts/qa/visual-previews-content.mjs")),
                 ("interactive-views-content.mjs", include_str!("../../scripts/qa/interactive-views-content.mjs")),
+            ("daily-images.json", include_str!("../../scripts/qa/daily-images.json")),
             ] {
                 let path = self.root.join(name);
                 exact(&path, &path).ok()?;
@@ -220,6 +222,7 @@ impl Session {
             ("codex-fixture.mjs", include_str!("../../scripts/qa/execution-queue-agent.mjs")),
             ("visual-previews-content.mjs", include_str!("../../scripts/qa/visual-previews-content.mjs")),
             ("interactive-views-content.mjs", include_str!("../../scripts/qa/interactive-views-content.mjs")),
+            ("daily-images.json", include_str!("../../scripts/qa/daily-images.json")),
         ] {
             let path = self.root.join(name);
             exact(&path, &path)?;
@@ -354,17 +357,19 @@ fn lp_space(value: &Value) -> bool {
     }))
 }
 
-/// Papel de Duo: `{ model, effort }` con texto corto, sin más campos.
+/// Papel de Duo: proveedor conocido y modelo/esfuerzo cortos, sin rutas ni permisos.
 fn duo_role(value: &Value) -> bool {
     let short = |v: &Value| v.as_str().is_some_and(|s| !s.is_empty() && s.len() <= 80);
-    value.as_object().is_some_and(|o| o.keys().all(|k| k == "model" || k == "effort")
-        && o.get("model").is_some_and(short) && o.get("effort").is_none_or(|e| e.is_null() || short(e)))
+    value.as_object().is_some_and(|o| o.keys().all(|k| matches!(k.as_str(), "model" | "effort" | "agent"))
+        && o.get("model").is_some_and(|m| m.as_str().is_some_and(|s| s.len() <= 80))
+        && o.get("agent").is_none_or(|a| a.is_null() || matches!(a.as_str(),Some("claude" | "codex")))
+        && o.get("effort").is_none_or(|e| e.is_null() || short(e)))
 }
 
 fn allowed(command: &str) -> bool {
     matches!(command,
         "qa_attestation" | "qa_ready" | "qa_activate" | "bootstrap" | "distribution_info" | "detect_agents" |
-        "agent_models" | "agent_capabilities" | "agent_account" | "codex_rate_limits" |
+        "agent_models" | "agent_capabilities" | "agent_account" | "codex_rate_limits" | "claude_quota_refresh" | "tool_artifact_read" |
         "create_conversation" | "rename_conversation" | "delete_conversation" |
         "list_messages" | "search_conversations" | "set_draft" | "set_draft_attachments" |
         "set_conversation_prefs" | "set_conversation_permissions" | "set_conversation_work_mode" |

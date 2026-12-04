@@ -6,6 +6,7 @@ import { basename } from '../../lib/format';
 import { useStore } from '../../state/store';
 import { tr } from '../../i18n';
 import { FileIdentity } from './FileIdentity';
+import { WindowedList } from './WindowedList';
 
 export function useWorkspaceQuery<T>(read: () => Promise<T>, revision = 0, active = true) {
   const [result, setResult] = useState<{ data?: T; error?: string; read: () => Promise<T>; revision: number }>();
@@ -19,7 +20,7 @@ export function useWorkspaceQuery<T>(read: () => Promise<T>, revision = 0, activ
     );
     return () => { current = false; };
   }, [read, revision, active, pending]);
-  return { data: result?.read === read ? result.data : undefined, error: result?.read === read ? result.error : undefined, pending };
+  return { data: result?.read === read ? result.data : undefined, error: !pending && result?.read === read ? result.error : undefined, pending };
 }
 
 export function RefreshButton({ onClick, label }: { onClick: () => void; label: string }) {
@@ -110,10 +111,13 @@ function Directory({ active, projectId, path, revision, changes }: {
 
 const scopes = () => [['staged', tr('Preparados (staged)')], ['unstaged', tr('Sin preparar (unstaged)')], ['untracked', tr('Sin seguimiento')]] as const;
 export function WorkspaceGit({ projectId, result, refresh, agentChanges }: {
-  projectId: string; result: { data?: GitStatus; error?: string; pending: boolean }; refresh: () => void; agentChanges?: ReactNode;
+  projectId: string; result: { data?: GitStatus; error?: string; pending: boolean; untrackedPending?: boolean; untrackedError?: string; untrackedLimited?: boolean }; refresh: () => void; agentChanges?: ReactNode;
 }) {
   const status = result.data;
   const entries = status?.entries ?? [];
+  const paths = useMemo(() => entries.map((entry) => entry.path), [entries]);
+  const modified = new Set(entries.filter((entry) => entry.worktree !== '?').map((entry) => entry.path)).size;
+  const created = new Set(entries.filter((entry) => entry.worktree === '?').map((entry) => entry.path)).size;
   return <div className="workspace-view">
     <div className="workspace-heading">
       <h3><GitBranch size={15} aria-hidden /> {status?.repository ? status.branch : tr('Repositorio Git')}</h3>
@@ -122,19 +126,25 @@ export function WorkspaceGit({ projectId, result, refresh, agentChanges }: {
     <div className="workspace-scroll" aria-busy={result.pending || undefined}>
       {agentChanges}
       {result.pending && !status && <p className="workspace-note" role="status">{tr('Consultando Git…')}</p>}
+      {result.pending && status && <p className="workspace-note" role="status">{tr('Actualizando Git…')}</p>}
       {result.error && <p className="workspace-note" role="status">{result.error}</p>}
       {status && !status.repository && <p className="workspace-note">{tr('La carpeta no pertenece a un repositorio Git.')}</p>}
       {status?.repository && <>
         <p className="workspace-note">{status.initial && tr('Rama sin commits') + ' · '}
-          {tr('Git')} · {entries.length ? (status.limited ? tr('Al menos {n} archivos con cambios', { n: entries.length }) : tr('{n} archivos con cambios', { n: entries.length })) : status.limited ? tr('Consulta limitada') : tr('Sin cambios en el proyecto')}
+          {tr('Git')}
         </p>
+        <p className="workspace-note" role="status">{tr('Modificados')} · {status.limited ? tr('Al menos {n}', { n: modified }) : modified}<br />
+          {tr('Nuevos')} · {result.untrackedPending ? tr('Consultando archivos nuevos…') : result.untrackedError ?? (result.untrackedLimited ? tr('Al menos {n}', { n: created }) : created)}
+        </p>
+        {!result.untrackedPending && !result.untrackedError && <p className="workspace-note">{status.limited || result.untrackedLimited ? tr('Al menos {n} rutas afectadas', { n: new Set(paths).size }) : tr('{n} rutas afectadas', { n: new Set(paths).size })}</p>}
         {status.limited && <p className="workspace-note">{tr('La lista está limitada.')}</p>}
+        {result.untrackedLimited && <p className="workspace-note">{tr('La enumeración de archivos nuevos es incompleta.')}</p>}
         {scopes().map(([scope, title]) => {
           const group = entries.filter((entry) => scope === 'staged' ? entry.index !== '.' : scope === 'untracked' ? entry.worktree === '?' : !['.', '?'].includes(entry.worktree));
           if (!group.length) return null;
           return <section className="workspace-group" key={scope} aria-label={title}>
             <h4>{title} <span>{group.length}</span></h4>
-            {group.map((entry) => <GitRow key={entry.path} entry={entry} scope={scope} projectId={projectId} paths={entries.map((file) => file.path)} />)}
+            <WindowedList items={group} rowHeight={30} label={title} render={(entry) => <GitRow key={entry.path} entry={entry} scope={scope} projectId={projectId} paths={paths} />} />
           </section>;
         })}
       </>}
@@ -146,10 +156,10 @@ function GitRow({ entry, scope, projectId, paths }: { entry: GitEntry; scope: Gi
   const code = scope === 'staged' ? entry.index : entry.worktree;
   return <div className="workspace-row">
     <button type="button" title={entry.path} onClick={() => useStore.getState().openTab({
-      id: 'gitDiff:' + scope + ':' + entry.path,
+    id: 'gitDiff:' + projectId + ':' + scope + ':' + entry.path,
       kind: 'gitDiff',
       title: basename(entry.path),
-      payload: { projectId, path: entry.path, scope },
+      payload: { projectId, path: entry.path, scope, selectedAt: Date.now() },
     })}>
       <span className="workspace-status" aria-label={describe(code)}>{code}</span>
       <FileIdentity path={entry.path} paths={paths} />

@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][ValidateSet('rust-tests','rust-compile','rust-run','release')][string]$Task, [ValidatePattern('^[a-z0-9_:]*$')][string]$Filter='')
+param([Parameter(Mandatory=$true)][ValidateSet('rust-tests','rust-compile','rust-run','rust-check','release')][string]$Task, [ValidatePattern('^[a-z0-9_:]*$')][string]$Filter='')
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'visual-stage-c/resources.ps1')
 . (Join-Path $PSScriptRoot 'native-isolated/supervisor.ps1')

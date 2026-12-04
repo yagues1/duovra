@@ -13,6 +13,7 @@ use std::path::Path;
 
 use crate::util::now_ms;
 
+pub(crate) mod artifacts;
 mod background_images;
 pub(crate) use background_images::parse_image_id as background_image_id;
 pub mod queue;
@@ -384,6 +385,7 @@ fn init_schema(conn: &mut Connection) -> Result<()> {
     tx.execute_batch(SCHEMA)?;
     tx.execute_batch(queue::SCHEMA)?;
     tx.execute_batch(background_images::SCHEMA)?;
+    tx.execute_batch(artifacts::SCHEMA)?;
     tx.execute_batch(worktrees::SCHEMA)?;
     tx.execute_batch(memory::SCHEMA)?;
     memory::migrate_delivery_identity(&tx)?;
@@ -1109,6 +1111,33 @@ impl Db {
             )?;
         }
         Ok(map)
+    }
+
+    /// Mezcla por ventana bajo el mismo bloqueo SQLite: una respuesta parcial no rejuvenece las ausentes.
+    pub(crate) fn merge_claude_quota(&self, account: &str, incoming: &Value) -> Result<Value> {
+        let conn = self.conn.lock();
+        let raw: Option<String> = conn.query_row("SELECT value FROM settings WHERE key='quota.claude'", [], |r| r.get(0)).optional()?;
+        let mut all = raw.and_then(|v| serde_json::from_str::<Value>(&v).ok()).filter(Value::is_object).unwrap_or_else(|| json!({}));
+        let old = all[account].clone();
+        let old_at = old["receivedAt"].as_i64().unwrap_or(0);
+        let at = incoming["receivedAt"].as_i64().unwrap_or(0);
+        let mut windows = old["windows"].as_object().cloned().unwrap_or_default();
+        for w in windows.values_mut() { if w.get("receivedAt").is_none() { w["receivedAt"] = json!(old_at); } }
+        let mut accepted = false;
+        for (key, w) in incoming["windows"].as_object().into_iter().flatten() {
+            let prior = windows.get(key).and_then(|v| v["receivedAt"].as_i64()).unwrap_or(0);
+            if at > prior || (at == prior && incoming["source"] != "get_usage") {
+                let mut w = w.clone(); w["receivedAt"] = json!(at); windows.insert(key.clone(), w); accepted = true;
+            }
+        }
+        if accepted || old.is_null() || (incoming["source"] != "get_usage" && at > old_at) {
+            let mut snapshot = if at >= old_at { incoming.clone() } else { old };
+            snapshot["windows"] = json!(windows);
+            snapshot["receivedAt"] = json!(at.max(old_at));
+            all[account] = snapshot;
+            conn.execute("INSERT INTO settings(key,value) VALUES('quota.claude',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value", [all.to_string()])?;
+        }
+        Ok(all)
     }
 
     pub fn set_setting(&self, key: &str, value: &Value) -> Result<()> {
