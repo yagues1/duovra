@@ -126,20 +126,25 @@ export async function phase3Steps({step,page,invoke,until,result,out,evidence,he
       samples.push(await page.evaluate(async()=>{
         const start=performance.now();[...document.querySelectorAll('.wb-change')].find(e=>e.textContent.includes('agent-00.txt')).click();
         while(!document.querySelector('.wb-diff')?.getAttribute('aria-label')?.includes('agent-00'))await new Promise(requestAnimationFrame);
+        document.querySelector('.wb-diff').scrollIntoView({block:'start',behavior:'instant'});
         await new Promise(requestAnimationFrame);
-        return {ms:performance.now()-start,rows:document.querySelectorAll('.wb-diff .diff-line').length};
+        return {ms:performance.now()-start,rows:document.querySelectorAll('.wb-diff .diff-line').length,visibleRows:[...document.querySelectorAll('.wb-diff .diff-line')].filter(e=>{const r=e.getBoundingClientRect();return r.top>=140&&r.bottom<=innerHeight-8;}).length};
       }));
     }
-    assert(samples.every(s=>s.rows>0&&s.rows<60));
+    assert(samples.every(s=>s.rows>0&&s.rows<60&&s.visibleRows>0));
     const frames=await page.evaluate(async()=>{
       const e=document.querySelector('.wb-diff .windowed-list');const frames=[];
-      for(let i=0;i<12;i++){const t=performance.now();e.scrollTop=(e.scrollHeight-e.clientHeight)*i/11;await new Promise(requestAnimationFrame);frames.push(performance.now()-t);}return frames;
+      for(let i=0;i<12;i++){const t=performance.now();e.scrollTop=(e.scrollHeight-e.clientHeight)*i/11;await new Promise(requestAnimationFrame);e.querySelector('[data-diff-row="'+Math.floor(e.scrollTop/20)+'"]')?.scrollIntoView({block:'nearest'});frames.push(performance.now()-t);}return frames;
     });
     await until(()=>page.evaluate(()=>[...document.querySelectorAll('.wb-diff .diff-line')].some(e=>e.textContent.includes('new 3999'))),'última línea',8000);
+    const last=await page.evaluate(()=>{const e=[...document.querySelectorAll('.wb-diff .diff-line')].find(e=>e.textContent.includes('new 3999'));e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();return{top:r.top,bottom:r.bottom,viewportHeight:innerHeight};});
+    assert(last.top>=0&&last.bottom<=last.viewportHeight);
+    await shot('diff-8000-ultima-visible');
     await click('.wb-diff button','Seleccionar texto completo');
     const full=await page.evaluate(()=>document.querySelector('.wb-diff textarea')?.value);
     assert(full.includes('new 3999')&&full.includes('old 0'));
-    v.diff={samples,frames,completeTextLines:full.split('\n').length};await shot('diff-8000');
+    await page.evaluate(()=>document.querySelector('.wb-diff').scrollIntoView({block:'start'}));
+    v.diff={samples,frames,lastVisibleRow:last,completeTextLines:full.split('\n').length};await shot('diff-8000');
   });
   await step('Fase 3 · Git separado, 4 modificados/996 nuevos y consultas de diff reales',async()=>{
     const git=args=>execFileSync('git',['-c','core.hooksPath=.git/disabled','-c','commit.gpgsign=false',...args],{cwd:project,encoding:'utf8',windowsHide:true});
@@ -184,6 +189,9 @@ export async function phase3Steps({step,page,invoke,until,result,out,evidence,he
     assert.equal((await invoke('workspace_git_diff',{projectId:'qa-project',path:'tracked1.txt',scope:'unstaged'})).diff,'');
     assert((await invoke('workspace_git_diff',{projectId:'qa-project',path:'tracked1.txt',scope:'staged'})).diff.includes('after 1'));
     await click('#workbench [role="tab"]','Cambios');
+    await page.evaluate(()=>document.querySelector('[aria-label="Actualizar Git"]').click());
+    await until(()=>page.evaluate(()=>document.querySelector('.workspace-view')?.textContent.includes('1000 rutas afectadas')&&document.querySelector('.workspace-group[aria-label="Preparados (staged)"] h4')?.textContent.includes('1')),'Git actualizado tras preparar el archivo',15000);
+    await page.evaluate(()=>[...document.querySelectorAll('.workspace-note[role="status"]')].find(e=>e.textContent.includes('Modificados'))?.scrollIntoView({block:'start'}));
     v.git=measure;await shot('git-4-996');
   });
 }

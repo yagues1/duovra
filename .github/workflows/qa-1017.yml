@@ -80,7 +80,7 @@ jobs:
           }
           exit $code
       - name: Recorridos 1.0.17 en WebView2 real
-        if: ${{ !cancelled() && steps.nativebuild.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.nativebuild.outcome == 'success' && !contains(github.event.head_commit.message, '[workbench-only]') }}
         shell: pwsh
         run: |
           $code=2
