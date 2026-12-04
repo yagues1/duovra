@@ -68,10 +68,12 @@ export async function v1017Steps({ step, page, invoke, until, result, out, evide
       await until(() => page.evaluate(() => !!document.querySelector('.lp-address input')), 'dirección', 8000); await fill('.lp-address input', url);
       await page.evaluate(() => document.querySelector('.lp-address').requestSubmit());
       await until(async () => { const s = await invoke('live_preview_state', { space: 'qa-project' }); return s.alive && !s.nav.loading && s.nav.url.startsWith(url); }, 'documento nativo', 15000);
+      win('Capture',['-Out',prefix+'preview-native.png']);
       await until(() => click('.lp-tools button', '^Señalar$'), 'Señalar', 5000); await delay(300);
       const point = await page.evaluate(() => { const r = document.querySelector('.lp-frame').getBoundingClientRect(); return { x: Math.round((r.x + 90) * devicePixelRatio), y: Math.round((r.y + 38) * devicePixelRatio) }; });
       win('Click', ['-X', String(point.x), '-Y', String(point.y)]);
       await until(() => page.evaluate(() => !!document.querySelector('.lp-note textarea')), 'nota en el compositor', 10000);
+      assert(await page.evaluate(()=>document.querySelector('.lp-note header')?.textContent.includes('Registrarse')));
       await fill('.lp-note textarea', 'Se corta en móvil');
       assert.equal(await page.evaluate(() => document.querySelector('.lp-note input').checked), false);
       await click('.lp-note button', '^Añadir al chat$');
@@ -81,8 +83,12 @@ export async function v1017Steps({ step, page, invoke, until, result, out, evide
       await page.screenshot({ path: prefix + 'nota-760.png' });
       await page.evaluate(() => document.querySelector('.lp-ref button').click());
       assert.equal((await invoke('list_messages', { conversationId: latest, includeSessions: false })).messages.length, before);
-      await click('.lp-tools button', '^Señalar$'); await delay(300);
-      win('Click', ['-X', String(point.x), '-Y', String(point.y)]);
+      await page.evaluate(()=>document.querySelector('#workbench-toggle').click());
+      await until(()=>page.evaluate(()=>!!document.querySelector('.lp-frame')),'reabrir Live Preview tras preparar la nota',8000);
+      await invoke('live_preview_inspect',{space:'qa-project',on:false});
+      await until(()=>click('.lp-tools button','^Señalar$'),'segunda selección disponible',5000);await delay(400);
+      const secondPoint=await page.evaluate(()=>{const r=document.querySelector('.lp-frame').getBoundingClientRect();return{x:Math.round((r.x+90)*devicePixelRatio),y:Math.round((r.y+38)*devicePixelRatio)};});
+      win('Click', ['-X', String(secondPoint.x), '-Y', String(secondPoint.y)]);
       await until(() => page.evaluate(() => !!document.querySelector('.lp-note textarea')), 'segunda selección', 10000);
       await page.evaluate(() => document.querySelector('.lp-note input').click());
       await click('.lp-note button', '^Previsualizar captura$');
