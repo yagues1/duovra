@@ -8,6 +8,7 @@ $root=(Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $scratchPath=(Resolve-Path -LiteralPath $Scratch).Path
 if (!$scratchPath.StartsWith((Join-Path $root 'output\qa\managed\'),[StringComparison]::OrdinalIgnoreCase) -or $scratchPath -notmatch '\.scratch$') { throw 'Scratch no acreditado' }
 Set-Location (Join-Path $root 'src-tauri')
+$env:CARGO_TARGET_DIR=Join-Path $root 'src-tauri/target'
 $env:Path="$HOME\.cargo\bin;$env:Path"
 $sysroot=(& rustc --print sysroot).Trim()
 if(!$sysroot.StartsWith((Join-Path $env:USERPROFILE '.rustup\toolchains\'),[StringComparison]::OrdinalIgnoreCase)){throw 'Toolchain no acreditado'}
@@ -30,7 +31,8 @@ $built=@($messages | Where-Object {$_ -like '{*'} | ForEach-Object {$_ | Convert
   Where-Object {$_.reason -eq 'compiler-artifact' -and $_.profile.test -and $_.target.name -eq 'duovra_lib' -and $_.executable})
 if($built.Count -ne 1){throw "Cargo no informó exactamente un ejecutable de pruebas ($($built.Count))"}
 $source=(Resolve-Path -LiteralPath $built[0].executable).Path
-if(!$source.StartsWith((Join-Path $root 'src-tauri\target\debug\deps\'),[StringComparison]::OrdinalIgnoreCase)){throw 'Ejecutable fuera de la caché del worktree'}
+$cache=(Resolve-Path -LiteralPath (Join-Path $root 'src-tauri/target')).Path
+if(!$source.StartsWith(($cache+[IO.Path]::DirectorySeparatorChar),[StringComparison]::OrdinalIgnoreCase)){throw "Ejecutable fuera de la caché del worktree: $source (caché $cache)"}
 $testExe=Join-Path $scratchPath 'duovra_lib-tests.exe'
 Copy-Item -LiteralPath $source -Destination $testExe
 # GNU usa DLL; MSVC enlaza el cargador est?ticamente. No exigir una DLL inexistente en CI.
