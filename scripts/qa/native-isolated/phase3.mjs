@@ -30,6 +30,7 @@ export async function phase3Steps({step,page,invoke,until,result,out,evidence,he
   await step('Fase 3 · Datos y diagnóstico y selector Duo en ventana pequeña',async()=>{
     await page.keyboard.press('Control+Comma');
     await until(()=>click('.settings-nav-list button','Datos y diagnóstico'),'Datos',8000);
+    await until(()=>page.evaluate(()=>document.querySelector('.settings-scroll')?.textContent.includes('Copias de seguridad')),'contenido de Datos tras la transición',5000);
     const data=await page.evaluate(()=>({text:document.querySelector('.settings-dialog').textContent,overflow:document.querySelector('.settings-dialog').scrollWidth-document.querySelector('.settings-dialog').clientWidth}));
     assert(data.text.includes('Copias de seguridad')&&data.text.includes('Diagnóstico'));assert(data.overflow<=2);
     await page.keyboard.press('Escape');
@@ -64,19 +65,17 @@ export async function phase3Steps({step,page,invoke,until,result,out,evidence,he
     await until(()=>page.evaluate(()=>!!document.querySelector('#workbench .visual-image img')),'PNG real',8000);
     // Demora únicamente la entrega de una respuesta real; no sustituye datos ni autorización.
     await page.evaluate(()=>{
-      const original=window.__TAURI_INTERNALS__.invoke;window.__fileRace={requested:false,returned:false};
-      window.__TAURI_INTERNALS__.invoke=async function(c,a,...rest){
+      const qa=window.__DUOVRA_NATIVE_QA_IPC__;qa.events=[];window.__fileRace={requested:false};
+      qa.delay=(c,a)=>{
         const hold=c==='workspace_read'&&a.path==='native.md'&&!window.__fileRace.requested;
         if(hold)window.__fileRace.requested=true;
-        const value=await original(c,a,...rest);
-        if(hold){await new Promise(r=>setTimeout(r,1200));window.__fileRace.returned=true;}
-        return value;
+        return hold?1200:0;
       };
     });
     await click('.turn-body button','Documento');
     await until(()=>page.evaluate(()=>window.__fileRace.requested),'lectura antigua iniciada',5000);
     await click('.turn-body button','Código');
-    await until(()=>page.evaluate(()=>window.__fileRace.returned&&document.querySelector('#workbench .code-view')?.textContent.includes('native')),'respuesta obsoleta descartada',8000);
+    await until(()=>page.evaluate(()=>window.__DUOVRA_NATIVE_QA_IPC__.events.some(e=>e.command==='workspace_read'&&e.args.path==='native.md'&&e.phase==='settled')&&document.querySelector('#workbench .code-view')?.textContent.includes('native')),'respuesta obsoleta descartada',8000);
     assert.equal(await page.evaluate(()=>document.querySelector('#workbench .workspace-toolbar strong')?.textContent),'native.json');
     await shot('enlaces');
     const outside=join(result.root,'outside.txt');writeFileSync(outside,'fuera del proyecto sintético');
@@ -152,12 +151,11 @@ export async function phase3Steps({step,page,invoke,until,result,out,evidence,he
     mkdirSync(join(project,'new'));
     for(let i=0;i<996;i++)writeFileSync(join(project,'new',String(i).padStart(4,'0')+'.txt'),'new\n');
     await page.evaluate(()=>{
-      window.__nativeIpc=[];const original=window.__TAURI_INTERNALS__.invoke;
-      window.__TAURI_INTERNALS__.invoke=async function(c,a,...rest){const start=performance.now();const value=await original(c,a,...rest);if(c.startsWith('workspace_'))window.__nativeIpc.push({command:c,args:a,ms:performance.now()-start});return value;};
+      window.__DUOVRA_NATIVE_QA_IPC__.events=[];delete window.__DUOVRA_NATIVE_QA_IPC__.delay;
       document.querySelector('[aria-label="Actualizar Git"]').click();
     });
     await until(()=>page.evaluate(()=>document.querySelector('.workspace-view')?.textContent.includes('1000 rutas afectadas')),'recuento completo',15000);
-    const measure=await page.evaluate(()=>({text:document.querySelector('.workspace-view').textContent,rows:document.querySelectorAll('.workspace-group[aria-label="Sin seguimiento"] .workspace-row').length,calls:window.__nativeIpc}));
+    const measure=await page.evaluate(()=>({text:document.querySelector('.workspace-view').textContent,rows:document.querySelectorAll('.workspace-group[aria-label="Sin seguimiento"] .workspace-row').length,calls:window.__DUOVRA_NATIVE_QA_IPC__.events.filter(e=>e.phase==='settled'&&e.command.startsWith('workspace_'))}));
     assert(/Modificados\s*·\s*4/.test(measure.text)&&/Nuevos\s*·\s*996/.test(measure.text));
     assert(measure.rows>0&&measure.rows<50);
     assert(measure.calls.some(c=>c.command==='workspace_git_status'&&!c.args.untracked));
@@ -166,13 +164,11 @@ export async function phase3Steps({step,page,invoke,until,result,out,evidence,he
     const untracked=await invoke('workspace_git_status',{projectId:'qa-project',untracked:true});
     assert.equal(tracked.entries.length,4);assert.equal(untracked.entries.length,996);
     await page.evaluate(()=>{
-      const original=window.__TAURI_INTERNALS__.invoke;window.__gitRace={requested:false,returned:false};
-      window.__TAURI_INTERNALS__.invoke=async function(c,a,...rest){
+      const qa=window.__DUOVRA_NATIVE_QA_IPC__;qa.events=[];window.__gitRace={requested:false};
+      qa.delay=(c,a)=>{
         const hold=c==='workspace_git_diff'&&a.path==='tracked0.txt'&&!window.__gitRace.requested;
         if(hold)window.__gitRace.requested=true;
-        const value=await original(c,a,...rest);
-        if(hold){await new Promise(r=>setTimeout(r,1200));window.__gitRace.returned=true;}
-        return value;
+        return hold?1200:0;
       };
       document.querySelector('.workspace-row button[title="tracked0.txt"]').click();
     });
@@ -180,7 +176,7 @@ export async function phase3Steps({step,page,invoke,until,result,out,evidence,he
     await click('#workbench [role="tab"]','Cambios');
     await until(()=>page.evaluate(()=>!!document.querySelector('.workspace-row button[title="tracked1.txt"]')),'lista Git',5000);
     await page.evaluate(()=>document.querySelector('.workspace-row button[title="tracked1.txt"]').click());
-    await until(()=>page.evaluate(()=>window.__gitRace.returned&&document.querySelector('#workbench')?.textContent.includes('after 1')),'diff obsoleto descartado',8000);
+    await until(()=>page.evaluate(()=>window.__DUOVRA_NATIVE_QA_IPC__.events.some(e=>e.command==='workspace_git_diff'&&e.args.path==='tracked0.txt'&&e.phase==='settled')&&document.querySelector('#workbench')?.textContent.includes('after 1')),'diff obsoleto descartado',8000);
     assert(!await page.evaluate(()=>document.querySelector('#workbench .diff-view')?.textContent.includes('after 0')));
     measure.staleResponseDiscarded=true;
     assert(!(await invoke('workspace_git_diff',{projectId:'qa-project',path:'tracked1.txt',scope:'unstaged'})).diff.includes('new 3999'));

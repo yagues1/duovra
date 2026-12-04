@@ -1074,8 +1074,15 @@ async fn relative_node<'a>(call: &(dyn Fn(&'static str, Value) -> CdpFuture<'a> 
         .ok_or_else(|| anyhow!("No se pudo seleccionar el elemento."))
 }
 
+fn captures_root(app: &AppHandle) -> Result<std::path::PathBuf> {
+    // Known Folders de Windows no usa APPDATA/LOCALAPPDATA redirigidos por el lanzador QA.
+    // La caché sintética pertenece al recinto de la sesión, igual que SQLite y WebView2.
+    if let Some(session)=crate::qa_isolation::current() { return Ok(session.root.join("cache/live-preview")); }
+    Ok(app.path().app_cache_dir()?.join("live-preview"))
+}
+
 fn captures_dir(app: &AppHandle, space: &str) -> Result<std::path::PathBuf> {
-    let dir = app.path().app_cache_dir()?.join("live-preview").join(space);
+    let dir = captures_root(app)?.join(space);
     std::fs::create_dir_all(&dir)?;
     Ok(dir)
 }
@@ -1129,7 +1136,7 @@ fn prune(dir: &std::path::Path) {
 
 /// Retira las capturas antiguas de todos los espacios (al iniciar).
 pub fn prune_all(app: &AppHandle) {
-    if let Ok(root) = app.path().app_cache_dir().map(|d| d.join("live-preview")) {
+    if let Ok(root) = captures_root(app) {
         if let Ok(entries) = std::fs::read_dir(root) {
             for e in entries.flatten() {
                 prune(&e.path());
@@ -1190,7 +1197,7 @@ pub fn live_preview_store_region(app: AppHandle, space: String, data: String) ->
 /// Copia una captura de Live Preview al destino que el usuario eligió en el diálogo de guardado.
 #[tauri::command]
 pub fn live_preview_save_capture(app: AppHandle, path: String, destination: String) -> Res<()> {
-    let root = app.path().app_cache_dir().map_err(err)?.join("live-preview");
+    let root = captures_root(&app).map_err(err)?;
     let source = std::fs::canonicalize(&path).map_err(err)?;
     let root = std::fs::canonicalize(&root).map_err(err)?;
     if !source.starts_with(&root) {

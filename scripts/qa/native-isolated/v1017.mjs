@@ -91,11 +91,13 @@ export async function v1017Steps({ step, page, invoke, until, result, out, evide
       await until(() => page.evaluate(() => !!document.querySelector('.lp-note textarea')), 'segunda selección', 10000);
       await page.evaluate(() => document.querySelector('.lp-note input').click());
       await page.evaluate(()=>{
-        const original=window.__TAURI_INTERNALS__.invoke;window.__captureErrors=[];
-        window.__TAURI_INTERNALS__.invoke=async function(c,a,...rest){try{return await original(c,a,...rest);}catch(e){if(c==='live_preview_capture')window.__captureErrors.push(String(e));throw e;}};
+        window.__DUOVRA_NATIVE_QA_IPC__.events=[];delete window.__DUOVRA_NATIVE_QA_IPC__.delay;
       });
       await click('.lp-note button', '^Previsualizar captura$');
-      await until(() => page.evaluate(() => !!document.querySelector('.lp-note-capture img')), 'captura nativa del elemento', 12000).catch(async error=>{result.captureErrors=await page.evaluate(()=>window.__captureErrors);throw error;});
+      await until(() => page.evaluate(() => !!document.querySelector('.lp-note-capture img')), 'captura nativa del elemento', 12000).catch(async error=>{
+        result.captureErrors=await page.evaluate(()=>window.__DUOVRA_NATIVE_QA_IPC__.events.filter(e=>e.command==='live_preview_capture'));
+        result.directCapture=await invoke('live_preview_capture',{space:'qa-project',kind:'element'}).then(v=>({width:v.width,height:v.height,path:v.path}),e=>({error:String(e)}));throw error;
+      });
       assert.equal(await page.evaluate(() => [...document.querySelectorAll('.lp-note button')].find(e=>e.textContent==='Añadir al chat').disabled), true);
       await page.evaluate(() => document.querySelector('.lp-note-capture input').click());
       await click('.lp-note button', '^Añadir al chat$');
