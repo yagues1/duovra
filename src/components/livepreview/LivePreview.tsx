@@ -189,8 +189,11 @@ function PreviewSurface({ space, expanded }: { space: string; expanded: boolean 
   };
 
   const close = async () => {
-    attempt.current++;
-    await lpApi.close(space).catch(() => undefined);
+    const mine = ++attempt.current;
+    const instance = useLivePreview.getState().live[space]?.instance;
+    await lpApi.close(space, instance).catch(() => undefined);
+    const latest = useLivePreview.getState().live[space];
+    if (mine !== attempt.current || (instance && latest?.instance !== instance)) return;
     lp.setOpen(space, false);
     lp.setElement(space, null);
     lp.setExpanded(false);

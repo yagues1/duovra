@@ -20,16 +20,19 @@ export function changePath(path: string, root?: string, foldCase = true): string
 function patchPath(text: string, prefix = true): string | undefined {
   let path = text.split('\t', 1)[0];
   if (path.startsWith('"')) {
+    if (!/^"(?:\\.|[^"\\])*"$/.test(path)) return undefined;
     const bytes: number[] = [];
-    for (let i = 1; i < path.length - 1; i++) {
-      if (path[i] === '\\') {
-        const octal = /^[0-7]{1,3}/.exec(path.slice(i + 1));
-        if (octal) { bytes.push(parseInt(octal[0], 8)); i += octal[0].length; continue; }
-        const c = path[++i];
-        bytes.push(...new TextEncoder().encode(({ t: '\t', n: '\n', r: '\r' } as Record<string, string>)[c] ?? c));
-      } else bytes.push(...new TextEncoder().encode(path[i]));
+    const encoder = new TextEncoder();
+    const escapes: Record<string, string> = { '"': '"', '\\': '\\', a: '\x07', b: '\b', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v' };
+    for (const token of path.slice(1, -1).matchAll(/\\([0-3][0-7]{2}|.)|./gu)) {
+      const escaped = token[1];
+      if (!escaped) bytes.push(...encoder.encode(token[0]));
+      else if (escaped.length === 3) bytes.push(parseInt(escaped, 8));
+      else if (Object.hasOwn(escapes, escaped)) bytes.push(escapes[escaped].charCodeAt(0));
+      else return undefined;
     }
-    path = new TextDecoder().decode(new Uint8Array(bytes));
+    try { path = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(new Uint8Array(bytes)); }
+    catch { return undefined; }
   }
   if (path === '/dev/null') return undefined;
   return prefix ? path.replace(/^[ab][\\/]/, '') : path;
@@ -49,7 +52,8 @@ export function splitTurnDiff(diff: string, _knownPaths: string[] = []): FileCha
     const old = /^--- (.+)$/m.exec(metadata)?.[1];
     const next = /^\+\+\+ (.+)$/m.exec(metadata)?.[1];
     const destination = /^(?:rename|copy) to (.+)$/m.exec(metadata)?.[1];
-    let path = destination ? patchPath(destination, false) : next && patchPath(next) || old && patchPath(old);
+    let path = destination ? patchPath(destination, false) : next && next !== '/dev/null' ? patchPath(next) : old && patchPath(old);
+    if (!path && (destination || next)) continue;
     if (!path) {
       const header = /^diff --git ("(?:\\.|[^"])*"|\S+) ("(?:\\.|[^"])*"|\S+)$/m.exec(metadata);
       path = header && patchPath(header[2]) || undefined;
@@ -115,7 +119,10 @@ export function unifiedInfo(diff: string): ChangeInfo {
     } else if (/^[+-]/.test(line) && !/^(---|\+\+\+)/.test(line)) partial = true;
   }
   partial ||= old !== 0 || next !== 0;
-  if (binary && !hunks) return { state: 'available', binary: true };
+  if (binary && !hunks) {
+    const incomplete = patchBlocks(diff).some((block) => /^GIT binary patch\r?$/m.test(block) && !completeBinaryPatch(block));
+    return { state: incomplete ? 'partial' : 'available', binary: true };
+  }
   const modeOnly = /^old mode \d+$/m.test(diff) && /^new mode \d+$/m.test(diff) && !/^index /m.test(diff);
   const renameOnly = /^similarity index 100%$/m.test(diff) && (['rename', 'copy'].some((kind) => diff.includes('\n' + kind + ' from ') && diff.includes('\n' + kind + ' to ')));
   const emptyFile = /^(?:new|deleted) file mode /m.test(diff) && /^index (?:0+\.\.e69de29[0-9a-f]*|e69de29[0-9a-f]*\.\.0+)(?: |$)/m.test(diff);
@@ -149,8 +156,11 @@ function reliableNet(patch: FileChange, edits: FileChange[]): boolean {
   if (!['available', 'empty'].includes(changeInfo(expected).state)) return false;
   // El orden +/- de las líneas puede diferir entre Git y LCS; se verifica cada secuencia por separado.
   return (['add', 'del'] as const).every((type) => {
-    const a=changeLines(expected).filter((l)=>l.type===type), b=changeLines(patch).filter((l)=>l.type===type);
-    return a.length===b.length && a.every((l,i)=>l.text===b[i].text && l.oldNo===b[i].oldNo && l.newNo===b[i].newNo);
+    const rows = (change: FileChange) => changeLines(change)
+      .filter((line): line is Extract<DiffLine, { oldNo: number | null }> => line.type === type);
+    const expectedRows = rows(expected), patchRows = rows(patch);
+    return expectedRows.length === patchRows.length && expectedRows.every((row, i) =>
+      row.text === patchRows[i].text && row.oldNo === patchRows[i].oldNo && row.newNo === patchRows[i].newNo);
   });
 }
 const turns = new WeakMap<TimelineItem[], { root?: string; result: TurnChanges }>();
@@ -241,12 +251,29 @@ export function resolveTurnChanges(items: TimelineItem[], root?: string): TurnCh
   return result;
 }
 
+function completeBinaryPatch(block: string): boolean {
+  const match = /^GIT binary patch\r?\n([\s\S]*)$/m.exec(block);
+  if (!match || !/^index [0-9a-f]+\.\.[0-9a-f]+/m.test(block)) return false;
+  const body = match[1].replace(/\r\n/g, '\n');
+  if (!body.endsWith('\n\n')) return false;
+  const sections = body.trimEnd().split('\n\n');
+  return sections.length <= 2 && sections.every((section) => {
+    const [header, ...lines] = section.split('\n');
+    return /^(literal|delta) \d+$/.test(header) && lines.length > 0 && lines.every((line) => {
+      if (!/^[A-Za-z][0-9A-Za-z!#$%&()*+\-;<=>?@^_\x60{|}~]+$/.test(line)) return false;
+      const code = line.charCodeAt(0);
+      const length = code <= 90 ? code - 64 : code - 70;
+      return line.length === 1 + Math.ceil(length / 4) * 5;
+    });
+  });
+}
+
 function canCopyPatch(diff: string | null | undefined): diff is string {
   if (!diff?.trim()) return false;
   return patchBlocks(diff).every((block) => {
     const part = unifiedInfo(block);
     if (part.state !== 'available' && part.state !== 'empty') return false;
-    return part.binary ? /^GIT binary patch\r?$/m.test(block) && /^(?:literal|delta) \d+\r?\n\S/m.test(block)
+    return part.binary ? completeBinaryPatch(block)
       : /^(?:--- .+\r?\n\+\+\+ .+|diff --git .+)$/m.test(block) &&
         (part.state === 'empty' ? block.startsWith('diff --git ') : /^@@ /m.test(block));
   });

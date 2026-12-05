@@ -147,10 +147,17 @@ export const useLivePreview = create<LpState>((set, get) => ({
       set((s) => ({ live: { ...s.live, [summary.space]: { ...(old ?? { space: summary.space, alive: false }), server: summary.server } } }));
       return false;
     }
-    if (!summary.instance || (!summary.alive && (!old?.alive || old.instance !== summary.instance || summary.generation == null))) return false;
-    if (get().retired[summary.space]?.includes(summary.instance) ||
+    const instance = summary.instance;
+    if (!instance || get().retired[summary.space]?.includes(instance) ||
         (old?.instanceEpoch != null && (summary.instanceEpoch ?? -1) < old.instanceEpoch)) return false;
-    if (old?.instance === summary.instance && old.summaryRevision != null && summary.summaryRevision != null && summary.summaryRevision <= old.summaryRevision) return false;
+    if (!summary.alive) {
+      if (summary.generation == null) return false;
+      if (!old?.alive || old.instance !== instance) {
+        set((s) => ({ retired: { ...s.retired, [summary.space]: [...s.retired[summary.space] ?? [], instance] } }));
+        return false;
+      }
+    }
+    if (summary.alive && old?.instance === summary.instance && old.summaryRevision != null && summary.summaryRevision != null && summary.summaryRevision <= old.summaryRevision) return false;
     if (old?.instance === summary.instance && ((summary.document ?? 0) < (old?.document ?? 0) || (summary.generation ?? 0) < (old?.generation ?? 0))) return false;
     const start = (summary.inspecting || summary.selecting) && (!(old?.inspecting || old?.selecting) || old?.generation !== summary.generation) && conv && spaceOf(conv) === summary.space && summary.instance && summary.document != null;
     set((s) => ({ live: { ...s.live, [summary.space]: summary },

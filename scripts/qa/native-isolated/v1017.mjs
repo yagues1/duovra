@@ -67,6 +67,21 @@ export async function v1017Steps({ step, page, invoke, until, result, out, evide
       await until(() => page.evaluate(() => !!document.querySelector('.lp-address input')), 'dirección', 8000); await fill('.lp-address input', url);
       await page.evaluate(() => document.querySelector('.lp-address').requestSubmit());
       await until(async () => { const s = await invoke('live_preview_state', { space: 'qa-project' }); return s.alive && !s.nav.loading && s.nav.url.startsWith(url); }, 'documento nativo', 15000);
+      if (process.env.DUOVRA_QA_PHASE6B === '1') {
+        const first = await invoke('live_preview_state', { space: 'qa-project' });
+        await invoke('live_preview_close', { space: 'qa-project', instance: first.instance });
+        assert.equal((await invoke('live_preview_state', { space: 'qa-project' })).alive, false);
+        await fill('.lp-address input', url);
+        await page.evaluate(() => document.querySelector('.lp-address').requestSubmit());
+        const second = await until(async () => {
+          const s = await invoke('live_preview_state', { space: 'qa-project' });
+          return s.alive && !s.nav.loading && s.nav.url.startsWith(url) ? s : null;
+        }, 'instancia nativa sustituta', 15000);
+        assert.notEqual(first.instance, second.instance);
+        await invoke('live_preview_close', { space: 'qa-project', instance: first.instance });
+        assert.equal((await invoke('live_preview_state', { space: 'qa-project' })).instance, second.instance);
+        v.previewReplacement = { staleCloseIgnored: true, instanceEpochAdvanced: second.instanceEpoch > first.instanceEpoch };
+      }
       win('Capture',['-Out',prefix+'preview-native.png']);
       await until(() => click('.lp-tools button', '^Señalar$'), 'Señalar', 5000); await delay(300);
       const point = await page.evaluate(() => { const r = document.querySelector('.lp-frame').getBoundingClientRect(); return { x: Math.round((r.x + 90) * devicePixelRatio), y: Math.round((r.y + 38) * devicePixelRatio) }; });

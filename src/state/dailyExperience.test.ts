@@ -147,3 +147,16 @@ it('F6-01: el manejador ignora el cierre de A y acepta el elemento y cierre de B
   expect(useLivePreview.getState().selection).toBeNull();
   expect(useLivePreview.getState().notes[selection.conversationId]).toMatchObject({ text: 'Nota conservada', invalidated: true, capture: null });
 });
+
+it('F6-01: un cierre recibido antes de la apertura impide restaurar esa instancia', async () => {
+  const { applyPreviewSummary } = await import('../components/livepreview/previewEvents');
+  const current = { space: 'p', instance: 'B', instanceEpoch: 2, generation: 1, document: 1 };
+  applyPreviewSummary({ ...current, alive: false, summaryRevision: 2 });
+  applyPreviewSummary({ ...current, alive: true, summaryRevision: 1 });
+  expect(useLivePreview.getState().live.p).toBeUndefined();
+  applyPreviewSummary({ ...current, instance: 'C', instanceEpoch: 3, alive: true, summaryRevision: 1 });
+  useLivePreview.getState().setOpen('p', true);
+  applyPreviewSummary({ ...current, alive: false, summaryRevision: 3 });
+  expect(useLivePreview.getState().live.p.instance).toBe('C');
+  expect(useLivePreview.getState().open.p).toBe(true);
+});

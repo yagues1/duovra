@@ -332,6 +332,7 @@ impl LivePreview {
     /// Coalescencia por instancia. La tarea retrasada solo entrega una instantánea ya capturada.
     fn changed(app: &AppHandle, space: &str, preview: Option<&Preview>) {
         let lp = app.state::<LivePreview>();
+        if preview.is_some_and(|p| p.security.load(Ordering::SeqCst) != SECURITY_READY) { return; }
         let key = (space.to_string(), preview.map(|p| p.instance_epoch));
         let mut pending = lp.pending.lock();
         let summary = lp.snapshot(space, preview);
@@ -351,7 +352,7 @@ impl LivePreview {
     }
 
     fn summary(&self, space: &str) -> Value {
-        self.snapshot(space, self.get(space).as_deref())
+        self.snapshot(space, self.get(space).filter(|p| p.security.load(Ordering::SeqCst) == SECURITY_READY).as_deref())
     }
 
     fn snapshot(&self, space: &str, preview: Option<&Preview>) -> Value {
@@ -362,7 +363,7 @@ impl LivePreview {
         let d = p.data.lock();
         json!({
             "space": space,
-            "alive": p.security.load(Ordering::SeqCst) == SECURITY_READY,
+            "alive": true,
             "instance": p.label, "instanceEpoch": p.instance_epoch,
             "summaryRevision": p.summary_revision.fetch_add(1, Ordering::SeqCst) + 1,
             "document": p.document.load(Ordering::SeqCst),
@@ -842,6 +843,7 @@ fn destroy_with_error(app: &AppHandle, space: &str, error: Option<&str>) {
     // navegación nueva ni eventos que puedan confundirse con su sustituta.
     preview.security.store(SECURITY_FAILED, Ordering::SeqCst);
     let mut summary = lp.snapshot(space, Some(&preview));
+    summary["alive"] = json!(false);
     if let Some(error) = error { summary["error"] = json!(error); }
     LivePreview::emit_summary(app, space, &summary);
     lp.order.lock().retain(|s| s != space);
@@ -965,10 +967,14 @@ pub async fn live_preview_allow(app: AppHandle, space: String, url: String) -> R
 }
 
 #[tauri::command]
-pub async fn live_preview_close(app: AppHandle, space: String) -> Res<()> {
+pub async fn live_preview_close(app: AppHandle, space: String, instance: Option<String>) -> Res<()> {
     valid_space(&space).map_err(err)?;
     let lp = app.state::<LivePreview>();
+    let expected = instance.or_else(|| lp.get(&space).map(|preview| preview.label.clone()));
     let _guard = lp.lifecycle.lock().await;
+    if let Some(expected) = expected {
+        if lp.get(&space).is_some_and(|preview| preview.label != expected) { return Ok(()); }
+    }
     destroy(&app, &space);
     app.state::<LivePreview>().servers.forget(&space);
     LivePreview::changed(&app, &space, None);
