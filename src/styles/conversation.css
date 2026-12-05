@@ -549,7 +549,4 @@ button.bubble-file:hover { background: var(--surface-hover); }
 .chat-quota-notice {
   display: grid;
   gap: .25rem;
-  margin-inline: auto;
-  width: min(calc(100% - var(--chat-pad) * 2), var(--chat-max));
-  z-index: 2;
 }

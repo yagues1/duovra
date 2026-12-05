@@ -41,11 +41,12 @@ import { DuoComposerControl, useDuoEnabled } from '../duo/DuoComposerControl';
 import { duoModality } from '../../lib/duo';
 import { activeDuo, duoRoles, useDuo } from '../../state/duo';
 
-export const Composer = memo(function Composer({ conv, attachments, setAttachments, activity, inputRef: ta }: {
+export const Composer = memo(function Composer({ conv, attachments, setAttachments, activity, inputRef: ta, notice }: {
   conv: Conversation;
   attachments: string[];
   activity: ActivityView;
   setAttachments: (f: (a: string[]) => string[]) => void;
+  notice?: React.ReactNode;
   inputRef: RefObject<HTMLTextAreaElement | null>;
 }) {
   useTr();
@@ -438,6 +439,7 @@ export const Composer = memo(function Composer({ conv, attachments, setAttachmen
 
   return (
     <div className="composer-wrap">
+      {notice}
       <AnimatePresence>
         {claudeLoggedOut && (
           <Notice key="logout" tone="warn">

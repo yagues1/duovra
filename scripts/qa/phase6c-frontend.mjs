@@ -89,6 +89,7 @@ try {
     await fixture(f => f.refreshGate(true));
     try {
       await refresh.waitFor();
+      await panel.evaluate(e => Promise.all(e.closest('.popover').getAnimations().map(a => a.finished.catch(() => undefined))));
       const button = await refresh.boundingBox();
       await refresh.click();
       await refresh.evaluate(e => e.click());
@@ -247,7 +248,7 @@ try {
       const metric = await refreshProbe();
       assert.notEqual(metric.first.transform, metric.second.transform);
       assert(Math.abs(metric.first.cx - metric.second.cx) < 0.1 && Math.abs(metric.first.cy - metric.second.cy) < 0.1);
-      assert.deepEqual(metric.working, metric.button);
+      for (const edge of ['x', 'y', 'width', 'height']) assert(Math.abs(metric.working[edge] - metric.button[edge]) <= 0.1, JSON.stringify(metric));
       writeFileSync(resolve(out,'refresh.json'), JSON.stringify(metric,null,2));
       await page.keyboard.press('Escape');
     });

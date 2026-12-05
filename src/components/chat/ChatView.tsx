@@ -52,6 +52,7 @@ export const ChatView = memo(function ChatView({ intensity }: { intensity: Inten
   const composerInput = useRef<HTMLTextAreaElement>(null);
   const composerAgent = useStore((s) => (convId ? s.prefs[convId]?.agent : undefined));
   const stick = useRef(true);
+  const followingOperation = useRef(false);
   const readingAnchor = useRef<{ element: HTMLElement; top: number } | null>(null);
   const [showJump, setShowJump] = useState(false);
   const request = useStore((s) => s.chatFind?.conversationId === convId ? s.chatFind : null);
@@ -68,6 +69,7 @@ export const ChatView = memo(function ChatView({ intensity }: { intensity: Inten
     const focus = document.activeElement;
     const wasStuck = stick.current;
     readingAnchor.current = null;
+    followingOperation.current = false;
     const top = box.scrollTop;
     stick.current = false;
     return () => {
@@ -103,12 +105,15 @@ export const ChatView = memo(function ChatView({ intensity }: { intensity: Inten
     return () => { cancelled = true; un?.(); };
   }, []);
 
-  const releaseReadingAnchor = useCallback(() => { readingAnchor.current = null; }, []);
+  const releaseReadingAnchor = useCallback(() => {
+    readingAnchor.current = null;
+    followingOperation.current = false;
+  }, []);
   const onScroll = useCallback(() => {
     const el = scroller.current;
     if (!el) return;
     const near = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-    if (!readingAnchor.current) stick.current = !useStore.getState().chatFind && near;
+    if (!readingAnchor.current && !followingOperation.current) stick.current = !useStore.getState().chatFind && near;
     setShowJump(!near);
   }, []);
   const focusAfterJump = useCallback(() => {
@@ -149,6 +154,7 @@ export const ChatView = memo(function ChatView({ intensity }: { intensity: Inten
     const ro = new ResizeObserver(() => {
       if (stick.current) {
         el.scrollTop = el.scrollHeight;
+        followingOperation.current = false;
         return;
       }
       const anchor = readingAnchor.current;
@@ -187,8 +193,9 @@ export const ChatView = memo(function ChatView({ intensity }: { intensity: Inten
           const trigger = event.target.closest<HTMLElement>('.activity-head[aria-expanded], .step-row[aria-expanded]');
           if (!trigger) return;
           if (stick.current || box.scrollHeight - box.clientHeight - box.scrollTop < 2) {
-            stick.current = true;
             releaseReadingAnchor();
+            stick.current = true;
+            followingOperation.current = true;
           } else {
             readingAnchor.current = { element: trigger, top: trigger.getBoundingClientRect().top - box.getBoundingClientRect().top };
           }
@@ -219,8 +226,8 @@ export const ChatView = memo(function ChatView({ intensity }: { intensity: Inten
         )}
       </AnimatePresence>
 
-      <QuotaNotice key={'quota:' + conv.id} conversation={conv} last={list.at(-1)} />
-      <Composer key={conv.id} conv={conv} attachments={attachments} setAttachments={setAttachments} activity={activity} inputRef={composerInput} />
+      <Composer key={conv.id} conv={conv} attachments={attachments} setAttachments={setAttachments} activity={activity} inputRef={composerInput}
+        notice={<QuotaNotice conversation={conv} last={list.at(-1)} />} />
       <MascotHost key={'mascot:' + conv.id} view={activity} agent={composerAgent ?? conv.lastAgent ?? 'codex'} empty={empty} input={composerInput} />
 
       <AnimatePresence>

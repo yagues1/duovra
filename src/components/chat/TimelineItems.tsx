@@ -83,7 +83,9 @@ export function Step({
   defaultOpen?: boolean;
 }) {
   const [open, setOpen] = useState(defaultOpen);
-  const reduced = useReducedMotion();
+  const systemReduced = useReducedMotion();
+  const reduced = systemReduced || typeof document !== 'undefined' &&
+    (document.documentElement.dataset.intensity === 'reduced' || document.documentElement.dataset.animations === 'off');
   const reveal = useContext(RevealStep);
   const expanded = open || reveal;
   const expandable = !!children;
