@@ -1,7 +1,7 @@
 // Solo se ejecuta desde el lanzador PowerShell con preflight propio y reciente.
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, existsSync, mkdirSync, readFileSync, writeFileSync, realpathSync, unlinkSync, copyFileSync } from 'node:fs';
 import { resolve, dirname, join, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -20,6 +20,7 @@ import { advanceWatchdog } from '../managed-watchdog.mjs';
 import { v1017Steps } from './v1017.mjs';
 import { phase3Steps } from './phase3.mjs';
 import { v1016Steps } from './v1016.mjs';
+import { phase5Reopen } from './phase5-reopen.mjs';
 
 const here=dirname(fileURLToPath(import.meta.url)), root=resolve(here,'../../..');
 // Build QA: perfil debug sobre la caché incremental del worktree (mismas dependencias que la suite
@@ -178,7 +179,7 @@ try {
     browser=await until(async()=>{if(result.appExit)throw Error('QA: la aplicación terminó antes del puente CDP');try{return await connectBridge(port,spec.activationToken,{timeout:2000});}catch{return null;}},'puente CDP propio',60000);
     result.cdpTransport='qa-bridge:CallDevToolsProtocolMethod';
     await until(async()=>{await browser.refresh();return browser.page.url().startsWith(origin+'/');},'documento QA cargado',20000);
-    const page=await step('identidad nativa, bloqueo externo y activación previa a bootstrap',()=>activatePage(browser,expected,async page=>{
+    let page=await step('identidad nativa, bloqueo externo y activación previa a bootstrap',()=>activatePage(browser,expected,async page=>{
       trustedBrowser=true;
       await assert.rejects(page.evaluate(()=>window.__TAURI_INTERNALS__.invoke('bootstrap')), /sesión sin acreditar/);
       await assert.rejects(page.evaluate(()=>window.__TAURI_INTERNALS__.invoke('set_setting',{key:'ui.lastProjectId',value:'qa-project'})), /sesión sin acreditar/);
@@ -208,6 +209,31 @@ try {
       await phase3Steps({step,page,invoke,until,result,out,evidence,here});
     } else if (process.argv.includes('--daily')) {
       await v1017Steps({ step, page, invoke, until, result, out, evidence, here });
+      const restart = async (abrupt) => {
+        const previousPid = child.pid, previousToken = spec.activationToken;
+        await browser.close(); browser=null; trustedBrowser=false;
+        if (abrupt) killOwned(child);
+        else execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-File',join(here,'window.ps1'),'-TargetPid',String(previousPid),'-Action','Close'],{windowsHide:true,timeout:15000});
+        await exitOf(child,20000);
+        result.cleanup.push({name:abrupt?'interrupted-app-exited':'closed-app-exited',ok:true,pid:previousPid});
+        spec.activationToken=randomUUID(); spec.env.DUOVRA_ISOLATED_QA_RESUME=previousToken; spec.env.DUOVRA_ISOLATED_QA_TOKEN=spec.activationToken;
+        unlinkSync(proofPath); delete result.appExit;
+        safe(); child=spawn(exe,[],{cwd:root,env:spec.env,windowsHide:true,stdio:['ignore','ignore','pipe']}); spawnedAt=Date.now();
+        child.once('error',abort); const tail=[]; child.stderr.on('data',d=>{tail.push(String(d));if(tail.length>20)tail.shift();});
+        child.once('exit',(code,signal)=>{result.appExit={code,signal,stderr:tail.join('').slice(-2000)};});
+        expected.pid=child.pid; expected.activationToken=spec.activationToken; result.pid=child.pid;
+        const proof=await until(()=>existsSync(proofPath)?JSON.parse(readFileSync(proofPath,'utf8')):null,'reapertura acreditada',30000);
+        validateProof(proof,{...expected,activated:false});
+        browser=await until(async()=>{if(result.appExit)throw Error('QA reapertura: '+JSON.stringify(result.appExit));try{return await connectBridge(port,spec.activationToken,{timeout:2000});}catch{return null;}},'puente tras reapertura',60000);
+        await until(async()=>{await browser.refresh();return browser.page.url().startsWith(origin+'/');},'documento reabierto',20000);
+        page=await activatePage(browser,expected,async candidate=>{
+          trustedBrowser=true;
+          return candidate.evaluate(async()=>{try{await fetch('https://duovra-qa.invalid/reopen',{signal:AbortSignal.timeout(1000)});return false;}catch{return true;}});
+        });
+        failPage=page;
+        return {previousPid,pid:child.pid,root:proof.root,database:proof.database,personalFallback:proof.personalFallback};
+      };
+      await phase5Reopen({step,invoke,until,restart,result,getPage:()=>page,out,evidence});
     } else {
     await step('cuenta explícita y cambio persistido',async()=>{
       const a=await invoke('agent_account',{agent:'codex',accountId:'qa-codex-a'});

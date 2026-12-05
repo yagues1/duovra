@@ -870,9 +870,11 @@ impl Studio {
     // ---------- Eventos de progreso desde los adaptadores ----------
 
     pub fn item(&self, run: &Run, mut item: Value) {
+        // Mismo cerrojo que los checkpoints: ninguno puede borrar la referencia recién confirmada.
+        let mut state = run.state.lock();
         if run.is_finished() { return; }
         if run.agent == "claude" && item.get("imageContent").is_some() {
-            let opened = run.state.lock().get(item["id"].as_str().unwrap_or("")).is_some_and(|v| v["tool"] == "Read");
+            let opened = state.get(item["id"].as_str().unwrap_or("")).is_some_and(|v| v["tool"] == "Read");
             if opened { item["imageProvenance"] = json!("opened"); }
         }
         if item.get("imageContent").is_some() || item.get("result").is_some() || item.get("moderation").is_some() {
@@ -883,12 +885,9 @@ impl Studio {
                 item["artifactError"] = json!(true);
             }
         }
-        let merged = {
-            let mut state = run.state.lock();
-            if run.is_finished() { return; }
-            state.last_activity_ms = crate::util::now_ms();
-            state.upsert(item)
-        };
+        state.last_activity_ms = crate::util::now_ms();
+        let merged = state.upsert(item);
+        drop(state);
         self.emit(json!({ "type": "item", "runId": run.id, "conversationId": run.conversation_id, "item": merged }));
         self.maybe_flush(run, false);
     }

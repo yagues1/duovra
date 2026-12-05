@@ -2,7 +2,7 @@ name: Duovra 1.0.17 · validación Windows
 
 on:
   push:
-    branches: ['qa/duovra-1.0.17-phase3']
+    branches: ['qa/duovra-1.0.17-phase3', 'qa/duovra-1.0.17-phase5']
     paths-ignore: ['docs/**']
 
 permissions:
@@ -62,7 +62,7 @@ jobs:
             $code = 2
             for ($i=0; $i -lt 3 -and $code -eq 2; $i++) {
               if ($i) { Start-Sleep -Seconds 30 }
-              powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/qa/managed-task.ps1 -Task $task -Phase3Retry
+              powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/qa/managed-task.ps1 -Task $task
               $code=$LASTEXITCODE
             }
             if ($code) { exit $code }

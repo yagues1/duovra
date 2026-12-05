@@ -194,7 +194,7 @@ export { collectChanges } from '../../lib/changes';
 export function ChangesSummary({ items }: { items: TimelineItem[] }) {
   const root = useStore(activeRoot);
   const [expanded, setExpanded] = useState(false);
-  const { changes, total, turnDiff } = useMemo(() => resolveTurnChanges(items, root), [items, root]);
+  const { changes, total, full } = useMemo(() => resolveTurnChanges(items, root), [items, root]);
   if (!changes.length) return null;
   const fileCount = changes.filter((change) => change.path !== TURN_DIFF_PATH).length;
   const visible = expanded ? changes : changes.slice(0, 5);
@@ -203,9 +203,7 @@ export function ChangesSummary({ items }: { items: TimelineItem[] }) {
       <Files size={13} className="changes-ic" aria-hidden />
       <span className="changes-title">{fileCount ? fileCount === 1 ? tr('1 archivo modificado') : tr('{n} archivos modificados', { n: fileCount }) : tr('Cambios del turno')}</span>
       <ChangeStats info={total} />
-      <button type="button" className="changes-all" onClick={() => openDiffTab(turnDiff != null
-        ? { path: TURN_DIFF_PATH, kind: 'update', diff: turnDiff }
-        : { path: TURN_DIFF_PATH, kind: 'update', edits: changes })}>{tr('Ver diff completo')}</button>
+      <button type="button" className="changes-all" onClick={() => openDiffTab(full)}>{tr('Ver diff completo')}</button>
     </div>
     <div className="changes-list">
       <WindowedList items={visible} rowHeight={30} label={tr('Archivos del turno')} render={(c) => (

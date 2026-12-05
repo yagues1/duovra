@@ -30,6 +30,13 @@ export interface QuotaSummary {
   /** Restante de la ventana más restrictiva; `null` sin ventanas. */
   remaining: number | null;
   tone: QuotaTone | null;
+  reasons?: Record<string, 'aged' | 'reset' | 'error'>;
+}
+
+export function quotaReadingLabel(summary: QuotaSummary): string {
+  const reasons = new Set(Object.values(summary.reasons ?? {}));
+  return [reasons.has('error') && tr('Consulta fallida'), reasons.has('reset') && tr('Fecha de renovación alcanzada'), reasons.has('aged') && tr('Lectura desactualizada')].filter(Boolean).join(' · ')
+    || (summary.state === 'error' ? tr('Consulta fallida') : summary.state === 'empty' ? tr('Datos no disponibles') : '');
 }
 
 const clamp = (n: number) => Math.max(0, Math.min(100, n));
@@ -127,8 +134,12 @@ export function summarize(windows: QuotaWindowView[], opts: { loading?: boolean;
     return { state, windows, remaining: null, tone: null };
   }
   const remaining = Math.min(...general.map((w) => w.remaining));
-  const stale = !!opts.error || windows.some((w) => (w.resetsAt != null && w.resetsAt * 1000 < opts.now) || (w.receivedAt != null && opts.now - w.receivedAt > 10 * 60_000));
-  return { state: stale ? 'stale' : 'fresh', windows, remaining, tone: quotaTone(remaining) };
+  const reasons: NonNullable<QuotaSummary['reasons']> = {};
+  for (const w of windows) {
+    const reason = opts.error ? 'error' : w.resetsAt != null && w.resetsAt * 1000 <= opts.now ? 'reset' : w.receivedAt != null && opts.now - w.receivedAt > 10 * 60_000 ? 'aged' : null;
+    if (reason) reasons[w.key] = reason;
+  }
+  return { state: Object.keys(reasons).length ? 'stale' : 'fresh', windows, remaining, tone: quotaTone(remaining), reasons };
 }
 
 /** Eventos de cuentas o ventanas distintas no se pisan aunque lleguen fuera de orden. */

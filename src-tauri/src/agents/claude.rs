@@ -745,7 +745,11 @@ impl StreamParser {
             let update = normalize_tool_result(&run.state.lock(), b);
             if let Some(update) = update {
                 let structured = if single_result { &message["tool_use_result"] } else { &Value::Null };
-                self.project_tool_result(studio, run, b, structured, &update);
+                let mut projection = update.clone();
+                let mut structured = structured.clone();
+                crate::db::artifacts::scrub(&mut projection);
+                crate::db::artifacts::scrub(&mut structured);
+                self.project_tool_result(studio, run, b, &structured, &projection);
                 studio.item(run, update);
             }
         }

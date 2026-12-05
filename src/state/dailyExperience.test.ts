@@ -19,6 +19,34 @@ function prepare() {
 afterEach(() => { useStore.setState(original); useLivePreview.setState(lpOriginal); useQuota.setState(quotaOriginal); vi.restoreAllMocks(); });
 
 describe('Daily Experience · selección ligada al borrador', () => {
+  it('DX-01: navegación, cancelación, cierre y eventos tardíos no recuperan elementos', () => {
+    const lp = prepare();
+    lp.setElement('p', { node: 1, info, instance: 'i', document: 1, generation: 0 });
+    lp.setLive({ space: 'p', alive: true, instance: 'i', document: 2, generation: 1, inspecting: false });
+    expect(useLivePreview.getState().element.p).toBeNull();
+    lp.setLive({ space: 'p', alive: true, instance: 'i', document: 2, generation: 2, inspecting: true });
+    expect(lp.setElement('p', { node: 1, info, instance: 'i', document: 1, generation: 0 })).toBe(false);
+    expect(lp.addRef({ kind: 'element', space: 'p', instance: 'i', document: 2, info, capture: null })).toBe(false);
+    lp.cancelNote();
+    expect(lp.setElement('p', { node: 1, info, instance: 'i', document: 2, generation: 2 })).toBe(false);
+    lp.setOpen('p', false);
+    lp.setLive({ space: 'p', alive: true, instance: 'new', document: 1, generation: 1, inspecting: true });
+    expect(lp.setElement('p', { node: 1, info, instance: 'i', document: 2, generation: 2 })).toBe(false);
+  });
+  it.each([false, true])('DX-02: nota y captura sobreviven al cambio de conversación (captura=%s)', (include) => {
+    const lp = prepare(), selection = useLivePreview.getState().selection!;
+    const capture = include ? { path: 'qa.png', dataUrl: 'data:image/png;base64,fixture', width: 1, height: 1, bytes: 1, kind: 'element' as const } : null;
+    lp.updateNote('c', selection.id, { text: 'Nota escrita', include, capture, confirmed: include });
+    useStore.setState({ activeConversationId: 'other' });
+    expect(useLivePreview.getState().notes.other).toBeUndefined();
+    useStore.setState({ activeConversationId: 'c' });
+    expect(useLivePreview.getState().notes.c).toMatchObject({ text: 'Nota escrita', include, capture, confirmed: include });
+    expect(useStore.getState().conversations[0].draft).toBe('Borrador previo');
+    lp.setLive({ space: 'p', alive: true, instance: 'i', document: 2 });
+    expect(useLivePreview.getState().notes.c).toMatchObject({ text: 'Nota escrita', invalidated: true, capture: null, confirmed: false });
+    lp.updateNote('c', selection.id + 1, { confirmed: true });
+    expect(useLivePreview.getState().notes.c.confirmed).toBe(false);
+  });
   it('prepara, añade y retira contexto sin enviar ni perder el borrador', () => {
     const send = vi.spyOn(api, 'sendMessage'); const lp = prepare();
     expect(useLivePreview.getState().selection?.conversationId).toBe('c');

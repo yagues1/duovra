@@ -81,6 +81,8 @@ export interface FileChange {
   newText?: string | null;
   /** Ediciones históricas ordenadas; nunca se interpretan como un único parche. */
   edits?: FileChange[];
+  /** Contenedor de archivos resueltos, frente a ediciones sucesivas de un solo archivo. */
+  aggregate?: boolean;
   partial?: boolean;
 }
 

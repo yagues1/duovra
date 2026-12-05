@@ -27,8 +27,17 @@ export function localLink(href: string, basePath = ''): { path: string; line?: n
   if (/^[a-z][a-z\d+.-]*:/i.test(value) && !/^[a-z]:\//i.test(value)) return undefined;
   if (!value) return undefined;
   const absolute = /^(?:[a-z]:\/|\/)/i.test(value);
-  const path = absolute ? value : basePath.slice(0, Math.max(0, basePath.lastIndexOf('/') + 1)) + value;
-  return { path: path.replace(/^(\.\/)+/, ''), line: Number.isSafeInteger(line) && line! > 0 ? line : undefined };
+  const base = basePath.replaceAll('\\', '/');
+  // Solo referencias relativas: las absolutas conservan su identidad para la autorización nativa.
+  const parts: string[] = [];
+  const combined = base.slice(0, Math.max(0, base.lastIndexOf('/') + 1)) + value;
+  if (!absolute) for (const part of combined.split('/')) {
+    if (!part || part === '.') continue;
+    if (part === '..') { if (!parts.length) return undefined; parts.pop(); }
+    else parts.push(part);
+  }
+  const path = absolute ? value : parts.join('/');
+  return path ? { path, line: Number.isSafeInteger(line) && line! > 0 ? line : undefined } : undefined;
 }
 
 /** Conserva el nombre real; la comparación Windows se limita a la raíz efectiva. */

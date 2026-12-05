@@ -16,16 +16,15 @@ export function ensurePreviewEvents() {
       lp.setLive(summary);
       if (!summary.alive && lp.open[summary.space]) lp.setOpen(summary.space, false);
     });
-    await listen<{ space: string; node?: number; info?: ElementInfo; instance?: string; document?: number; error?: string }>('live-preview://element', (event) => {
-      const { space, node, info, error, instance, document: doc } = event.payload;
+    await listen<{ space: string; node?: number; info?: ElementInfo; instance?: string; document?: number; generation?: number; error?: string }>('live-preview://element', (event) => {
+      const { space, node, info, error, instance, document: doc, generation } = event.payload;
       if (error) {
         useStore.getState().toast(errorText(error), 'error');
         return;
       }
-      if (node == null || !info) return;
+      if (node == null || !info || !instance || doc == null || generation == null) return;
       const lp = useLivePreview.getState();
-      lp.setElement(space, { node, info });
-      if (instance && doc != null) lp.prepareNote(space, instance, doc, info);
+      if (lp.setElement(space, { node, info, instance, document: doc, generation })) lp.prepareNote(space, instance, doc, info, generation);
     });
   }).catch(() => {
     started = false;

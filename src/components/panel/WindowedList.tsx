@@ -28,6 +28,7 @@ export function WindowedList<T>({ items, rowHeight, render, label, height = 320 
         return index >= start && index < end;
       });
       const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+      if (index < 0 || !buttons.length || event.target !== document.activeElement) return;
       const next = event.shiftKey ? start - 1 : end;
       if ((event.shiftKey ? index === 0 && start > 0 : index === buttons.length - 1 && end < items.length)) {
         event.preventDefault();

@@ -537,6 +537,8 @@ impl Db {
     fn recover_interrupted(&self) -> Result<()> {
         let mut c = self.conn.lock();
         let tx = c.transaction()?;
+        // Tras reconciliar el diario: limpia también huérfanos de versiones previas/copia antigua.
+        artifacts::prune_unreferenced(&tx)?;
         tx.execute(
             "INSERT INTO queue_pauses(conversation_id, reason, message_id)
              SELECT conversation_id, 'restart', id FROM messages WHERE status='running'
@@ -914,10 +916,14 @@ impl Db {
     }
 
     pub fn update_message_progress(&self, id: &str, content: &str, items: &Value) -> Result<()> {
-        self.conn.lock().execute(
+        let mut conn = self.conn.lock();
+        let tx = conn.transaction()?;
+        let items = artifacts::checkpoint_items(&tx, id, items)?;
+        tx.execute(
             "UPDATE messages SET content=?2, items=?3 WHERE id=?1 AND status='running'",
             params![id, content, items.to_string()],
         )?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -941,6 +947,7 @@ impl Db {
         c: &Connection, id: &str, content: &str, items: &Value, status: &str,
         error: Option<&str>, usage: &Value, model: Option<&str>,
     ) -> Result<Message> {
+        let items = artifacts::checkpoint_items(c, id, items)?;
         c.execute(
             "UPDATE messages SET content=?2, items=?3, status=?4, error=?5, usage=?6, completed_at=?7, model=COALESCE(?8, model) WHERE id=?1",
             params![id, content, items.to_string(), status, error, usage.to_string(), now_ms(), model],

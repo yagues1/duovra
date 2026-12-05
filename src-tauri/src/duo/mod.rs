@@ -319,6 +319,7 @@ pub fn without_run(history: &[crate::db::Message], duo_id: &str) -> Vec<crate::d
 
 /// Construye y lanza una fase. Debe llamarse con el cerrojo de la ejecución.
 async fn start_phase(studio: &Arc<Studio>, run: DuoRun, kind: &str, attempt: i64, extra: Option<&str>) -> Result<DuoRun> {
+    if kind == state::PHASE_REVIEW { validate_review(studio, &run).await?; }
     let cfg = config_of(&run)?;
     let agent = agent_of(&cfg, kind);
     let role = match kind {
@@ -464,8 +465,18 @@ async fn intervene(studio: &Arc<Studio>, run: DuoRun, resume: &str, detail: &str
 }
 
 /// Comprueba límites y pausa antes de dar el siguiente paso; después lo ejecuta.
+async fn validate_review(studio: &Arc<Studio>, run: &DuoRun) -> Result<()> {
+    if run.modality == state::QUICK { bail!("La modalidad Rápido no dispone de revisión."); }
+    let cfg = config_of(run)?;
+    cfg.validate()?;
+    let _: contract::Plan = serde_json::from_value(run.plan.clone())
+        .map_err(|_| anyhow!("No hay un plan validado para revisar."))?;
+    check_models(studio, &cfg, false).await
+}
+
 async fn advance(studio: &Arc<Studio>, run: DuoRun, step: &str, extra: Option<&str>) -> Result<DuoRun> {
     let cfg = config_of(&run)?;
+    if step == state::STEP_REVIEW { validate_review(studio, &run).await?; }
     if run.pause_requested {
         let run = studio.db.duo_update(&run.id, run.revision, |r| {
             r.set_state(state::PAUSED)?;
@@ -970,6 +981,7 @@ pub async fn act(studio: &Arc<Studio>, duo_id: &str, action: Action) -> Result<V
         Action::Resume { confirm_effects } => {
             if run.state != state::PAUSED && run.state != state::AWAITING_INTERVENTION { bail!("La ejecución no está pausada ni esperando tu decisión."); }
             let step = run.resume.clone().ok_or_else(|| anyhow!("No hay un paso desde el que continuar."))?;
+            if step == state::STEP_REVIEW { validate_review(studio, &run).await?; }
             if step == "finish" {
                 let built = studio.db.duo_phases(&run.id)?.into_iter().rev().find(|p| (p.kind == state::PHASE_BUILD || p.kind == state::PHASE_FIX) && p.status == "done")
                     .ok_or_else(|| anyhow!("No hay una construcción terminada."))?;
@@ -1007,6 +1019,7 @@ pub async fn act(studio: &Arc<Studio>, duo_id: &str, action: Action) -> Result<V
         Action::RerunReview => {
             let allowed = [state::AWAITING_INTERVENTION, state::PAUSED, state::INCOMPLETE, state::COMPLETED_WITH_NOTES];
             if !allowed.contains(&run.state.as_str()) { bail!("La revisión no se puede repetir en este estado."); }
+            validate_review(studio, &run).await?;
             if !studio.db.duo_phases(&run.id)?.iter().any(|p| (p.kind == state::PHASE_BUILD || p.kind == state::PHASE_FIX) && p.status == "done") {
                 bail!("No hay una construcción terminada que revisar.");
             }
@@ -1017,7 +1030,6 @@ pub async fn act(studio: &Arc<Studio>, duo_id: &str, action: Action) -> Result<V
                 r.retries = 0;
                 r.deadline = deadline_from(config_of(r).ok().and_then(|c| c.max_minutes));
                 r.limit_reached = None;
-                r.summary = Value::Null;
                 Ok(())
             })?;
             let run = advance(studio, run, state::STEP_REVIEW, None).await?;

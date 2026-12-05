@@ -14,7 +14,7 @@ import { trBackend } from '../../i18n/backend';
 import { effortLabel, fmtDuration, fmtTokens } from '../../lib/format';
 import { useDuo } from '../../state/duo';
 import {
-  canContinue, duoReviewStatus, duoVerification, goalCounts, goalLabel, goalOf, isRunning, isTerminal, levelLabel, modalityLabel, phaseLabel, severityLabel, stages, stateLabel, stateTone,
+  canContinue, hasReviewer, duoReviewStatus, duoVerification, goalCounts, goalLabel, goalOf, isRunning, isTerminal, levelLabel, modalityLabel, phaseLabel, severityLabel, stages, stateLabel, stateTone,
   testResultLabel,
   type DuoPhase, type DuoReview, type DuoView,
 } from '../../lib/duo';
@@ -84,7 +84,7 @@ export const DuoCard = memo(function DuoCard({ view }: { view: DuoView }) {
     }
   };
   const built = phases.some((p) => (p.kind === 'build' || p.kind === 'fix') && p.status === 'done');
-  const canRereview = (run.state === 'incomplete' || run.state === 'completedWithNotes' || run.state === 'awaitingIntervention' || run.state === 'paused') && built;
+  const canRereview = hasReviewer(run) && (run.state === 'incomplete' || run.state === 'completedWithNotes' || run.state === 'awaitingIntervention' || run.state === 'paused') && built;
   const continuable = built && canContinue(run.summary, run.state);
   const objective = run.plan?.objective || run.summary?.objective || run.request;
   const verification = duoReviewStatus(view);
@@ -129,7 +129,7 @@ export const DuoCard = memo(function DuoCard({ view }: { view: DuoView }) {
       {current && isRunning(run.state) && (
         <p className="duo-meta duo-now" data-agent={current.agent}>
           <AgentGlyph agent={current.agent} size={20} />
-          <span>{phaseAction(current)}</span>
+          <span role="status">{run.pauseRequested ? tr('Se pausará al terminar esta fase') : phaseAction(current)}</span>
           {run.modality === 'autonomous' && run.cycles > 0 && <span className="faint">· {tr('ciclo {n}', { n: run.cycles })}</span>}
           {current.messageId && <button type="button" className="duo-link" onClick={() => jumpTo(current.messageId)}>{tr('Ver en la conversación')}</button>}
         </p>
@@ -158,7 +158,7 @@ export const DuoCard = memo(function DuoCard({ view }: { view: DuoView }) {
             </button>
           </>
         )}
-        {(run.state === 'awaitingIntervention' || run.state === 'paused') && run.resume && (
+        {(run.state === 'awaitingIntervention' || run.state === 'paused') && run.resume && (run.resume !== 'review' || hasReviewer(run)) && (
           <button type="button" className="btn approval-primary" disabled={busy || (needsConfirm && !confirmed)}
             onClick={() => void run_({ kind: 'resume', confirmEffects: needsConfirm && confirmed })}>
             <CirclePlay size={14} aria-hidden /> {resumeLabel(run.resume)}

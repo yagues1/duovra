@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useStore, accountSelectionPending } from '../../state/store';
 import { useClaudeQuota as useSharedClaudeQuota } from '../../hooks/useClaudeQuota';
 import { useQuota } from '../../state/quota';
-import { codexPlan, codexWindows, summarize, quotaTone, formatQuotaPercent, type QuotaSummary, type QuotaWindowView } from '../../lib/quota';
+import { codexPlan, codexWindows, summarize, quotaTone, quotaReadingLabel, formatQuotaPercent, type QuotaSummary, type QuotaWindowView } from '../../lib/quota';
 import type { AgentId } from '../../lib/types';
 import { AGENT_NAME, fmtRelative } from '../../lib/format';
 import { besideDock } from '../activity/ActivityCenter';
@@ -190,7 +190,7 @@ function QuotaPanel({ agent, detail }: { agent: AgentId; detail: Detail }) {
       {(detail.receivedAt || detail.source) && (
         <p className="halo-note halo-meta">
           {[detail.source, detail.receivedAt ? tr('recibido {date}', { date: fmtRelative(detail.receivedAt) }) : null].filter(Boolean).join(' · ')}
-          {summary.state === 'stale' && ' · ' + (agent === 'claude' ? tr('la ventana se renovó desde entonces; se actualizará con el próximo turno') : tr('la ventana se renovó desde entonces'))}
+          {quotaReadingLabel(summary) && ' · ' + quotaReadingLabel(summary)}
         </p>
       )}
     </div>

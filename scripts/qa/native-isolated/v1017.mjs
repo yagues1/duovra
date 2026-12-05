@@ -11,7 +11,7 @@ export async function v1017Steps({ step, page, invoke, until, result, out, evide
   await invoke('set_setting', {key:'ui.language',value:'es'});
   await page.evaluate(()=>location.reload());
   await until(()=>page.evaluate(()=>document.documentElement.lang==='es'),'idioma explícito del perfil QA',15000);
-  const v = result.v1017 = { notTested: ['Cuota autenticada real: requiere autorización específica', 'Varios monitores y desconexión física', 'Reapertura del mismo perfil: el arnés exige un perfil nuevo por sesión'] };
+  const v = result.v1017 = { notTested: ['Cuota autenticada real: requiere autorización específica', 'Varios monitores y desconexión física'] };
   const prefix = join(out, basename(evidence, '.json') + '-1017-');
   const win = (action, extra = []) => JSON.parse(execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-File', join(here, 'window.ps1'), '-TargetPid', String(result.pid), '-Action', action, ...extra], { encoding: 'utf8', windowsHide: true, timeout: 20000 }).trim().split(/\r?\n/).at(-1));
   const click = (selector, pattern) => page.evaluate(([selector, pattern]) => {
@@ -47,9 +47,9 @@ export async function v1017Steps({ step, page, invoke, until, result, out, evide
     const assistant = messages.find((m) => m.role === 'assistant'); const refs = assistant.items.flatMap((i) => i.artifacts ?? []);
     assert.equal(refs.length, 1); assert(!JSON.stringify(assistant.items).includes('base64'));
     await reopen(c.id, 'IMAGE-1017'); await until(() => page.evaluate(() => document.querySelectorAll('.tool-image img').length === 1), 'imagen en el chat', 15000);
-    const original = await page.evaluate(() => document.querySelector('.tool-image img').src);
+    const original = (await invoke('tool_artifact_read', { id: refs[0].id, conversationId: c.id, messageId: assistant.id, space: 'qa-project' })).dataUrl;
     await page.evaluate(() => { const b = document.querySelector('.tool-image-open'); b.focus(); b.click(); });
-    await until(() => page.evaluate(() => !!document.querySelector('.tool-image-dialog[open]')), 'imagen ampliada', 5000);
+    await until(() => page.evaluate(() => !!document.querySelector('.tool-image-dialog[open] img')), 'original ampliado', 5000);
     assert.equal(await page.evaluate(() => document.querySelector('.tool-image-dialog img').src), original);
     await page.keyboard.press('Escape'); await until(() => page.evaluate(() => document.activeElement?.classList.contains('tool-image-open')), 'foco restituido', 5000);
     assert.equal((await invoke('tool_artifact_read', { id: refs[0].id, conversationId: c.id, messageId: assistant.id, space: 'qa-project' })).dataUrl, original);
@@ -89,6 +89,7 @@ export async function v1017Steps({ step, page, invoke, until, result, out, evide
       const secondPoint=await page.evaluate(()=>{const r=document.querySelector('.lp-frame').getBoundingClientRect();return{x:Math.round((r.x+90)*devicePixelRatio),y:Math.round((r.y+38)*devicePixelRatio)};});
       win('Click', ['-X', String(secondPoint.x), '-Y', String(secondPoint.y)]);
       await until(() => page.evaluate(() => !!document.querySelector('.lp-note textarea')), 'segunda selección', 10000);
+      await fill('.lp-note textarea', 'Nota nativa conservada');
       await page.evaluate(() => document.querySelector('.lp-note input').click());
       await page.evaluate(()=>{
         window.__DUOVRA_NATIVE_QA_IPC__.events=[];delete window.__DUOVRA_NATIVE_QA_IPC__.delay;
@@ -107,10 +108,38 @@ export async function v1017Steps({ step, page, invoke, until, result, out, evide
       assert(v.capture.width>=130&&v.capture.width<=150&&v.capture.height>=30&&v.capture.height<=45&&v.capture.lightFraction>0.4,JSON.stringify(v.capture));
       assert.equal(await page.evaluate(() => [...document.querySelectorAll('.lp-note button')].find(e=>e.textContent==='Añadir al chat').disabled), true);
       await page.evaluate(() => document.querySelector('.lp-note-capture input').click());
+      const chooseConversation=async title=>{
+        await page.evaluate(()=>document.querySelector('[aria-label="Mostrar conversaciones"]')?.click());
+        await until(()=>click('.tree-conv','^'+title+'$'),'cambio ordinario de conversación '+title,8000);
+      };
+      await chooseConversation('Imagen claude');
+      await until(()=>page.evaluate(()=>!document.querySelector('.lp-note textarea')),'nota aislada de otra conversación',8000);
+      await chooseConversation('Imagen codex');
+      await until(()=>page.evaluate(()=>document.querySelector('.lp-note textarea')?.value==='Nota nativa conservada'),'nota recuperada tras desmontar',8000);
+      assert(await page.evaluate(()=>document.querySelector('.lp-note-capture input')?.checked));
+      assert.equal(await page.evaluate(()=>document.querySelector('.composer-input').value),'Borrador previo');
+      v.noteConversationSwitch={text:true,confirmedCapture:true,generalDraft:true};
       await click('.lp-note button', '^Añadir al chat$');
       assert.equal(await page.evaluate(() => document.querySelectorAll('.lp-ref').length), 1);
       await page.screenshot({path:prefix+'nota-captura.png'});
       await page.evaluate(() => document.querySelector('.lp-ref button').click());
+      await page.evaluate(()=>document.querySelector('[aria-label="Ocultar conversaciones"]')?.click());
+      await page.evaluate(()=>document.querySelector('#workbench-toggle').click());
+      await until(()=>page.evaluate(()=>!!document.querySelector('.lp-frame')),'visor para invalidación',8000);
+      await until(()=>click('.lp-tools button','^Señalar$'),'tercera selección',5000);await delay(400);
+      const thirdPoint=await page.evaluate(()=>{const r=document.querySelector('.lp-frame').getBoundingClientRect();return{x:Math.round((r.x+90)*devicePixelRatio),y:Math.round((r.y+38)*devicePixelRatio)};});
+      win('Click',['-X',String(thirdPoint.x),'-Y',String(thirdPoint.y)]);
+      await until(()=>page.evaluate(()=>!!document.querySelector('.lp-note textarea')),'nota antes de navegar',10000);
+      await fill('.lp-note textarea','Texto recuperable tras navegar');
+      const beforeDocument=(await invoke('live_preview_state',{space:'qa-project'})).document;
+      await invoke('live_preview_action',{space:'qa-project',action:'reload'});
+      await until(async()=>{const s=await invoke('live_preview_state',{space:'qa-project'});return s.document>beforeDocument&&!s.nav.loading;},'nuevo documento efectivo',10000);
+      await until(()=>page.evaluate(()=>!document.querySelector('.lp-note textarea')),'referencia obsoleta invalidada',8000);
+      assert(await page.evaluate(()=>document.querySelector('.lp-note')?.textContent.includes('Texto recuperable tras navegar')));
+      await page.evaluate(()=>document.querySelector('#workbench-toggle').click());
+      await until(()=>click('.lp-tools button','^Señalar$'),'inspección sin nueva selección',5000);
+      assert.equal(await page.evaluate(()=>document.querySelectorAll('.lp-tools [aria-label="Elemento seleccionado"]').length),0);
+      v.selectionInvalidation={documentChanged:true,textRecovered:true,staleElementUnavailable:true};
     } finally { await invoke('live_preview_close', { space: 'qa-project' }); await new Promise((ok) => server.close(ok)); }
   });
   await step('1.0.17 · objetivo parcial, revisión con notas y respuestas completas', async () => {

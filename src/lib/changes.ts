@@ -17,7 +17,7 @@ export function changePath(path: string, root?: string, foldCase = true): string
 }
 
 /** Cabeceras Git entrecomilladas (incluido UTF-8 octal), sin evaluar escapes como código. */
-function patchPath(text: string): string | undefined {
+function patchPath(text: string, prefix = true): string | undefined {
   let path = text.split('\t', 1)[0];
   if (path.startsWith('"')) {
     const bytes: number[] = [];
@@ -32,10 +32,10 @@ function patchPath(text: string): string | undefined {
     path = new TextDecoder().decode(new Uint8Array(bytes));
   }
   if (path === '/dev/null') return undefined;
-  return path.replace(/^[ab]\//, '');
+  return prefix ? path.replace(/^[ab][\\/]/, '') : path;
 }
 
-export function splitTurnDiff(diff: string): FileChange[] {
+export function splitTurnDiff(diff: string, knownPaths: string[] = []): FileChange[] {
   // Git diffs son la fuente inequívoca. Los diffs sin diff --git solo admiten una pareja de cabeceras.
   const blocks = diff.replace(/\r\n/g, '\n').split(/(?=^diff --git )/m).filter(Boolean);
   if (blocks.length === 1 && !blocks[0].startsWith('diff --git ') && (blocks[0].match(/^--- /gm)?.length ?? 0) > 1) return [];
@@ -47,6 +47,22 @@ export function splitTurnDiff(diff: string): FileChange[] {
     if (!path) {
       const header = /^diff --git ("(?:\\.|[^"])*"|\S+) ("(?:\\.|[^"])*"|\S+)$/m.exec(block);
       path = header && patchPath(header[2]) || undefined;
+      if (!path) {
+        // Git no entrecomilla los espacios. Enumera parejas completas, nunca basenames.
+        const raw = /^diff --git (.+)$/m.exec(block)?.[1];
+        const pairs: { old: string; next: string }[] = [];
+        if (raw) for (let i = 1; i < raw.length; i++) {
+          if (raw[i] !== ' ') continue;
+          const a = raw.slice(0, i), b = raw.slice(i + 1);
+          if (!/^(a[\\/]|"a[\\/])/.test(a) || !/^(b[\\/]|"b[\\/])/.test(b)) continue;
+          const oldPath = patchPath(a), nextPath = patchPath(b);
+          if (oldPath && nextPath) pairs.push({ old: oldPath.replaceAll('\\', '/'), next: nextPath.replaceAll('\\', '/') });
+        }
+        const renamed = /^rename to (.+)$/m.exec(block)?.[1];
+        const target = renamed ? patchPath(renamed, false) : undefined;
+        const candidates = pairs.filter((p) => target ? p.next === target : p.old === p.next || knownPaths.some((k) => changePath(k, undefined, false) === p.next));
+        if (candidates.length === 1) path = candidates[0].next;
+      }
     }
     if (path) result.push({ path, kind: old === '/dev/null' ? 'add' : next === '/dev/null' ? 'delete' : 'update', diff: block });
   }
@@ -63,13 +79,17 @@ export function changeInfo(change: FileChange): ChangeInfo {
     const parts = change.edits.map(changeInfo);
     const known = parts.filter((p) => p.stats);
     info = { state: known.length ? 'partial' : 'unavailable', stats: known.length ? known.reduce((a, p) => ({ added: a.added + p.stats!.added, removed: a.removed + p.stats!.removed }), { added: 0, removed: 0 }) : undefined };
+    if (change.aggregate) {
+      const binary = parts.some((p) => p.binary);
+      info = { ...info, state: parts.every((p) => p.state === 'unavailable') ? 'unavailable' : parts.some((p) => p.state === 'unavailable' || p.state === 'partial') || binary && known.length > 0 ? 'partial' : parts.every((p) => p.state === 'empty') ? 'empty' : 'available', ...(binary && !known.length ? { binary: true } : {}) };
+    }
   } else if (change.diff != null) info = unifiedInfo(change.diff);
   else if (change.oldText != null && change.newText != null || change.kind === 'add' && change.newText != null || change.kind === 'delete' && change.oldText != null) {
     const lines = changeLines(change);
     const stats = diffStats(lines);
     info = { state: lines[0]?.type === 'meta' ? 'partial' : stats.added || stats.removed ? 'available' : 'empty', stats };
   } else info = { state: 'unavailable' };
-  if (change.partial && info.stats) info = { ...info, state: 'partial' };
+  if (change.partial) info = { ...info, state: 'partial' };
   infos.set(change, info);
   return info;
 }
@@ -109,13 +129,12 @@ export function changeLines(change: FileChange): DiffLine[] {
   return lines;
 }
 
-interface TurnChanges { changes: FileChange[]; total: ChangeInfo; turnDiff?: string }
+interface TurnChanges { changes: FileChange[]; total: ChangeInfo; turnDiff?: string; full: FileChange }
 const turns = new WeakMap<TimelineItem[], { root?: string; result: TurnChanges }>();
 export function resolveTurnChanges(items: TimelineItem[], root?: string): TurnChanges {
   const cached = turns.get(items);
   if (cached && cached.root === root) return cached.result;
   const turnDiff = items.findLast((i) => i.kind === 'diff' && i.diff != null)?.diff ?? undefined;
-  const patches = turnDiff == null ? [] : splitTurnDiff(turnDiff);
   const byPath = new Map<string, FileChange[]>();
   for (const item of items) {
     if (item.kind !== 'file_change' || item.status !== 'completed') continue;
@@ -125,6 +144,7 @@ export function resolveTurnChanges(items: TimelineItem[], root?: string): TurnCh
       list.push(change); byPath.set(key, list);
     }
   }
+  const patches = turnDiff == null ? [] : splitTurnDiff(turnDiff, [...byPath.keys()]);
   const patchGroups = new Map<string, FileChange[]>();
   for (const patch of patches) {
     const key = changePath(patch.path, root, false);
@@ -149,9 +169,10 @@ export function resolveTurnChanges(items: TimelineItem[], root?: string): TurnCh
   }
   for (const [key, list] of patchGroups) if (!consumed.has(key)) changes.push(list.length === 1 ? list[0] : { path: list[0].path, kind: 'update', edits: list });
   if (!changes.length && turnDiff != null) changes.push({ path: TURN_DIFF_PATH, kind: 'update', diff: turnDiff });
+  const unresolved = turnDiff?.trim() && patches.length < (turnDiff.match(/^diff --git /gm)?.length ?? 0);
   const parts = changes.map(changeInfo);
   const known = parts.filter((p) => p.stats);
-  const incomplete = parts.some((p) => p.state === 'partial' || p.state === 'unavailable');
+  const incomplete = !!unresolved || parts.some((p) => p.state === 'partial' || p.state === 'unavailable');
   const binary = parts.some((p) => p.binary);
   const anyAvailable = parts.some((p) => p.state !== 'unavailable');
   let total: ChangeInfo = { state: !anyAvailable ? 'unavailable' : incomplete || binary && known.length ? 'partial' : parts.every((p) => p.state === 'empty') ? 'empty' : 'available',
@@ -161,10 +182,13 @@ export function resolveTurnChanges(items: TimelineItem[], root?: string): TurnCh
     const general = unifiedInfo(turnDiff);
     // Con rutas resueltas se suman los archivos complementarios una vez. Un general que omite
     // otra ruta conocida no debe borrar sus estadísticas. Sin rutas solo acredita el total global.
-    if (!patches.length && general.stats) total = { ...general, state: total.state === 'partial' || total.state === 'unavailable' ? 'partial' : general.state };
+    if (changes.length === 1 && changes[0].path === TURN_DIFF_PATH && general.stats) total = general;
     else if (general.state === 'partial' && total.state !== 'unavailable') total = { ...total, state: 'partial' };
   }
-  const result = { changes, total, turnDiff };
+  const full: FileChange = { path: TURN_DIFF_PATH, kind: 'update', edits: changes, aggregate: true, partial: total.state === 'partial' };
+  // El contenedor general comparte exactamente el contrato y las estadísticas del resumen.
+  infos.set(full, total);
+  const result = { changes, total, turnDiff, full };
   turns.set(items, { root, result });
   return result;
 }

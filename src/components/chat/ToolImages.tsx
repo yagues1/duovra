@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Expand, X } from 'lucide-react';
-import { invoke } from '../../lib/tauriTransport';
+import { readToolImage } from '../../lib/toolImageReads';
 import type { ArtifactRef, Message, TimelineItem } from '../../lib/types';
 import { useStore } from '../../state/store';
 import { spaceOf } from '../../lib/worktrees';
@@ -16,28 +16,47 @@ export function ToolImages({ items, message }: { items: TimelineItem[]; message:
 function ToolImage({ artifact, message, space }: { artifact: ArtifactRef; message: Message; space: string }) {
   const [url, setUrl] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
+  const [near, setNear] = useState(false), [retry, setRetry] = useState(0);
+  const [original, setOriginal] = useState<string | null>(null), [error, setError] = useState(false);
+  const card = useRef<HTMLElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   useEffect(() => {
+    const observer = new IntersectionObserver(([entry]) => setNear(entry.isIntersecting), { rootMargin: '240px' });
+    observer.observe(card.current!);
+    return () => observer.disconnect();
+  }, []);
+  useEffect(() => {
     let active = true;
+    const current = () => active && useStore.getState().activeConversationId === message.conversationId;
     setUrl(null);
-    void invoke<{ dataUrl: string }>('tool_artifact_read', { id: artifact.id, conversationId: message.conversationId, messageId: message.id, space }).then(
-      (data) => { if (active) setUrl(data.dataUrl); }, () => undefined,
+    setError(false);
+    if (near) void readToolImage({ id: artifact.id, conversationId: message.conversationId, messageId: message.id, space }, true, current).then(
+      (data) => { if (current()) setUrl(data); }, () => { if (current()) setError(true); },
     );
     return () => { active = false; };
-  }, [artifact.id, message.id, message.conversationId, space]);
+  }, [near, artifact.id, message.id, message.conversationId, space, retry]);
+  useEffect(() => {
+    let active = true;
+    const current = () => active && useStore.getState().activeConversationId === message.conversationId;
+    if (expanded) void readToolImage({ id: artifact.id, conversationId: message.conversationId, messageId: message.id, space }, false, current).then(
+      (data) => { if (current()) setOriginal(data); }, () => { if (current()) setError(true); },
+    );
+    else setOriginal(null);
+    return () => { active = false; };
+  }, [expanded, artifact.id, message.id, message.conversationId, space, retry]);
   const title = artifact.provenance === 'capture' ? tr('Captura tomada') : artifact.provenance === 'opened' ? tr('Imagen abierta') : tr('Imagen de herramienta');
-  if (!url) return null;
-  return <figure className="tool-image">
+  return <figure ref={card} className="tool-image">
     <figcaption>{title}</figcaption>
-    <button ref={button} type="button" className="tool-image-open" aria-label={tr('Ampliar imagen')} onClick={() => setExpanded(true)}>
-      <img src={url} alt={title} width={artifact.width} height={artifact.height} loading="lazy" />
+    {error && <p role="status">{tr('Imagen no disponible')} <button type="button" onClick={() => setRetry((n) => n + 1)}>{tr('Reintentar')}</button></p>}
+    <button ref={button} type="button" className="tool-image-open" disabled={!url} aria-label={tr('Ampliar imagen')} onClick={() => setExpanded(true)}>
+      {url ? <img src={url} alt={title} width={artifact.width} height={artifact.height} /> : <span style={{ display: 'block', height: Math.min(240, artifact.height), minWidth: 120 }} aria-hidden />}
       <span>{artifact.mime === 'image/png' ? 'PNG' : 'JPEG'} · {artifact.width} × {artifact.height}<Expand size={14} aria-hidden /></span>
     </button>
-    {expanded && <ImageDialog url={url} title={title} close={() => { setExpanded(false); requestAnimationFrame(() => button.current?.focus({ preventScroll: true })); }} />}
+    {expanded && <ImageDialog url={original} title={title} error={error} retry={() => setRetry((n) => n + 1)} close={() => { setExpanded(false); setOriginal(null); requestAnimationFrame(() => button.current?.focus({ preventScroll: true })); }} />}
   </figure>;
 }
 
-function ImageDialog({ url, title, close }: { url: string; title: string; close: () => void }) {
+function ImageDialog({ url, title, close, error, retry }: { url: string | null; title: string; close: () => void; error: boolean; retry: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const el = dialog.current!; el.showModal();
@@ -45,6 +64,6 @@ function ImageDialog({ url, title, close }: { url: string; title: string; close:
   }, []);
   return createPortal(<dialog ref={dialog} className="tool-image-dialog surface-popup" aria-label={title} onCancel={(e) => { e.preventDefault(); close(); }} onClick={(e) => { if (e.target === e.currentTarget) close(); }}>
     <header><span>{title}</span><button type="button" className="btn-icon" aria-label={tr('Cerrar')} onClick={close}><X size={17} aria-hidden /></button></header>
-    <img src={url} alt={title} />
+    {url ? <img src={url} alt={title} /> : <p role="status">{error ? tr('Imagen no disponible') : tr('Cargando…')}{error && <button type="button" onClick={retry}>{tr('Reintentar')}</button>}</p>}
   </dialog>, document.body);
 }

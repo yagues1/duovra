@@ -19,12 +19,14 @@ export interface LpSummary {
   alive: boolean;
   instance?: string;
   document?: number;
+  generation?: number;
   nav?: LpNav;
   counts?: { errors: number; warnings: number; failed: number };
   seq?: number;
   notices?: LpNotice[];
   detached?: boolean;
   inspecting?: boolean;
+  selecting?: boolean;
   mobile?: boolean;
   server?: LpServerBrief | null;
 }
@@ -219,7 +221,7 @@ export function fitViewport(v: Viewport, room: { width: number; height: number }
 // ── Contexto para el agente ─────────────────────────────────────────────────────────────────
 
 export type PreviewRef =
-  | { id: string; space: string; kind: 'element'; info: ElementInfo; capture: Capture | null; note?: string; instance?: string; document?: number }
+  | { id: string; space: string; kind: 'element'; info: ElementInfo; capture: Capture | null; note?: string; instance?: string; document?: number; generation?: number; selectionId?: number }
   | { id: string; space: string; kind: 'console'; entry: ConsoleEntry; page: string }
   | { id: string; space: string; kind: 'network'; entry: NetEntry; page: string }
   | { id: string; space: string; kind: 'capture'; capture: Capture; page: string };

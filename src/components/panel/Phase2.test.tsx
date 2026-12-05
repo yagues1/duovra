@@ -21,7 +21,7 @@ describe('C01–C06 · contratos de representación compartidos', () => {
     const entries = [...Array.from({ length: 4 }, (_, i) => ({ path: `tracked${i}`, index: i === 0 ? 'M' : '.', worktree: 'M' })), ...Array.from({ length: 996 }, (_, i) => ({ path: `new${i}`, index: '.', worktree: '?' }))];
     const text = html(<WorkspaceGit projectId="p" result={{ data: { repository: true, branch: 'qa', initial: false, limited: false, entries }, pending: false, untrackedPending: false }} refresh={() => {}} />);
     const plain = text.replace(/<[^>]*>/g, '');
-    expect(plain).toContain('Modificados · 4'); expect(plain).toContain('Nuevos · 996');
+    expect(plain).toContain('Seguidos con cambios · 4'); expect(plain).toContain('Sin seguimiento · 996');
     expect(text).toContain('1000 rutas afectadas');
     expect((text.match(/class="workspace-row"/g) ?? []).length).toBeLessThan(80);
   });

@@ -63,7 +63,8 @@ impl PendingResult {
             return Ok(Disposition::Obsolete);
         }
         if existing.status != "running" {
-            if existing.status == self.status && existing.content == self.content && existing.items == self.items
+            let items = super::artifacts::checkpoint_items(&db.conn.lock(), &self.message_id, &self.items)?;
+            if existing.status == self.status && existing.content == self.content && existing.items == items
                 && existing.error == self.error && existing.usage == self.usage
                 && self.model.as_ref().map_or(true, |m| existing.model.as_ref() == Some(m)) {
                 return Ok(Disposition::Confirmed);

@@ -24,7 +24,7 @@ import { normalizeCatalog } from '../../lib/catalog';
 import { effortLabel } from '../../lib/format';
 import { claudeModes, codexApprovals, codexSandboxes, permissionsFor, type PermissionOption, type Permissions } from '../../lib/permissions';
 import {
-  DUO_KEYS, DUO_MODALITIES, FAMILY_LABEL, ROLE_AGENT, roleAgent, duoLimits, duoModality, modalityLabel, resolveRole,
+  DUO_KEYS, DUO_MODALITIES, FAMILY_LABEL, ROLE_AGENT, roleAgent, duoLimits, duoModality, modalityLabel, resolveRole, switchRoleProvider, editRolePreference, roleFallback,
   type DuoModality, type DuoRole, type RoleConfig,
 } from '../../lib/duo';
 import type { Conversation } from '../../lib/types';
@@ -63,9 +63,7 @@ export function DuoConfigPanel({ conv }: { conv?: Conversation }) {
           const next = agent === 'claude' ? 'codex' : 'claude';
           return <div key={role} className="duo-role-slot">{index > 0 && <span className="duo-role-arrow" aria-hidden>→</span>}
             <button type="button" aria-label={tr('{agent}: {role}. Cambiar a {next}', { agent: agent === 'claude' ? 'Claude' : 'Codex', role: roleName(role), next: next === 'claude' ? 'Claude' : 'Codex' })} onClick={() => {
-              void setSetting(DUO_KEYS[role], { agent: next, model: '', effort: null });
-              const fallback = { ...((settings[DUO_KEYS.fallback] ?? {}) as Record<string, unknown>) }; delete fallback[role];
-              void setSetting(DUO_KEYS.fallback, fallback);
+              void setSetting(DUO_KEYS[role], switchRoleProvider(role, useStore.getState().settings));
               setAdvanced(true);
             }}><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden><path d={PROVIDER_LOGO_PATH[agent]} fill="currentColor" /></svg><span>{roleName(role)}</span></button>
           </div>;
@@ -109,21 +107,18 @@ function RoleRow({ role, idle }: { role: DuoRole; idle: boolean }) {
   const setSetting = useStore((s) => s.setSetting);
   const models = useMemo(() => (catalog && catalog !== 'loading' ? catalogModels(normalizeCatalog(catalog)) : null), [catalog]);
   const chosen = settings[DUO_KEYS[role]] as RoleConfig | null | undefined;
-  const fallbacks = (settings[DUO_KEYS.fallback] ?? {}) as Partial<Record<DuoRole, RoleConfig>>;
+  const fallback = roleFallback(role, settings);
   const resolved = resolveRole(role, models, settings);
   const current = resolved.status === 'ok' ? resolved.model : null;
   const options = models ?? [];
   const name = roleName(role);
   const agentName = agent === 'claude' ? 'Claude Code' : 'Codex';
   const setRole = (patch: Partial<RoleConfig>) => {
-    const next = { agent, model: chosen?.model ?? '', effort: chosen?.effort ?? null, ...patch };
+    const next = editRolePreference(role, useStore.getState().settings, patch);
     void setSetting(DUO_KEYS[role], next);
   };
   const setFallback = (model: string) => {
-    const next = { ...fallbacks };
-    if (model) next[role] = { model, effort: null };
-    else delete next[role];
-    void setSetting(DUO_KEYS.fallback, Object.keys(next).length ? next : null);
+    void setSetting(DUO_KEYS[role], editRolePreference(role, useStore.getState().settings, { fallback: model ? { model, effort: null } : null }));
   };
   return (
     <div className="duo-agent" data-idle={idle || undefined} data-status={resolved.status}
@@ -145,11 +140,11 @@ function RoleRow({ role, idle }: { role: DuoRole; idle: boolean }) {
           options={[{ value: '', label: tr('Predeterminado') }, ...current.efforts.map((e) => ({ value: e, label: effortLabel(e) }))]} />
       ) : <span className="duo-agent-effort" aria-hidden />}
       {resolved.status === 'ok' && resolved.note && <p className="duo-agent-note">{resolved.note}</p>}
-      {(resolved.status === 'unavailable' || fallbacks[role]) && (
+      {(resolved.status === 'unavailable' || fallback) && (
         <div className="duo-agent-fallback">
           {resolved.status === 'unavailable' && <p className="duo-config-warn"><TriangleAlert size={12} aria-hidden /> <span>{resolved.reason}</span></p>}
-          <Select label={tr('Modelo alternativo autorizado para el {role}', { role: name })} value={fallbacks[role]?.model ?? ''} onChange={setFallback}
-            invalid={resolved.status === 'unavailable' && !fallbacks[role]}
+          <Select label={tr('Modelo alternativo autorizado para el {role}', { role: name })} value={fallback?.model ?? ''} onChange={setFallback}
+            invalid={resolved.status === 'unavailable' && !fallback}
             options={[{ value: '', label: tr('Sin alternativo (no sustituir)') }, ...options.map((m) => ({ value: m.id, label: tr('Alternativo: {model}', { model: m.label || m.id }) }))]} />
         </div>
       )}

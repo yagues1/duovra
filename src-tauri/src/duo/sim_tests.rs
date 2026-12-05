@@ -467,6 +467,7 @@ async fn pausa_en_un_punto_seguro_y_reanudacion() {
     let id = duo.start(state::VERIFIED, json!({})).await;
     duo.sim.until("construcción en curso", Duration::from_secs(40), |s| (s.studio.db.duo_get(&id).unwrap().state == state::BUILDING).then_some(())).await;
     act(&duo.sim.studio, &id, Action::Pause).await.unwrap();
+    assert!(duo.sim.studio.db.duo_get(&id).unwrap().pause_requested, "DX-14: acuse durable antes de terminar la fase");
     let run = duo.until_state(&id, &[state::PAUSED, state::COMPLETED, state::FAILED]).await;
     assert_eq!(run.state, state::PAUSED);
     assert_eq!(run.resume.as_deref(), Some(state::STEP_REVIEW));
@@ -474,6 +475,31 @@ async fn pausa_en_un_punto_seguro_y_reanudacion() {
     act(&duo.sim.studio, &id, Action::Resume { confirm_effects: false }).await.unwrap();
     let run = duo.until_state(&id, &[state::COMPLETED, state::FAILED, state::AWAITING_INTERVENTION]).await;
     assert_eq!(run.state, state::COMPLETED, "{:?}", run.detail);
+}
+
+#[tokio::test]
+async fn dx17_rechaza_revision_invalida_sin_perder_resultado() {
+    let duo = Duo::new("dx17", "");
+    let id = duo.start(state::QUICK, json!({"reviewer":{"model":"","effort":null}})).await;
+    let run = duo.until_state(&id, &[state::COMPLETED,state::COMPLETED_WITH_NOTES,state::INCOMPLETE]).await;
+    let preserved=run.summary.clone();
+    // IPC directo: incluso un estado que permitiría reabrir no convierte Rápido en revisión.
+    duo.sim.studio.db.exec_for_tests(&format!("UPDATE duo_runs SET state='completedWithNotes' WHERE id='{id}'")).unwrap();
+    let before=duo.sim.studio.db.duo_get(&id).unwrap();
+    assert!(act(&duo.sim.studio,&id,Action::RerunReview).await.unwrap_err().to_string().contains("Rápido"));
+    let after=duo.sim.studio.db.duo_get(&id).unwrap();
+    assert_eq!(after.revision,before.revision); assert_eq!(after.summary,preserved);
+    // Revisor vacío, modelo obsoleto y fallo de preparación: ningún resultado se borra.
+    for (model, clear_plan) in [("",false),("obsolete-model",false),("haiku",true)] {
+        let mut cfg=config_of(&before).unwrap(); cfg.reviewer.model=model.into(); cfg.reviewer.effort=None;
+        let cfg=serde_json::to_string(&cfg).unwrap().replace('\'',"''");
+        let plan=if clear_plan { ",plan='null'" } else { "" };
+        duo.sim.studio.db.exec_for_tests(&format!("UPDATE duo_runs SET modality='verified',config='{cfg}'{plan} WHERE id='{id}'")).unwrap();
+        let before=duo.sim.studio.db.duo_get(&id).unwrap();
+        assert!(act(&duo.sim.studio,&id,Action::RerunReview).await.is_err());
+        let after=duo.sim.studio.db.duo_get(&id).unwrap();
+        assert_eq!(after.revision,before.revision); assert_eq!(after.state,before.state); assert_eq!(after.summary,preserved);
+    }
 }
 
 #[tokio::test]

@@ -1,6 +1,7 @@
 // Estado global de la interfaz (Zustand). El backend es la fuente de verdad: este almacén
 // refleja la base de datos y los eventos de ejecución en curso.
 import { create } from 'zustand';
+import { invalidateToolImages } from '../lib/toolImageReads';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { api, errorText, type SendResult } from '../lib/ipc';
 import { normalizeCatalog } from '../lib/catalog';
@@ -1517,6 +1518,7 @@ export const useStore = create<State>((set, get) => ({
         return;
       }
       case 'artifactVisibility': {
+        invalidateToolImages();
         const cid = ev.conversationId!;
         const strip = (items: TimelineItem[]) => items.map((item) => item.id === ev.itemId ? { ...item, artifacts: [] } : item);
         set((st) => ({ messages: { ...st.messages, [cid]: (st.messages[cid] ?? []).map((m) => m.id === ev.messageId ? { ...m, items: strip(m.items ?? []) } : m) },
@@ -1666,3 +1668,8 @@ function planRequest(conv: Conversation, agent: AgentId, text: string, workMode:
     speed: speedFor(prefs, state.catalogs[agent], state.settings), permissions: permissionsFor(conv, agent, state.settings), workMode,
   };
 }
+
+// Cambiar de contexto invalida también las respuestas y miniaturas efímeras pendientes.
+useStore.subscribe((state, previous) => {
+  if (state.activeConversationId !== previous.activeConversationId || state.activeProjectId !== previous.activeProjectId) invalidateToolImages();
+});

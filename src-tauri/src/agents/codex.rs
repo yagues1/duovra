@@ -151,19 +151,24 @@ impl CodexServer {
             let studio = Arc::downgrade(&studio);
             tauri::async_runtime::spawn(async move {
                 let mut lines = super::protocol::Lines::new(stdout);
-                while let Ok(Some(line)) = lines.next_line().await {
+                let stream_error = loop {
+                    let line = match lines.next_line().await {
+                        Ok(Some(line)) => line,
+                        Ok(None) => break None,
+                        Err(error) => break Some(error.to_string()),
+                    };
                     if line.trim().is_empty() {
                         continue;
                     }
-                    let (Some(studio), Some(server)) = (studio.upgrade(), server.upgrade()) else { break };
+                    let (Some(studio), Some(server)) = (studio.upgrade(), server.upgrade()) else { break None };
                     match serde_json::from_str::<Value>(&line) {
                         Ok(msg) => handle_message(&studio, &server, msg).await,
                         Err(_) => continue,
                     }
-                }
+                };
                 if let (Some(studio), Some(server)) = (studio.upgrade(), server.upgrade()) {
                     if let Some(child) = server._child.lock().as_mut() { let _ = child.start_kill(); }
-                    let tail = last_err.lock().join("\n");
+                    let tail = [stream_error.unwrap_or_default(), last_err.lock().join("\n")].join("\n");
                     server.on_exit(&studio, &tail).await;
                 }
             });

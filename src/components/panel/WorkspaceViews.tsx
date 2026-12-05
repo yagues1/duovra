@@ -111,7 +111,7 @@ function Directory({ active, projectId, path, revision, changes }: {
 
 const scopes = () => [['staged', tr('Preparados (staged)')], ['unstaged', tr('Sin preparar (unstaged)')], ['untracked', tr('Sin seguimiento')]] as const;
 export function WorkspaceGit({ projectId, result, refresh, agentChanges }: {
-  projectId: string; result: { data?: GitStatus; error?: string; pending: boolean; untrackedPending?: boolean; untrackedError?: string; untrackedLimited?: boolean }; refresh: () => void; agentChanges?: ReactNode;
+  projectId: string; result: { data?: GitStatus; error?: string; pending: boolean; untrackedPending?: boolean; untrackedError?: string; untrackedLimited?: boolean; retryTracked?: () => void; retryUntracked?: () => void }; refresh: () => void; agentChanges?: ReactNode;
 }) {
   const status = result.data;
   const entries = status?.entries ?? [];
@@ -127,16 +127,17 @@ export function WorkspaceGit({ projectId, result, refresh, agentChanges }: {
       {agentChanges}
       {result.pending && !status && <p className="workspace-note" role="status">{tr('Consultando Git…')}</p>}
       {result.pending && status && <p className="workspace-note" role="status">{tr('Actualizando Git…')}</p>}
-      {result.error && <p className="workspace-note" role="status">{result.error}</p>}
+      {result.error && <p className="workspace-note" role="status">{result.error} {result.retryTracked && <RefreshButton label={tr('Reintentar seguidos')} onClick={result.retryTracked} />}</p>}
+      {result.untrackedError && result.retryUntracked && <RefreshButton label={tr('Reintentar sin seguimiento')} onClick={result.retryUntracked} />}
       {status && !status.repository && <p className="workspace-note">{tr('La carpeta no pertenece a un repositorio Git.')}</p>}
       {status?.repository && <>
         <p className="workspace-note">{status.initial && tr('Rama sin commits') + ' · '}
           {tr('Git')}
         </p>
-        <p className="workspace-note" role="status">{tr('Modificados')} · {status.limited ? tr('Al menos {n}', { n: modified }) : modified}<br />
-          {tr('Nuevos')} · {result.untrackedPending ? tr('Consultando archivos nuevos…') : result.untrackedError ?? (result.untrackedLimited ? tr('Al menos {n}', { n: created }) : created)}
+        <p className="workspace-note" role="status">{tr('Seguidos con cambios')} · {result.error ?? (result.pending ? tr('Consultando Git…') : status.limited ? tr('Al menos {n}', { n: modified }) : modified)}<br />
+          {tr('Sin seguimiento')} · {result.untrackedPending ? tr('Consultando archivos nuevos…') : result.untrackedError ?? (result.untrackedLimited ? tr('Al menos {n}', { n: created }) : created)}
         </p>
-        {!result.untrackedPending && !result.untrackedError && <p className="workspace-note">{status.limited || result.untrackedLimited ? tr('Al menos {n} rutas afectadas', { n: new Set(paths).size }) : tr('{n} rutas afectadas', { n: new Set(paths).size })}</p>}
+        {!result.untrackedPending && !result.pending && <p className="workspace-note">{status.limited || result.untrackedLimited || result.error || result.untrackedError ? tr('Al menos {n} rutas afectadas', { n: new Set(paths).size }) : tr('{n} rutas afectadas', { n: new Set(paths).size })}</p>}
         {status.limited && <p className="workspace-note">{tr('La lista está limitada.')}</p>}
         {result.untrackedLimited && <p className="workspace-note">{tr('La enumeración de archivos nuevos es incompleta.')}</p>}
         {scopes().map(([scope, title]) => {

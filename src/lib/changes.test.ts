@@ -7,6 +7,35 @@ const files = (changes: FileChange[]): TimelineItem => ({ id: 'files', kind: 'fi
 const general = (diff: string): TimelineItem => ({ id: 'diff', kind: 'diff', status: 'completed', diff });
 
 describe('C02 · contrato común de cambios históricos', () => {
+  it.each(['complete', 'partial', 'empty', 'absent'])('DX-07: el visor general conserva ambas rutas con agregado %s', (mode) => {
+    const individual = files(['uno/a.ts', 'dos/a.ts'].map((path) => ({ path, kind: 'update', oldText: 'old', newText: 'new' })));
+    const items = mode === 'absent' ? [individual] : [individual, general(mode === 'complete' ? patch('uno/a.ts') + patch('dos/a.ts') : mode === 'partial' ? patch('uno/a.ts') : '')];
+    const result = resolveTurnChanges(items);
+    expect(result.changes).toHaveLength(2);
+    expect(result.full.edits).toBe(result.changes);
+    expect(changeInfo(result.full)).toEqual(result.total);
+    expect(changeInfo(JSON.parse(JSON.stringify(result.full)))).toEqual(result.total);
+    expect(result.total.stats).toEqual({ added: 2, removed: 2 });
+    expect(changeLines(result.full).filter((l) => l.type === 'add')).toHaveLength(2);
+    expect(result.changes.every((c) => changeLines(c).length)).toBe(true);
+  });
+  it('DX-07: cobertura desconocida se declara parcial y sin falsos ceros', () => {
+    const result = resolveTurnChanges([files([{ path: 'a', kind: 'update' }, { path: 'b', kind: 'update' }]), general('')]);
+    expect(result.total).toEqual({ state: 'unavailable', stats: undefined });
+    expect(changeInfo(result.full).stats).toBeUndefined();
+    expect(result.full.edits?.map((e) => e.path)).toEqual(['a', 'b']);
+  });
+  it.each(['a path.png', 'one/same name.png', 'two/same name.png'])('DX-08: binario con espacios %s', (path) => {
+    const diff = `diff --git a/${path} b/${path}\nBinary files a/${path} and b/${path} differ\n`;
+    const result = splitTurnDiff(diff, [path]);
+    expect(result[0].path).toBe(path);
+    expect(changeInfo(result[0])).toEqual({ state: 'available', binary: true });
+  });
+  it('DX-08: renombrados y separadores Windows sin asociaciones aproximadas', () => {
+    expect(splitTurnDiff('diff --git a/old name.png b/new name.png\nsimilarity index 100%\nrename from old name.png\nrename to new name.png\n')[0].path).toBe('new name.png');
+    expect(splitTurnDiff('diff --git a\\folder\\a.png b\\folder\\a.png\nBinary files differ\n')[0].path).toBe('folder\\a.png');
+    expect(splitTurnDiff('diff --git a/one x b/one y b/two z\nBinary files differ\n', ['one y b/two z', 'two z'])).toEqual([]);
+  });
   it('complementa lista Codex sin parches con diff general y cuenta una vez', () => {
     const result = resolveTurnChanges([files([{ path: 'src/a.ts', kind: 'update' }]), general(patch('src/a.ts'))]);
     expect(result.changes).toHaveLength(1);

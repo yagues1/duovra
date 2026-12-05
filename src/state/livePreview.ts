@@ -19,6 +19,8 @@ export interface SpaceConfig {
 export type NewPreviewRef = PreviewRef extends infer R ? R extends PreviewRef ? Omit<R, 'id'> : never : never;
 
 export type Drawer = 'console' | 'network' | 'server' | 'element' | 'captures' | null;
+interface SelectionIdentity { conversationId: string; space: string; instance: string; document: number; generation: number }
+export interface NoteDraft { selectionId: number; text: string; include: boolean; capture: Capture | null; confirmed: boolean; invalidated?: boolean }
 
 const SETTING = 'ui.livePreview';
 const EMPTY: SpaceConfig = { url: '', command: '', viewport: DEFAULT_VIEWPORT, recent: [] };
@@ -26,13 +28,17 @@ const EMPTY: SpaceConfig = { url: '', command: '', viewport: DEFAULT_VIEWPORT, r
 interface LpState {
   configs: Record<string, SpaceConfig>;
   live: Record<string, LpSummary>;
+  retired: Record<string, string[]>;
   /** La vista nativa existe (o se está creando) para el espacio. */
   open: Record<string, boolean>;
-  element: Record<string, { node: number; info: ElementInfo } | null>;
+  element: Record<string, (SelectionIdentity & { node: number; info: ElementInfo }) | null>;
   captures: Record<string, Capture[]>;
-  pointing: { conversationId: string; space: string; instance: string; document: number } | null;
-  selection: { conversationId: string; space: string; instance: string; document: number; info: ElementInfo } | null;
-  prepareNote: (space: string, instance: string, document: number, info: ElementInfo) => void;
+  pointing: SelectionIdentity | null;
+  selection: (SelectionIdentity & { info: ElementInfo; id: number }) | null;
+  notes: Record<string, NoteDraft>;
+  recoveredNotes: Record<string, string[]>;
+  updateNote: (conversationId: string, selectionId: number, patch: Partial<NoteDraft>) => void;
+  prepareNote: (space: string, instance: string, document: number, info: ElementInfo, generation?: number) => void;
   cancelNote: () => void;
   drawer: Record<string, Drawer>;
   expanded: boolean;
@@ -45,7 +51,7 @@ interface LpState {
   remember: (space: string, url: string) => void;
   setLive: (summary: LpSummary) => void;
   setOpen: (space: string, open: boolean) => void;
-  setElement: (space: string, element: { node: number; info: ElementInfo } | null) => void;
+  setElement: (space: string, element: { node: number; info: ElementInfo; instance: string; document: number; generation: number } | null) => boolean;
   addCapture: (space: string, capture: Capture) => void;
   setDrawer: (space: string, drawer: Drawer) => void;
   setExpanded: (expanded: boolean) => void;
@@ -78,24 +84,40 @@ function loaded(): Record<string, SpaceConfig> {
 }
 
 let nextRef = 0;
+let nextSelection = 0;
+
+const sameDocument = (identity: SelectionIdentity, summary: LpSummary) => !!summary.alive && identity.instance === summary.instance && identity.document === summary.document;
+function invalidateNotes(notes: Record<string, NoteDraft>, selection: LpState['selection']) {
+  return selection && notes[selection.conversationId] ? { ...notes, [selection.conversationId]: { ...notes[selection.conversationId], capture: null, confirmed: false, invalidated: true } } : notes;
+}
 
 export const useLivePreview = create<LpState>((set, get) => ({
   configs: {},
   live: {},
+  retired: {},
   open: {},
   element: {},
   captures: {},
   selection: null,
   pointing: null,
-  cancelNote() { set({ selection: null }); },
-  prepareNote(space, instance, document, info) {
+  notes: {},
+  recoveredNotes: {},
+  updateNote(conversationId, selectionId, patch) {
+    set((s) => s.notes[conversationId]?.selectionId === selectionId ? { notes: { ...s.notes, [conversationId]: { ...s.notes[conversationId], ...patch, selectionId } } } : s);
+  },
+  cancelNote() { set((s) => ({ notes: invalidateNotes(s.notes, s.selection), element: s.selection ? { ...s.element, [s.selection.space]: null } : s.element, selection: null, pointing: null })); },
+  prepareNote(space, instance, document, info, generation) {
     const app = useStore.getState();
     const conv = app.conversations.find((c) => c.id === app.activeConversationId);
     const live = get().live[space];
     const pointing = get().pointing;
-    if (!pointing || pointing.conversationId !== conv?.id || pointing.instance !== instance || pointing.document !== document) return;
+    if (!pointing || pointing.space !== space || pointing.conversationId !== conv?.id || pointing.instance !== instance || pointing.document !== document || pointing.generation !== (generation ?? live?.generation ?? 0)) return;
     if (!conv || spaceOf(conv) !== space || !live?.alive || live.instance !== instance || live.document !== document) return;
-    set({ selection: { conversationId: conv.id, space, instance, document, info: sanitizeElementInfo(info) } });
+    const previous = get().notes[conv.id];
+    const id = ++nextSelection;
+    set((s) => ({ notes: { ...invalidateNotes(s.notes, s.selection), [conv.id]: { selectionId: id, text: '', include: false, capture: null, confirmed: false } },
+      recoveredNotes: previous?.text ? { ...s.recoveredNotes, [conv.id]: [...s.recoveredNotes[conv.id] ?? [], previous.text] } : s.recoveredNotes,
+      selection: { ...pointing, id, info: sanitizeElementInfo(info) } }));
     get().setExpanded(false);
     app.closePanel();
   },
@@ -120,18 +142,29 @@ export const useLivePreview = create<LpState>((set, get) => ({
   setLive(summary) {
     const app = useStore.getState();
     const conv = app.conversations.find((c) => c.id === app.activeConversationId);
-    const start = summary.inspecting && !get().live[summary.space]?.inspecting && conv && spaceOf(conv) === summary.space && summary.instance && summary.document != null;
+    const old = get().live[summary.space];
+    if (summary.instance && get().retired[summary.space]?.includes(summary.instance)) return;
+    if (old?.instance === summary.instance && ((summary.document ?? 0) < (old?.document ?? 0) || (summary.generation ?? 0) < (old?.generation ?? 0))) return;
+    const start = (summary.inspecting || summary.selecting) && (!(old?.inspecting || old?.selecting) || old?.generation !== summary.generation) && conv && spaceOf(conv) === summary.space && summary.instance && summary.document != null;
     set((s) => ({ live: { ...s.live, [summary.space]: summary },
-      pointing: start ? { conversationId: conv.id, space: summary.space, instance: summary.instance!, document: summary.document! } : s.pointing,
-      selection: s.selection?.space === summary.space && (!summary.alive || s.selection.instance !== summary.instance || s.selection.document !== summary.document) ? null : s.selection,
+      retired: old?.instance && (!summary.alive || old.instance !== summary.instance) ? { ...s.retired, [summary.space]: [...s.retired[summary.space] ?? [], old.instance] } : s.retired,
+      pointing: start ? { conversationId: conv.id, space: summary.space, instance: summary.instance!, document: summary.document!, generation: summary.generation ?? 0 } : s.pointing?.space === summary.space && (!sameDocument(s.pointing, summary) || s.pointing.generation !== (summary.generation ?? 0)) ? null : s.pointing,
+      element: s.element[summary.space] && (!sameDocument(s.element[summary.space]!, summary) || s.element[summary.space]!.generation !== (summary.generation ?? 0) || start) ? { ...s.element, [summary.space]: null } : s.element,
+      notes: s.selection?.space === summary.space && (!sameDocument(s.selection, summary) || s.selection.generation !== (summary.generation ?? 0) || start) ? invalidateNotes(s.notes, s.selection) : s.notes,
+      selection: s.selection?.space === summary.space && (!sameDocument(s.selection, summary) || s.selection.generation !== (summary.generation ?? 0) || start) ? null : s.selection,
       refs: Object.fromEntries(Object.entries(s.refs).map(([cid, refs]) => [cid, refs.filter((ref) => ref.kind !== 'element' || ref.space !== summary.space || !ref.instance || (summary.alive && ref.instance === summary.instance && ref.document === summary.document))])),
     }));
   },
   setOpen(space, open) {
+    if (!open) { const live = get().live[space]; if (live) get().setLive({ ...live, alive: false, inspecting: false }); }
     set((s) => ({ open: { ...s.open, [space]: open } }));
   },
   setElement(space, element) {
-    set((s) => ({ element: { ...s.element, [space]: element ? { ...element, info: sanitizeElementInfo(element.info) } : null } }));
+    if (!element) { set((s) => ({ element: { ...s.element, [space]: null }, pointing: s.pointing?.space === space ? null : s.pointing })); return true; }
+    const p = get().pointing, app = useStore.getState(), live = get().live[space];
+    if (!p || p.space !== space || p.conversationId !== app.activeConversationId || !live || !sameDocument(p, live) || p.instance !== element.instance || p.document !== element.document || p.generation !== element.generation) return false;
+    set((s) => ({ element: { ...s.element, [space]: { ...p, ...element, info: sanitizeElementInfo(element.info) } } }));
+    return true;
   },
   addCapture(space, capture) {
     set((s) => ({ captures: { ...s.captures, [space]: [capture, ...(s.captures[space] ?? []).filter((c) => c.path !== capture.path)].slice(0, 6) } }));
@@ -153,8 +186,11 @@ export const useLivePreview = create<LpState>((set, get) => ({
       app.toast(tr('La conversación activa pertenece a otro espacio: no se mezcla el contexto entre worktrees.'), 'error');
       return false;
     }
-    if (ref.kind === 'element' && ref.instance && (get().live[ref.space]?.instance !== ref.instance || get().live[ref.space]?.document !== ref.document)) return false;
-    const full = { ...ref, ...(ref.kind === 'element' ? { info: sanitizeElementInfo(ref.info) } : {}), id: `lp-${++nextRef}` } as PreviewRef;
+    if (ref.kind === 'element') {
+      const selected = get().selection;
+      if (!selected || selected.conversationId !== conv.id || selected.space !== ref.space || selected.instance !== ref.instance || selected.document !== ref.document || !sameDocument(selected, get().live[ref.space] ?? { space: ref.space, alive: false }) || (ref.selectionId != null && selected.id !== ref.selectionId) || (ref.generation != null && selected.generation !== ref.generation)) return false;
+    }
+    const full = { ...ref, ...(ref.kind === 'element' ? { info: get().selection!.info, generation: get().selection!.generation, selectionId: get().selection!.id } : {}), id: `lp-${++nextRef}` } as PreviewRef;
     set((s) => ({ refs: { ...s.refs, [conv.id]: [...(s.refs[conv.id] ?? []), full].slice(-8) } }));
     return true;
   },
@@ -175,3 +211,7 @@ export const useLivePreview = create<LpState>((set, get) => ({
     return refs;
   },
 }));
+
+useStore.subscribe((state, previous) => {
+  if (state.activeConversationId !== previous.activeConversationId) useLivePreview.setState({ pointing: null });
+});

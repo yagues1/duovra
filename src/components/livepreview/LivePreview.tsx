@@ -128,7 +128,7 @@ function PreviewSurface({ space, expanded }: { space: string; expanded: boolean 
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || document.querySelector('dialog[open]:not(#workbench)')) return;
       const s = useLivePreview.getState();
-      if (s.live[space]?.inspecting) void lpApi.inspect(space, false);
+      if (s.live[space]?.inspecting) { s.cancelNote(); s.setElement(space, null); void lpApi.inspect(space, false); }
       else if (s.expanded) s.setExpanded(false);
       else return;
       event.preventDefault();
@@ -399,6 +399,9 @@ function ToolStrip({ space, drawer, toggleDrawer, responsive, setResponsive }: {
   space: string; drawer: Drawer; toggleDrawer: (d: Drawer) => void; responsive: boolean; setResponsive: (on: boolean) => void;
 }) {
   const live = useLivePreview((s) => s.live[space]);
+  const selected = useLivePreview((s) => s.selection);
+  const element = useLivePreview((s) => s.element[space]);
+  const conversationId = useStore((s) => s.activeConversationId);
   const captures = useLivePreview((s) => s.captures[space]?.length ?? 0);
   const addCapture = useLivePreview((s) => s.addCapture);
   const setDrawer = useLivePreview((s) => s.setDrawer);
@@ -419,7 +422,7 @@ function ToolStrip({ space, drawer, toggleDrawer, responsive, setResponsive }: {
     <div className="lp-tools" role="toolbar" aria-label={tr('Herramientas de Live Preview')}>
       <div className="lp-tool-group" role="group" aria-label={tr('Inspección')}>
       <ToolButton on={inspecting} label={inspecting ? tr('Salir de la selección (Esc)') : tr('Seleccionar un elemento de la página')}
-        onClick={() => void lpApi.inspect(space, !inspecting).catch((e) => toast(errorText(e), 'error'))}>
+        onClick={() => { const state = useLivePreview.getState(); state.cancelNote(); state.setElement(space, null); void lpApi.inspect(space, !inspecting).catch((e) => toast(errorText(e), 'error')); }}>
         <MousePointerClick size={13} /><span>{inspecting ? tr('Seleccionando…') : tr('Señalar')}</span>
       </ToolButton>
       <ToolButton label={tr('Capturar el área visible')} onClick={() => void shoot()}><Camera size={13} /></ToolButton>
@@ -427,8 +430,8 @@ function ToolStrip({ space, drawer, toggleDrawer, responsive, setResponsive }: {
       <ToolButton on={drawer === 'captures'} label={tr('Capturas')} onClick={() => toggleDrawer('captures')}>
         <Images size={13} />{!!captures && <Badge>{captures}</Badge>}
       </ToolButton>
-      {drawer !== 'element' && useLivePreview.getState().element[space] && (
-        <ToolButton label={tr('Elemento seleccionado')} onClick={() => { const state = useLivePreview.getState(); const info = state.element[space]?.info; if (info && live?.instance && live.document != null) state.prepareNote(space, live.instance, live.document, info); }}><MousePointerClick size={13} /><span>{tr('Elemento')}</span></ToolButton>
+      {drawer !== 'element' && selected?.space === space && selected.conversationId === conversationId && element && (
+        <ToolButton label={tr('Elemento seleccionado')} onClick={() => { const state = useLivePreview.getState(); const selected = state.selection; if (selected && selected.conversationId === useStore.getState().activeConversationId && selected.instance === live?.instance && selected.document === live.document) { state.setExpanded(false); useStore.getState().closePanel(); } }}><MousePointerClick size={13} /><span>{tr('Elemento')}</span></ToolButton>
       )}
       </div>
       <div className="lp-tool-group lp-diagnostics" role="group" aria-label={tr('Diagnóstico')}>

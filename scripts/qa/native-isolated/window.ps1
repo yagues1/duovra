@@ -8,7 +8,7 @@
 # Solo actúa sobre la ventana del PID indicado. Salida: una línea JSON.
 param(
   [Parameter(Mandatory)][int]$TargetPid,
-  [ValidateSet('Info','Size','Capture','Locate','Maximize','Restore','Click')][string]$Action = 'Info',
+  [ValidateSet('Info','Size','Capture','Locate','Maximize','Restore','Click','Close')][string]$Action = 'Info',
   [int]$Width = 0,
   [int]$Height = 0,
   [int]$X = 0,
@@ -95,6 +95,7 @@ function Info {
 }
 Add-Type -AssemblyName System.Windows.Forms
 switch ($Action) {
+  'Close' { @{posted=[DuovraWindow]::PostMessageW($h,0x10,[IntPtr]::Zero,[IntPtr]::Zero)} | ConvertTo-Json -Compress }
   'Info' { Info | ConvertTo-Json -Compress }
   'Maximize' { [void][DuovraWindow]::ShowWindow($h, 3); Start-Sleep -Milliseconds 200; Info | ConvertTo-Json -Compress }
   'Restore' { [void][DuovraWindow]::ShowWindow($h, 9); Start-Sleep -Milliseconds 200; Info | ConvertTo-Json -Compress }

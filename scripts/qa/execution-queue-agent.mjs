@@ -178,12 +178,12 @@ if (mode === '--version') {
       log({ type: 'start', tag, model, effort: getFlag('--effort'), settings: getFlag('--settings'), cwd: process.cwd(), prompt: markers(prompt), sessionId });
       const insights = tag.startsWith('INSIGHTS-CLAUDE');
       emit({ type: 'system', subtype: 'init', session_id: sessionId, model: insights || tag === 'CTX-1014' ? 'claude-haiku-5-5' : model });
-      if (tag === 'IMAGE-1017') {
+      if (tag === 'IMAGE-1017' || tag === 'IMAGE-HOLD-1017') {
         const id='qa-image-1017';
         emit({type:'assistant',message:{id:randomUUID(),content:[{type:'tool_use',id,name:'RenderFixture',input:{}}]}});
         const result={type:'user',message:{content:[{type:'tool_result',tool_use_id:id,content:[{type:'image',source:{type:'base64',media_type:'image/png',data:dailyImages.png}}]}]}};
         emit(result); emit(result);
-        finish('Imagen PNG recibida de la herramienta.');
+        if (tag !== 'IMAGE-HOLD-1017') finish('Imagen PNG recibida de la herramienta.');
       } else if (tag === 'LINKS-1017') {
         finish('[Documento](./native.md) · [Código](./native.json) · [Imagen](./native.png) · [Mismo documento](./native.md#L2) · [Externo](../outside.txt)');
       } else if (tag.startsWith('DUO-')) {
@@ -408,15 +408,17 @@ if (mode === '--version') {
         notify('turn/completed', old);
         log({ type: 'duplicate', tag, oldTurn: old.turn.id });
       }
-      if (tag === 'IMAGE-1017') {
+      if (tag === 'IMAGE-1017' || tag === 'IMAGE-HOLD-1017') {
         const item={id:run.id+'-image',type:'mcpToolCall',server:'fixture',tool:'render',status:'completed',result:{content:[{type:'image',mimeType:'image/jpeg',data:dailyImages.jpeg}]}};
         notify('item/completed',{threadId,turnId:run.id,item}); notify('item/completed',{threadId,turnId:run.id,item});
-        finish(run,'completed','Imagen JPEG recibida de la herramienta.'); continue;
+        if (tag !== 'IMAGE-HOLD-1017') finish(run,'completed','Imagen JPEG recibida de la herramienta.'); continue;
       }
       if (tag === 'PHASE3-1017') {
         const changes=Array.from({length:26},(_,i)=>({path:`agent-${String(i).padStart(2,'0')}.txt`,kind:{type:'update'},
           diff:i===0?'@@ -1,4000 +1,4000 @@\n'+Array.from({length:4000},(_,n)=>'-old '+n).join('\n')+'\n'+Array.from({length:4000},(_,n)=>'+new '+n).join('\n'):'@@ -1 +1 @@\n-old\n+new'}));
         notify('item/completed',{threadId,turnId:run.id,item:{id:run.id+'-files',type:'fileChange',status:'completed',changes}});
+        // DX-07: agregado válido de un archivo; las otras 25 rutas siguen siendo accesibles.
+        notify('turn/diff/updated',{threadId,turnId:run.id,diff:'diff --git a/agent-01.txt b/agent-01.txt\n--- a/agent-01.txt\n+++ b/agent-01.txt\n@@ -1 +1 @@\n-old\n+new\n'});
         for(let i=0;i<3;i++)notify('item/completed',{threadId,turnId:run.id,item:{id:run.id+'-op'+i,type:'commandExecution',command:'qa operation '+i,cwd:process.cwd(),status:i===2?'failed':'completed',aggregatedOutput:'fixture '+i,exitCode:i===2?1:0,durationMs:20,commandActions:[]}});
         finish(run,'completed','Fixture nativa de cambios y operaciones.'); continue;
       }

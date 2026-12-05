@@ -9,7 +9,13 @@ describe('C04 · clasificación de enlaces, sin conceder acceso', () => {
     expect(localLink('C:\\Work Tree\\a.md:12')).toEqual({ path: 'C:/Work Tree/a.md', line: 12 });
     expect(localLink('file:///C:/Work%20Tree/a%23b.md')).toEqual({ path: 'C:/Work Tree/a#b.md', line: undefined });
     expect(localLink('file:///C:/Work%20Tree/a.md#L7')).toEqual({ path: 'C:/Work Tree/a.md', line: 7 });
-    expect(localLink('./a.json', 'docs/readme.md')?.path).toBe('docs/./a.json');
+    expect(localLink('./a.json', 'docs/readme.md')?.path).toBe('docs/a.json');
+  });
+  it('DX-12: normaliza padres internos y rechaza escapes antes del IPC', () => {
+    expect(localLink('../other.md#L7', 'docs/readme.md')).toEqual({ path: 'other.md', line: 7 });
+    expect(localLink('../../mi%20archivo.md:12', 'docs/sub/readme.md')).toEqual({ path: 'mi archivo.md', line: 12 });
+    expect(localLink('./hermano.md', 'docs/readme.md')?.path).toBe('docs/hermano.md');
+    for (const href of ['../../outside.md', '../%2e%2e/outside.md', '..\\..\\outside.md']) expect(localLink(href, 'docs/readme.md')).toBeUndefined();
   });
   it('mantiene absoluta una ruta externa para que el backend la rechace', () => {
     expect(fileTabPath('C:/outside/secreto.txt', 'C:/project')).toBe('C:/outside/secreto.txt');

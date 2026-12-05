@@ -78,6 +78,73 @@ pub(crate) fn validate_backup(conn: &rusqlite::Connection) -> Result<()> {
 mod tests {
     use super::*;
     #[test]
+    fn dx04_interrupcion_reapertura_huerfano_anterior_y_checkpoint_desordenado() {
+        let db = setup(); let data = image(image::ImageFormat::Png); let mut event = item("claude", &data);
+        db.tool_artifacts("m", "claude", &mut event).unwrap();
+        let id = event["artifacts"][0]["id"].as_str().unwrap().to_owned();
+        // Simula un checkpoint calculado antes de recibir la imagen: nunca retira el item durable.
+        db.update_message_progress("m", "texto", &json!([])).unwrap();
+        assert_eq!(db.get_message("m").unwrap().items[0]["artifacts"][0]["id"], id);
+        // Huérfano de la implementación anterior, sin referencia durable.
+        db.conn.lock().execute("INSERT INTO tool_artifacts SELECT 'orphan',message_id,'old-op',block,project,space,mime,width,height,bytes FROM tool_artifacts WHERE id=?1", [&id]).unwrap();
+        let dir = std::env::temp_dir().join(format!("dx04-{}", crate::util::new_id())); std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("studio.sqlite3"); db.snapshot_to(&path).unwrap(); drop(db);
+        let cold = Db::open(&path).unwrap();
+        assert_eq!(cold.get_message("m").unwrap().status, "interrupted");
+        assert_eq!(cold.get_message("m").unwrap().items[0]["artifacts"][0]["id"], id);
+        assert!(cold.read_tool_artifact(&id,"c","m","p").is_ok());
+        assert!(cold.read_tool_artifact("orphan","c","m","p").is_err());
+        assert_eq!(cold.conn.lock().query_row("SELECT count(*) FROM tool_artifacts",[],|r|r.get::<_,i64>(0)).unwrap(),1);
+        drop(cold); let reopened = Db::open(&path).unwrap();
+        assert!(reopened.read_tool_artifact(&id,"c","m","p").is_ok());
+        drop(reopened); std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn dx04_fallo_de_referencia_revierte_blob_y_moderacion_no_resucita_en_checkpoint() {
+        let db=setup(); let data=image(image::ImageFormat::Png);
+        db.conn.lock().execute_batch("CREATE TRIGGER fail_reference BEFORE UPDATE OF items ON messages BEGIN SELECT RAISE(ABORT,'reference-failure'); END;").unwrap();
+        let mut event=item("claude",&data); assert!(db.tool_artifacts("m","claude",&mut event).is_err());
+        assert_eq!(db.conn.lock().query_row("SELECT count(*) FROM tool_artifacts",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+        assert!(!event.to_string().contains(&data));
+        db.conn.lock().execute_batch("DROP TRIGGER fail_reference;").unwrap();
+        let mut event=item("claude",&data); db.tool_artifacts("m","claude",&mut event).unwrap();
+        let stale=json!([event.clone()]); event["moderation"]=json!({"display":{"mode":"block"}});
+        db.tool_artifacts("m","claude",&mut event).unwrap();
+        db.update_message_progress("m","",&stale).unwrap();
+        assert_eq!(db.get_message("m").unwrap().items[0]["artifacts"],json!([]));
+    }
+    #[test]
+    fn dx05_miniatura_acotada_conserva_original_y_propietario() {
+        let db=setup(); let mut bytes=Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(640,480).write_to(&mut bytes,image::ImageFormat::Png).unwrap();
+        let original=STANDARD.encode(bytes.into_inner()); let mut event=item("claude",&original);
+        db.tool_artifacts("m","claude",&mut event).unwrap(); let id=event["artifacts"][0]["id"].as_str().unwrap();
+        let thumb=db.read_tool_artifact_kind(id,"c","m","p",true).unwrap();
+        let bytes=STANDARD.decode(thumb["dataUrl"].as_str().unwrap().split_once(',').unwrap().1).unwrap();
+        let thumb=image::load_from_memory(&bytes).unwrap(); assert_eq!((thumb.width(),thumb.height()),(320,240));
+        assert!(db.read_tool_artifact(id,"c","m","p").unwrap()["dataUrl"].as_str().unwrap().ends_with(&original));
+        assert!(db.read_tool_artifact_kind(id,"other","m","p",true).is_err());
+        assert!(db.read_tool_artifact_kind(id,"c","m","other",true).is_err());
+        // El callback puede tomar SQLite: la transformación ya no retiene su mutex.
+        let blocked = db.read_tool_artifact_with(id,"c","m","p",true, || {
+            let mut blocked=item("claude",&original); blocked["moderation"]=json!({"display":{"mode":"block"}});
+            db.tool_artifacts("m","claude",&mut blocked).unwrap();
+        });
+        assert!(blocked.is_err(),"la moderación durante la transformación prevalece");
+    }
+    #[test]
+    fn dx06_svg_textual_acotado_y_observacion_a_insights_sin_bytes_raster() {
+        let data=image(image::ImageFormat::Png);
+        let mut value=json!({"content":[{"mimeType":"image/svg+xml","data":"<svg xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"2\" height=\"3\"/></svg>"},{"mimeType":"image/png","data":data}]});
+        scrub(&mut value); assert!(value["content"][0]["data"].as_str().unwrap().starts_with("<svg"));
+        assert!(value["content"][1].get("data").is_none());
+        let mut excess=json!({"mimeType":"image/svg+xml","data":format!("<svg>{}</svg>","x".repeat(256*1024))}); scrub(&mut excess); assert!(excess.get("data").is_none());
+        let db=setup();
+        db.patch_insights("m", &json!({"subagents":{"agent":{"result":format!("Texto legítimo data:image/png;base64,{data}")}}})).unwrap();
+        let saved=db.run_insights("m").unwrap().unwrap().to_string();
+        assert!(saved.contains("Texto legítimo")); assert!(!saved.contains(&data));
+    }
+    #[test]
     fn migracion_1_0_16_imagenes_y_restauracion_por_el_flujo_real() {
         let dir = std::env::temp_dir().join(format!("dqa-migration-{}", crate::util::new_id()));
         std::fs::create_dir(&dir).unwrap();
@@ -235,6 +302,13 @@ mod tests {
 /// Quita bytes incluso en bloques desconocidos. No interpreta rutas, URLs ni structuredContent.
 pub(crate) fn scrub(value: &mut Value) {
     match value {
+        Value::Object(map) if map.get("mimeType").and_then(Value::as_str) == Some("image/svg+xml") => {
+            // Solo SVG textual estructurado y acotado. El frontend lo deriva al visor SVG estático.
+            let svg = map.get("data").and_then(Value::as_str).filter(|s| s.len() <= 256 * 1024 && (s.trim_start().starts_with("<svg") || s.trim_start().starts_with("<?xml"))).map(str::to_owned);
+            map.remove("data"); map.remove("blob");
+            for v in map.values_mut() { scrub(v); }
+            if let Some(svg) = svg { let mut text = json!(svg); scrub(&mut text); map.insert("data".into(), text); }
+        }
         Value::Object(map) if map.get("type").and_then(Value::as_str) == Some("image") => { *value = json!({"type":"image","text":"[imagen de herramienta]"}); }
         Value::Object(map) => {
             if map.get("mimeType").and_then(Value::as_str).is_some_and(|m| m.starts_with("image/")) || map.get("type").and_then(Value::as_str) == Some("base64") {
@@ -261,6 +335,35 @@ pub(crate) fn scrub(value: &mut Value) {
         }
         _ => {}
     }
+}
+
+/// Los checkpoints anteriores no retiran imágenes confirmadas. La tabla y sus tombstones mandan.
+pub(super) fn checkpoint_items(conn: &rusqlite::Connection, message: &str, incoming: &Value) -> Result<Value> {
+    let mut items = incoming.as_array().cloned().unwrap_or_default();
+    let raw: String = conn.query_row("SELECT items FROM messages WHERE id=?1", [message], |r| r.get(0))?;
+    let saved: Vec<Value> = serde_json::from_str(&raw)?;
+    let mut stmt = conn.prepare("SELECT operation,id,mime,width,height FROM tool_artifacts WHERE message_id=?1 ORDER BY operation,block")?;
+    let rows = stmt.query_map([message], |r| Ok((r.get::<_,String>(0)?, json!({"id":r.get::<_,String>(1)?,"mime":r.get::<_,String>(2)?,"width":r.get::<_,u32>(3)?,"height":r.get::<_,u32>(4)?,"provenance":"tool"}))))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    for (operation, _) in &rows {
+        if !items.iter().any(|i| i["id"] == *operation) {
+            if let Some(old) = saved.iter().find(|i| i["id"] == *operation) { items.push(old.clone()); }
+        }
+    }
+    for item in &mut items {
+        let operation = item["id"].as_str().unwrap_or_default();
+        let refs: Vec<Value> = rows.iter().filter(|(op,_)| op == operation).map(|(_,r)| {
+            let mut r = r.clone();
+            if let Some(old) = saved.iter().find(|i| i["id"] == operation).and_then(|i| i["artifacts"].as_array()).and_then(|a| a.iter().find(|v| v["id"] == r["id"])) { r["provenance"] = old["provenance"].clone(); }
+            r
+        }).collect();
+        if item.get("artifacts").is_some() || !refs.is_empty() { item["artifacts"] = json!(refs); }
+    }
+    Ok(json!(items))
+}
+
+pub(super) fn prune_unreferenced(conn: &rusqlite::Connection) -> Result<()> {
+    conn.execute("DELETE FROM tool_artifacts WHERE NOT EXISTS(SELECT 1 FROM messages m,json_each(m.items) i,json_each(i.value,'$.artifacts') r WHERE m.id=tool_artifacts.message_id AND json_extract(i.value,'$.id')=tool_artifacts.operation AND json_extract(r.value,'$.id')=tool_artifacts.id)", [])?;
+    Ok(())
 }
 
 fn visibility(item: &Value) -> &'static str {
@@ -332,9 +435,17 @@ impl Db {
             let mut statement = tx.prepare("SELECT id,mime,width,height FROM tool_artifacts WHERE message_id=?1 AND operation=?2 ORDER BY block")?;
             refs = statement.query_map(params![message,operation], |r| Ok(json!({"id":r.get::<_,String>(0)?,"mime":r.get::<_,String>(1)?,"width":r.get::<_,u32>(2)?,"height":r.get::<_,u32>(3)?,"provenance":if item["imageProvenance"] == "opened" { "opened" } else { "tool" }})))?.collect::<rusqlite::Result<Vec<_>>>()?;
         }
-        tx.commit()?;
         item["artifactError"] = json!(visible == "visible" && !blocked && count > 0 && refs.is_empty());
         item["artifacts"] = json!(refs);
+        // El BLOB y su referencia durable se confirman juntos, antes del checkpoint general.
+        // Un fallo de UPDATE revierte también INSERT/DELETE y los tombstones de esta operación.
+        let raw: String = tx.query_row("SELECT items FROM messages WHERE id=?1", [message], |r| r.get(0))?;
+        let mut items: Vec<Value> = serde_json::from_str(&raw)?;
+        if let Some(previous) = items.iter_mut().find(|v| v["id"] == operation) {
+            if let (Some(dst), Some(src)) = (previous.as_object_mut(), item.as_object()) { for (key, value) in src { if !value.is_null() || !dst.contains_key(key) { dst.insert(key.clone(), value.clone()); } } }
+        } else { items.push(item.clone()); }
+        tx.execute("UPDATE messages SET items=?2 WHERE id=?1", params![message,serde_json::to_string(&items)?])?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -360,9 +471,27 @@ impl Db {
     }
 
     pub fn read_tool_artifact(&self, id: &str, conversation: &str, message: &str, space: &str) -> Result<Value> {
-        let conn = self.conn.lock();
-        let result = conn.query_row("SELECT a.mime,a.bytes FROM tool_artifacts a JOIN messages m ON m.id=a.message_id JOIN conversations c ON c.id=m.conversation_id WHERE a.id=?1 AND c.id=?2 AND m.id=?3 AND a.project=c.project_id AND a.space=?4 AND COALESCE(c.worktree_id,c.project_id)=a.space AND NOT EXISTS(SELECT 1 FROM blocked_artifact_operations b WHERE b.message_id=a.message_id AND b.operation=a.operation) AND NOT EXISTS(SELECT 1 FROM pending_artifact_operations p WHERE p.message_id=a.message_id AND p.operation=a.operation)", params![id,conversation,message,space], |r| Ok((r.get::<_,String>(0)?,r.get::<_,Vec<u8>>(1)?))).optional()?;
+        self.read_tool_artifact_kind(id, conversation, message, space, false)
+    }
+
+    pub fn read_tool_artifact_kind(&self, id: &str, conversation: &str, message: &str, space: &str, thumbnail: bool) -> Result<Value> {
+        self.read_tool_artifact_with(id, conversation, message, space, thumbnail, || {})
+    }
+
+    fn read_tool_artifact_with(&self, id: &str, conversation: &str, message: &str, space: &str, thumbnail: bool, after_read: impl FnOnce()) -> Result<Value> {
+        let result = self.conn.lock().query_row("SELECT a.mime,a.bytes FROM tool_artifacts a JOIN messages m ON m.id=a.message_id JOIN conversations c ON c.id=m.conversation_id WHERE a.id=?1 AND c.id=?2 AND m.id=?3 AND a.project=c.project_id AND a.space=?4 AND COALESCE(c.worktree_id,c.project_id)=a.space AND NOT EXISTS(SELECT 1 FROM blocked_artifact_operations b WHERE b.message_id=a.message_id AND b.operation=a.operation) AND NOT EXISTS(SELECT 1 FROM pending_artifact_operations p WHERE p.message_id=a.message_id AND p.operation=a.operation)", params![id,conversation,message,space], |r| Ok((r.get::<_,String>(0)?,r.get::<_,Vec<u8>>(1)?))).optional()?;
         let Some((mime, bytes)) = result else { bail!("Imagen no disponible para esta conversación") };
-        Ok(json!({"dataUrl":format!("data:{mime};base64,{}", STANDARD.encode(bytes))}))
+        after_read();
+        // Sin mutex SQLite durante decodificación, redimensionado o base64.
+        let (mime, bytes) = if thumbnail {
+            let image = image::load_from_memory(&bytes)?.thumbnail(320, 240);
+            let mut out = Cursor::new(Vec::new()); image.write_to(&mut out, image::ImageFormat::Png)?;
+            ("image/png".to_owned(), out.into_inner())
+        } else { (mime, bytes) };
+        let data_url = format!("data:{mime};base64,{}", STANDARD.encode(bytes));
+        // Una decisión de moderación o borrado durante la transformación prevalece.
+        let allowed: bool = self.conn.lock().query_row("SELECT EXISTS(SELECT 1 FROM tool_artifacts a JOIN messages m ON m.id=a.message_id JOIN conversations c ON c.id=m.conversation_id WHERE a.id=?1 AND m.id=?2 AND c.id=?3 AND a.project=c.project_id AND a.space=?4 AND COALESCE(c.worktree_id,c.project_id)=a.space AND NOT EXISTS(SELECT 1 FROM blocked_artifact_operations b WHERE b.message_id=a.message_id AND b.operation=a.operation) AND NOT EXISTS(SELECT 1 FROM pending_artifact_operations p WHERE p.message_id=a.message_id AND p.operation=a.operation))",params![id,message,conversation,space],|r|r.get(0))?;
+        ensure!(allowed, "Imagen no disponible para esta conversación");
+        Ok(json!({"dataUrl":data_url}))
     }
 }

@@ -28,7 +28,7 @@ import { accountSelectionPending, catalogModels, useStore, type SettingsSection 
 import { RequestEpoch } from '../../lib/requestEpoch';
 import { api, errorText } from '../../lib/ipc';
 import { useQuota } from '../../state/quota';
-import { codexPlan, codexWindows, summarize } from '../../lib/quota';
+import { codexPlan, codexWindows, summarize, quotaReadingLabel } from '../../lib/quota';
 import type { AgentId, Intensity } from '../../lib/types';
 import { DEFAULT_BACKGROUND } from '../../lib/background';
 import { saveBackgroundPreferences } from '../../state/backgroundPreferences';
@@ -53,7 +53,7 @@ import { BackgroundSettings } from './BackgroundSettings';
 import { QuotaBar } from './QuotaBar';
 import { restoreConfirmBody } from '../../lib/backups';
 import { useClaudeQuota } from '../../hooks/useClaudeQuota';
-import { useTelemetryStatus } from '../../lib/telemetry';
+import { useTelemetryStatus, telemetryStateLabel } from '../../lib/telemetry';
 import { TelemetryPrivacyCard } from './TelemetryPrivacy';
 import { DuoSettings } from './DuoSettings';
 import { DuoGlyph } from '../duo/DuoGlyph';
@@ -878,7 +878,7 @@ function ClaudeQuota() {
         {!windows.length && <p className="text-[13px] muted">{tr('El último evento no incluía porcentajes de uso (estado: {status}).', { status: snapshot.status ?? tr('desconocido') })}</p>}
         <p className="mb-1 mt-1 text-[12px] faint">
           {snapshot.accountLabel ?? tr('Configuración predeterminada de Claude Code')} · {tr('recibido {date}', { date: fmt.dateTime(snapshot.receivedAt, { dateStyle: 'short', timeStyle: 'short' }) })}
-          {summary.state === 'stale' && ' · ' + tr('la ventana se renovó desde entonces; se actualizará con el próximo turno')}
+          {quotaReadingLabel(summary) && ' · ' + quotaReadingLabel(summary)}
         </p>
       </>}
       {others.length > 0 && <p className="mb-1 text-[12px] faint">{others.length === 1 ? tr('También hay datos de otra cuenta; se muestran al activarla.') : tr('También hay datos de {n} otras cuentas; se muestran al activarlas.', { n: others.length })}</p>}
@@ -1155,7 +1155,7 @@ function DataSection() {
     <>
       <Header title={tr('Datos y diagnóstico')} text={tr('Dónde guarda Duovra tus datos y la información técnica útil para resolver problemas. El diagnóstico de esta pantalla no se envía automáticamente.')} />
       <Card title={tr('Datos y privacidad')}>
-        <DataFeature icon={<Activity size={17} aria-hidden />} title={tr('Estadísticas de uso')} status={telemetry?.decision === 'enabled' ? tr('Activadas') : tr('Desactivadas')} action={tr('Configurar')}><TelemetryPrivacyCard /></DataFeature>
+        <DataFeature icon={<Activity size={17} aria-hidden />} title={tr('Estadísticas de uso')} status={telemetryStateLabel(telemetry)} action={tr('Configurar')}><TelemetryPrivacyCard /></DataFeature>
         <DataFeature icon={<Database size={17} aria-hidden />} title={tr('Copias de seguridad')} status={tr('Almacenamiento local')} action={tr('Gestionar')}><BackupCard /></DataFeature>
         <DataFeature icon={<FolderOpen size={17} aria-hidden />} title={tr('Datos')} status={tr('Almacenamiento local')} action={tr('Ver ubicación')}>
       <Card>

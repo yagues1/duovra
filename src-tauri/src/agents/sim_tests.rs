@@ -564,6 +564,60 @@ createInterface({ input: process.stdin }).on('line', (line) => {
 "#;
 
 #[tokio::test]
+async fn observacion_b_ndjson_acotado_falla_el_transporte_y_aisla_otro_perfil() {
+    let sim=Sim::new("obs-b");
+    sim.agent("codex", r#"
+import {createInterface} from 'node:readline';
+let threads=0, turns=0;
+const send=o=>process.stdout.write(JSON.stringify(o)+'\n');
+createInterface({input:process.stdin}).on('line',line=>{
+ const m=JSON.parse(line); if(m.id===undefined||!m.method)return;
+ const ok=result=>send({id:m.id,result});
+ switch(m.method){
+ case 'initialize': return ok({userAgent:'qa-overflow'});
+ case 'duovra/methodProbe': return send({id:m.id,error:{code:-32601,message:'unknown variant `duovra/methodProbe`'}});
+ case 'collaborationMode/list': return ok({data:[]});
+ case 'model/list': return ok({data:[{model:'gpt-6-luna',supportedReasoningEfforts:[{reasoningEffort:'high'}],defaultReasoningEffort:'high'}],nextCursor:null});
+ case 'thread/start': return ok({thread:{id:'th-'+(++threads)},model:'gpt-6-luna'});
+ case 'turn/start': {
+   const threadId=m.params.threadId,turnId='turn-'+(++turns);
+   ok({turn:{id:turnId,status:'inProgress'}});
+   send({method:'turn/started',params:{threadId,turn:{id:turnId,status:'inProgress'}}});
+   const text=(m.params.input??[]).map(i=>i.text??'').join('');
+   if(text.includes('otro-perfil-valido'))setTimeout(()=>{
+     send({method:'item/completed',params:{threadId,turnId,item:{type:'agentMessage',id:'valid',text:'perfil independiente'}}});
+     send({method:'turn/completed',params:{threadId,turn:{id:turnId,status:'completed'}}});
+   },1500);
+   else if(turns===2)setTimeout(()=>process.stdout.write('x'.repeat(36*1024*1024+1)+'\n'),100);
+   return;
+ }
+ default:return ok({});
+ }
+});
+"#);
+    let profile=sim.dir.join("profiles").join("isolated"); std::fs::create_dir(&profile).unwrap();
+    sim.studio.db.add_account("qa-isolated","codex","QA",Some(&profile.to_string_lossy())).unwrap();
+    sim.studio.db.set_setting("accounts.active.codex",&json!("qa-isolated")).unwrap();
+    let other=sim.send("codex","otro-perfil-valido");
+    sim.studio.db.set_setting("accounts.active.codex",&Value::Null).unwrap();
+    let mut mids=Vec::new();
+    for cid in ["overflow-a","overflow-b"] {
+        sim.studio.db.create_conversation(cid,&sim.project,None).unwrap();
+        let req:SendRequest=serde_json::from_value(json!({"conversationId":cid,"agent":"codex","model":"gpt-6-luna","effort":"high","text":"overflow"})).unwrap();
+        let started=sim.studio.send(req).unwrap(); mids.push(started["assistantMessage"]["id"].as_str().unwrap().to_owned());
+    }
+    for mid in mids {
+        let failed=sim.until("cierre acotado del stream compartido",Duration::from_secs(30),|s|{let m=s.message(&mid);(m.status!="running").then_some(m)}).await;
+        assert_eq!(failed.status,"failed");
+        assert!(failed.error.as_deref().unwrap_or_default().contains("demasiado grande"));
+        assert!(failed.content.is_empty());
+    }
+    let mid=other["assistantMessage"]["id"].as_str().unwrap();
+    let valid=sim.until("perfil independiente",Duration::from_secs(15),|s|{let m=s.message(mid);(m.status!="running").then_some(m)}).await;
+    assert_eq!(valid.status,"done"); assert_eq!(valid.content,"perfil independiente");
+}
+
+#[tokio::test]
 async fn la_recuperacion_de_un_turno_codex_completado_avanza_el_cursor_de_la_misma_sesion() {
     // DUO-AUD-0010: el App Server se cierra tras aceptar el turno; el encargo queda en revisión.
     // Al reconciliar, Codex acredita el turno exacto como completado: el mensaje recupera la

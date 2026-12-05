@@ -1035,8 +1035,12 @@ pub fn set_conversation_duo(studio: S<'_>, conversation_id: String, enabled: boo
 }
 
 #[tauri::command]
-pub async fn tool_artifact_read(studio: S<'_>, id: String, conversation_id: String, message_id: String, space: String) -> Res<Value> {
-    studio.db.read_tool_artifact(&id, &conversation_id, &message_id, &space).map_err(e)
+pub async fn tool_artifact_read(studio: S<'_>, id: String, conversation_id: String, message_id: String, space: String, thumbnail: Option<bool>) -> Res<Value> {
+    static READS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+    let permit = READS.acquire().await.map_err(e)?;
+    let db = studio.db.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || { let _permit = permit; db.read_tool_artifact_kind(&id, &conversation_id, &message_id, &space, thumbnail.unwrap_or(false)) }).await.map_err(e)?.map_err(e);
+    result
 }
 
 #[tauri::command]

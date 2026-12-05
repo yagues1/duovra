@@ -256,7 +256,7 @@ function ElementPane({ space }: { space: string }) {
   const go = (direction: 'parent' | 'child') => void lpApi.selectRelative(space, direction).catch((e) => toast(errorText(e), 'error'));
   // Una captura puede contener valores de campos visibles: se adjunta por
   // separado desde Capturas, por elección explícita del usuario.
-  const attach = () => attachRef({ space, kind: 'element', info: i, capture: null });
+  const attach = () => attachRef({ space, kind: 'element', info: i, capture: null, instance: element.instance, document: element.document, generation: element.generation });
   return <div className="lp-element selectable">
     <div className="lp-element-head">
       <code className="lp-tag">&lt;{i.tag}{i.id ? `#${i.id}` : ''}&gt;</code>

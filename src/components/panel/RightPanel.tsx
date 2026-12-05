@@ -146,27 +146,34 @@ export function RightPanel({ mode }: { mode: 'inline' | 'overlay' }) {
   );
 }
 
-function useGitStatus(projectId: string | null | undefined, active: boolean) {
+export function useGitStatus(projectId: string | null | undefined, active: boolean) {
   const [revision, setRevision] = useState(0);
+  const [newRevision, setNewRevision] = useState(0);
   const busy = useStore((s) => Object.keys(s.runs).some((id) => s.conversations.some((c) => c.id === id && spaceOf(c) === projectId)));
   const read = useMemo(() => () => api.gitStatus(projectId!), [projectId]);
   const tracked = useWorkspaceQuery(read, revision, active && !!projectId);
   const readNew = useMemo(() => () => api.gitStatus(projectId!, true), [projectId]);
-  const untracked = useWorkspaceQuery(readNew, revision, active && !!projectId && !tracked.pending && !!tracked.data?.repository);
-  const data = useMemo(() => tracked.data ? { ...tracked.data, entries: [...new Map([...tracked.data.entries, ...(!untracked.pending ? untracked.data?.entries ?? [] : [])].map((entry) => [entry.path, entry])).values()] } : undefined, [tracked.data, untracked.data, untracked.pending]);
-  const result = { ...tracked, data, untrackedPending: untracked.pending, untrackedError: untracked.error, untrackedLimited: untracked.data?.limited ?? false };
+  // El propio ámbito nuevo verifica el repositorio si el de seguidos falla. Un error no es «no repo».
+  const readNewEnabled = !tracked.pending && (!!tracked.data?.repository || !!tracked.error);
+  const untracked = useWorkspaceQuery(readNew, newRevision, active && !!projectId && readNewEnabled);
+  const data = useMemo(() => {
+    const base = tracked.data ?? untracked.data;
+    return base ? { ...base, entries: [...new Map([...(tracked.data?.entries ?? []), ...(untracked.data?.entries ?? [])].map((entry) => [entry.path, entry])).values()] } : undefined;
+  }, [tracked.data, untracked.data]);
+  const result = { ...tracked, data, untrackedPending: readNewEnabled && untracked.pending, untrackedError: untracked.error, untrackedLimited: untracked.data?.limited ?? false,
+    retryTracked: () => setRevision((n) => n + 1), retryUntracked: () => setNewRevision((n) => n + 1) };
   useEffect(() => {
-    const refresh = () => setRevision((n) => n + 1);
+    const refresh = () => { setRevision((n) => n + 1); setNewRevision((n) => n + 1); };
     window.addEventListener('duovra:git-refresh', refresh);
     window.addEventListener('focus', refresh);
     return () => { window.removeEventListener('duovra:git-refresh', refresh); window.removeEventListener('focus', refresh); };
   }, []);
   const wasBusy = useRef(busy);
   useEffect(() => {
-    if (wasBusy.current && !busy) setRevision((n) => n + 1);
+    if (wasBusy.current && !busy) { setRevision((n) => n + 1); setNewRevision((n) => n + 1); }
     wasBusy.current = busy;
   }, [busy]);
-  return { result, refresh: () => setRevision((n) => n + 1) };
+  return { result, refresh: () => { setRevision((n) => n + 1); setNewRevision((n) => n + 1); } };
 }
 
 function WorkspacePane({ projectId, active, latest, result, refresh }: {

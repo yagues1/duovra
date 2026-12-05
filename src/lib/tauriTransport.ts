@@ -32,7 +32,7 @@ export function invoke<T>(command: string, args?: Record<string, unknown>): Prom
   if (!qa) return nativeInvoke<T>(command, args);
   // Solo metadatos de consulta, sin texto, adjuntos ni respuestas. La llamada real es obligatoria
   // y el resultado se conserva intacto; la QA puede observarlo y demorar su entrega hasta 2 s.
-  const metadata = Object.freeze(Object.fromEntries(['projectId', 'path', 'untracked', 'space', 'kind'].filter(k => args && k in args).map(k => [k, args![k]])));
+  const metadata = Object.freeze(Object.fromEntries(['projectId', 'path', 'untracked', 'space', 'kind', 'thumbnail'].filter(k => args && k in args).map(k => [k, args![k]])));
   const start = performance.now();
   const record = (trace: QaTrace) => { qa.events.push(trace); if (qa.events.length > 2000) qa.events.shift(); };
   let delay = 0;

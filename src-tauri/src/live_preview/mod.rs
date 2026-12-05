@@ -182,9 +182,11 @@ pub struct Preview {
     data: Mutex<Data>,
     detached: AtomicBool,
     inspecting: AtomicBool,
+    selecting: AtomicBool,
     mobile: AtomicBool,
     selected: Mutex<Option<i64>>,
     document: AtomicU64,
+    generation: AtomicU64,
     /// Último aviso de posición aplicado: las órdenes llegan por hilos distintos y una antigua
     /// (p. ej. «ocultar» de una vista ya sustituida) no debe pisar a una posterior.
     bounds_seq: AtomicU64,
@@ -338,6 +340,13 @@ impl LivePreview {
         });
     }
 
+    /// La identidad de selección debe llegar antes que cualquier descripción asíncrona.
+    fn selection_changed(app: &AppHandle, space: &str) {
+        let summary=app.state::<LivePreview>().summary(space);
+        let _=app.emit_to("main","live-preview://changed",&summary);
+        let _=app.emit_to(format!("lpbar-{space}").as_str(),"live-preview://changed",&summary);
+    }
+
     fn summary(&self, space: &str) -> Value {
         let server = self.servers.view(space).map(|s| json!({
             "running": s.running, "urls": s.urls, "exitCode": s.exit_code, "command": s.command, "lineCount": s.lines.len(), "revision": s.revision,
@@ -349,12 +358,14 @@ impl LivePreview {
         json!({
             "space": space,
             "alive": true, "instance": p.label, "document": p.document.load(Ordering::SeqCst),
+            "generation": p.generation.load(Ordering::SeqCst),
             "nav": d.nav,
             "counts": { "errors": d.errors, "warnings": d.warnings, "failed": d.failed },
             "seq": d.seq,
             "notices": d.notices,
             "detached": p.detached.load(Ordering::SeqCst),
             "inspecting": p.inspecting.load(Ordering::SeqCst),
+            "selecting": p.selecting.load(Ordering::SeqCst),
             "mobile": p.mobile.load(Ordering::SeqCst),
             "server": server,
         })
@@ -433,7 +444,7 @@ fn on_event(app: &AppHandle, space: &str, preview: &Arc<Preview>, name: &str, pa
     {
         let mut d = preview.data.lock();
         match name {
-            "DOM.documentUpdated" => { preview.document.fetch_add(1, Ordering::SeqCst); *preview.selected.lock() = None; }
+            "DOM.documentUpdated" => { preview.document.fetch_add(1, Ordering::SeqCst); preview.generation.fetch_add(1, Ordering::SeqCst); preview.inspecting.store(false, Ordering::SeqCst); preview.selecting.store(false, Ordering::SeqCst); *preview.selected.lock() = None; }
             "Runtime.consoleAPICalled" => {
                 let kind = params.get("type").and_then(Value::as_str).unwrap_or("log");
                 let level = match kind { "error" | "assert" => "error", "warning" => "warn", "info" => "info", "debug" => "debug", _ => "log" };
@@ -475,6 +486,9 @@ fn on_event(app: &AppHandle, space: &str, preview: &Arc<Preview>, name: &str, pa
                     && d.main_frame.is_some() && str_of(&params, "frameId") == d.main_frame;
                 if navigation {
                     preview.document.fetch_add(1, Ordering::SeqCst);
+                    preview.generation.fetch_add(1, Ordering::SeqCst);
+                    preview.inspecting.store(false, Ordering::SeqCst);
+                    preview.selecting.store(false, Ordering::SeqCst);
                     *preview.selected.lock() = None;
                     d.main_request = Some(id.clone());
                     d.nav.error = None;
@@ -547,11 +561,12 @@ fn on_event(app: &AppHandle, space: &str, preview: &Arc<Preview>, name: &str, pa
             "Overlay.inspectNodeRequested" => {
                 drop(d);
                 if let Some(node) = params.get("backendNodeId").and_then(Value::as_i64) {
-                    preview.inspecting.store(false, Ordering::SeqCst);
+                    let identity = (preview.label.clone(), preview.document.load(Ordering::SeqCst), preview.generation.load(Ordering::SeqCst));
+                    if !preview.inspecting.swap(false, Ordering::SeqCst) { return; }
                     let app = app.clone();
                     let space = space.to_string();
                     tauri::async_runtime::spawn(async move {
-                        let result = select_node(&app, &space, node).await;
+                        let result = select_node(&app, &space, node, identity).await;
                         if let Err(e) = result {
                             let _ = app.emit_to("main", "live-preview://element", json!({ "space": space, "error": e.to_string() }));
                         }
@@ -673,8 +688,9 @@ async fn create(app: &AppHandle, space: &str, bounds: &Bounds) -> Result<Arc<Pre
         data: Mutex::new(Data::default()),
         detached: AtomicBool::new(false),
         inspecting: AtomicBool::new(false),
+        selecting: AtomicBool::new(false),
         mobile: AtomicBool::new(false),
-        selected: Mutex::new(None), document: AtomicU64::new(0),
+        selected: Mutex::new(None), document: AtomicU64::new(0), generation: AtomicU64::new(0),
         bounds_seq: AtomicU64::new(0),
         capture_gate: tokio::sync::Mutex::new(()),
     });
@@ -985,16 +1001,30 @@ fn highlight() -> Value {
 #[tauri::command]
 pub async fn live_preview_inspect(app: AppHandle, space: String, on: bool) -> Res<()> {
     let (preview, webview) = preview_of(&app, &space).map_err(err)?;
-    if on {
-        cdp::call(&webview, "DOM.enable", json!({})).await.map_err(err)?;
-        cdp::call(&webview, "Overlay.enable", json!({})).await.map_err(err)?;
-        cdp::call(&webview, "Overlay.setInspectMode", json!({ "mode": "searchForNode", "highlightConfig": highlight() })).await.map_err(err)?;
+    let generation = preview.generation.fetch_add(1, Ordering::SeqCst) + 1;
+    preview.inspecting.store(on, Ordering::SeqCst);
+    preview.selecting.store(false, Ordering::SeqCst);
+    *preview.selected.lock() = None;
+    LivePreview::selection_changed(&app, &space);
+    let result: Result<()> = async { if on {
+        cdp::call(&webview, "DOM.enable", json!({})).await?;
+        cdp::call(&webview, "Overlay.enable", json!({})).await?;
+        cdp::call(&webview, "Overlay.setInspectMode", json!({ "mode": "searchForNode", "highlightConfig": highlight() })).await?;
         let _ = webview.set_focus();
     } else {
         let _ = cdp::call(&webview, "Overlay.setInspectMode", json!({ "mode": "none", "highlightConfig": highlight() })).await;
         let _ = cdp::call(&webview, "Overlay.hideHighlight", json!({})).await;
         *preview.selected.lock() = None;
+    } Ok(()) }.await;
+    if let Err(error)=result {
+        if generation==preview.generation.load(Ordering::SeqCst) {
+            preview.generation.fetch_add(1, Ordering::SeqCst);
+            preview.inspecting.store(false,Ordering::SeqCst);
+            LivePreview::selection_changed(&app,&space);
+        }
+        return Err(err(error));
     }
+    if generation != preview.generation.load(Ordering::SeqCst) { return Ok(()); }
     preview.inspecting.store(on, Ordering::SeqCst);
     LivePreview::changed(&app, &space);
     Ok(())
@@ -1019,15 +1049,18 @@ async fn describe(webview: &Webview, node: i64) -> Result<Value> {
     Ok(value)
 }
 
-async fn select_node(app: &AppHandle, space: &str, node: i64) -> Result<()> {
+async fn select_node(app: &AppHandle, space: &str, node: i64, identity: (String, u64, u64)) -> Result<()> {
     let (preview, webview) = preview_of(app, space)?;
+    let valid = || preview.label == identity.0 && preview.document.load(Ordering::SeqCst) == identity.1 && preview.generation.load(Ordering::SeqCst) == identity.2
+        && app.state::<LivePreview>().get(space).is_some_and(|p| Arc::ptr_eq(&p, &preview));
+    if !valid() { return Ok(()); }
     let _ = cdp::call(&webview, "Overlay.setInspectMode", json!({ "mode": "none", "highlightConfig": highlight() })).await;
-    let document = preview.document.load(Ordering::SeqCst);
     let info = describe(&webview, node).await?;
-    if document != preview.document.load(Ordering::SeqCst) { return Err(anyhow!("El documento cambió durante la selección.")); }
+    if !valid() { return Ok(()); }
     let _ = cdp::call(&webview, "Overlay.highlightNode", json!({ "highlightConfig": highlight(), "backendNodeId": node })).await;
+    if !valid() { return Ok(()); }
     *preview.selected.lock() = Some(node);
-    let _ = app.emit_to("main", "live-preview://element", json!({ "space": space, "instance": preview.label, "document": document, "node": node, "info": info }));
+    let _ = app.emit_to("main", "live-preview://element", json!({ "space": space, "instance": identity.0, "document": identity.1, "generation": identity.2, "node": node, "info": info }));
     LivePreview::changed(app, space);
     Ok(())
 }
@@ -1036,9 +1069,17 @@ async fn select_node(app: &AppHandle, space: &str, node: i64) -> Result<()> {
 #[tauri::command]
 pub async fn live_preview_select_relative(app: AppHandle, space: String, direction: String) -> Res<()> {
     let (preview, webview) = preview_of(&app, &space).map_err(err)?;
+    let document=preview.document.load(Ordering::SeqCst);
     let node = preview.selected.lock().ok_or("No hay ningún elemento seleccionado.")?;
+    let generation=preview.generation.fetch_add(1,Ordering::SeqCst)+1;
+    *preview.selected.lock()=None;
+    preview.selecting.store(true,Ordering::SeqCst);
+    LivePreview::selection_changed(&app,&space);
+    let identity = (preview.label.clone(), document, generation);
     let backend = relative_backend(&webview_call(&webview), node, &direction).await;
-    select_node(&app, &space, backend.map_err(err)?).await.map_err(err)
+    let result=match backend { Ok(node)=>select_node(&app, &space, node, identity).await, Err(error)=>Err(error) };
+    if generation==preview.generation.load(Ordering::SeqCst) { preview.selecting.store(false,Ordering::SeqCst); LivePreview::selection_changed(&app,&space); }
+    result.map_err(err)
 }
 
 type CdpFuture<'a> = std::pin::Pin<Box<dyn std::future::Future<Output = Result<Value>> + Send + 'a>>;

@@ -49,7 +49,9 @@ export async function phase3Steps({step,page,invoke,until,result,out,evidence,he
     v.alternateDuo={id:started.run?.id??null,state:state.run.state,starts:logs.filter(r=>r.type==='start')};
   });
   await step('Fase 3 · enlaces Markdown, JSON e imágenes sobre workspace_read real',async()=>{
-    writeFileSync(join(project,'native.md'),'# Documento nativo\n\nContenido local.\n\n```js\nconst qa = 17;\n```\n\n![externa](https://duovra-qa.invalid/image.png)\n<script>window.__unsafe=true</script>\n');
+    mkdirSync(join(project,'docs'),{recursive:true});
+    writeFileSync(join(project,'docs','readme.md'),'# Origen\n\n[`Padre`](../native.json#L1)\n');
+    writeFileSync(join(project,'native.md'),'# Documento nativo\n\nContenido local.\n\n[Directorio](docs/readme.md)\n\n```js\nconst qa = 17;\n```\n\n![externa](https://duovra-qa.invalid/image.png)\n<script>window.__unsafe=true</script>\n');
     writeFileSync(join(project,'native.json'),'{"native":17}\n');
     writeFileSync(join(project,'native.png'),Buffer.from(images.png,'base64'));
     await send('claude','LINKS-1017');
@@ -59,6 +61,11 @@ export async function phase3Steps({step,page,invoke,until,result,out,evidence,he
     await click('.turn-body button','Mismo documento');
     assert.equal(await page.evaluate(()=>document.querySelectorAll('#workbench [role="tab"]').length),before);
     assert.equal(await page.evaluate(()=>!!window.__unsafe),false);
+    await click('.workspace-markdown button','Directorio');
+    await until(()=>page.evaluate(()=>document.querySelector('.workspace-markdown')?.textContent.includes('Padre')),'Markdown de origen anidado',8000);
+    assert.equal(await page.evaluate(()=>document.querySelectorAll('.workspace-markdown button button').length),0);
+    await click('.workspace-markdown button','Padre');
+    await until(()=>page.evaluate(()=>document.querySelector('#workbench .code-view')?.textContent.includes('native')),'ruta padre normalizada y autorizada',8000);
     await click('.turn-body button','Código');
     await until(()=>page.evaluate(()=>document.querySelector('#workbench .code-view')?.textContent.includes('native')),'JSON real',8000);
     await click('.turn-body button','Imagen');
@@ -132,6 +139,13 @@ export async function phase3Steps({step,page,invoke,until,result,out,evidence,he
       }));
     }
     assert(samples.every(s=>s.rows>0&&s.rows<60&&s.visibleRows>0));
+    const focusedRegion=await page.evaluate(()=>{const e=document.querySelector('.wb-diff .windowed-list');e.focus();return e.scrollTop;});
+    await page.keyboard.press('Tab');
+    assert(await page.evaluate(()=>!document.querySelector('.wb-diff .windowed-list').contains(document.activeElement)));
+    assert.equal(await page.evaluate(()=>document.querySelector('.wb-diff .windowed-list').scrollTop),focusedRegion);
+    await page.evaluate(()=>document.querySelector('.wb-diff .windowed-list').focus());await page.keyboard.press('Shift+Tab');
+    assert(await page.evaluate(()=>!document.querySelector('.wb-diff .windowed-list').contains(document.activeElement)));
+    assert.equal(await page.evaluate(()=>document.querySelector('.wb-diff .windowed-list').scrollTop),focusedRegion);
     const frames=await page.evaluate(async()=>{
       const e=document.querySelector('.wb-diff .windowed-list');const frames=[];
       for(let i=0;i<12;i++){const t=performance.now();e.scrollTop=(e.scrollHeight-e.clientHeight)*i/11;await new Promise(requestAnimationFrame);e.querySelector('[data-diff-row="'+Math.floor(e.scrollTop/20)+'"]')?.scrollIntoView({block:'nearest'});frames.push(performance.now()-t);}return frames;
@@ -144,7 +158,15 @@ export async function phase3Steps({step,page,invoke,until,result,out,evidence,he
     const full=await page.evaluate(()=>document.querySelector('.wb-diff textarea')?.value);
     assert(full.includes('new 3999')&&full.includes('old 0'));
     await page.evaluate(()=>document.querySelector('.wb-diff').scrollIntoView({block:'start'}));
-    v.diff={samples,frames,lastVisibleRow:last,completeTextLines:full.split('\n').length};await shot('diff-8000');
+    v.diff={samples,frames,lastVisibleRow:last,completeTextLines:full.split('\n').length,tabExit:true,shiftTabExit:true};await shot('diff-8000');
+    await page.evaluate(()=>document.querySelector('[aria-label="Cerrar Workbench"]').click());
+    await click('.changes-all','Ver diff completo');
+    await until(()=>page.evaluate(()=>!!document.querySelector('#workbench .diff-view')),'visor completo canónico',8000);
+    await click('#workbench button','Seleccionar texto completo');
+    const combined=await page.evaluate(()=>document.querySelector('#workbench textarea')?.value);
+    assert(combined.includes('agent-00.txt')&&combined.includes('agent-25.txt')&&combined.includes('new 3999'));
+    v.diff.canonicalFull={knownFiles:26,containsLastFile:true,lines:combined.split('\n').length};
+    await click('#workbench [role="tab"]','Cambios');
   });
   await step('Fase 3 · Git separado, 4 modificados/996 nuevos y consultas de diff reales',async()=>{
     const git=args=>execFileSync('git',['-c','core.hooksPath=.git/disabled','-c','commit.gpgsign=false',...args],{cwd:project,encoding:'utf8',windowsHide:true});
@@ -161,7 +183,7 @@ export async function phase3Steps({step,page,invoke,until,result,out,evidence,he
     });
     await until(()=>page.evaluate(()=>document.querySelector('.workspace-view')?.textContent.includes('1000 rutas afectadas')),'recuento completo',15000);
     const measure=await page.evaluate(()=>({text:document.querySelector('.workspace-view').textContent,rows:document.querySelectorAll('.workspace-group[aria-label="Sin seguimiento"] .workspace-row').length,calls:window.__DUOVRA_NATIVE_QA_IPC__.events.filter(e=>e.phase==='settled'&&e.command.startsWith('workspace_'))}));
-    assert(/Modificados\s*·\s*4/.test(measure.text)&&/Nuevos\s*·\s*996/.test(measure.text));
+    assert(/Seguidos con cambios\s*·\s*4/.test(measure.text)&&/Sin seguimiento\s*·\s*996/.test(measure.text));
     assert(measure.rows>0&&measure.rows<50);
     assert(measure.calls.some(c=>c.command==='workspace_git_status'&&!c.args.untracked));
     assert(measure.calls.some(c=>c.command==='workspace_git_status'&&c.args.untracked));
@@ -191,7 +213,11 @@ export async function phase3Steps({step,page,invoke,until,result,out,evidence,he
     await click('#workbench [role="tab"]','Cambios');
     await page.evaluate(()=>document.querySelector('[aria-label="Actualizar Git"]').click());
     await until(()=>page.evaluate(()=>document.querySelector('.workspace-view')?.textContent.includes('1000 rutas afectadas')&&document.querySelector('.workspace-group[aria-label="Preparados (staged)"] h4')?.textContent.includes('1')),'Git actualizado tras preparar el archivo',15000);
-    await page.evaluate(()=>[...document.querySelectorAll('.workspace-note[role="status"]')].find(e=>e.textContent.includes('Modificados'))?.scrollIntoView({block:'start'}));
+    git(['add','new/0000.txt']);
+    await page.evaluate(()=>document.querySelector('[aria-label="Actualizar Git"]').click());
+    await until(()=>page.evaluate(()=>{const t=document.querySelector('.workspace-view')?.textContent;return /Seguidos con cambios\s*·\s*5/.test(t)&&/Sin seguimiento\s*·\s*995/.test(t)&&t.includes('1000 rutas afectadas');}),'DX-16 transición 5/995',15000);
+    measure.afterStagingNew={tracked:5,untracked:995,unique:1000};
+    await page.evaluate(()=>[...document.querySelectorAll('.workspace-note[role="status"]')].find(e=>e.textContent.includes('Seguidos con cambios'))?.scrollIntoView({block:'start'}));
     v.git=measure;await shot('git-4-996');
   });
 }

@@ -49,9 +49,11 @@ describe('modelos preferidos', () => {
     expect(resolveRole('architect', null, {}).status).toBe('loading');
   });
 
-  it('respeta la elección y ajusta un esfuerzo que el modelo no admite', () => {
+  it('conserva la elección y exige corregir un esfuerzo que ya no se admite (DX-03)', () => {
     const r = resolveRole('architect', CLAUDE, { 'duo.architect': { model: 'sonnet', effort: 'ultra' } });
-    expect(r.status === 'ok' && r.model.id === 'sonnet' && r.effort === 'high' && r.source === 'setting').toBe(true);
+    expect(r.status).toBe('unavailable');
+    const valid = resolveRole('architect', CLAUDE, { 'duo.architect': { model: 'sonnet', effort: 'medium' } });
+    expect(valid.status === 'ok' && valid.model.id === 'sonnet' && valid.effort === 'medium' && valid.source === 'setting').toBe(true);
   });
 
   it('nombres cortos para el compositor', () => {

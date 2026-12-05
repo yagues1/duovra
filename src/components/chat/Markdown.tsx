@@ -162,8 +162,10 @@ function WidgetMount({ source, complete, streaming }: { source: string; complete
 }
 
 const MarkdownSource = createContext({ text: '', streaming: false, basePath: '' });
+const InsideLink = createContext(false);
 const MarkdownCode: NonNullable<Components['code']> = ({ className, children, node }) => {
   const source = useContext(MarkdownSource);
+  const insideLink = useContext(InsideLink);
   const text = String(children ?? '');
   const lang = /language-([\w+-]+)/.exec(className ?? '')?.[1];
   if (lang || text.includes('\n')) {
@@ -184,7 +186,7 @@ const MarkdownCode: NonNullable<Components['code']> = ({ className, children, no
     )} />;
   }
   const m = PATH_RE.exec(text.trim());
-  if (m && /[\\/.]/.test(text)) {
+  if (!insideLink && m && /[\\/.]/.test(text)) {
     const [path, line] = text.trim().split(/:(?=\d+$)/);
     return (
       <button type="button" className="file-ref" data-tip={tr('Abrir en Workbench')} onClick={() => openFileTab(path, line ? Number(line) : undefined, !line && !!visualFile(path))}>
@@ -223,6 +225,7 @@ function MarkdownImage({ src, alt }: { src?: string; alt?: string }) {
 
 function MarkdownLink({ href, children }: { href?: string; children?: ReactNode }) {
   const { basePath } = useContext(MarkdownSource);
+  children = <InsideLink.Provider value={true}>{children}</InsideLink.Provider>;
   const local = href ? localLink(href, basePath) : undefined;
   if (local) return <button type="button" className="file-ref" data-tip={local.path}
     onClick={() => openFileTab(local.path, local.line, !local.line)}>{children}</button>;

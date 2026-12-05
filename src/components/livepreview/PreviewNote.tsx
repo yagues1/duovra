@@ -2,22 +2,26 @@ import { useState } from 'react';
 import { X } from 'lucide-react';
 import { useLivePreview } from '../../state/livePreview';
 import { useStore } from '../../state/store';
-import { lpApi, type Capture } from '../../lib/livePreview';
+import { lpApi } from '../../lib/livePreview';
 import type { Conversation } from '../../lib/types';
 import { tr } from '../../i18n';
+import { CopyButton } from '../chat/Markdown';
 
 /** Solo prepara contexto. El envío pertenece siempre al compositor habitual. */
 export function PreviewNote({ conv }: { conv: Conversation }) {
   const selection = useLivePreview((s) => s.selection);
-  if (!selection || selection.conversationId !== conv.id) return null;
-  return <Note key={`${conv.id}:${selection.instance}:${selection.document}:${selection.info.selector}`} selection={selection} />;
+  const draft = useLivePreview((s) => s.notes[conv.id]);
+  const recovered = useLivePreview((s) => s.recoveredNotes[conv.id]);
+  const selected = selection?.conversationId === conv.id ? selection : null;
+  return <>{!selected && draft?.text && <section className="lp-note" aria-label={tr('Nota recuperada')}><p role="status">{tr('La selección se invalidó. El texto de la nota sigue disponible.')}</p><pre className="selectable">{draft.text}</pre><CopyButton text={draft.text} /></section>}
+    {recovered?.map((text, i) => <details className="lp-note" key={i}><summary>{tr('Nota recuperada')}</summary><pre className="selectable">{text}</pre><CopyButton text={text} /></details>)}
+    {selected && <Note key={selected.id} selection={selected} />}</>;
 }
 
 function Note({ selection }: { selection: NonNullable<ReturnType<typeof useLivePreview.getState>['selection']> }) {
-  const [note, setNote] = useState('');
-  const [include, setInclude] = useState(false);
-  const [capture, setCapture] = useState<Capture | null>(null);
-  const [confirmed, setConfirmed] = useState(false);
+  const draft = useLivePreview((s) => s.notes[selection.conversationId]);
+  const { text: note = '', include = false, capture = null, confirmed = false } = draft ?? {};
+  const update = (patch: Partial<NonNullable<typeof draft>>) => useLivePreview.getState().updateNote(selection.conversationId, selection.id, patch);
   const [busy, setBusy] = useState(false);
   const valid = () => {
     const lp = useLivePreview.getState();
@@ -34,24 +38,24 @@ function Note({ selection }: { selection: NonNullable<ReturnType<typeof useLiveP
     setBusy(true);
     try {
       const image = await lpApi.capture(selection.space, 'element');
-      if (valid()) { setCapture(image); setConfirmed(false); }
+      if (valid()) update({ capture: image, confirmed: false });
     } catch { useStore.getState().toast(tr('No se pudo capturar el elemento.'), 'error'); }
     finally { setBusy(false); }
   };
   return <section className="lp-note" aria-label={tr('Nota para el agente')} onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); cancel(); } }}>
     <header><span>{selection.info.text.slice(0, 60)} · <code>{selection.info.selector}</code></span>
       <button type="button" className="btn-icon" aria-label={tr('Cancelar selección')} onClick={cancel}><X size={13} aria-hidden /></button></header>
-    <textarea className="selectable" rows={2} aria-label={tr('Nota para el agente')} value={note} maxLength={4000} onChange={(e) => setNote(e.target.value)} />
+    <textarea className="selectable" rows={2} aria-label={tr('Nota para el agente')} value={note} maxLength={4000} onChange={(e) => update({ text: e.target.value })} />
     <div className="lp-note-actions">
-      <label><input type="checkbox" checked={include} onChange={(e) => { setInclude(e.target.checked); setConfirmed(false); }} />{tr('Incluir captura')}</label>
+      <label><input type="checkbox" checked={include} onChange={(e) => update({ include: e.target.checked, confirmed: false })} />{tr('Incluir captura')}</label>
       {include && !capture && <button type="button" className="btn" disabled={busy} onClick={() => void shoot()}>{tr('Previsualizar captura')}</button>}
       <button type="button" className="btn approval-primary" disabled={busy || (include && (!capture || !confirmed))} onClick={() => {
         if (!valid()) return;
         const lp = useLivePreview.getState();
-        if (lp.addRef({ kind: 'element', space: selection.space, info: selection.info, note: note.trim(), instance: selection.instance, document: selection.document, capture: include ? capture : null })) { lp.cancelNote(); requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('.composer-input')?.focus({ preventScroll: true })); }
+        if (lp.addRef({ kind: 'element', space: selection.space, info: selection.info, note: note.trim(), instance: selection.instance, document: selection.document, generation: selection.generation, selectionId: selection.id, capture: include ? capture : null })) { update({ text: '', capture: null, confirmed: false }); lp.cancelNote(); requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('.composer-input')?.focus({ preventScroll: true })); }
       }}>{tr('Añadir al chat')}</button>
     </div>
     {include && capture && <figure className="lp-note-capture"><img src={capture.dataUrl} alt={tr('Captura del elemento')} />
-      <figcaption><label><input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />{tr('Confirmar esta captura')}</label></figcaption></figure>}
+      <figcaption><label><input type="checkbox" checked={confirmed} onChange={(e) => update({ confirmed: e.target.checked })} />{tr('Confirmar esta captura')}</label></figcaption></figure>}
   </section>;
 }
