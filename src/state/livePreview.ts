@@ -86,7 +86,7 @@ function loaded(): Record<string, SpaceConfig> {
 let nextRef = 0;
 let nextSelection = 0;
 
-const sameDocument = (identity: SelectionIdentity, summary: LpSummary) => !!summary.alive && identity.instance === summary.instance && identity.document === summary.document;
+const sameDocument = (identity: SelectionIdentity, summary: LpSummary) => !!summary.alive && !summary.nav?.loading && identity.instance === summary.instance && identity.document === summary.document;
 function invalidateNotes(notes: Record<string, NoteDraft>, selection: LpState['selection']) {
   return selection && notes[selection.conversationId] ? { ...notes, [selection.conversationId]: { ...notes[selection.conversationId], capture: null, confirmed: false, invalidated: true } } : notes;
 }
@@ -152,7 +152,7 @@ export const useLivePreview = create<LpState>((set, get) => ({
       element: s.element[summary.space] && (!sameDocument(s.element[summary.space]!, summary) || s.element[summary.space]!.generation !== (summary.generation ?? 0) || start) ? { ...s.element, [summary.space]: null } : s.element,
       notes: s.selection?.space === summary.space && (!sameDocument(s.selection, summary) || s.selection.generation !== (summary.generation ?? 0) || start) ? invalidateNotes(s.notes, s.selection) : s.notes,
       selection: s.selection?.space === summary.space && (!sameDocument(s.selection, summary) || s.selection.generation !== (summary.generation ?? 0) || start) ? null : s.selection,
-      refs: Object.fromEntries(Object.entries(s.refs).map(([cid, refs]) => [cid, refs.filter((ref) => ref.kind !== 'element' || ref.space !== summary.space || !ref.instance || (summary.alive && ref.instance === summary.instance && ref.document === summary.document))])),
+      refs: Object.fromEntries(Object.entries(s.refs).map(([cid, refs]) => [cid, refs.filter((ref) => ref.kind !== 'element' || ref.space !== summary.space || !ref.instance || (summary.alive && !summary.nav?.loading && ref.instance === summary.instance && ref.document === summary.document))])),
     }));
   },
   setOpen(space, open) {

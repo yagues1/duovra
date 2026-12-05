@@ -154,6 +154,8 @@ function PreviewSurface({ space, expanded }: { space: string; expanded: boolean 
     const b = bounds();
     if (!b) return false;
     const mine = ++attempt.current;
+    if (lp.selection?.space === space) lp.cancelNote();
+    lp.setElement(space, null);
     setBusy(true);
     setFailure(null);
     try {

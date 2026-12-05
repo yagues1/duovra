@@ -239,6 +239,8 @@ mod tests {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(crate::db::SCHEMA).unwrap();
         conn.execute_batch(crate::db::queue::SCHEMA).unwrap();
+        // El fixture construye Db manualmente: incluye las tablas que init_schema crea al abrir.
+        conn.execute_batch(crate::db::artifacts::SCHEMA).unwrap();
         conn.execute_batch(
             "INSERT INTO projects VALUES('p','Proyecto','C:/qa',1,1);
              INSERT INTO conversations(id,project_id,title,created_at,updated_at) VALUES('c','p','Conversación',1,1);

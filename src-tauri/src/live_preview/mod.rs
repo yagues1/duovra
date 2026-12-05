@@ -441,10 +441,11 @@ fn on_event(app: &AppHandle, space: &str, preview: &Arc<Preview>, name: &str, pa
     if preview.security.load(Ordering::SeqCst) == SECURITY_FAILED {
         return;
     }
+    let mut document_changed=false;
     {
         let mut d = preview.data.lock();
         match name {
-            "DOM.documentUpdated" => { preview.document.fetch_add(1, Ordering::SeqCst); preview.generation.fetch_add(1, Ordering::SeqCst); preview.inspecting.store(false, Ordering::SeqCst); preview.selecting.store(false, Ordering::SeqCst); *preview.selected.lock() = None; }
+            "DOM.documentUpdated" => { invalidate_document(&preview); document_changed=true; }
             "Runtime.consoleAPICalled" => {
                 let kind = params.get("type").and_then(Value::as_str).unwrap_or("log");
                 let level = match kind { "error" | "assert" => "error", "warning" => "warn", "info" => "info", "debug" => "debug", _ => "log" };
@@ -485,11 +486,7 @@ fn on_event(app: &AppHandle, space: &str, preview: &Arc<Preview>, name: &str, pa
                     && str_of(&params, "loaderId").as_deref() == Some(id.as_str())
                     && d.main_frame.is_some() && str_of(&params, "frameId") == d.main_frame;
                 if navigation {
-                    preview.document.fetch_add(1, Ordering::SeqCst);
-                    preview.generation.fetch_add(1, Ordering::SeqCst);
-                    preview.inspecting.store(false, Ordering::SeqCst);
-                    preview.selecting.store(false, Ordering::SeqCst);
-                    *preview.selected.lock() = None;
+                    invalidate_document(&preview); document_changed=true;
                     d.main_request = Some(id.clone());
                     d.nav.error = None;
                 }
@@ -578,7 +575,15 @@ fn on_event(app: &AppHandle, space: &str, preview: &Arc<Preview>, name: &str, pa
             _ => return,
         }
     }
-    LivePreview::changed(app, space);
+    if document_changed { LivePreview::selection_changed(app, space); } else { LivePreview::changed(app, space); }
+}
+
+fn invalidate_document(preview: &Preview) {
+    preview.document.fetch_add(1,Ordering::SeqCst);
+    preview.generation.fetch_add(1,Ordering::SeqCst);
+    preview.inspecting.store(false,Ordering::SeqCst);
+    preview.selecting.store(false,Ordering::SeqCst);
+    *preview.selected.lock()=None;
 }
 
 fn push_console(d: &mut Data, level: &str, origin: &'static str, text: &str, frame: Option<&Value>, stack: Option<String>) {
@@ -895,6 +900,8 @@ pub async fn live_preview_open(app: AppHandle, space: String, url: String, exter
         preview.allowed_hosts.lock().insert(host);
     }
     let webview = webview_of(&app, &preview).map_err(err)?;
+    invalidate_document(&preview);
+    LivePreview::selection_changed(&app,&space);
     webview.navigate(url).map_err(err)?;
     Ok(app.state::<LivePreview>().summary(&space))
 }
@@ -928,7 +935,8 @@ pub async fn live_preview_bounds(app: AppHandle, space: String, bounds: Option<B
 
 #[tauri::command]
 pub async fn live_preview_action(app: AppHandle, space: String, action: String) -> Res<()> {
-    let (_, webview) = preview_of(&app, &space).map_err(err)?;
+    let (preview, webview) = preview_of(&app, &space).map_err(err)?;
+    if matches!(action.as_str(),"reload" | "back" | "forward") { invalidate_document(&preview); LivePreview::selection_changed(&app,&space); }
     match action.as_str() {
         "reload" => webview.reload().map_err(err),
         "back" | "forward" | "stop" => cdp::history(&webview, &action).map_err(err),
@@ -944,6 +952,8 @@ pub async fn live_preview_allow(app: AppHandle, space: String, url: String) -> R
     if let Some(host) = url.host_str() {
         preview.allowed_hosts.lock().insert(host.to_string());
     }
+    invalidate_document(&preview);
+    LivePreview::selection_changed(&app,&space);
     webview.navigate(url).map_err(err)
 }
 

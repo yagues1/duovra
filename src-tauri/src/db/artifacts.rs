@@ -114,6 +114,24 @@ mod tests {
         assert_eq!(db.get_message("m").unwrap().items[0]["artifacts"],json!([]));
     }
     #[test]
+    fn dx04_checkpoint_simultaneo_replay_y_moderacion_transaccionales() {
+        let db=setup(); let data=image(image::ImageFormat::Png);
+        let mut event=item("claude",&data); db.tool_artifacts("m","claude",&mut event).unwrap();
+        let id=event["artifacts"][0]["id"].clone();
+        std::thread::scope(|scope| {
+            scope.spawn(||db.update_message_progress("m","checkpoint antiguo",&json!([])).unwrap());
+            scope.spawn(|| { let mut replay=item("claude",&data);db.tool_artifacts("m","claude",&mut replay).unwrap(); });
+        });
+        assert_eq!(db.get_message("m").unwrap().items[0]["artifacts"][0]["id"],id);
+        assert_eq!(db.conn.lock().query_row("SELECT count(*) FROM tool_artifacts",[],|r|r.get::<_,i64>(0)).unwrap(),1);
+        std::thread::scope(|scope| {
+            scope.spawn(||db.update_message_progress("m","",&json!([event])).unwrap());
+            scope.spawn(|| { let mut blocked=item("claude",&data);blocked["moderation"]=json!({"display":{"mode":"block"}});db.tool_artifacts("m","claude",&mut blocked).unwrap(); });
+        });
+        assert_eq!(db.get_message("m").unwrap().items[0]["artifacts"],json!([]));
+        assert!(db.read_tool_artifact(id.as_str().unwrap(),"c","m","p").is_err());
+    }
+    #[test]
     fn dx05_miniatura_acotada_conserva_original_y_propietario() {
         let db=setup(); let mut bytes=Cursor::new(Vec::new());
         image::DynamicImage::new_rgb8(640,480).write_to(&mut bytes,image::ImageFormat::Png).unwrap();
@@ -340,10 +358,14 @@ pub(crate) fn scrub(value: &mut Value) {
 /// Los checkpoints anteriores no retiran imágenes confirmadas. La tabla y sus tombstones mandan.
 pub(super) fn checkpoint_items(conn: &rusqlite::Connection, message: &str, incoming: &Value) -> Result<Value> {
     let mut items = incoming.as_array().cloned().unwrap_or_default();
-    let raw: String = conn.query_row("SELECT items FROM messages WHERE id=?1", [message], |r| r.get(0))?;
-    let saved: Vec<Value> = serde_json::from_str(&raw)?;
     let mut stmt = conn.prepare("SELECT operation,id,mime,width,height FROM tool_artifacts WHERE message_id=?1 ORDER BY operation,block")?;
     let rows = stmt.query_map([message], |r| Ok((r.get::<_,String>(0)?, json!({"id":r.get::<_,String>(1)?,"mime":r.get::<_,String>(2)?,"width":r.get::<_,u32>(3)?,"height":r.get::<_,u32>(4)?,"provenance":"tool"}))))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    if rows.is_empty() {
+        for item in &mut items { if item.get("artifacts").is_some() { item["artifacts"]=json!([]); } }
+        return Ok(json!(items));
+    }
+    let raw: String = conn.query_row("SELECT items FROM messages WHERE id=?1", [message], |r| r.get(0))?;
+    let saved: Vec<Value> = serde_json::from_str(&raw)?;
     for (operation, _) in &rows {
         if !items.iter().any(|i| i["id"] == *operation) {
             if let Some(old) = saved.iter().find(|i| i["id"] == *operation) { items.push(old.clone()); }

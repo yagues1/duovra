@@ -33,10 +33,10 @@ export interface QuotaSummary {
   reasons?: Record<string, 'aged' | 'reset' | 'error'>;
 }
 
-export function quotaReadingLabel(summary: QuotaSummary): string {
-  const reasons = new Set(Object.values(summary.reasons ?? {}));
+export function quotaReadingLabel(summary: QuotaSummary, key?: string): string {
+  const reasons = new Set(key ? [summary.reasons?.[key]] : Object.values(summary.reasons ?? {}));
   return [reasons.has('error') && tr('Consulta fallida'), reasons.has('reset') && tr('Fecha de renovación alcanzada'), reasons.has('aged') && tr('Lectura desactualizada')].filter(Boolean).join(' · ')
-    || (summary.state === 'error' ? tr('Consulta fallida') : summary.state === 'empty' ? tr('Datos no disponibles') : '');
+    || (!key && summary.state === 'error' ? tr('Consulta fallida') : !key && summary.state === 'empty' ? tr('Datos no disponibles') : '');
 }
 
 const clamp = (n: number) => Math.max(0, Math.min(100, n));
@@ -128,17 +128,17 @@ export function codexPlan(data: unknown): { planType?: string; credits?: { hasCr
 }
 
 export function summarize(windows: QuotaWindowView[], opts: { loading?: boolean; error?: boolean; now: number }): QuotaSummary {
-  const general = windows.filter((w) => w.scope !== 'specific');
-  if (!general.length) {
-    const state: QuotaState = opts.loading ? 'loading' : opts.error ? 'error' : 'empty';
-    return { state, windows, remaining: null, tone: null };
-  }
-  const remaining = Math.min(...general.map((w) => w.remaining));
   const reasons: NonNullable<QuotaSummary['reasons']> = {};
   for (const w of windows) {
     const reason = opts.error ? 'error' : w.resetsAt != null && w.resetsAt * 1000 <= opts.now ? 'reset' : w.receivedAt != null && opts.now - w.receivedAt > 10 * 60_000 ? 'aged' : null;
     if (reason) reasons[w.key] = reason;
   }
+  const general = windows.filter((w) => w.scope !== 'specific');
+  if (!general.length) {
+    const state: QuotaState = opts.loading ? 'loading' : opts.error ? 'error' : 'empty';
+    return { state, windows, remaining: null, tone: null, ...(Object.keys(reasons).length ? { reasons } : {}) };
+  }
+  const remaining = Math.min(...general.map((w) => w.remaining));
   return { state: Object.keys(reasons).length ? 'stale' : 'fresh', windows, remaining, tone: quotaTone(remaining), reasons };
 }
 

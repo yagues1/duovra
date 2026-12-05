@@ -173,14 +173,15 @@ function QuotaPanel({ agent, detail }: { agent: AgentId; detail: Detail }) {
           <div key={w.key} className="halo-row">
             <div className="halo-row-top">
               <span>{w.label}</span>
-              <span className="tabular-nums halo-row-pct" data-tone={summary.state === 'stale' ? undefined : tone}>{tr('{pct} restante', { pct: fmtPct(w.remaining) })}</span>
+              <span className="tabular-nums halo-row-pct" data-tone={summary.reasons?.[w.key] ? undefined : tone}>{tr('{pct} restante', { pct: fmtPct(w.remaining) })}</span>
             </div>
-            <div className="halo-bar"><span data-tone={summary.state === 'stale' ? undefined : tone} style={{ transform: `scaleX(${w.remaining / 100})` }} /></div>
+            <div className="halo-bar"><span data-tone={summary.reasons?.[w.key] ? undefined : tone} style={{ transform: `scaleX(${w.remaining / 100})` }} /></div>
             <div className="halo-row-sub">
               {w.receivedAt && <span>{tr('Última lectura: {date}', { date: fmtRelative(w.receivedAt) })} · </span>}
               {w.resetsAt == null ? tr('{agent} no informa la renovación', { agent: AGENT_NAME[agent] })
                 : renewed ? tr('Se renovó {date}', { date: fmtRelative(w.resetsAt * 1000) })
                 : tr('Se renueva {date}', { date: `${fmtRelative(w.resetsAt * 1000)} · ${fmt.dateTime(w.resetsAt * 1000, { weekday: 'short', hour: '2-digit', minute: '2-digit' })}` })}
+              {quotaReadingLabel(summary, w.key) && ' · ' + quotaReadingLabel(summary, w.key)}
             </div>
           </div>
         );

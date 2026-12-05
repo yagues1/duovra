@@ -6,6 +6,7 @@ import { normalizeTelemetryStatus, telemetryStateLabel } from './telemetry';
 import { claudeWindows, summarize, quotaReadingLabel } from './quota';
 import { editRolePreference, hasReviewer, resolveRole, roleFallback, switchRoleProvider, type DuoRun } from './duo';
 import { setLocale } from '../i18n';
+import { trBackend } from '../i18n/backend';
 import type { Settings } from './types';
 
 afterEach(() => setLocale('es'));
@@ -25,6 +26,8 @@ describe('Fase 5 · contratos de presentación', () => {
     } });
     const status = summarize(windows, { now });
     expect(status.reasons).toEqual({ five_hour: 'aged', seven_day: 'reset' });
+    expect(quotaReadingLabel(status,'five_hour')).toBe(locale === 'es' ? 'Lectura desactualizada' : 'Outdated reading');
+    expect(quotaReadingLabel(status,'seven_day')).toBe(locale === 'es' ? 'Fecha de renovación alcanzada' : 'Reset date reached');
     const aged = quotaReadingLabel(summarize(windows.slice(0, 1), { now }));
     expect(aged).toBe(locale === 'es' ? 'Lectura desactualizada' : 'Outdated reading');
     expect(quotaReadingLabel(summarize(windows, { now, error: true }))).toBe(locale === 'es' ? 'Consulta fallida' : 'Query failed');
@@ -84,5 +87,8 @@ describe('Fase 5 · Duo', () => {
     expect(hasReviewer(run('verified', ''))).toBe(false);
     expect(hasReviewer(run('verified', 'm', 'invalid'))).toBe(false);
     expect(hasReviewer(run('verified'))).toBe(true);
+    setLocale('en');
+    expect(trBackend('La modalidad Rápido no dispone de revisión.')).toBe('Quick mode does not include review.');
+    expect(trBackend('No hay un plan validado para revisar.')).toBe('There is no validated plan to review.');
   });
 });

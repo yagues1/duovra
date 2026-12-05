@@ -156,4 +156,28 @@ export async function v1017Steps({ step, page, invoke, until, result, out, evide
     assert(read.responses.some((r) => r.agent === 'codex' && r.prose.includes('Hecho.')));
     v.duo = read; await page.screenshot({ path: prefix + 'duo.png' });
   });
+  await step('DX-03 · preferencias Duo por proveedor desde los controles nativos',async()=>{
+    await page.evaluate(()=>document.querySelector('[aria-label="Cerrar Workbench"]')?.click());
+    await page.evaluate(()=>{const b=document.querySelector('.duo-btn');if(b.getAttribute('aria-pressed')==='false')b.click();});
+    await until(()=>page.evaluate(()=>{const b=document.querySelector('.duo-btn');if(!b?.hasAttribute('data-on'))return false;b.click();return true;}),'abrir configuración Duo',8000);
+    await until(()=>page.evaluate(()=>!!document.querySelector('.duo-role-capsule')),'cápsula Duo',8000);
+    const height=await page.evaluate(()=>document.querySelector('.duo-menu').getBoundingClientRect().height);
+    assert(height<250);
+    await click('.duo-menu button','^Avanzado');
+    const choose=async(prefix,value)=>{
+      await until(()=>page.evaluate(prefix=>{const el=[...document.querySelectorAll('.duo-menu [role="combobox"]')].find(e=>e.getAttribute('aria-label')?.startsWith(prefix));if(!el)return false;el.click();return true;},prefix),'selector '+prefix,8000);
+      await until(()=>click('[role="option"]',value),'opción '+value,8000);
+    };
+    await choose('Modelo: Planifica','Haiku');await choose('Esfuerzo: Planifica','^Medio$');
+    await page.evaluate(()=>document.querySelector('.duo-role-capsule button').click());
+    await choose('Modelo: Planifica','gpt-6-luna');await choose('Esfuerzo: Planifica','^Medio$');await choose('Esfuerzo: Planifica','^Alto$');
+    await page.evaluate(()=>document.querySelector('.duo-role-capsule button').click());
+    await until(()=>page.evaluate(()=>[...document.querySelectorAll('.duo-menu [role="combobox"]')].some(e=>e.getAttribute('aria-label')?.startsWith('Modelo: Planifica')&&e.textContent.includes('Haiku'))),'modelo Claude recuperado',8000);
+    assert(await page.evaluate(()=>[...document.querySelectorAll('.duo-menu [role="combobox"]')].some(e=>e.getAttribute('aria-label')?.startsWith('Esfuerzo: Planifica')&&e.textContent.includes('Medio'))));
+    const prefs=(await invoke('bootstrap')).settings['duo.architect'];
+    assert.equal(prefs.agent,'claude');assert.equal(prefs.model,'haiku');assert.equal(prefs.effort,'medium');
+    assert.equal(prefs.providers.codex.model,'gpt-6-luna');assert.equal(prefs.providers.codex.effort,'high');
+    await page.keyboard.press('Escape');
+    v.duoPreferences={selected:'claude/haiku/medium',retained:'codex/gpt-6-luna/high',basicHeight:height};
+  });
 }

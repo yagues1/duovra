@@ -3,7 +3,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import images from '../daily-images.json' with {type:'json'};
 
 export async function phase5Reopen({step,invoke,until,restart,result}) {
-  const prefs={agent:'claude',model:'haiku',effort:'medium',fallback:null,providers:{codex:{model:'gpt-6-luna',effort:'high',fallback:null}}};
+  const prefs=(await invoke('bootstrap')).settings['duo.architect'];
+  assert.equal(prefs?.model,'haiku');assert.equal(prefs?.providers?.codex?.model,'gpt-6-luna');
   const snapshot=[];
   for(const agent of ['claude','codex']) await step('DX-04 · imagen durable antes de interrumpir '+agent,async()=>{
     const c=await invoke('create_conversation',{projectId:'qa-project',title:'Interrupción '+agent,worktreeId:null});
@@ -12,7 +13,6 @@ export async function phase5Reopen({step,invoke,until,restart,result}) {
     const ref=message.items.flatMap(i=>i.artifacts??[])[0];
     snapshot.push({conversationId:c.id,messageId:message.id,id:ref.id,agent});
   });
-  await invoke('set_setting',{key:'duo.architect',value:prefs});
   await step('DX-04/DX-03 · interrupción y recuperación en el mismo perfil QA',async()=>{
     const identity=await restart(true); assert.notEqual(identity.previousPid,identity.pid); assert.equal(identity.root,result.root); assert.equal(identity.personalFallback,false);
     const boot=await invoke('bootstrap'); assert.deepEqual(boot.settings['duo.architect'],prefs);

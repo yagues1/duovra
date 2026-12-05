@@ -32,6 +32,23 @@ describe('Daily Experience · selección ligada al borrador', () => {
     lp.setOpen('p', false);
     lp.setLive({ space: 'p', alive: true, instance: 'new', document: 1, generation: 1, inspecting: true });
     expect(lp.setElement('p', { node: 1, info, instance: 'i', document: 2, generation: 2 })).toBe(false);
+    lp.setLive({ space: 'p', alive: true, instance: 'i', document: 8, generation: 8, inspecting: true });
+    expect(useLivePreview.getState().live.p.instance).toBe('new');
+  });
+  it('DX-01: navegación iniciada y reemplazo de selección invalidan también capturas y eventos pendientes', () => {
+    const lp=prepare(), selected=useLivePreview.getState().selection!;
+    lp.updateNote('c',selected.id,{text:'Conservar',confirmed:true});
+    lp.setLive({space:'p',alive:true,instance:'i',document:1,generation:1,selecting:true});
+    expect(useLivePreview.getState().selection).toBeNull();
+    expect(useLivePreview.getState().notes.c).toMatchObject({text:'Conservar',confirmed:false,invalidated:true});
+    expect(lp.setElement('p',{node:1,info,instance:'i',document:1,generation:0})).toBe(false);
+    expect(lp.setElement('p',{node:2,info,instance:'i',document:1,generation:1})).toBe(true);
+    lp.prepareNote('p','i',1,info,1);
+    lp.addRef({kind:'element',space:'p',instance:'i',document:1,info,capture:null});
+    lp.setLive({space:'p',alive:true,instance:'i',document:1,generation:1,nav:{url:info.url,title:'QA',loading:true,canGoBack:false,canGoForward:false}});
+    expect(useLivePreview.getState().element.p).toBeNull();
+    expect(useLivePreview.getState().selection).toBeNull();
+    expect(useLivePreview.getState().refs.c).toEqual([]);
   });
   it.each([false, true])('DX-02: nota y captura sobreviven al cambio de conversación (captura=%s)', (include) => {
     const lp = prepare(), selection = useLivePreview.getState().selection!;
