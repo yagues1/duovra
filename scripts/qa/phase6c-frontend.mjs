@@ -1,32 +1,39 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'vite';
 import { chromium } from 'playwright-core';
-import { mkdirSync, writeFileSync, realpathSync } from 'node:fs';
-import { resolve, relative } from 'node:path';
+import { copyFileSync, existsSync, mkdirSync, writeFileSync, realpathSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
 const label = process.argv[2] ?? 'candidate';
 const root = process.cwd();
 const out = resolve(root, 'output/qa/phase6c', label);
 mkdirSync(out, { recursive: true });
-writeFileSync(resolve(out, 'fixture.html'), '<!doctype html><meta charset="utf-8"><link rel="icon" href="data:,"><div id="root"></div><script type="module" src="/scripts/qa/phase6c-fixtures.tsx"></script>');
 const base = label.startsWith('baseline') ? '9bcc751c9f1058df5a77f5f0c3c8650ebff6d101' : null;
-const changed = new Set(base ? execFileSync('git', ['diff', '--name-only', base, '--', 'src'], {encoding: 'utf8'}).trim().split(/\r?\n/) : []);
-const plugins = base ? [{
-  name: 'phase6c-baseline',
-  enforce: 'pre',
-  load(id) {
-    const file = relative(root, id.split('?')[0]).replaceAll('\\', '/');
-    if (changed.has(file)) return execFileSync('git', ['show', base + ':' + file], {encoding: 'utf8'});
-  },
-}] : [];
-const server = await createServer({ root, plugins, cacheDir: resolve(root, 'output/qa/phase6c/vite-cache'), envDir: false, server: { host: '127.0.0.1', port: 14739, strictPort: true, hmr: false, fs: { allow: [root, realpathSync(resolve(root, 'node_modules'))] } } });
+const archived = resolve(root, 'output/qa/phase6c/source-' + base?.slice(0,7));
+const sourceRoot = base ? archived : root;
+if (base) {
+  const marker = resolve(archived, '.source-sha');
+  if (!existsSync(marker)) {
+    const tar = resolve(root, 'output/qa/phase6c/source-' + base.slice(0,7) + '.tar');
+    mkdirSync(archived, {recursive:true});
+    execFileSync('git', ['archive','--format=tar','--output',tar,base,'src','package.json','tsconfig.json','vite.config.ts']);
+    execFileSync('tar', ['-xf',tar,'-C',archived]);
+    writeFileSync(marker,base);
+  }
+  mkdirSync(resolve(archived,'scripts/qa'), {recursive:true});
+  copyFileSync(resolve(root,'scripts/qa/phase6c-fixtures.tsx'), resolve(archived,'scripts/qa/phase6c-fixtures.tsx'));
+}
+const html = '<!doctype html><meta charset="utf-8"><link rel="icon" href="data:,"><div id="root"></div><script type="module" src="/scripts/qa/phase6c-fixtures.tsx"></script>';
+writeFileSync(base ? resolve(archived,'fixture.html') : resolve(out,'fixture.html'), html);
+const server = await createServer({ root: sourceRoot, cacheDir: resolve(root, 'output/qa/phase6c', base ? 'vite-baseline' : 'vite-cache'), envDir: false,
+  server: { host: '127.0.0.1', port: 14739, strictPort: true, hmr: false, fs: { allow: [root,realpathSync(resolve(root,'node_modules'))] } } });
 const sha = base ?? execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
 let browser;
 try {
   await server.listen();
   browser = await chromium.launch({ executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true, args: ['--disable-background-networking', '--disable-sync', '--no-first-run'] });
   const page = await browser.newPage({ viewport: { width: 1366, height: 768 } });
-  await page.goto('http://127.0.0.1:14739/output/qa/phase6c/' + label + '/fixture.html', { waitUntil: 'domcontentloaded', timeout: 90000 });
+  await page.goto('http://127.0.0.1:14739/' + (base ? 'fixture.html' : 'output/qa/phase6c/' + label + '/fixture.html'), { waitUntil: 'domcontentloaded', timeout: 90000 });
   page.setDefaultTimeout(7000);
   page.on('pageerror', (error) => console.error(error.message));
   await page.locator('.composer-input').waitFor({ timeout: 90000 });
@@ -78,10 +85,16 @@ try {
   const preview = await measure({active:'preview'});
   const activity = await measure({active:null});
   await page.setViewportSize({width:760,height:520});
+  await page.locator('.sidebar').waitFor({state:'detached'});
   await page.screenshot({path: resolve(out, 'minimum.png')});
   await page.emulateMedia({reducedMotion:'reduce'});
-  const reduced = await measure({open:false});
-  const sections = { close, open, preview, activity, reduced };
+  await page.waitForFunction(() => document.documentElement.dataset.intensity === 'reduced');
+  const overlay = await measure({open:false});
+  await page.setViewportSize({width:1366,height:768});
+  await page.locator('.sidebar').waitFor();
+  const reduced = await measure({open:true,active:null});
+  await update({open:false});
+  const sections = { close, open, preview, activity, overlay, reduced };
   writeFileSync(resolve(out, 'frames.json'), JSON.stringify({sha, browser: await browser.version(), dpr: await page.evaluate(() => devicePixelRatio), ...sections}, null, 2));
   const refreshProbe = async () => {
     const panel = page.locator('.halo-panel-body[data-agent=codex]');
@@ -107,12 +120,33 @@ try {
       return { button, working, first, second, final: await sample() };
     } finally { await fixture(f => f.refreshGate(false)); }
   };
+  const captureTechnical = async () => {
+    const group = page.locator('.chat-scroll .activity-head').last();
+    await group.evaluate(e => { e.scrollIntoView({block:'center'}); e.click(); });
+    const row = group.locator('..').locator('.step[data-status=failed] .step-row').first();
+    await row.evaluate(e => { e.scrollIntoView({block:'center'}); e.click(); });
+    await page.waitForTimeout(330);
+    await page.mouse.move(900, 45);
+    await page.screenshot({path: resolve(out, 'comandos.png')});
+    const technicalBackground = await group.locator('..').locator('.step-pre, .step-output').first().evaluate(e => getComputedStyle(e).backgroundColor);
+    await group.evaluate(e => e.click());
+    await fixture(f => f.useStore.setState(s => ({ conversations:s.conversations.map(c => c.id === 'qa-7'
+      ? { ...c, permissionPrefs: { codex: { sandbox:'danger-full-access', approval:'never' } } } : c) })));
+    const permission = page.locator('.perm-btn[data-risk=danger]');
+    await permission.waitFor();
+    await page.screenshot({path: resolve(out,'permiso-peligroso.png')});
+    const buttonBackground = await permission.evaluate(e => getComputedStyle(e).backgroundColor);
+    writeFileSync(resolve(out,'superficies.json'), JSON.stringify({sha,technicalBackground,buttonBackground},null,2));
+    return { technicalBackground, buttonBackground };
+  };
   if (base) {
     await page.emulateMedia({reducedMotion:'no-preference'});
     await page.setViewportSize({width:1366,height:768});
     await page.locator('.halo-orb[data-agent=codex]').click();
     writeFileSync(resolve(out,'refresh.json'), JSON.stringify(await refreshProbe(),null,2));
     await page.screenshot({path: resolve(out, 'quota.png')});
+    await page.keyboard.press('Escape');
+    await captureTechnical();
   }
   if (!base) {
     const results = [];
@@ -122,8 +156,9 @@ try {
     };
     await check('13 · apertura, cierre y cambio de modalidad', () => {
       for (const [mode, frames] of Object.entries(sections)) {
-        const sizes = new Set(frames.map(f => f.chat.width));
-        if (mode === 'reduced') assert(sizes.size <= 2);
+        const sizes = new Set(frames.map(f => Math.round(f.chat.width)));
+        if (mode === 'overlay') assert.equal(sizes.size, 1);
+        else if (mode === 'reduced') assert(sizes.size <= 2);
         else assert(sizes.size > 2, mode + ' quedó sin cuadros intermedios');
       }
       assert.equal(open.at(-1).panel.width, 342);
@@ -160,6 +195,12 @@ try {
         const e = document.querySelector('.composer-input');
         return e === document.activeElement && e.selectionStart === 1 && e.selectionEnd === 5 && e.selectionDirection === 'backward';
       });
+      await field.evaluate(e => { e.focus(); e.setSelectionRange(2, 4); });
+      await page.setViewportSize({width:760,height:520});
+      await page.waitForFunction(() => !!document.querySelector('#workbench:modal'));
+      await page.locator('#workbench [role=tab]').first().click();
+      await page.setViewportSize({width:1366,height:768});
+      await page.waitForFunction(() => document.activeElement?.matches('#workbench [role=tab]'));
       await update({open:false});
     });
     await check('13 · Ajustes conserva el foco, Escape y Workbench superpuesto', async () => {
@@ -300,6 +341,13 @@ try {
       await quota('recovered');
       assert.equal((await sent()).length, 0);
       return {confirmed:1, duplicate:0, noSignal:0, weekly:0, cancelled:0, otherAccount:0, otherConversation:0, noSession:0, obsolete:0};
+    });
+    await check('09/10 · permiso en reposo y superficies técnicas', async () => {
+      await fixture(f => f.useStore.setState({ prefs:{} }));
+      const styles = await captureTechnical();
+      assert.equal(styles.buttonBackground,'rgba(0, 0, 0, 0)');
+      assert.equal(styles.technicalBackground,'rgb(11, 12, 14)');
+      return styles;
     });
     writeFileSync(resolve(out,'checks.json'), JSON.stringify({sha,results},null,2));
     for (const result of results) console.log((result.ok ? 'PASS' : 'FAIL') + ' ' + result.name + ' ' + JSON.stringify(result.detail ?? result.error ?? ''));

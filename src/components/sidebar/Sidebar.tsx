@@ -94,7 +94,7 @@ function WaitDot({ count }: { count: number }) {
  * accesos globales están en el Dock. Se oculta aparte del Dock (Ctrl+B); en ventanas estrechas se
  * abre como cajón superpuesto junto al Dock.
  */
-export function Sidebar({ rail, compactNav }: Pick<Layout, 'rail' | 'compactNav'>) {
+export function Sidebar({ rail, compactNav, reduced }: Pick<Layout, 'rail' | 'compactNav'> & { reduced: boolean }) {
   const sidebar = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     const element = sidebar.current;
@@ -114,10 +114,10 @@ export function Sidebar({ rail, compactNav }: Pick<Layout, 'rail' | 'compactNav'
             key="sidebar"
             ref={sidebar}
             className="surface-panel sidebar relative z-20 flex shrink-0 flex-col overflow-hidden"
-            initial={{ width: 0, opacity: 0, marginInlineStart: -PANE_GAP }}
+            initial={reduced ? false : { width: 0, opacity: 0, marginInlineStart: -PANE_GAP }}
             animate={{ width: SIDEBAR_W, opacity: 1, marginInlineStart: 0 }}
             exit={{ width: 0, opacity: 0, marginInlineStart: -PANE_GAP }}
-            transition={{ type: 'spring', bounce: 0, duration: 0.36 }}
+            transition={reduced ? { duration: 0 } : { type: 'spring', bounce: 0, duration: 0.36 }}
             aria-label={tr('Conversaciones')}
           >
             <Full />
