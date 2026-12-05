@@ -218,8 +218,10 @@ const components: Components = {
 
 function MarkdownImage({ src, alt }: { src?: string; alt?: string }) {
   const { basePath } = useContext(MarkdownSource);
+  const insideLink = useContext(InsideLink);
   if (!basePath) return <img src={src} alt={alt ?? ''} />;
   const local = src ? localLink(src, basePath) : undefined;
+  if (insideLink) return <span>{alt || (local && basename(local.path))}</span>;
   return local ? <button type="button" className="file-ref" onClick={() => openFileTab(local.path, undefined, true)}>{alt || basename(local.path)}</button> : <span>{alt}</span>;
 }
 

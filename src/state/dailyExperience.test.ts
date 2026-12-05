@@ -122,3 +122,28 @@ describe('Daily Experience · cuotas y responsables', () => {
     expect(duoReviewStatus(view).label).toBe('Revisión aprobada con observaciones no bloqueantes');
   });
 });
+
+it('F6-01: el manejador ignora el cierre de A y acepta el elemento y cierre de B', async () => {
+  prepare();
+  const { applyPreviewElement, applyPreviewSummary } = await import('../components/livepreview/previewEvents');
+  const a = { space: 'p', alive: true, instance: 'A', instanceEpoch: 1, document: 1, generation: 1, summaryRevision: 1 };
+  const b = { ...a, instance: 'B', instanceEpoch: 2, generation: 2, inspecting: true };
+  applyPreviewSummary(a);
+  useLivePreview.getState().setOpen('p', true);
+  applyPreviewSummary(b);
+  applyPreviewSummary({ space: 'p', alive: false });
+  applyPreviewSummary({ ...a, alive: false, summaryRevision: 5 });
+  expect(useLivePreview.getState().open.p).toBe(true);
+  applyPreviewElement({ ...b, node: 1, info });
+  expect(useLivePreview.getState().element.p?.instance).toBe('B');
+  const selection = useLivePreview.getState().selection!;
+  useLivePreview.getState().updateNote(selection.conversationId, selection.id, { text: 'Nota conservada' });
+  applyPreviewSummary({ ...b, document: 2, generation: 3, summaryRevision: 3, inspecting: false });
+  applyPreviewSummary({ ...b, alive: false, summaryRevision: 2 });
+  expect(useLivePreview.getState().open.p).toBe(true);
+  applyPreviewSummary({ ...b, document: 2, generation: 3, summaryRevision: 4, alive: false });
+  applyPreviewSummary(b);
+  expect(useLivePreview.getState().open.p).toBe(false);
+  expect(useLivePreview.getState().selection).toBeNull();
+  expect(useLivePreview.getState().notes[selection.conversationId]).toMatchObject({ text: 'Nota conservada', invalidated: true, capture: null });
+});

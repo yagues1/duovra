@@ -50,7 +50,7 @@ export async function phase3Steps({step,page,invoke,until,result,out,evidence,he
   });
   await step('Fase 3 · enlaces Markdown, JSON e imágenes sobre workspace_read real',async()=>{
     mkdirSync(join(project,'docs'),{recursive:true});
-    writeFileSync(join(project,'docs','readme.md'),'# Origen\n\n[`Padre`](../native.json#L1)\n');
+    writeFileSync(join(project,'docs','readme.md'),'# Origen\n\n[`Padre`](../native.json#L1)\n\n[![Miniatura](../native.png)](../native.json#L1)\n');
     writeFileSync(join(project,'native.md'),'# Documento nativo\n\nContenido local.\n\n[Directorio](docs/readme.md)\n\n```js\nconst qa = 17;\n```\n\n![externa](https://duovra-qa.invalid/image.png)\n<script>window.__unsafe=true</script>\n');
     writeFileSync(join(project,'native.json'),'{"native":17}\n');
     writeFileSync(join(project,'native.png'),Buffer.from(images.png,'base64'));
@@ -71,7 +71,13 @@ export async function phase3Steps({step,page,invoke,until,result,out,evidence,he
     assert(await click('.workspace-markdown button','Directorio'));
     await until(()=>page.evaluate(()=>document.querySelector('.workspace-markdown')?.textContent.includes('Padre')),'Markdown de origen anidado',8000);
     assert.equal(await page.evaluate(()=>document.querySelectorAll('.workspace-markdown button button').length),0);
-    await click('.workspace-markdown button','Padre');
+    assert(await page.evaluate(() => {
+      const buttons = [...document.querySelectorAll('.workspace-markdown button')].filter(e => e.textContent.trim() === 'Miniatura');
+      if (buttons.length !== 1 || buttons[0].querySelector('button,a')) return false;
+      buttons[0].focus();
+      return document.activeElement === buttons[0];
+    }));
+    await page.keyboard.press('Enter');
     await until(()=>page.evaluate(()=>document.querySelector('#workbench .code-view')?.textContent.includes('native')),'ruta padre normalizada y autorizada',8000);
     await click('.turn-body button','Código');
     await until(()=>page.evaluate(()=>document.querySelector('#workbench .code-view')?.textContent.includes('native')),'JSON real',8000);
@@ -167,11 +173,24 @@ export async function phase3Steps({step,page,invoke,until,result,out,evidence,he
     await page.evaluate(()=>document.querySelector('.wb-diff').scrollIntoView({block:'start'}));
     v.diff={samples,frames,lastVisibleRow:last,completeTextLines:full.split('\n').length,tabExit:true,shiftTabExit:true};await shot('diff-8000');
     await page.evaluate(()=>document.querySelector('[aria-label="Cerrar Workbench"]').click());
-    await click('.changes-all','Ver diff completo');
+    assert(await click('.changes-all','Ver diff disponible'));
     await until(()=>page.evaluate(()=>!!document.querySelector('#workbench .diff-view')),'visor completo canónico',8000);
     await click('#workbench button','Seleccionar texto completo');
     const combined=await page.evaluate(()=>document.querySelector('#workbench textarea')?.value);
     assert(combined.includes('agent-00.txt')&&combined.includes('agent-25.txt')&&combined.includes('new 3999'));
+    assert(!combined.includes('+mid'));
+    const copied = await page.evaluate(async () => {
+      const button = document.querySelector('#workbench button[aria-label="Copiar resumen de cambios"]');
+      if (!button) return null;
+      let text;
+      const write = navigator.clipboard.writeText;
+      navigator.clipboard.writeText = async (value) => { text = value; };
+      try { button.click(); return text; }
+      finally { navigator.clipboard.writeText = write; }
+    });
+    assert(copied.includes('+new 3999') && !copied.includes('+mid'));
+    assert.equal(full.split('\n').length, 8001);
+    v.copiedSummaryLines = copied.split('\n').length;
     v.diff.canonicalFull={knownFiles:26,containsLastFile:true,lines:combined.split('\n').length};
     await click('#workbench [role="tab"]','Cambios');
   });
@@ -223,7 +242,9 @@ export async function phase3Steps({step,page,invoke,until,result,out,evidence,he
     git(['add','new/0000.txt']);
     await page.evaluate(()=>document.querySelector('[aria-label="Actualizar Git"]').click());
     await until(()=>page.evaluate(()=>{const t=document.querySelector('.workspace-view')?.textContent;return /Seguidos con cambios\s*·\s*5/.test(t)&&/Sin seguimiento\s*·\s*995/.test(t)&&t.includes('1000 rutas afectadas');}),'DX-16 transición 5/995',15000);
-    measure.afterStagingNew={tracked:5,untracked:995,unique:1000};
+    const focused = await invoke('workspace_git_status', {projectId:'qa-project',untracked:null,paths:['new/0000.txt','new/0001.txt']});
+    assert.deepEqual(focused.entries.map(({path,index,worktree})=>[path,index,worktree]), [['new/0000.txt','A','.'],['new/0001.txt','.','?']]);
+    measure.afterStagingNew={tracked:5,untracked:995,unique:1000,focused:focused.entries};
     await page.evaluate(()=>[...document.querySelectorAll('.workspace-note[role="status"]')].find(e=>e.textContent.includes('Seguidos con cambios'))?.scrollIntoView({block:'start'}));
     v.git=measure;await shot('git-4-996');
   });

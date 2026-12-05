@@ -224,6 +224,21 @@ fn config_of(run: &DuoRun) -> Result<DuoConfig> {
 
 // ---------- Inicio ----------
 
+fn check_model(catalog: &Value, agent: &str, role: &str, cfg: &RoleConfig) -> Result<()> {
+    let models = catalog["models"].as_array().cloned().unwrap_or_default();
+    let Some(model) = models.iter().find(|m| m["id"] == cfg.model.as_str()) else {
+        let names: Vec<String> = models.iter().take(6).filter_map(|m| m["label"].as_str().or(m["id"].as_str()).map(str::to_owned)).collect();
+        bail!("El modelo «{}» del {role} no figura en el catálogo de {agent} de esta cuenta. Disponibles: {}.", cfg.model, names.join(", "));
+    };
+    if let Some(effort) = &cfg.effort {
+        let efforts: Vec<&str> = model["efforts"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        if !efforts.is_empty() && !efforts.contains(&effort.as_str()) {
+            bail!("El esfuerzo «{effort}» no está disponible para «{}» ({role}).", cfg.model);
+        }
+    }
+    Ok(())
+}
+
 /// Comprueba la configuración frente a los catálogos reales (sin coste: `initialize` / `model/list`).
 async fn check_models(studio: &Arc<Studio>, cfg: &DuoConfig, quick: bool) -> Result<()> {
     let claude_target = studio.provider_target("claude", cfg.claude_account.as_deref())?;
@@ -232,24 +247,10 @@ async fn check_models(studio: &Arc<Studio>, cfg: &DuoConfig, quick: bool) -> Res
         .map_err(|e| anyhow!("Claude Code no está disponible para Duo Mode: {e:#}"))?;
     let codex = crate::agents::capabilities::catalog(studio, "codex", false, codex_target).await
         .map_err(|e| anyhow!("Codex no está disponible para Duo Mode: {e:#}"))?;
-    let check = |catalog: &Value, agent: &str, role: &str, cfg: &RoleConfig| -> Result<()> {
-        let models = catalog["models"].as_array().cloned().unwrap_or_default();
-        let Some(model) = models.iter().find(|m| m["id"] == cfg.model.as_str()) else {
-            let names: Vec<String> = models.iter().take(6).filter_map(|m| m["label"].as_str().or(m["id"].as_str()).map(str::to_owned)).collect();
-            bail!("El modelo «{}» del {role} no figura en el catálogo de {agent} de esta cuenta. Disponibles: {}.", cfg.model, names.join(", "));
-        };
-        if let Some(effort) = &cfg.effort {
-            let efforts: Vec<&str> = model["efforts"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-            if !efforts.is_empty() && !efforts.contains(&effort.as_str()) {
-                bail!("El esfuerzo «{effort}» no está disponible para «{}» ({role}).", cfg.model);
-            }
-        }
-        Ok(())
-    };
     for (kind, role, config) in [(state::PHASE_PLAN, "arquitecto", &cfg.architect), (state::PHASE_REVIEW, "revisor", &cfg.reviewer), (state::PHASE_BUILD, "constructor", &cfg.builder)] {
         if quick && kind == state::PHASE_REVIEW { continue; }
         let agent = agent_of(cfg, kind);
-        check(if agent == "claude" { &claude } else { &codex }, agent, role, config)?;
+        check_model(if agent == "claude" { &claude } else { &codex }, agent, role, config)?;
     }
     Ok(())
 }
@@ -319,7 +320,13 @@ pub fn without_run(history: &[crate::db::Message], duo_id: &str) -> Vec<crate::d
 
 /// Construye y lanza una fase. Debe llamarse con el cerrojo de la ejecución.
 async fn start_phase(studio: &Arc<Studio>, run: DuoRun, kind: &str, attempt: i64, extra: Option<&str>) -> Result<DuoRun> {
-    if kind == state::PHASE_REVIEW { validate_review(studio, &run).await?; }
+    start_phase_inner(studio, run, kind, attempt, extra, None).await
+}
+
+#[derive(Clone, Copy)]
+enum ReviewRestart { Resume, Repeat }
+
+async fn start_phase_inner(studio: &Arc<Studio>, run: DuoRun, kind: &str, attempt: i64, extra: Option<&str>, restart: Option<ReviewRestart>) -> Result<DuoRun> {
     let cfg = config_of(&run)?;
     let agent = agent_of(&cfg, kind);
     let role = match kind {
@@ -331,10 +338,12 @@ async fn start_phase(studio: &Arc<Studio>, run: DuoRun, kind: &str, attempt: i64
     let conv = studio.db.get_conversation(&run.conversation_id)?;
     let root = studio.db.conversation_root(&conv.id)?;
     if conv.project_id != run.project_id || conv.worktree_id != run.worktree_id || !crate::worktrees::same_path(&root, &run.root) {
+        if kind == state::PHASE_REVIEW { bail!("El proyecto o el worktree de la revisión cambió."); }
         return intervene(studio, run, step_of(kind), "El proyecto o el worktree de la conversación cambió. Duo no continúa en otro espacio.").await;
     }
+    if kind == state::PHASE_REVIEW { validate_review(studio, &run, &cfg).await?; }
     let root_path = PathBuf::from(&root);
-    let git = evidence::git_state(&root_path).await;
+    let git = if kind == state::PHASE_REVIEW { None } else { evidence::git_state(&root_path).await };
     let phases = studio.db.duo_phases(&run.id)?;
     let pending: Vec<Value> = run.instructions.as_array().into_iter().flatten()
         .filter(|i| i["deliveredTo"].is_null()).cloned().collect();
@@ -379,6 +388,11 @@ async fn start_phase(studio: &Arc<Studio>, run: DuoRun, kind: &str, attempt: i64
     studio.db.duo_update_phase(&phase_id, |p| { p.evidence = json!({ "before": before }); })?;
     let run = studio.db.duo_update(&run.id, run.revision, |r| {
         r.set_state(state::phase_state(kind))?;
+        if let Some(restart) = restart {
+            if matches!(restart, ReviewRestart::Repeat) { r.retries = 0; }
+            r.deadline = deadline_from(cfg.max_minutes);
+            r.limit_reached = None;
+        }
         r.current_phase = Some(phase_id.clone());
         r.resume = None;
         r.detail = None;
@@ -445,7 +459,10 @@ async fn start_phase(studio: &Arc<Studio>, run: DuoRun, kind: &str, attempt: i64
                 }
                 Ok(())
             })?;
-            intervene(studio, run, step_of(kind), &format!("No se pudo iniciar la fase: {text}")).await
+            let detail = format!("No se pudo iniciar la fase: {text}");
+            let run = intervene(studio, run, step_of(kind), &detail).await?;
+            if restart.is_some() { bail!("{detail}"); }
+            Ok(run)
         }
     }
 }
@@ -465,18 +482,38 @@ async fn intervene(studio: &Arc<Studio>, run: DuoRun, resume: &str, detail: &str
 }
 
 /// Comprueba límites y pausa antes de dar el siguiente paso; después lo ejecuta.
-async fn validate_review(studio: &Arc<Studio>, run: &DuoRun) -> Result<()> {
+async fn validate_review(studio: &Arc<Studio>, run: &DuoRun, cfg: &DuoConfig) -> Result<()> {
     if run.modality == state::QUICK { bail!("La modalidad Rápido no dispone de revisión."); }
-    let cfg = config_of(run)?;
-    cfg.validate()?;
     let _: contract::Plan = serde_json::from_value(run.plan.clone())
         .map_err(|_| anyhow!("No hay un plan validado para revisar."))?;
-    check_models(studio, &cfg, false).await
+    let role = &cfg.reviewer;
+    let agent = agent_of(cfg, state::PHASE_REVIEW);
+    let account = match agent {
+        "claude" => cfg.claude_account.as_deref(),
+        "codex" => cfg.codex_account.as_deref(),
+        _ => bail!("Agente de revisión de Duo no admitido."),
+    };
+    if role.model.trim().is_empty() { bail!("Elige un modelo para el revisor."); }
+    let target = studio.provider_target(agent, account)?;
+    let catalog = crate::agents::capabilities::catalog(studio, agent, false, target).await
+        .map_err(|e| anyhow!("No se pudo consultar el catálogo del revisor de Duo: {e:#}"))?;
+    check_model(&catalog, agent, "revisor", role)
+}
+
+async fn restart_review(studio: &Arc<Studio>, run: DuoRun, restart: ReviewRestart) -> Result<DuoRun> {
+    if run.pause_requested { bail!("Hay una pausa solicitada para esta ejecución de Duo."); }
+    let cfg = config_of(&run)?;
+    if cfg.token_budget.is_some_and(|budget| tokens_used(studio, &run).is_some_and(|used| used >= budget)) {
+        bail!("Se alcanzó el presupuesto de tokens configurado. Se conserva el resultado anterior.");
+    }
+    if run.is_terminal() {
+        studio.duo_conversation_ready(&run.conversation_id)?;
+    }
+    start_phase_inner(studio, run, state::PHASE_REVIEW, 0, None, Some(restart)).await
 }
 
 async fn advance(studio: &Arc<Studio>, run: DuoRun, step: &str, extra: Option<&str>) -> Result<DuoRun> {
     let cfg = config_of(&run)?;
-    if step == state::STEP_REVIEW { validate_review(studio, &run).await?; }
     if run.pause_requested {
         let run = studio.db.duo_update(&run.id, run.revision, |r| {
             r.set_state(state::PAUSED)?;
@@ -510,11 +547,7 @@ async fn advance(studio: &Arc<Studio>, run: DuoRun, step: &str, extra: Option<&s
             let run = to_preparing(studio, run, state::STEP_FIX)?;
             Box::pin(start_phase(studio, run, state::PHASE_FIX, 0, extra)).await
         }
-        state::STEP_REVIEW => {
-            // Desde la validación, una espera o una ejecución reabierta se pasa directamente a revisar.
-            let run = if state::allowed(&run.state, state::REVIEWING) || run.state == state::REVIEWING { run } else { to_preparing(studio, run, state::STEP_REVIEW)? };
-            Box::pin(start_phase(studio, run, state::PHASE_REVIEW, 0, None)).await
-        }
+        state::STEP_REVIEW => Box::pin(start_phase(studio, run, state::PHASE_REVIEW, 0, None)).await,
         state::STEP_VALIDATE => {
             let built = studio.db.duo_phases(&run.id)?.into_iter().rev()
                 .find(|p| (p.kind == state::PHASE_BUILD || p.kind == state::PHASE_FIX) && p.status == "done")
@@ -981,8 +1014,11 @@ pub async fn act(studio: &Arc<Studio>, duo_id: &str, action: Action) -> Result<V
         Action::Resume { confirm_effects } => {
             if run.state != state::PAUSED && run.state != state::AWAITING_INTERVENTION { bail!("La ejecución no está pausada ni esperando tu decisión."); }
             let step = run.resume.clone().ok_or_else(|| anyhow!("No hay un paso desde el que continuar."))?;
-            if step == state::STEP_REVIEW { validate_review(studio, &run).await?; }
-            if step == "finish" {
+            if step == state::STEP_REVIEW {
+                let run = restart_review(studio, run, ReviewRestart::Resume).await?;
+                watchdog(studio, &run);
+                run
+            } else if step == "finish" {
                 let built = studio.db.duo_phases(&run.id)?.into_iter().rev().find(|p| (p.kind == state::PHASE_BUILD || p.kind == state::PHASE_FIX) && p.status == "done")
                     .ok_or_else(|| anyhow!("No hay una construcción terminada."))?;
                 let run = studio.db.duo_update(&run.id, run.revision, |r| r.set_state(state::VALIDATING))?;
@@ -1019,20 +1055,7 @@ pub async fn act(studio: &Arc<Studio>, duo_id: &str, action: Action) -> Result<V
         Action::RerunReview => {
             let allowed = [state::AWAITING_INTERVENTION, state::PAUSED, state::INCOMPLETE, state::COMPLETED_WITH_NOTES];
             if !allowed.contains(&run.state.as_str()) { bail!("La revisión no se puede repetir en este estado."); }
-            validate_review(studio, &run).await?;
-            if !studio.db.duo_phases(&run.id)?.iter().any(|p| (p.kind == state::PHASE_BUILD || p.kind == state::PHASE_FIX) && p.status == "done") {
-                bail!("No hay una construcción terminada que revisar.");
-            }
-            if run.is_terminal() {
-                studio.duo_conversation_ready(&run.conversation_id)?;
-            }
-            let run = studio.db.duo_update(&run.id, run.revision, |r| {
-                r.retries = 0;
-                r.deadline = deadline_from(config_of(r).ok().and_then(|c| c.max_minutes));
-                r.limit_reached = None;
-                Ok(())
-            })?;
-            let run = advance(studio, run, state::STEP_REVIEW, None).await?;
+            let run = restart_review(studio, run, ReviewRestart::Repeat).await?;
             watchdog(studio, &run);
             run
         }

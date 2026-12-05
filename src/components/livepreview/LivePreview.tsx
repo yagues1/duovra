@@ -105,8 +105,8 @@ function PreviewSurface({ space, expanded }: { space: string; expanded: boolean 
     lpApi.state(space).then((summary) => {
       // Si mientras tanto empezó una apertura, su resultado manda.
       if (!alive || attempt.current) return;
-      useLivePreview.getState().setLive(summary);
-      useLivePreview.getState().setOpen(space, summary.alive);
+      const lp = useLivePreview.getState();
+      if (lp.setLive(summary) && summary.alive) lp.setOpen(space, true);
     }, () => undefined);
     return () => { alive = false; };
   }, [space]);
@@ -160,7 +160,11 @@ function PreviewSurface({ space, expanded }: { space: string; expanded: boolean 
     setFailure(null);
     try {
       const summary = await lpApi.open(space, url, external, b);
-      lp.setLive(summary);
+      if (mine !== attempt.current) return false;
+      const current = useLivePreview.getState();
+      current.setLive(summary);
+      const latest = useLivePreview.getState().live[space];
+      if (!latest?.alive || latest.instance !== summary.instance) return false;
       lp.setOpen(space, true);
       lp.remember(space, url);
       return true;

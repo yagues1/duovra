@@ -480,9 +480,9 @@ pub async fn workspace_read(studio: S<'_>, project_id: String, path: String, rev
 }
 
 #[tauri::command]
-pub async fn workspace_git_status(studio: S<'_>, project_id: String, untracked: Option<bool>) -> Res<GitStatus> {
+pub async fn workspace_git_status(studio: S<'_>, project_id: String, untracked: Option<bool>, paths: Option<Vec<String>>) -> Res<GitStatus> {
     let root = project_path(&studio, &project_id)?;
-    Workspace::open(&root).map_err(e)?.git_status_kind(untracked).await.map_err(e)
+    Workspace::open(&root).map_err(e)?.git_status_paths(untracked, paths.as_deref().unwrap_or_default()).await.map_err(e)
 }
 
 #[tauri::command]

@@ -410,6 +410,7 @@ function mergeMessages(previous: Message[], incoming: Message[]): Message[] {
 function upsertItem(items: TimelineItem[], item: TimelineItem): TimelineItem[] {
   const i = items.findIndex((x) => x.id === item.id);
   if (i === -1) return [...items, item];
+  if ((item.changeSequence ?? 0) < (items[i].changeSequence ?? 0)) return items;
   const next = items.slice();
   next[i] = { ...items[i], ...item };
   return next;
@@ -1518,8 +1519,12 @@ export const useStore = create<State>((set, get) => ({
         return;
       }
       case 'artifactVisibility': {
-        invalidateToolImages();
-        const cid = ev.conversationId!;
+        const cid = ev.conversationId;
+        const message = state.messages[cid]?.find((m) => m.id === ev.messageId);
+        const run = state.runs[cid];
+        const ids = new Set([...(message?.items ?? []), ...(run?.messageId === ev.messageId ? run.items : [])]
+          .filter((item) => item.id === ev.itemId).flatMap((item) => (item.artifacts ?? []).map((ref) => ref.id)));
+        invalidateToolImages((owner) => owner.conversationId === cid && owner.messageId === ev.messageId && (owner.itemId === ev.itemId || ids.has(owner.id)));
         const strip = (items: TimelineItem[]) => items.map((item) => item.id === ev.itemId ? { ...item, artifacts: [] } : item);
         set((st) => ({ messages: { ...st.messages, [cid]: (st.messages[cid] ?? []).map((m) => m.id === ev.messageId ? { ...m, items: strip(m.items ?? []) } : m) },
           runs: st.runs[cid]?.messageId === ev.messageId ? { ...st.runs, [cid]: { ...st.runs[cid], items: strip(st.runs[cid].items) } } : st.runs }));
@@ -1671,5 +1676,11 @@ function planRequest(conv: Conversation, agent: AgentId, text: string, workMode:
 
 // Cambiar de contexto invalida también las respuestas y miniaturas efímeras pendientes.
 useStore.subscribe((state, previous) => {
-  if (state.activeConversationId !== previous.activeConversationId || state.activeProjectId !== previous.activeProjectId) invalidateToolImages();
+  if (state.activeConversationId !== previous.activeConversationId || state.activeProjectId !== previous.activeProjectId || state.activeWorktreeId !== previous.activeWorktreeId) {
+    invalidateToolImages((owner) => owner.conversationId === previous.activeConversationId);
+  }
+  if (state.conversations !== previous.conversations) {
+    const remaining = new Set(state.conversations.map((conversation) => conversation.id));
+    invalidateToolImages((owner) => !remaining.has(owner.conversationId));
+  }
 });

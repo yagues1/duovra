@@ -376,6 +376,12 @@ impl Workspace {
     }
 
     pub async fn git_status_kind(&self, untracked: Option<bool>) -> Result<GitStatus> {
+        self.git_status_paths(untracked, &[]).await
+    }
+
+    pub async fn git_status_paths(&self, untracked: Option<bool>, paths: &[String]) -> Result<GitStatus> {
+        if paths.len() > MAX_ENTRIES { bail!("Demasiadas rutas para comprobar su estado Git."); }
+        for path in paths { self.relative(path, false)?; }
         let prefix = self.command(&[], &["rev-parse", "--show-prefix"], 8192).await?;
         if prefix.error.contains("not a git repository") {
             return Ok(GitStatus { repository: false, branch: String::new(), entries: Vec::new(), limited: false, initial: false });
@@ -396,8 +402,10 @@ impl Workspace {
             }
             return Ok(result);
         }
-        let output = self.command(&filters, &["status", "--porcelain=v2", "-z", "--branch", "--no-renames",
-            "--ignore-submodules=all", if untracked == Some(false) { "--untracked-files=no" } else { "--untracked-files=all" }, "--", "."], MAX_DIFF).await?.checked()?;
+        let mut args = vec!["status", "--porcelain=v2", "-z", "--branch", "--no-renames",
+            "--ignore-submodules=all", if untracked == Some(false) { "--untracked-files=no" } else { "--untracked-files=all" }, "--"];
+        if paths.is_empty() { args.push("."); } else { args.extend(paths.iter().map(String::as_str)); }
+        let output = self.command(&filters, &args, MAX_DIFF).await?.checked()?;
         let mut result = GitStatus { repository: true, branch: "HEAD separado".into(), entries: Vec::new(), limited: output.limited, initial: false };
         for row in output.data.split_inclusive(|&c| c == 0) {
             let Some(row) = row.strip_suffix(&[0]) else { result.limited = true; break };
@@ -411,6 +419,7 @@ impl Workspace {
                 result.initial = true;
             } else if let Some((xy, path)) = status_row(row) {
                 let Some(path) = path.strip_prefix(prefix) else { continue };
+                if !paths.is_empty() && !paths.iter().any(|requested| requested == path) { continue; }
                 if self.relative(path, false).is_err() {
                     result.limited = true;
                     continue;

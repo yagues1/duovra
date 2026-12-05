@@ -205,10 +205,12 @@ try {
     assert(boot.qaMode==='fixture'&&boot.projects.length===1&&boot.projects[0].id==='qa-project'&&boot.accounts.length===4);
     const distribution=await invoke('distribution_info');
     assert(!distribution.reportingEnabled&&!distribution.updaterEnabled);
+    const phase6b = process.env.DUOVRA_QA_PHASE6B === '1';
+    const focused = (pattern) => phase6b ? (name, action) => pattern.test(name) ? step(name, action) : undefined : step;
     if (process.argv.includes('--workbench')) {
-      await phase3Steps({step,page,invoke,until,result,out,evidence,here});
+      await phase3Steps({step:focused(/enlaces Markdown|resumen de 26|diff de 8|Git separado/),page,invoke,until,result,out,evidence,here});
     } else if (process.argv.includes('--daily')) {
-      await v1017Steps({ step, page, invoke, until, result, out, evidence, here });
+      await v1017Steps({ step: focused(/arranque maximizado|imagen de |Señalar en WebView2|objetivo parcial/), page, invoke, until, result, out, evidence, here });
       const restart = async (abrupt) => {
         const previousPid = child.pid, previousToken = spec.activationToken;
         await browser.close(); browser=null; trustedBrowser=false;
@@ -238,7 +240,7 @@ try {
         // validateProof compara el recinto y SQLite con rutas Windows normalizadas.
         return {previousPid,pid:child.pid,root:expected.root,database:proof.database,personalFallback:proof.personalFallback};
       };
-      await phase5Reopen({step,invoke,until,restart,result,getPage:()=>page,out,evidence});
+      if (!phase6b) await phase5Reopen({step,invoke,until,restart,result,getPage:()=>page,out,evidence});
     } else {
     await step('cuenta explícita y cambio persistido',async()=>{
       const a=await invoke('agent_account',{agent:'codex',accountId:'qa-codex-a'});

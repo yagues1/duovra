@@ -25,7 +25,7 @@ import images from './daily-images.json';
 import type { Conversation, Message, TimelineItem } from '../../src/lib/types';
 
 let root: Root | undefined;
-export const metrics = { calls: [] as { command: string; args: Record<string, unknown> }[], active: 0, maximum: 0, mode: '', releases: [] as (() => void)[] };
+export const metrics = { calls: [] as { command: string; args: Record<string, unknown> }[], active: 0, maximum: 0, mode: '', staged: false, releases: [] as (() => void)[] };
 const entries = (untracked: boolean, n = untracked ? 996 : 4) => Array.from({ length: n }, (_, i) => ({ path: `${untracked ? 'new' : 'tracked'}${i}`, index: '.', worktree: untracked ? '?' : 'M' }));
 const result = (untracked: boolean) => ({ repository: true, branch: 'qa', entries: entries(untracked), initial: false, limited: false });
 const conversations = ['c','d'].map((id) => ({ id, projectId: 'p', draft: 'Borrador previo', title: id, worktreeId: null } as Conversation));
@@ -36,6 +36,16 @@ installFixtureTransport(async (command, args = {}) => {
   if (!['workspace_git_status','tool_artifact_read'].includes(command)) return undefined;
   metrics.calls.push({ command, args });
   if (command === 'workspace_git_status') {
+    if (metrics.mode.startsWith('f6-')) {
+      const note = { path: 'note.txt', index: metrics.staged ? 'A' : '.', worktree: metrics.staged ? '.' : '?' };
+      if (Array.isArray(args.paths)) return { ...result(false), entries: [note] };
+      const previous = note;
+      if (metrics.mode.startsWith('f6-tracked-error') && !args.untracked) throw new Error('timeout-seguidos');
+      if (metrics.mode === 'f6-new-error' && args.untracked) throw new Error('fallo-nuevos');
+      if (metrics.mode.endsWith('hold-new') && args.untracked) await new Promise<void>((release) => metrics.releases.push(release));
+      if (args.untracked) return { ...result(true), entries: [...entries(true, 995), ...(previous.worktree === '?' ? [previous] : [])] };
+      return { ...result(false), entries: [...entries(false), ...(note.index === 'A' ? [note] : [])] };
+    }
     if (args.projectId === 'late') await new Promise<void>((r) => metrics.releases.push(r));
     if (metrics.mode === 'tracked-error' && !args.untracked) throw new Error('timeout-seguidos');
     if (metrics.mode === 'new-error' && args.untracked) throw new Error('fallo-nuevos');
@@ -80,7 +90,7 @@ export function svgProbe() {
 }
 export function mount(kind: string, n = 8000, mode = '') {
   root?.unmount(); document.body.replaceChildren(); invalidateToolImages();
-  metrics.calls=[]; metrics.maximum=0; metrics.mode=mode; metrics.releases=[];
+  metrics.calls=[]; metrics.maximum=0; metrics.mode=mode; metrics.releases=[]; metrics.staged=false;
   const host=document.createElement('main'); host.id='fixture'; host.style.cssText='height:100vh;overflow:auto;padding:16px;background:#111b26;color:#eee'; document.body.append(host); root=createRoot(host);
   const lines=n===8000 ? parseUnified('@@ -1,4000 +1,4000 @@\n'+Array.from({length:4000},(_,i)=>'-old '+i).join('\n')+'\n'+Array.from({length:4000},(_,i)=>'+new '+i).join('\n')) : Array.from({length:n},(_,i)=>({type:'ctx' as const,text:'line '+i,oldNo:i+1,newNo:i+1}));
   const message={id:'m',conversationId:'c'} as Message;
@@ -93,6 +103,7 @@ export function mount(kind: string, n = 8000, mode = '') {
     {kind==='images' && <><div style={{height:2200}}>Fuera del viewport</div><ToolImages items={items} message={message} /></>}
     {kind==='note' && <NoteFixture />}
     {kind==='duo' && <DuoFixture />}
+    {kind==='linked-images' && <Markdown basePath="docs/readme.md" text={'[![Miniatura](./a.png)](../other.md#L7) · [![Web](./a.png)](https://example.test) · ![Suelta](./a.png) · ![Denegada](../../outside.png)'} />}
     {kind==='links' && <Markdown basePath="docs/readme.md" text={'[`Archivo`](../other.md#L7) · [`Web`](https://example.test) · `src/a.ts:12`'} />}
     <button id="after">Después</button></>));
 }

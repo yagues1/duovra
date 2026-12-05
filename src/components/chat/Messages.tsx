@@ -203,7 +203,7 @@ export function ChangesSummary({ items }: { items: TimelineItem[] }) {
       <Files size={13} className="changes-ic" aria-hidden />
       <span className="changes-title">{fileCount ? fileCount === 1 ? tr('1 archivo modificado') : tr('{n} archivos modificados', { n: fileCount }) : tr('Cambios del turno')}</span>
       <ChangeStats info={total} />
-      <button type="button" className="changes-all" onClick={() => openDiffTab(full)}>{tr('Ver diff completo')}</button>
+      <button type="button" className="changes-all" onClick={() => openDiffTab(full)}>{total.state === 'available' || total.state === 'empty' ? tr('Ver diff completo') : tr('Ver diff disponible')}</button>
     </div>
     <div className="changes-list">
       <WindowedList items={visible} rowHeight={30} label={tr('Archivos del turno')} render={(c) => (

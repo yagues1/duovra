@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { changeInfo, changeLines, changePath, resolveTurnChanges, splitTurnDiff, unifiedInfo } from './changes';
+import { changeInfo, changeLines, changePath, rawChangePatch, resolveTurnChanges, splitTurnDiff, unifiedInfo } from './changes';
 import type { FileChange, TimelineItem } from './types';
 
 const patch = (path: string) => `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1 +1 @@\n-old\n+new\n`;
@@ -123,5 +123,46 @@ describe('C02 · contrato común de cambios históricos', () => {
     expect(result.changes).toHaveLength(2);
     expect(changeInfo(result.changes[0]).state).toBe('unavailable');
     expect(changeInfo(result.changes[1]).state).toBe('available');
+  });
+});
+
+describe('F6-03/F6-04 · precedencia histórica y copia', () => {
+  const change = { path: 'a', kind: 'update', oldText: 'old', newText: 'new' };
+  const stale = patch('a').replace('+new', '+mid');
+  it.each([1, 3])('conserva old→new ante old→mid discrepante (secuencia %s)', (changeSequence) => {
+    const result = resolveTurnChanges([{ ...files([change]), changeSequence: 2 }, { ...general(stale), changeSequence }]);
+    expect(result.changes).toEqual([change]);
+    expect(changeLines(result.full).filter((line) => line.type === 'add').map((line) => line.text)).toEqual(['new']);
+    expect(result.total).toEqual({ state: 'partial', stats: { added: 1, removed: 1 } });
+    expect(rawChangePatch(result.full)).toBeUndefined();
+  });
+  it('un agregado posterior complementa datos ausentes aunque su posición en la cronología sea anterior', () => {
+    const unknown = { ...files([{ path: 'a', kind: 'update' }]), changeSequence: 2 };
+    expect(resolveTurnChanges([{ ...general(stale), changeSequence: 1 }, unknown]).total.state).toBe('unavailable');
+    const result = resolveTurnChanges([{ ...general(patch('a')), changeSequence: 3 }, unknown]);
+    expect(result.total.state).toBe('available');
+    expect(rawChangePatch(result.full)).toBe(patch('a'));
+  });
+  it('la equivalencia acredita cobertura una sola vez; vacío, ausente y truncado mantienen sus estados', () => {
+    const result = resolveTurnChanges([files([change]), general(patch('a'))]);
+    expect(result.total).toEqual({ state: 'available', stats: { added: 1, removed: 1 } });
+    expect(rawChangePatch(result.full)).toBe(patch('a'));
+    expect(resolveTurnChanges([general('')]).total.state).toBe('empty');
+    expect(resolveTurnChanges([files([change]), general('')]).total.state).toBe('partial');
+    expect(resolveTurnChanges([files([change])]).total.state).toBe('available');
+    expect(rawChangePatch(resolveTurnChanges([general(patch('a').replace('+new', ''))]).full)).toBeUndefined();
+  });
+  it('las ediciones sucesivas mantienen sus parches originales, sin un parche combinado', () => {
+    const edits = [stale, patch('a').replace('-old', '-mid')].map((diff) => ({ path: 'a', kind: 'update', diff }));
+    const result = resolveTurnChanges([files(edits)]);
+    expect(rawChangePatch(result.full)).toBeUndefined();
+    expect(result.full.edits?.[0].edits?.map(rawChangePatch)).toEqual(edits.map((edit) => edit.diff));
+  });
+  it('conserva el parche ambiguo visible sin adjuntarlo a un homónimo', () => {
+    const diff = 'diff --git a/one x b/one y b/two z\nBinary files differ\n';
+    const result = resolveTurnChanges([files([{ ...change, path: 'two z' }]), general(diff)]);
+    expect(result.changes[0].diff).toBeUndefined();
+    expect(result.changes[1]).toMatchObject({ diff, partial: true });
+    expect(result.total.state).toBe('partial');
   });
 });

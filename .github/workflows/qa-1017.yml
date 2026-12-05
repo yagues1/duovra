@@ -2,7 +2,7 @@ name: Duovra 1.0.17 · validación Windows
 
 on:
   push:
-    branches: ['qa/duovra-1.0.17-phase3', 'qa/duovra-1.0.17-phase5']
+    branches: ['qa/duovra-1.0.17-phase3', 'qa/duovra-1.0.17-phase5', 'qa/duovra-1.0.17-phase6b']
     paths-ignore: ['docs/**']
 
 permissions:
@@ -19,6 +19,7 @@ jobs:
     env:
       CARGO_PROFILE_DEV_DEBUG: '0'
       CARGO_BUILD_JOBS: '1'
+      DUOVRA_QA_PHASE6B: ${{ endsWith(github.ref, '-phase6b') && '1' || '0' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:

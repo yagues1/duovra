@@ -6,7 +6,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { revealItemInDir } from '@tauri-apps/plugin-opener';
 import { activeRoot, activeSpace, useStore, type PanelTab } from '../../state/store';
 import { spaceOf } from '../../lib/worktrees';
-import { api, errorText, type GitScope, type WorkspaceDocument } from '../../lib/ipc';
+import { api, errorText, type GitScope, type GitStatus, type WorkspaceDocument } from '../../lib/ipc';
 import { highlight, escapeHtml } from '../../lib/highlight';
 import { asText, basename, displayCommand, langFromPath, relativeTo } from '../../lib/format';
 import { firstChangedLine, parseUnified, TURN_DIFF_PATH } from '../../lib/diff';
@@ -14,7 +14,7 @@ import type { FileChange, TimelineItem } from '../../lib/types';
 import { CopyButton, Markdown, openFileTab } from '../chat/Markdown';
 import { VisualCanvas } from '../visual/VisualCanvas';
 import { changeLines } from '../chat/TimelineItems';
-import { changeInfo, collectChanges, unifiedInfo } from '../../lib/changes';
+import { changeInfo, collectChanges, rawChangePatch, unifiedInfo } from '../../lib/changes';
 import { ChangeStats, DiffNotice } from './ChangeStats';
 
 import { RefreshButton, WorkspaceFiles, WorkspaceGit, useWorkspaceQuery } from './WorkspaceViews';
@@ -54,7 +54,7 @@ export function RightPanel({ mode }: { mode: 'inline' | 'overlay' }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const latest = useLatestChanges();
   const git = useGitStatus(projectId, panel.open);
-  const changeCount = git.result.pending || git.result.untrackedPending || git.result.untrackedError || git.result.error || git.result.data?.limited || git.result.untrackedLimited ? undefined : git.result.data?.entries.length;
+  const changeCount = git.result.reconciling || git.result.reconciliationError || git.result.pending || git.result.untrackedPending || git.result.untrackedError || git.result.error || git.result.data?.limited || git.result.untrackedLimited ? undefined : git.result.data?.entries.length;
 
   useLayoutEffect(() => {
     const shell = dialog.current;
@@ -146,21 +146,46 @@ export function RightPanel({ mode }: { mode: 'inline' | 'overlay' }) {
   );
 }
 
+type GitObservation = { status: GitStatus; started: number; finished: number };
+let gitObservation = 0;
+
+async function observeGit(projectId: string, untracked: boolean): Promise<GitObservation> {
+  const started = ++gitObservation;
+  const status = await api.gitStatus(projectId, untracked);
+  return { status, started, finished: ++gitObservation };
+}
+
+export function mergeGitObservations(tracked?: GitObservation, untracked?: GitObservation) {
+  const base = tracked?.status ?? untracked?.status;
+  const entries = new Map(tracked?.status.entries.map((entry) => [entry.path, entry]));
+  const conflicts: string[] = [];
+  for (const entry of untracked?.status.entries ?? []) {
+    if (!entries.has(entry.path) || untracked!.started > tracked!.finished) entries.set(entry.path, entry);
+    else if (tracked!.started <= untracked!.finished) {
+      entries.delete(entry.path);
+      conflicts.push(entry.path);
+    }
+  }
+  return { data: base && { ...base, entries: [...entries.values()] }, conflicts };
+}
+
 export function useGitStatus(projectId: string | null | undefined, active: boolean) {
   const [revision, setRevision] = useState(0);
   const [newRevision, setNewRevision] = useState(0);
   const busy = useStore((s) => Object.keys(s.runs).some((id) => s.conversations.some((c) => c.id === id && spaceOf(c) === projectId)));
-  const read = useMemo(() => () => api.gitStatus(projectId!), [projectId]);
+  const read = useMemo(() => () => observeGit(projectId!, false), [projectId]);
   const tracked = useWorkspaceQuery(read, revision, active && !!projectId);
-  const readNew = useMemo(() => () => api.gitStatus(projectId!, true), [projectId]);
-  // El propio ámbito nuevo verifica el repositorio si el de seguidos falla. Un error no es «no repo».
-  const readNewEnabled = !tracked.pending && (!!tracked.data?.repository || !!tracked.error);
+  const readNew = useMemo(() => () => observeGit(projectId!, true), [projectId]);
+  // Un reintento de seguidos conserva la observación previa y la consulta de nuevos que ya esté en vuelo.
+  const readNewEnabled = tracked.settled && (tracked.data?.status.repository ?? true);
   const untracked = useWorkspaceQuery(readNew, newRevision, active && !!projectId && readNewEnabled);
-  const data = useMemo(() => {
-    const base = tracked.data ?? untracked.data;
-    return base ? { ...base, entries: [...new Map([...(tracked.data?.entries ?? []), ...(untracked.data?.entries ?? [])].map((entry) => [entry.path, entry])).values()] } : undefined;
-  }, [tracked.data, untracked.data]);
-  const result = { ...tracked, data, untrackedPending: readNewEnabled && untracked.pending, untrackedError: untracked.error, untrackedLimited: untracked.data?.limited ?? false,
+  const merged = useMemo(() => mergeGitObservations(tracked.data, untracked.data), [tracked.data, untracked.data]);
+  const reconcile = useMemo(() => () => api.gitStatus(projectId!, null, merged.conflicts), [projectId, merged.conflicts]);
+  const needsReconciliation = merged.conflicts.length > 0;
+  const focused = useWorkspaceQuery(reconcile, 0, active && !!projectId && needsReconciliation && !tracked.pending && !untracked.pending);
+  const data = merged.data && focused.data ? { ...merged.data, entries: [...merged.data.entries, ...focused.data.entries] } : merged.data;
+  const result = { ...tracked, data, untrackedPending: readNewEnabled && untracked.pending, untrackedError: untracked.error, untrackedLimited: untracked.data?.status.limited ?? false,
+    reconciling: needsReconciliation && focused.pending, reconciliationError: needsReconciliation && (focused.error || focused.data?.limited),
     retryTracked: () => setRevision((n) => n + 1), retryUntracked: () => setNewRevision((n) => n + 1) };
   useEffect(() => {
     const refresh = () => { setRevision((n) => n + 1); setNewRevision((n) => n + 1); };
@@ -418,7 +443,8 @@ function GitDiffView({ projectId, path, scope }: { projectId: string; path: stri
       {result.error && <p className="workspace-note" role="status">{result.error}</p>}
       {patch?.limited && <p className="workspace-note">{tr('El diff supera el límite de vista.')}</p>}
       {patch?.gone && <p className="workspace-note" role="status">{tr('El archivo ya no presenta cambios en este ámbito. Se ha actualizado Git; consulta su estado actual en Cambios.')}</p>}
-      {patch && !patch.gone && <><DiffNotice info={info} />{lines.length > 0 && <DiffRows lines={lines} />}</>}
+      {patch && !patch.gone && <><DiffNotice info={info} />
+        {lines.length > 0 && <DiffRows lines={lines} />}</>}
     </div>
   </div>;
 }
@@ -426,14 +452,15 @@ function GitDiffView({ projectId, path, scope }: { projectId: string; path: stri
 function DiffView({ change, root }: { change: FileChange; root?: string }) {
   const lines = useMemo(() => changeLines(change), [change]);
   const info = changeInfo(change);
-  const text = change.diff ?? lines.map((l) => ('oldNo' in l ? (l.type === 'add' ? '+' : l.type === 'del' ? '-' : ' ') : '') + l.text).join('\n');
+  const patch = rawChangePatch(change);
+  const text = patch ?? lines.map((l) => ('oldNo' in l ? (l.type === 'add' ? '+' : l.type === 'del' ? '-' : ' ') : '') + l.text).join('\n');
   // Pestañas guardadas antes de 1.0.3 usan la etiqueta española como ruta del diff completo.
   const isFile = change.path !== TURN_DIFF_PATH && !change.path.startsWith('Diff completo');
   return (
     <div className="flex h-full flex-col">
-      <Toolbar title={isFile ? basename(change.path) : tr('Diff completo del turno')} sub={isFile ? relativeTo(change.path, root) : undefined}>
+      <Toolbar title={isFile ? basename(change.path) : (info.state === 'available' || info.state === 'empty' ? tr('Diff completo del turno') : tr('Diff disponible del turno'))} sub={isFile ? relativeTo(change.path, root) : undefined}>
         <ChangeStats info={info} />
-        <CopyButton text={text} label={tr('Copiar diff')} />
+        {text && <CopyButton text={text} label={patch ? tr('Copiar diff') : tr('Copiar resumen de cambios')} />}
         {isFile && (
           <button
             className="btn h-7 px-3 text-[12px]"
@@ -446,7 +473,12 @@ function DiffView({ change, root }: { change: FileChange; root?: string }) {
         )}
       </Toolbar>
       <div className="min-h-0 flex-1 overflow-auto">
-        <DiffNotice info={info} />{lines.length > 0 && <DiffRows lines={lines} />}
+        <DiffNotice info={info} />
+        {!patch && change.edits?.flatMap((edit) => edit.edits ?? [edit]).map((edit, index) => {
+          const raw = rawChangePatch(edit);
+          return raw && <div key={index} className="workspace-note">{edit.path} · {index + 1} <CopyButton text={raw} label={tr('Copiar diff')} /></div>;
+        })}
+        {lines.length > 0 && <DiffRows lines={lines} />}
       </div>
     </div>
   );

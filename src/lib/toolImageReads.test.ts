@@ -30,7 +30,7 @@ describe('DX-05 · lecturas limitadas y revocables', () => {
     let finish!: (data: { dataUrl: string }) => void;
     invoke.mockImplementation(() => new Promise((r) => { finish = r; }));
     const first = readToolImage(owner('blocked'), true, () => true);
-    invalidateToolImages(['blocked']); finish({ dataUrl: 'secret' });
+    invalidateToolImages((ref) => ref.id === 'blocked'); finish({ dataUrl: 'secret' });
     await expect(first).rejects.toThrow('obsolete');
     invoke.mockRejectedValueOnce(new Error('missing'));
     await expect(readToolImage(owner('missing'), true, () => true)).rejects.toThrow('missing');
@@ -41,5 +41,53 @@ describe('DX-05 · lecturas limitadas y revocables', () => {
     const old = readToolImage(owner('old'), false, () => current);
     current = false; finish({ dataUrl: 'old original' });
     await expect(old).rejects.toThrow('obsolete');
+  });
+});
+
+describe('F6-02 · vigencia por suscriptor y propietario', () => {
+  it.each([false, true])('reutiliza el IPC al reentrar, primer consumidor vigente: %s', async (firstCurrent) => {
+    let finish!: (data: { dataUrl: string }) => void;
+    invoke.mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+    let visible = true;
+    const first = readToolImage(owner('image'), true, () => visible);
+    visible = firstCurrent;
+    const second = readToolImage(owner('image'), true, () => true);
+    finish({ dataUrl: 'thumbnail' });
+    if (firstCurrent) await expect(first).resolves.toBe('thumbnail');
+    else await expect(first).rejects.toThrow('obsolete');
+    await expect(second).resolves.toBe('thumbnail');
+    expect(invoke).toHaveBeenCalledTimes(1);
+  });
+
+  it('moderar otro propietario no afecta al IPC ni a la caché; eliminar el actual invalida ambos', async () => {
+    let finish!: (data: { dataUrl: string }) => void;
+    invoke.mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+    const alive = owner('id');
+    const read = readToolImage(alive, true, () => true);
+    invalidateToolImages((candidate) => candidate.conversationId === 'other');
+    finish({ dataUrl: 'allowed' });
+    await expect(read).resolves.toBe('allowed');
+    const cached = readToolImage(alive, true, () => true);
+    invalidateToolImages((candidate) => candidate.conversationId === alive.conversationId);
+    await expect(cached).rejects.toThrow('obsolete');
+    const removed = readToolImage(alive, true, () => true);
+    invalidateToolImages((candidate) => candidate.space === alive.space && candidate.messageId === alive.messageId);
+    finish({ dataUrl: 'removed' });
+    await expect(removed).rejects.toThrow('obsolete');
+    invoke.mockRejectedValueOnce(new Error('missing'));
+    await expect(readToolImage(alive, true, () => true)).rejects.toThrow('missing');
+  });
+
+  it('una respuesta de otro proyecto no sobrescribe la lectura nueva aunque llegue después', async () => {
+    const release: ((data: { dataUrl: string }) => void)[] = [];
+    invoke.mockImplementation(() => new Promise((resolve) => release.push(resolve)));
+    const ref = owner('image');
+    const old = readToolImage(ref, true, () => true);
+    invalidateToolImages((candidate) => candidate.space === ref.space);
+    const fresh = readToolImage({ ...ref, space: 'other' }, true, () => true);
+    release[1]({ dataUrl: 'new' });
+    release[0]({ dataUrl: 'old' });
+    await expect(old).rejects.toThrow('obsolete');
+    await expect(fresh).resolves.toBe('new');
   });
 });

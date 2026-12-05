@@ -157,7 +157,7 @@ export const api = {
   workspaceCatalog: (projectId: string) => invoke<WorkspaceListing>('workspace_catalog', { projectId }),
   workspaceRead: (projectId: string, path: string, revision?: string) =>
     invoke<WorkspaceDocument | null>('workspace_read', { projectId, path, revision }),
-  gitStatus: (projectId: string, untracked = false) => invoke<GitStatus>('workspace_git_status', { projectId, untracked }),
+  gitStatus: (projectId: string, untracked: boolean | null = false, paths?: string[]) => invoke<GitStatus>('workspace_git_status', { projectId, untracked, paths }),
   gitDiff: (projectId: string, path: string, scope: GitScope) =>
     invoke<{ diff: string; limited: boolean }>('workspace_git_diff', { projectId, path, scope }),
   /** Ruta del archivo escrito, o `null` si el usuario cancela el selector. */

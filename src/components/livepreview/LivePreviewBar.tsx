@@ -19,9 +19,17 @@ export function LivePreviewBar({ space }: { space: string }) {
     // La suscripción es asíncrona: si la barra se desmonta antes de que termine, se anula al llegar.
     let alive = true;
     let off: (() => void) | undefined;
-    void lpApi.state(space).then((s) => { if (alive) setState(s); }, () => undefined);
+    const accept = (incoming: LpSummary) => {
+      if (!alive || incoming.space !== space || !incoming.instance) return;
+      setState((current) => {
+        if (current && ((incoming.instanceEpoch ?? 0) < (current.instanceEpoch ?? 0) ||
+          incoming.instance === current.instance && (!current.alive || (incoming.summaryRevision ?? 0) <= (current.summaryRevision ?? 0)))) return current;
+        return incoming;
+      });
+    };
+    void lpApi.state(space).then(accept, () => undefined);
     void import('@tauri-apps/api/event').then(({ listen }) => listen<LpSummary>('live-preview://changed', (e) => {
-      if (alive && e.payload.space === space) setState(e.payload);
+      accept(e.payload);
     })).then((u) => {
       if (alive) off = u;
       else u();

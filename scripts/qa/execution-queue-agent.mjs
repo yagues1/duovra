@@ -417,8 +417,8 @@ if (mode === '--version') {
         const changes=Array.from({length:26},(_,i)=>({path:`agent-${String(i).padStart(2,'0')}.txt`,kind:{type:'update'},
           diff:i===0?'@@ -1,4000 +1,4000 @@\n'+Array.from({length:4000},(_,n)=>'-old '+n).join('\n')+'\n'+Array.from({length:4000},(_,n)=>'+new '+n).join('\n'):'@@ -1 +1 @@\n-old\n+new'}));
         notify('item/completed',{threadId,turnId:run.id,item:{id:run.id+'-files',type:'fileChange',status:'completed',changes}});
-        // DX-07: agregado válido de un archivo; las otras 25 rutas siguen siendo accesibles.
-        notify('turn/diff/updated',{threadId,turnId:run.id,diff:'diff --git a/agent-01.txt b/agent-01.txt\n--- a/agent-01.txt\n+++ b/agent-01.txt\n@@ -1 +1 @@\n-old\n+new\n'});
+        // F6-03: el agregado rezagado no debe ocultar la edición individual ni las otras rutas.
+        notify('turn/diff/updated',{threadId,turnId:run.id,diff:'diff --git a/agent-01.txt b/agent-01.txt\n--- a/agent-01.txt\n+++ b/agent-01.txt\n@@ -1 +1 @@\n-old\n+mid\n'});
         for(let i=0;i<3;i++)notify('item/completed',{threadId,turnId:run.id,item:{id:run.id+'-op'+i,type:'commandExecution',command:'qa operation '+i,cwd:process.cwd(),status:i===2?'failed':'completed',aggregatedOutput:'fixture '+i,exitCode:i===2?1:0,durationMs:20,commandActions:[]}});
         finish(run,'completed','Fixture nativa de cambios y operaciones.'); continue;
       }

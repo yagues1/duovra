@@ -1,3 +1,4 @@
+import { mergeGitObservations } from '../components/panel/RightPanel';
 import { afterEach, describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Markdown } from '../components/chat/Markdown';
@@ -91,4 +92,32 @@ describe('Fase 5 · Duo', () => {
     expect(trBackend('La modalidad Rápido no dispone de revisión.')).toBe('Quick mode does not include review.');
     expect(trBackend('No hay un plan validado para revisar.')).toBe('There is no validated plan to review.');
   });
+});
+
+it('F6-07: una imagen dentro de un enlace deja un único control exterior', () => {
+  const render = (text: string) => renderToStaticMarkup(<Markdown basePath="docs/readme.md" text={text} />);
+  const local = render('[![Miniatura](./a.png)](../other.md#L7)');
+  expect(local.match(/<button\b/g)).toHaveLength(1);
+  expect(local).toContain('<span>Miniatura</span>');
+  const web = render('[![Miniatura](./a.png)](https://example.test)');
+  expect(web).toContain('<a href="https://example.test"><span>Miniatura</span></a>');
+  expect(web).not.toContain('<button');
+  expect(render('![Miniatura](./a.png)')).toContain('<button');
+  expect(render('![Reservada](../../outside.png)')).not.toContain('<button');
+  expect(render('[`Código`](../other.md#L7)').match(/<button\b/g)).toHaveLength(1);
+});
+
+it('F6-06: una observación A. posterior gana a .? y el solapamiento pide reconciliación', () => {
+  const snapshot = (started: number, finished: number, index: string, worktree: string) => ({
+    started, finished, status: { repository: true, branch: 'test', initial: false, limited: false, entries: [{ path: 'note.txt', index, worktree }] },
+  });
+  const untracked = snapshot(1, 2, '.', '?');
+  const staged = snapshot(3, 4, 'A', '.');
+  expect(mergeGitObservations(staged, untracked).data?.entries).toEqual(staged.status.entries);
+  expect(mergeGitObservations(snapshot(1, 2, 'A', '.'), snapshot(3, 4, '.', '?')).data?.entries).toEqual(untracked.status.entries);
+  for (const [trackedEnd, newEnd] of [[4, 3], [3, 4]]) {
+    const merged = mergeGitObservations(snapshot(2, trackedEnd, 'A', '.'), snapshot(1, newEnd, '.', '?'));
+    expect(merged.conflicts).toEqual(['note.txt']);
+    expect(merged.data?.entries).toEqual([]);
+  }
 });

@@ -49,7 +49,7 @@ interface LpState {
   config: (space: string) => SpaceConfig;
   setConfig: (space: string, patch: Partial<SpaceConfig>) => void;
   remember: (space: string, url: string) => void;
-  setLive: (summary: LpSummary) => void;
+  setLive: (summary: LpSummary) => boolean;
   setOpen: (space: string, open: boolean) => void;
   setElement: (space: string, element: { node: number; info: ElementInfo; instance: string; document: number; generation: number } | null) => boolean;
   addCapture: (space: string, capture: Capture) => void;
@@ -143,10 +143,18 @@ export const useLivePreview = create<LpState>((set, get) => ({
     const app = useStore.getState();
     const conv = app.conversations.find((c) => c.id === app.activeConversationId);
     const old = get().live[summary.space];
-    if (summary.instance && get().retired[summary.space]?.includes(summary.instance)) return;
-    if (old?.instance === summary.instance && ((summary.document ?? 0) < (old?.document ?? 0) || (summary.generation ?? 0) < (old?.generation ?? 0))) return;
+    if (summary.serverOnly) {
+      set((s) => ({ live: { ...s.live, [summary.space]: { ...(old ?? { space: summary.space, alive: false }), server: summary.server } } }));
+      return false;
+    }
+    if (!summary.instance || (!summary.alive && (!old?.alive || old.instance !== summary.instance || summary.generation == null))) return false;
+    if (get().retired[summary.space]?.includes(summary.instance) ||
+        (old?.instanceEpoch != null && (summary.instanceEpoch ?? -1) < old.instanceEpoch)) return false;
+    if (old?.instance === summary.instance && old.summaryRevision != null && summary.summaryRevision != null && summary.summaryRevision <= old.summaryRevision) return false;
+    if (old?.instance === summary.instance && ((summary.document ?? 0) < (old?.document ?? 0) || (summary.generation ?? 0) < (old?.generation ?? 0))) return false;
     const start = (summary.inspecting || summary.selecting) && (!(old?.inspecting || old?.selecting) || old?.generation !== summary.generation) && conv && spaceOf(conv) === summary.space && summary.instance && summary.document != null;
     set((s) => ({ live: { ...s.live, [summary.space]: summary },
+      open: !summary.alive ? { ...s.open, [summary.space]: false } : s.open,
       retired: old?.instance && (!summary.alive || old.instance !== summary.instance) ? { ...s.retired, [summary.space]: [...s.retired[summary.space] ?? [], old.instance] } : s.retired,
       pointing: start ? { conversationId: conv.id, space: summary.space, instance: summary.instance!, document: summary.document!, generation: summary.generation ?? 0 } : s.pointing?.space === summary.space && (!sameDocument(s.pointing, summary) || s.pointing.generation !== (summary.generation ?? 0)) ? null : s.pointing,
       element: s.element[summary.space] && (!sameDocument(s.element[summary.space]!, summary) || s.element[summary.space]!.generation !== (summary.generation ?? 0) || start) ? { ...s.element, [summary.space]: null } : s.element,
@@ -154,9 +162,10 @@ export const useLivePreview = create<LpState>((set, get) => ({
       selection: s.selection?.space === summary.space && (!sameDocument(s.selection, summary) || s.selection.generation !== (summary.generation ?? 0) || start) ? null : s.selection,
       refs: Object.fromEntries(Object.entries(s.refs).map(([cid, refs]) => [cid, refs.filter((ref) => ref.kind !== 'element' || ref.space !== summary.space || !ref.instance || (summary.alive && !summary.nav?.loading && ref.instance === summary.instance && ref.document === summary.document))])),
     }));
+    return true;
   },
   setOpen(space, open) {
-    if (!open) { const live = get().live[space]; if (live) get().setLive({ ...live, alive: false, inspecting: false }); }
+    if (!open) { const live = get().live[space]; if (live) get().setLive({ ...live, alive: false, inspecting: false, generation: live.generation ?? 0, summaryRevision: undefined }); }
     set((s) => ({ open: { ...s.open, [space]: open } }));
   },
   setElement(space, element) {

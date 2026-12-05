@@ -252,6 +252,7 @@ pub struct RunState {
     declined_claude_tools: HashSet<String>,
     last_flush: Option<Instant>,
     dirty_progress: bool,
+    change_sequence: u64,
     /// Último evento del proveedor (ms). Lo usa la vigilancia de inactividad de Duo (1.0.14).
     pub last_activity_ms: i64,
 }
@@ -886,6 +887,10 @@ impl Studio {
             }
         }
         state.last_activity_ms = crate::util::now_ms();
+        if matches!(item["kind"].as_str(), Some("file_change" | "diff")) {
+            state.change_sequence += 1;
+            item["changeSequence"] = json!(state.change_sequence);
+        }
         let merged = state.upsert(item);
         drop(state);
         self.emit(json!({ "type": "item", "runId": run.id, "conversationId": run.conversation_id, "item": merged }));

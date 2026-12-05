@@ -9,12 +9,19 @@ import { tr } from '../../i18n';
 
 export function ToolImages({ items, message }: { items: TimelineItem[]; message: Message }) {
   const conv = useStore((s) => s.conversations.find((c) => c.id === message.conversationId));
-  if (!conv) return null;
+  const active = useStore((s) => s.activeConversationId === message.conversationId && s.activeProjectId === conv?.projectId);
+  if (!conv || !active) return null;
   const space = spaceOf(conv);
-  return <>{items.some((item) => item.artifactError) && <p className="turn-error" role="status">{tr('No se pudo guardar la imagen de la herramienta.')}</p>}{items.flatMap((item) => (item.artifacts ?? []).map((ref) => <ToolImage key={`${space}:${message.conversationId}:${message.id}:${ref.id}`} artifact={ref} message={message} space={space} />))}</>;
+  return <>{items.some((item) => item.artifactError) && <p className="turn-error" role="status">{tr('No se pudo guardar la imagen de la herramienta.')}</p>}{items.flatMap((item) => (item.artifacts ?? []).map((ref) => <ToolImage key={`${space}:${message.conversationId}:${message.id}:${ref.id}`} artifact={ref} itemId={item.id} message={message} space={space} />))}</>;
 }
 
-function ToolImage({ artifact, message, space }: { artifact: ArtifactRef; message: Message; space: string }) {
+function isCurrentOwner(message: Message, space: string) {
+  const state = useStore.getState();
+  const conversation = state.conversations.find((candidate) => candidate.id === message.conversationId);
+  return !!conversation && state.activeConversationId === conversation.id && state.activeProjectId === conversation.projectId && spaceOf(conversation) === space;
+}
+
+function ToolImage({ artifact, itemId, message, space }: { artifact: ArtifactRef; itemId: string; message: Message; space: string }) {
   const [url, setUrl] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [near, setNear] = useState(false), [retry, setRetry] = useState(0);
@@ -28,23 +35,23 @@ function ToolImage({ artifact, message, space }: { artifact: ArtifactRef; messag
   }, []);
   useEffect(() => {
     let active = true;
-    const current = () => active && useStore.getState().activeConversationId === message.conversationId;
+    const current = () => active && isCurrentOwner(message, space);
     setUrl(null);
     setError(false);
-    if (near) void readToolImage({ id: artifact.id, conversationId: message.conversationId, messageId: message.id, space }, true, current).then(
+    if (near) void readToolImage({ id: artifact.id, itemId, conversationId: message.conversationId, messageId: message.id, space }, true, current).then(
       (data) => { if (current()) setUrl(data); }, () => { if (current()) setError(true); },
     );
     return () => { active = false; };
-  }, [near, artifact.id, message.id, message.conversationId, space, retry]);
+  }, [near, artifact.id, itemId, message.id, message.conversationId, space, retry]);
   useEffect(() => {
     let active = true;
-    const current = () => active && useStore.getState().activeConversationId === message.conversationId;
-    if (expanded) void readToolImage({ id: artifact.id, conversationId: message.conversationId, messageId: message.id, space }, false, current).then(
+    const current = () => active && isCurrentOwner(message, space);
+    if (expanded) void readToolImage({ id: artifact.id, itemId, conversationId: message.conversationId, messageId: message.id, space }, false, current).then(
       (data) => { if (current()) setOriginal(data); }, () => { if (current()) setError(true); },
     );
     else setOriginal(null);
     return () => { active = false; };
-  }, [expanded, artifact.id, message.id, message.conversationId, space, retry]);
+  }, [expanded, artifact.id, itemId, message.id, message.conversationId, space, retry]);
   const title = artifact.provenance === 'capture' ? tr('Captura tomada') : artifact.provenance === 'opened' ? tr('Imagen abierta') : tr('Imagen de herramienta');
   return <figure ref={card} className="tool-image">
     <figcaption>{title}</figcaption>

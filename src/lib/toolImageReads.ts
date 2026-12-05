@@ -1,52 +1,82 @@
 import { invoke } from './tauriTransport';
 
-export interface ImageOwner { id: string; conversationId: string; messageId: string; space: string }
+export interface ImageOwner { id: string; conversationId: string; messageId: string; space: string; itemId?: string }
 const MAX_READS = 2, MAX_THUMBNAILS = 16, MAX_CACHE_CHARS = 2 * 1024 * 1024;
-const cache = new Map<string, { url: string; at: number; id: string }>();
-const pending = new Map<string, Promise<string>>();
-const versions = new Map<string, number>();
+type Subscriber = () => boolean;
+interface Read {
+  owner: ImageOwner;
+  subscribers: Set<Subscriber>;
+  invalidated: boolean;
+  result: Promise<string>;
+}
+const cache = new Map<string, { url: string; at: number; owner: ImageOwner }>();
+const pending = new Map<string, Read>();
 let active = 0;
 const queue: (() => void)[] = [];
-const keyOf = (owner: ImageOwner, thumbnail: boolean) => JSON.stringify([owner.space, owner.conversationId, owner.messageId, owner.id, thumbnail]);
-function pruneVersions() {
-  const retained = new Set([...cache.values()].map((e) => e.id));
-  for (const key of pending.keys()) retained.add((JSON.parse(key) as string[])[3]);
-  for (const id of versions.keys()) if (!retained.has(id)) versions.delete(id);
-}
+const keyOf = (owner: ImageOwner, thumbnail: boolean) => JSON.stringify([owner.space, owner.conversationId, owner.messageId, owner.itemId, owner.id, thumbnail]);
 
-export function invalidateToolImages(ids?: string[]) {
-  if (!ids) { cache.clear(); for (const id of versions.keys()) versions.set(id, (versions.get(id) ?? 0) + 1); pruneVersions(); return; }
-  for (const id of ids) {
-    versions.set(id, (versions.get(id) ?? 0) + 1);
-    for (const [key, entry] of cache) if (entry.id === id) cache.delete(key);
+export function invalidateToolImages(matches: (owner: ImageOwner) => boolean = () => true) {
+  for (const [key, entry] of cache) if (matches(entry.owner)) cache.delete(key);
+  for (const [key, read] of pending) {
+    if (!matches(read.owner)) continue;
+    read.invalidated = true;
+    pending.delete(key);
   }
 }
 
 /** Dos IPC a la vez; originales solo bajo demanda, sin caché de originales. */
-export function readToolImage(owner: ImageOwner, thumbnail: boolean, current: () => boolean): Promise<string> {
-  const key = keyOf(owner, thumbnail), version = versions.get(owner.id) ?? 0;
-  versions.set(owner.id, version);
+export function readToolImage(owner: ImageOwner, thumbnail: boolean, current: Subscriber): Promise<string> {
+  const key = keyOf(owner, thumbnail);
+  const { itemId: _itemId, ...request } = owner;
   const saved = cache.get(key);
-  if (saved && Date.now() - saved.at < 30_000 && current()) return Promise.resolve(saved.url);
-  const existing = pending.get(key);
-  if (existing) return existing.then((url) => { if (!current() || versions.get(owner.id) !== version) throw new Error('obsolete'); return url; });
-  const result = new Promise<string>((resolve, reject) => {
-    const run = () => {
-      if (!current() || versions.get(owner.id) !== version) { reject(new Error('obsolete')); queue.shift()?.(); return; }
+  if (!current()) return Promise.reject(new Error('obsolete'));
+  if (saved && Date.now() - saved.at < 30_000) {
+    return Promise.resolve().then(() => {
+      if (!current() || cache.get(key) !== saved) throw new Error('obsolete');
+      return saved.url;
+    });
+  }
+  let read = pending.get(key);
+  if (!read) {
+    const subscribers = new Set([current]);
+    const start = () => {
+      const entry = pending.get(key);
+      if (entry?.subscribers !== subscribers || ![...subscribers].some((valid) => valid())) {
+        reject(new Error('obsolete'));
+        queue.shift()?.();
+        return;
+      }
       active++;
-      void invoke<{ dataUrl: string }>('tool_artifact_read', { ...owner, thumbnail }).then((data) => {
-        if (!current() || versions.get(owner.id) !== version) throw new Error('obsolete');
+      void invoke<{ dataUrl: string }>('tool_artifact_read', { ...request, thumbnail }).then((data) => {
+        if (entry.invalidated || ![...subscribers].some((valid) => valid())) throw new Error('obsolete');
         if (thumbnail) {
-          cache.delete(key); cache.set(key, { url: data.dataUrl, at: Date.now(), id: owner.id });
+          cache.delete(key);
+          cache.set(key, { url: data.dataUrl, at: Date.now(), owner });
           let size = [...cache.values()].reduce((n, e) => n + e.url.length, 0);
-          for (const [oldKey, entry] of cache) { if (cache.size <= MAX_THUMBNAILS && size <= MAX_CACHE_CHARS) break; cache.delete(oldKey); size -= entry.url.length; }
+          for (const [oldKey, saved] of cache) {
+            if (cache.size <= MAX_THUMBNAILS && size <= MAX_CACHE_CHARS) break;
+            cache.delete(oldKey);
+            size -= saved.url.length;
+          }
         }
         resolve(data.dataUrl);
       }).catch(reject).finally(() => { active--; queue.shift()?.(); });
     };
-    if (active < MAX_READS) run(); else queue.push(run);
+    let resolve!: (url: string) => void, reject!: (error: unknown) => void;
+    const result = new Promise<string>((ok, fail) => { resolve = ok; reject = fail; });
+    const entry = { owner, result, subscribers, invalidated: false };
+    read = entry;
+    pending.set(key, entry);
+    void result.finally(() => { if (pending.get(key) === entry) pending.delete(key); }).catch(() => undefined);
+    if (active < MAX_READS) start(); else queue.push(start);
+  }
+  const entry = read;
+  entry.subscribers.add(current);
+  return entry.result.then((url) => {
+    if (!current() || entry.invalidated) throw new Error('obsolete');
+    return url;
+  }, (error) => {
+    if (!current() || entry.invalidated) throw new Error('obsolete');
+    throw error;
   });
-  pending.set(key, result);
-  void result.finally(() => { if (pending.get(key) === result) pending.delete(key); pruneVersions(); }).catch(() => undefined);
-  return result;
 }

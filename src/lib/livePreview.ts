@@ -18,6 +18,10 @@ export interface LpSummary {
   space: string;
   alive: boolean;
   instance?: string;
+  instanceEpoch?: number;
+  summaryRevision?: number;
+  serverOnly?: boolean;
+  error?: string;
   document?: number;
   generation?: number;
   nav?: LpNav;

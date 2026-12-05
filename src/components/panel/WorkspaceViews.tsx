@@ -9,18 +9,19 @@ import { FileIdentity } from './FileIdentity';
 import { WindowedList } from './WindowedList';
 
 export function useWorkspaceQuery<T>(read: () => Promise<T>, revision = 0, active = true) {
+  const [lastSuccess, setLastSuccess] = useState<{ read: () => Promise<T>; data: T }>();
   const [result, setResult] = useState<{ data?: T; error?: string; read: () => Promise<T>; revision: number }>();
   const pending = !result || result.read !== read || result.revision !== revision;
   useEffect(() => {
     if (!active || !pending) return;
     let current = true;
     void read().then(
-      (data) => { if (current) setResult({ data, read, revision }); },
+      (data) => { if (current) { setLastSuccess({ data, read }); setResult({ data, read, revision }); } },
       (error) => { if (current) setResult({ error: errorText(error), read, revision }); },
     );
     return () => { current = false; };
   }, [read, revision, active, pending]);
-  return { data: result?.read === read ? result.data : undefined, error: !pending && result?.read === read ? result.error : undefined, pending };
+  return { settled: result?.read === read, data: result?.read === read && !pending ? result.data : lastSuccess?.read === read ? lastSuccess.data : undefined, error: !pending && result?.read === read ? result.error : undefined, pending };
 }
 
 export function RefreshButton({ onClick, label }: { onClick: () => void; label: string }) {
@@ -111,7 +112,7 @@ function Directory({ active, projectId, path, revision, changes }: {
 
 const scopes = () => [['staged', tr('Preparados (staged)')], ['unstaged', tr('Sin preparar (unstaged)')], ['untracked', tr('Sin seguimiento')]] as const;
 export function WorkspaceGit({ projectId, result, refresh, agentChanges }: {
-  projectId: string; result: { data?: GitStatus; error?: string; pending: boolean; untrackedPending?: boolean; untrackedError?: string; untrackedLimited?: boolean; retryTracked?: () => void; retryUntracked?: () => void }; refresh: () => void; agentChanges?: ReactNode;
+  projectId: string; result: { data?: GitStatus; error?: string; pending: boolean; untrackedPending?: boolean; untrackedError?: string; untrackedLimited?: boolean; reconciling?: boolean; reconciliationError?: string | boolean; retryTracked?: () => void; retryUntracked?: () => void }; refresh: () => void; agentChanges?: ReactNode;
 }) {
   const status = result.data;
   const entries = status?.entries ?? [];
@@ -137,7 +138,9 @@ export function WorkspaceGit({ projectId, result, refresh, agentChanges }: {
         <p className="workspace-note" role="status">{tr('Seguidos con cambios')} · {result.error ?? (result.pending ? tr('Consultando Git…') : status.limited ? tr('Al menos {n}', { n: modified }) : modified)}<br />
           {tr('Sin seguimiento')} · {result.untrackedPending ? tr('Consultando archivos nuevos…') : result.untrackedError ?? (result.untrackedLimited ? tr('Al menos {n}', { n: created }) : created)}
         </p>
-        {!result.untrackedPending && !result.pending && <p className="workspace-note">{status.limited || result.untrackedLimited || result.error || result.untrackedError ? tr('Al menos {n} rutas afectadas', { n: new Set(paths).size }) : tr('{n} rutas afectadas', { n: new Set(paths).size })}</p>}
+        {result.reconciling && <p className="workspace-note" role="status">{tr('Comprobando rutas con cambios de ámbito…')}</p>}
+        {result.reconciliationError && <p className="workspace-note" role="status">{tr('No se pudo confirmar el estado de algunas rutas.')}</p>}
+        {!result.untrackedPending && !result.pending && !result.reconciling && <p className="workspace-note">{status.limited || result.reconciliationError || result.untrackedLimited || result.error || result.untrackedError ? tr('Al menos {n} rutas afectadas', { n: new Set(paths).size }) : tr('{n} rutas afectadas', { n: new Set(paths).size })}</p>}
         {status.limited && <p className="workspace-note">{tr('La lista está limitada.')}</p>}
         {result.untrackedLimited && <p className="workspace-note">{tr('La enumeración de archivos nuevos es incompleta.')}</p>}
         {scopes().map(([scope, title]) => {
