@@ -22,6 +22,9 @@ describe('DX-05 · lecturas limitadas y revocables', () => {
     expect(invoke).toHaveBeenCalledTimes(20);
     expect(await readToolImage(owner('19'), false, () => true)).toBe('original:19');
     expect(invoke).toHaveBeenCalledTimes(21);
+    await readToolImage({ ...owner('19'), conversationId: 'other' }, true, () => true);
+    expect(invoke).toHaveBeenCalledTimes(22);
+    expect(invoke.mock.calls.at(-1)?.[1].conversationId).toBe('other');
   });
   it('descarta contexto obsoleto y moderación durante IPC; un error permite reintentar', async () => {
     let finish!: (data: { dataUrl: string }) => void;

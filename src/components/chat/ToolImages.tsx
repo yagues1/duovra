@@ -10,7 +10,8 @@ import { tr } from '../../i18n';
 export function ToolImages({ items, message }: { items: TimelineItem[]; message: Message }) {
   const conv = useStore((s) => s.conversations.find((c) => c.id === message.conversationId));
   if (!conv) return null;
-  return <>{items.some((item) => item.artifactError) && <p className="turn-error" role="status">{tr('No se pudo guardar la imagen de la herramienta.')}</p>}{items.flatMap((item) => (item.artifacts ?? []).map((ref) => <ToolImage key={ref.id} artifact={ref} message={message} space={spaceOf(conv)} />))}</>;
+  const space = spaceOf(conv);
+  return <>{items.some((item) => item.artifactError) && <p className="turn-error" role="status">{tr('No se pudo guardar la imagen de la herramienta.')}</p>}{items.flatMap((item) => (item.artifacts ?? []).map((ref) => <ToolImage key={`${space}:${message.conversationId}:${message.id}:${ref.id}`} artifact={ref} message={message} space={space} />))}</>;
 }
 
 function ToolImage({ artifact, message, space }: { artifact: ArtifactRef; message: Message; space: string }) {

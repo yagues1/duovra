@@ -111,6 +111,7 @@ pub fn prepare(config: &tauri::utils::config::Config) -> Result<()> {
         if resume {
             exact(&root, &root)?;
             let marker = root.join("qa-owner.json"); exact(&marker, &marker)?;
+            validate_resume_files(&root)?;
             let owner: Value = serde_json::from_slice(&fs::read(marker)?)?;
             ensure!(owner["nonce"] == nonce && owner["token"].as_str() == resume_token.as_deref(), "QA: reapertura no autorizada");
             let exe = clean_path(&std::env::current_exe()?)?;
@@ -141,6 +142,16 @@ pub fn prepare(config: &tauri::utils::config::Config) -> Result<()> {
         if !resume { fs::write(root.join("project").join("README.md"), "# Proyecto sintético de QA\n")?; }
         fs::write(root.join("qa-owner.json"), serde_json::to_vec(&json!({"nonce":nonce,"token":activation_token,"executable":clean_path(&std::env::current_exe()?)?,"node":node,"git":git}))?)?;
         SESSION.set(Session { root, webview, nonce, node, git, activation_token, activated: AtomicBool::new(false), resume, browser_args, bridge_port: port }).map_err(|_| anyhow!("QA: sesión duplicada"))?;
+    }
+    Ok(())
+}
+
+/// Reutiliza la autorización por descriptor de Workspace, incluidos hardlinks NTFS exteriores.
+fn validate_resume_files(root: &Path) -> Result<()> {
+    for relative in ["qa-owner.json","data/studio.sqlite3","data/studio.sqlite3-wal","data/studio.sqlite3-shm"] {
+        if root.join(relative).try_exists()? {
+            crate::workspace::Workspace::references(&root.to_string_lossy(), &format!("@\"{relative}\""))?;
+        }
     }
     Ok(())
 }
@@ -597,6 +608,21 @@ pub fn start_bridge(window: tauri::WebviewWindow) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[cfg(windows)]
+    fn reapertura_qa_rechaza_hardlink_exterior_sin_leer_su_contenido() {
+        let parent=std::env::temp_dir().join(format!("duovra-qa-reopen-{}",crate::util::new_id()));
+        let root=parent.join("qa"); std::fs::create_dir_all(root.join("data")).unwrap();
+        std::fs::write(root.join("qa-owner.json"),"{}").unwrap();
+        std::fs::write(root.join("data/studio.sqlite3"),"fixture propia").unwrap();
+        validate_resume_files(&root).unwrap();
+        let outside=parent.join("outside.sqlite3");std::fs::write(&outside,"fixture exterior").unwrap();
+        std::fs::remove_file(root.join("data/studio.sqlite3")).unwrap();
+        std::fs::hard_link(&outside,root.join("data/studio.sqlite3")).unwrap();
+        assert!(validate_resume_files(&root).is_err());
+        assert_eq!(std::fs::read_to_string(outside).unwrap(),"fixture exterior");
+        std::fs::remove_dir_all(parent).unwrap();
+    }
     #[test]
     fn el_puente_cdp_solo_admite_la_lista_cerrada() {
         let allowed = ["Runtime.evaluate"];

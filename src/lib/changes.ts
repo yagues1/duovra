@@ -130,6 +130,17 @@ export function changeLines(change: FileChange): DiffLine[] {
 }
 
 interface TurnChanges { changes: FileChange[]; total: ChangeInfo; turnDiff?: string; full: FileChange }
+function reliableNet(patch: FileChange, edits: FileChange[]): boolean {
+  if (edits.length < 2) return true;
+  if (edits.some((e, i) => e.oldText == null || e.newText == null || i > 0 && edits[i - 1].newText !== e.oldText)) return false;
+  const expected: FileChange = { path: patch.path, kind: 'update', oldText: edits[0].oldText, newText: edits.at(-1)!.newText };
+  if (!['available', 'empty'].includes(changeInfo(expected).state)) return false;
+  // El orden +/- de las líneas puede diferir entre Git y LCS; se verifica cada secuencia por separado.
+  return (['add', 'del'] as const).every((type) => {
+    const a=changeLines(expected).filter((l)=>l.type===type), b=changeLines(patch).filter((l)=>l.type===type);
+    return a.length===b.length && a.every((l,i)=>l.text===b[i].text);
+  });
+}
 const turns = new WeakMap<TimelineItem[], { root?: string; result: TurnChanges }>();
 export function resolveTurnChanges(items: TimelineItem[], root?: string): TurnChanges {
   const cached = turns.get(items);
@@ -163,7 +174,7 @@ export function resolveTurnChanges(items: TimelineItem[], root?: string): TurnCh
     if (patchKey) consumed.add(patchKey);
     const matches = patchKey ? patchGroups.get(patchKey) : undefined;
     // Un parche general neto sustituye los eventos para estadísticas, sin sumarlos dos veces.
-    if (matches?.length === 1 && ['available', 'empty'].includes(changeInfo(matches[0]).state)) changes.push({ ...matches[0], path: list[0].path });
+    if (matches?.length === 1 && ['available', 'empty'].includes(changeInfo(matches[0]).state) && reliableNet(matches[0], list)) changes.push({ ...matches[0], path: list[0].path });
     else if (matches?.length === 1 && list.every((c) => changeInfo(c).state === 'unavailable')) changes.push({ ...matches[0], path: list[0].path });
     else changes.push(list.length === 1 ? list[0] : { path: list[0].path, kind: list[0].kind, edits: list });
   }

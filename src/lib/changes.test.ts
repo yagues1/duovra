@@ -55,6 +55,19 @@ describe('C02 · contrato común de cambios históricos', () => {
     expect(result.changes[0].edits).toBeUndefined();
     expect(result.total.stats).toEqual({ added: 1, removed: 1 });
   });
+  it('DX-07: un agregado anterior a la última edición no borra el cambio posterior', () => {
+    const edits=[{path:'a.ts',kind:'update',oldText:'old',newText:'mid'},{path:'a.ts',kind:'update',oldText:'mid',newText:'new'}];
+    const result=resolveTurnChanges([files(edits),general(patch('a.ts').replace('+new','+mid'))]);
+    expect(result.changes[0].edits).toEqual(edits);
+    expect(changeLines(result.full).filter(l=>l.type==='add').map(l=>l.text)).toEqual(['mid','new']);
+    expect(result.total).toEqual({state:'partial',stats:{added:2,removed:2}});
+  });
+  it('DX-07: ediciones con solo parches permanecen ordenadas si no se acredita un neto', () => {
+    const edits=[{path:'a.ts',kind:'update',diff:patch('a.ts').replace('+new','+mid')},{path:'a.ts',kind:'update',diff:patch('a.ts').replace('-old','-mid')}];
+    const result=resolveTurnChanges([files(edits),general(patch('a.ts'))]);
+    expect(result.changes[0].edits).toEqual(edits);
+    expect(result.total.state).toBe('partial');
+  });
   it('un general con rutas no borra las estadísticas de otro archivo individual conocido', () => {
     const result = resolveTurnChanges([files([{ path: 'a.ts', kind: 'update' }, { path: 'b.ts', kind: 'update', oldText: 'old', newText: 'new' }]), general(patch('a.ts'))]);
     expect(result.total.stats).toEqual({ added: 2, removed: 2 });
