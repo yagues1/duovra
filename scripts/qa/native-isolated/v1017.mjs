@@ -110,7 +110,10 @@ export async function v1017Steps({ step, page, invoke, until, result, out, evide
       await page.evaluate(() => document.querySelector('.lp-note-capture input').click());
       const chooseConversation=async title=>{
         await page.evaluate(()=>document.querySelector('[aria-label="Mostrar conversaciones"]')?.click());
-        await until(()=>click('.tree-conv','^'+title+'$'),'cambio ordinario de conversación '+title,8000);
+        await until(()=>page.evaluate(title=>{
+          const button=[...document.querySelectorAll('.tree-conv')].find(e=>e.querySelector('[data-tip-truncated]')?.textContent===title);
+          if(!button)return false;button.click();return true;
+        },title),'cambio ordinario de conversación '+title,8000);
       };
       await chooseConversation('Imagen claude');
       await until(()=>page.evaluate(()=>!document.querySelector('.lp-note textarea')),'nota aislada de otra conversación',8000);

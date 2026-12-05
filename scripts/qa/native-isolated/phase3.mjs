@@ -61,7 +61,14 @@ export async function phase3Steps({step,page,invoke,until,result,out,evidence,he
     await click('.turn-body button','Mismo documento');
     assert.equal(await page.evaluate(()=>document.querySelectorAll('#workbench [role="tab"]').length),before);
     assert.equal(await page.evaluate(()=>!!window.__unsafe),false);
-    await click('.workspace-markdown button','Directorio');
+    // El enlace #L2 anterior abre el original. Volver al Markdown renderizado
+    // antes de comprobar los enlaces relativos de su contenido.
+    assert(await page.evaluate(()=>{
+      const button=[...document.querySelectorAll('.turn-body button')].find(e=>e.textContent==='Documento');
+      if(!button)return false;button.click();return true;
+    }));
+    await until(()=>page.evaluate(()=>document.querySelector('.workspace-markdown')?.textContent.includes('Directorio')),'volver al Markdown renderizado',8000);
+    assert(await click('.workspace-markdown button','Directorio'));
     await until(()=>page.evaluate(()=>document.querySelector('.workspace-markdown')?.textContent.includes('Padre')),'Markdown de origen anidado',8000);
     assert.equal(await page.evaluate(()=>document.querySelectorAll('.workspace-markdown button button').length),0);
     await click('.workspace-markdown button','Padre');
