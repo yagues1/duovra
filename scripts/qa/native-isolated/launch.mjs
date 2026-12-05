@@ -213,8 +213,12 @@ try {
         const previousPid = child.pid, previousToken = spec.activationToken;
         await browser.close(); browser=null; trustedBrowser=false;
         if (abrupt) killOwned(child);
-        else execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-File',join(here,'window.ps1'),'-TargetPid',String(previousPid),'-Action','Close'],{windowsHide:true,timeout:15000});
+        else {
+          const output=execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-File',join(here,'window.ps1'),'-TargetPid',String(previousPid),'-Action','Close'],{encoding:'utf8',windowsHide:true,timeout:15000});
+          assert.equal(JSON.parse(output.trim()).posted,true);
+        }
         await exitOf(child,20000);
+        if (!abrupt) assert.equal(child.exitCode,0,'El cierre por WM_CLOSE debe terminar normalmente');
         result.cleanup.push({name:abrupt?'interrupted-app-exited':'closed-app-exited',ok:true,pid:previousPid});
         spec.activationToken=randomUUID(); spec.env.DUOVRA_ISOLATED_QA_RESUME=previousToken; spec.env.DUOVRA_ISOLATED_QA_TOKEN=spec.activationToken;
         unlinkSync(proofPath); delete result.appExit;
@@ -231,7 +235,8 @@ try {
           return candidate.evaluate(async()=>{try{await fetch('https://duovra-qa.invalid/reopen',{signal:AbortSignal.timeout(1000)});return false;}catch{return true;}});
         });
         failPage=page;
-        return {previousPid,pid:child.pid,root:proof.root,database:proof.database,personalFallback:proof.personalFallback};
+        // validateProof compara el recinto y SQLite con rutas Windows normalizadas.
+        return {previousPid,pid:child.pid,root:expected.root,database:proof.database,personalFallback:proof.personalFallback};
       };
       await phase5Reopen({step,invoke,until,restart,result,getPage:()=>page,out,evidence});
     } else {
