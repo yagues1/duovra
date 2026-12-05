@@ -158,9 +158,11 @@ mod tests {
         assert!(value["content"][1].get("data").is_none());
         let mut excess=json!({"mimeType":"image/svg+xml","data":format!("<svg>{}</svg>","x".repeat(256*1024))}); scrub(&mut excess); assert!(excess.get("data").is_none());
         let db=setup();
-        db.patch_insights("m", &json!({"subagents":{"agent":{"result":format!("Texto legítimo data:image/png;base64,{data}")}}})).unwrap();
+        let legitimate="AGCT".repeat(512);
+        db.patch_insights("m", &json!({"subagents":{"agent":{"result":format!("Texto legítimo data:image/png;base64,{data}"),"sequence":legitimate}}})).unwrap();
         let saved=db.run_insights("m").unwrap().unwrap().to_string();
         assert!(saved.contains("Texto legítimo")); assert!(!saved.contains(&data));
+        assert!(saved.contains(&legitimate),"una secuencia textual no se elimina como supuesto base64");
     }
     #[test]
     fn migracion_1_0_16_imagenes_y_restauracion_por_el_flujo_real() {
@@ -337,10 +339,8 @@ pub(crate) fn scrub(value: &mut Value) {
         }
         Value::Array(list) => { for v in list { scrub(v); } }
         Value::String(s) => {
-            if s.len() > 1024 && s.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'+' | b'/' | b'=')) {
-                *s = "[datos binarios omitidos]".into();
-            } else {
-                // También evita bytes raster incrustados en texto/structuredContent, sin autorizarlos.
+                // Una cadena alfanumérica larga también puede ser texto legítimo (p. ej. una secuencia).
+                // Solo los bloques tipados y las firmas raster acreditadas autorizan retirar sus bytes.
                 for marker in ["data:image/", "iVBORw0KGgo", "/9j/"] {
                     while let Some(start)=s.find(marker) {
                         let data_start=if marker=="data:image/" { s[start..].find(',').map(|n|start+n+1).unwrap_or(start+marker.len()) } else { start };
@@ -349,7 +349,6 @@ pub(crate) fn scrub(value: &mut Value) {
                         s.replace_range(start..end,"[imagen de herramienta omitida]");
                     }
                 }
-            }
         }
         _ => {}
     }
