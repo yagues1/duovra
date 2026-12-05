@@ -1410,7 +1410,7 @@ export const useStore = create<State>((set, get) => ({
       return;
     }
     const state = get();
-    if ('conversationId' in ev && !state.runs[ev.conversationId]) {
+    if ('conversationId' in ev && ev.type !== 'artifactVisibility' && !state.runs[ev.conversationId]) {
       const pending = pendingSends.get(ev.conversationId);
       if (pending) {
         pending.events.push(ev);

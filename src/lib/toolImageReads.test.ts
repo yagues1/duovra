@@ -91,3 +91,31 @@ describe('F6-02 · vigencia por suscriptor y propietario', () => {
     await expect(fresh).resolves.toBe('new');
   });
 });
+
+it('F6-02: el evento de moderación del store revoca su operación durante IPC', async () => {
+  const { useStore } = await import('../state/store');
+  const previous = useStore.getState();
+  const healthy = { ...owner('allowed'), itemId: 'allowed-operation' };
+  const blocked = { ...owner('blocked'), itemId: 'blocked-operation' };
+  const releases = new Map<string, (data: { dataUrl: string }) => void>();
+  invoke.mockImplementation((_command, args) => new Promise((resolve) => releases.set(args.id, resolve)));
+  try {
+    useStore.setState({
+      activeConversationId: 'c',
+      activeProjectId: 'p',
+      conversations: [{ id: 'c', projectId: 'p' } as never],
+      messages: { c: [{ id: 'm', conversationId: 'c', items: [
+        { id: healthy.itemId, artifacts: [{ id: healthy.id }] },
+        { id: blocked.itemId, artifacts: [{ id: blocked.id }] },
+      ] } as never] },
+    });
+    const good = readToolImage(healthy, true, () => true);
+    const revoked = readToolImage(blocked, true, () => true);
+    useStore.getState().handleRunEvent({ type: 'artifactVisibility', conversationId: 'c', messageId: 'm', itemId: blocked.itemId });
+    releases.get(blocked.id)!({ dataUrl: 'blocked' });
+    releases.get(healthy.id)!({ dataUrl: 'allowed' });
+    await expect(revoked).rejects.toThrow('obsolete');
+    await expect(good).resolves.toBe('allowed');
+    expect(useStore.getState().messages.c[0].items?.map((item) => item.artifacts?.map((ref) => ref.id))).toEqual([['allowed'], []]);
+  } finally { useStore.setState(previous); }
+});

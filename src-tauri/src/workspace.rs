@@ -784,6 +784,10 @@ mod tests {
         assert_eq!(tracked.entries.len(), 5);
         assert!(tracked.entries.iter().any(|e| e.path == "new0.txt" && e.index == "A"));
         assert_eq!(ws.git_status_kind(Some(true)).await.unwrap().entries.len(), 995);
+        let reconciled = ws.git_status_paths(None, &["new0.txt".into(), "new1.txt".into()]).await.unwrap();
+        assert_eq!(reconciled.entries.iter().map(|e| (e.path.as_str(), e.index.as_str(), e.worktree.as_str())).collect::<Vec<_>>(),
+            [("new0.txt", "A", "."), ("new1.txt", ".", "?")]);
+        assert!(ws.git_status_paths(None, &["../outside.txt".into()]).await.is_err());
         fixture.git(&["add", "tracked1.txt"]);
         assert!(ws.git_diff("tracked1.txt", DiffScope::Unstaged).await.unwrap().diff.is_empty());
         for i in 996..=2001 { fs::write(fixture.0.join(format!("new{i}.txt")), "new\n").unwrap(); }

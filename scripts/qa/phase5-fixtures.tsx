@@ -38,7 +38,7 @@ installFixtureTransport(async (command, args = {}) => {
   if (command === 'workspace_git_status') {
     if (metrics.mode.startsWith('f6-')) {
       const note = { path: 'note.txt', index: metrics.staged ? 'A' : '.', worktree: metrics.staged ? '.' : '?' };
-      if (Array.isArray(args.paths)) return { ...result(false), entries: [note] };
+      if (Array.isArray(args.statusPaths)) return { ...result(false), entries: [note] };
       const previous = note;
       if (metrics.mode.startsWith('f6-tracked-error') && !args.untracked) throw new Error('timeout-seguidos');
       if (metrics.mode === 'f6-new-error' && args.untracked) throw new Error('fallo-nuevos');

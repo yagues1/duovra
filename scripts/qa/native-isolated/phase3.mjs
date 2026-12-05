@@ -243,7 +243,7 @@ export async function phase3Steps({step,page,invoke,until,result,out,evidence,he
     git(['add','new/0000.txt']);
     await page.evaluate(()=>document.querySelector('[aria-label="Actualizar Git"]').click());
     await until(()=>page.evaluate(()=>{const t=document.querySelector('.workspace-view')?.textContent;return /Seguidos con cambios\s*·\s*5/.test(t)&&/Sin seguimiento\s*·\s*995/.test(t)&&t.includes('1000 rutas afectadas');}),'DX-16 transición 5/995',15000);
-    const focused = await invoke('workspace_git_status', {projectId:'qa-project',untracked:null,paths:['new/0000.txt','new/0001.txt']});
+    const focused = await invoke('workspace_git_status', {projectId:'qa-project',untracked:null,statusPaths:['new/0000.txt','new/0001.txt']});
     assert.deepEqual(focused.entries.map(({path,index,worktree})=>[path,index,worktree]), [['new/0000.txt','A','.'],['new/0001.txt','.','?']]);
     measure.afterStagingNew={tracked:5,untracked:995,unique:1000,focused:focused.entries};
     await page.evaluate(()=>[...document.querySelectorAll('.workspace-note[role="status"]')].find(e=>e.textContent.includes('Seguidos con cambios'))?.scrollIntoView({block:'start'}));

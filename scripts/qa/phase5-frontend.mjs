@@ -84,9 +84,23 @@ try{
    await fixture(f=>{f.metrics.releases.splice(0).forEach(release=>release());});
    await page.getByText('1000 rutas afectadas',{exact:true}).waitFor();
    await page.waitForFunction(()=>/Sin seguimiento\s*·\s*995/.test(document.querySelector('.workspace-view')?.textContent));
-   const focused=(await fixture(f=>f.metrics.calls)).filter(c=>Array.isArray(c.args.paths));
-   assert.deepEqual(focused.map(c=>c.args.paths),[['note.txt']]);
+   const focused=(await fixture(f=>f.metrics.calls)).filter(c=>Array.isArray(c.args.statusPaths));
+   assert.deepEqual(focused.map(c=>c.args.statusPaths),[['note.txt']]);
    return {unique:1000,focused:'note.txt',untrackedReads:1};
+  });
+  await check('F6-06 · respuesta tardía al cambiar de proyecto',async()=>{
+   await mount('git');
+   await page.getByText('1000 rutas afectadas',{exact:true}).waitFor();
+   await page.locator('#project-late').click();
+   await page.waitForFunction(async()=> (await import('/scripts/qa/phase5-fixtures.tsx')).metrics.releases.length===1);
+   await page.locator('#project-q').click();
+   const heading=page.getByRole('heading',{name:'q',exact:true});
+   await heading.waitFor();
+   await fixture(f=>{f.metrics.releases.splice(0).forEach(release=>release());});
+   await page.waitForTimeout(100);
+   assert.equal(await heading.count(),1);
+   assert.equal(await page.getByRole('heading',{name:'late',exact:true}).count(),0);
+   return {staleProjectDiscarded:true};
   });
   await check('F6-02 · salir y volver al viewport con IPC en vuelo',async()=>{
    await mount('images',0,'held');
