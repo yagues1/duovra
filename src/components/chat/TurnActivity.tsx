@@ -1,4 +1,3 @@
-import { motion } from 'motion/react';
 import { ChevronRight, CircleAlert, Layers } from 'lucide-react';
 import { useContext, useEffect, useMemo, useState } from 'react';
 import type { RunView, TimelineItem } from '../../lib/types';
@@ -6,7 +5,6 @@ import { activityLabel, deriveActivity } from '../../lib/activity';
 import { groupHeadline, summarizeActivity } from '../../lib/turnActivity';
 import { fmtDuration } from '../../lib/format';
 import { FindSelection, RevealStep, findId } from '../../lib/conversationFind';
-import { SPRING } from '../../lib/motion';
 import { TimelineEntry } from './TimelineItems';
 import { tr } from '../../i18n';
 
@@ -49,7 +47,7 @@ export function TurnActivity({ items, run, turnLive = !!run, messageId }: { item
         {items.length > 0 && <ChevronRight size={13} className="activity-chev" aria-hidden />}
       </button>
       {visible.length > 0 && (
-        <motion.div layout="position" transition={reveal ? { duration: 0 } : SPRING.surface} className="activity-list">
+        <div className="activity-list">
           {visible.map((item) => (
             <div className="find-step" key={item.id} data-find-id={findId(messageId, item.id)}>
               <RevealStep.Provider value={selection === findId(messageId, item.id)}>
@@ -57,7 +55,7 @@ export function TurnActivity({ items, run, turnLive = !!run, messageId }: { item
               </RevealStep.Provider>
             </div>
           ))}
-        </motion.div>
+        </div>
       )}
     </div>
   );

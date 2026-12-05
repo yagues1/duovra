@@ -39,6 +39,7 @@ export async function v1017Steps({ step, page, invoke, until, result, out, evide
   await step('1.0.17 · cuota experimental permanece condicionada sin abrir una cuenta real', async () => {
     assert.equal((await invoke('claude_quota_refresh')).status, 'validationRequired');
   });
+  const phase6c = process.env.DUOVRA_QA_PHASE6C === '1';
   let latest;
   for (const agent of ['claude', 'codex']) await step('1.0.17 · imagen de ' + agent + ': protocolo, ampliación, foco y reapertura', async () => {
     const c = await invoke('create_conversation', { projectId: 'qa-project', title: 'Imagen ' + agent, worktreeId: null });
@@ -55,6 +56,55 @@ export async function v1017Steps({ step, page, invoke, until, result, out, evide
     assert.equal((await invoke('tool_artifact_read', { id: refs[0].id, conversationId: c.id, messageId: assistant.id, space: 'qa-project' })).dataUrl, original);
     await assert.rejects(invoke('tool_artifact_read', { id: refs[0].id, conversationId: 'otra', messageId: assistant.id, space: 'qa-project' }));
     await page.screenshot({ path: prefix + agent + '-imagen.png' }); latest = c.id;
+  });
+  if (phase6c) await step('Fase 6C · geometría WebView2, foco y selección', async () => {
+    const metrics = v.phase6c = { wide: win('Size', ['-Width', '1366', '-Height', '768']) };
+    const clickToggle = () => page.evaluate(() => document.querySelector('#workbench-toggle').click());
+    const waitPanel = () => until(() => page.evaluate(() => !!document.querySelector('#workbench[open]')), 'Workbench visible', 8000);
+    const startFrames = () => page.evaluate(() => {
+      window.phase6cFrames = [];
+      const measure = t => {
+        const rect = selector => {
+          const element = document.querySelector(selector);
+          if (!element?.getClientRects().length) return null;
+          const {x, y, width, height} = element.getBoundingClientRect();
+          return {x, y, width, height};
+        };
+        window.phase6cFrames.push({ t, chat: rect('.chat-stage'), composer: rect('.composer'),
+          panel: rect('#workbench'), capsule: rect('.title-capsule'), pet: rect('.mascot-actor') });
+        if (window.phase6cFrames.length < 50) requestAnimationFrame(measure);
+      };
+      requestAnimationFrame(measure);
+    });
+    const readFrames = () => until(() => page.evaluate(() => window.phase6cFrames?.length === 50 ? window.phase6cFrames : null), '50 cuadros WebView2', 10000);
+    await page.screenshot({path: prefix + 'phase6c-dock.png'});
+    await startFrames(); await clickToggle(); await waitPanel(); metrics.open = await readFrames();
+    assert(new Set(metrics.open.map(f => f.chat.width)).size > 2, 'Se espera ocupación intermedia del chat integrado');
+    assert(await page.evaluate(() => !document.querySelector('#workbench').matches(':modal')));
+    await page.screenshot({path: prefix + 'phase6c-workbench.png'});
+    await fill('.composer-input', 'Selección QA');
+    await page.evaluate(() => {
+      const field = document.querySelector('.composer-input');
+      field.focus(); field.setSelectionRange(1, 4, 'backward');
+    });
+    metrics.narrow = win('Size', ['-Width', '760', '-Height', '520']);
+    await until(() => page.evaluate(() => document.querySelector('#workbench')?.matches(':modal')), 'Workbench superpuesto', 5000);
+    win('Size', ['-Width', '1366', '-Height', '768']);
+    await until(() => page.evaluate(() => {
+      const field = document.querySelector('.composer-input');
+      return document.activeElement === field && field.selectionStart === 1 && field.selectionEnd === 4 && field.selectionDirection === 'backward';
+    }), 'selección restaurada en el borrador', 5000);
+    await startFrames(); await page.evaluate(() => document.querySelector('#workbench .panel-head button:last-child').click()); metrics.close = await readFrames();
+    await clickToggle(); await waitPanel();
+    await page.evaluate(() => document.querySelector('.dock-btn[aria-label="Ajustes"]').click());
+    await until(() => page.evaluate(() => !!document.querySelector('.settings-dialog:modal')), 'Ajustes visible', 8000);
+    win('Size', ['-Width', '760', '-Height', '520']);
+    assert(await page.evaluate(() => document.activeElement?.closest('.settings-dialog') && !document.querySelector('#workbench')?.matches(':modal')));
+    await page.keyboard.press('Escape');
+    await until(() => page.evaluate(() => !document.querySelector('.settings-dialog:modal')), 'Escape cierra Ajustes', 5000);
+    await page.keyboard.press('Escape');
+    await until(() => page.evaluate(() => !document.querySelector('#workbench:modal')), 'Escape cierra Workbench', 5000);
+    writeFileSync(prefix + 'phase6c-frames.json', JSON.stringify(metrics, null, 2));
   });
   await step('1.0.17 · Señalar en WebView2 y preparar la nota en el compositor a 760×520', async () => {
     const server = createServer((_req, res) => res.writeHead(200, { 'content-type': 'text/html' }).end('<!doctype html><html><style>body{margin:0;background:#17352f}button{position:absolute;left:20px;top:20px;width:140px;height:36px}</style><button class="submit">Registrarse</button></html>'));

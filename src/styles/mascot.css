@@ -18,7 +18,7 @@
 /* ── Anfitrión: la mascota grande del chat ──
    Una sola mascota viva por conversación. En una conversación vacía preside el centro; al trabajar
    vive en su escenario a la derecha del compositor (o posada en su borde si no hay sitio) y habla con
-   un bocadillo. La posición la calcula `MascotHost` y viaja con un muelle CSS. */
+   un bocadillo. La posición la calcula `MascotHost`. */
 .mascot-host {
   position: absolute;
   inset: 0;
@@ -31,9 +31,7 @@
   left: 0;
   top: 0;
   pointer-events: auto;
-  transition: transform .72s cubic-bezier(.34, 1.2, .42, 1);
 }
-.mascot-actor > .mascot { transition: width .45s var(--p-ease-out), height .45s var(--p-ease-out); }
 .mascot-actor .m2 { cursor: default; }
 .mascot-floor {
   position: absolute;
@@ -45,7 +43,7 @@
     radial-gradient(50% 50% at 50% 50%, color-mix(in srgb, var(--mascot-tone) 36%, transparent), transparent 72%),
     radial-gradient(30% 30% at 50% 50%, color-mix(in srgb, var(--mascot-tone) 28%, transparent), transparent 80%);
   filter: blur(3px);
-  transition: transform .8s cubic-bezier(.34, 1.18, .42, 1), width .45s var(--p-ease-out), opacity .4s var(--p-ease-out);
+  transition: opacity .4s var(--p-ease-out);
 }
 .mascot-bubble {
   position: absolute;
@@ -64,7 +62,7 @@
   translate: 0 -100%;
   transform-origin: 100% 100%;
   pointer-events: none;
-  transition: opacity .22s var(--p-ease-out), scale .34s cubic-bezier(.34, 1.4, .5, 1), top .6s var(--p-ease-out), right .6s var(--p-ease-out);
+  transition: opacity .22s var(--p-ease-out), scale .34s cubic-bezier(.34, 1.4, .5, 1);
 }
 .mascot-bubble[data-empty] { opacity: 0; scale: .7; }
 .mascot-bubble strong { color: var(--mascot-tone); font-weight: 600; font-size: var(--fs-sm); }

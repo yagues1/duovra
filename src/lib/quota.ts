@@ -30,6 +30,7 @@ export interface QuotaSummary {
   /** Restante de la ventana más restrictiva; `null` sin ventanas. */
   remaining: number | null;
   tone: QuotaTone | null;
+  weeklyBlocked?: boolean;
   reasons?: Record<string, 'aged' | 'reset' | 'error'>;
 }
 
@@ -139,7 +140,8 @@ export function summarize(windows: QuotaWindowView[], opts: { loading?: boolean;
     return { state, windows, remaining: null, tone: null, ...(Object.keys(reasons).length ? { reasons } : {}) };
   }
   const remaining = Math.min(...general.map((w) => w.remaining));
-  return { state: Object.keys(reasons).length ? 'stale' : 'fresh', windows, remaining, tone: quotaTone(remaining), reasons };
+  const weeklyBlocked = general.some((w) => w.windowDurationMins === 10080 && w.remaining === 0);
+  return { state: Object.keys(reasons).length ? 'stale' : 'fresh', windows, remaining, tone: quotaTone(remaining), weeklyBlocked, reasons };
 }
 
 /** Eventos de cuentas o ventanas distintas no se pisan aunque lleguen fuera de orden. */
@@ -150,8 +152,39 @@ export function mergeClaudeSnapshots(current: unknown, incoming: unknown): Recor
     if (!next?.windows || typeof next.receivedAt !== 'number') continue;
     const old = out[account];
     const windows = { ...old?.windows };
-    for (const [key, w] of Object.entries(next.windows)) if (w && (!windows[key] || (w.receivedAt ?? next.receivedAt) >= (windows[key].receivedAt ?? old?.receivedAt ?? 0))) windows[key] = w;
+    for (const [key, w] of Object.entries(next.windows)) if (w && num(w.usedPercent) != null && (!windows[key] || (
+      (w.receivedAt ?? next.receivedAt) >= (windows[key].receivedAt ?? old?.receivedAt ?? 0)
+      && (windows[key].resetsAt == null || w.resetsAt != null && w.resetsAt >= windows[key].resetsAt)
+      && !(windows[key].usedPercent >= 100 && w.usedPercent < 100 && (w.receivedAt ?? next.receivedAt) <= (windows[key].receivedAt ?? old?.receivedAt ?? 0))
+    ))) windows[key] = w;
     out[account] = { ...(!old || next.receivedAt >= old.receivedAt ? next : old), windows };
   }
   return out;
+}
+
+
+/** Conserva ventanas acreditadas ante lecturas parciales o eventos de ciclos anteriores. */
+export function mergeCodexWindows(previous: QuotaWindowView[], data: unknown, now: number): QuotaWindowView[] {
+  const next = new Map(previous.map((w) => [w.windowDurationMins ?? w.key, w]));
+  for (const w of codexWindows(data)) {
+    const key = w.windowDurationMins ?? w.key;
+    const old = next.get(key);
+    const expired = w.resetsAt != null && w.resetsAt * 1000 <= now;
+    if (old && (old.resetsAt != null && (w.resetsAt == null || w.resetsAt < old.resetsAt)
+      || (old.remaining === 0 && w.remaining > 0 && (expired || w.resetsAt == null)))) continue;
+    next.set(key, { ...w, key: w.windowDurationMins == null ? w.key : String(w.windowDurationMins), receivedAt: now });
+  }
+  return [...next.values()]
+    .sort((a, b) => (a.windowDurationMins ?? Infinity) - (b.windowDurationMins ?? Infinity));
+}
+
+export function quotaBarLabel(w: QuotaWindowView, stale?: string, blocked = false): string {
+  return [w.label, tr('{pct} restante', { pct: formatQuotaPercent(w.remaining) }), stale, blocked && tr('Límite alcanzado')].filter(Boolean).join(' · ');
+}
+
+export function codexRecoveryConfirmed(data: Record<string, unknown> | null, blockedUntil: number, now: number, providerAccountId: string): boolean {
+  if (data?.ordinaryUsageAllowed !== true || data.accountId !== providerAccountId) return false;
+  const valid = codexWindows(data).filter((w) => w.remaining > 0 && w.resetsAt != null && w.resetsAt * 1000 > now);
+  return valid.some((w) => w.windowDurationMins === 300 && w.resetsAt! > blockedUntil)
+    && valid.some((w) => w.windowDurationMins === 10080);
 }

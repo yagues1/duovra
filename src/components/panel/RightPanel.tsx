@@ -1,5 +1,3 @@
-import { motion } from 'motion/react';
-import { SPRING } from '../../lib/motion';
 import { Activity, AppWindow, FileCode2, FileDiff, FolderOpen, GitBranch, GitCompareArrows, Info, PanelsTopLeft, ScanEye, SquareTerminal, X, PanelTopClose } from 'lucide-react';
 import { lazy, memo, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
@@ -38,6 +36,8 @@ const ICON = { file: FileCode2, diff: FileDiff, terminal: SquareTerminal, detail
 /** Vistas de consulta del contexto de la conversación y de los elementos que se abren en ella. */
 export function RightPanel({ mode }: { mode: 'inline' | 'overlay' }) {
   const panel = useStore((s) => s.panel);
+  const settingsOpen = useStore((s) => s.settingsOpen);
+  const interruptedDraft = useRef<{ input: HTMLTextAreaElement; start: number; end: number; direction: 'forward' | 'backward' | 'none'; value: string } | null>(null);
   const close = useStore((s) => s.closePanel);
   const closeTab = useStore((s) => s.closeTab);
   const setActive = useStore((s) => s.setActiveTab);
@@ -46,6 +46,7 @@ export function RightPanel({ mode }: { mode: 'inline' | 'overlay' }) {
   const tabLabel = tab && 'path' in tab.payload ? fileIdentity(String(tab.payload.path), tabPaths).label : tab?.title;
   // Espacio activo (worktree o directorio principal): Workbench nunca mezcla espacios.
   const projectId = useStore(activeSpace);
+  const [dialogRevision, refreshModality] = useState(0);
   const [expanded, setExpanded] = useState(false);
   const previewExpanded = useLivePreview((s) => s.expanded) && panel.active === 'preview';
   const id = useId();
@@ -61,7 +62,8 @@ export function RightPanel({ mode }: { mode: 'inline' | 'overlay' }) {
     if (!panel.open || !shell) return;
     const origin = document.activeElement;
     return () => {
-      shell.close();
+      if (shell.matches(':modal')) shell.close();
+      if (document.querySelector('dialog:modal')) return;
       if (origin instanceof HTMLElement && origin !== document.body && origin.isConnected && !shell.contains(origin)) origin.focus({ preventScroll: true });
       else document.getElementById('workbench-toggle')?.focus({ preventScroll: true });
     };
@@ -72,21 +74,42 @@ export function RightPanel({ mode }: { mode: 'inline' | 'overlay' }) {
     // Promover Workbench a modal aquí pondría su diálogo encima de la vista ampliada.
     if (!panel.open || !shell || expanded || previewExpanded && !shell.matches(':modal')) return;
     // Live Preview ampliado vive en `body`: con Workbench modal (capa superior) quedaría debajo.
+    const settings = document.querySelector<HTMLDialogElement>('.settings-dialog:modal');
+    if (settingsOpen || settings) {
+      if (!shell.open) shell.setAttribute('open', '');
+      if (settings) {
+        const retry = () => refreshModality((n) => n + 1);
+        settings.addEventListener('close', retry, { once: true });
+        return () => settings.removeEventListener('close', retry);
+      }
+      return;
+    }
     const modal = mode === 'overlay' && !previewExpanded;
     if (shell.open && shell.matches(':modal') === modal) return;
     const active = document.activeElement;
-    const focus = active instanceof HTMLElement && shell.contains(active) ? active : closeButton.current;
+    const inside = active instanceof HTMLElement && shell.contains(active);
+    if (modal && active instanceof HTMLTextAreaElement && active.matches('.composer-input')) {
+      interruptedDraft.current = { input: active, start: active.selectionStart, end: active.selectionEnd, direction: active.selectionDirection, value: active.value };
+    }
+    const focus = inside ? active : modal || !shell.open ? closeButton.current : null;
     shell.close();
     if (modal) shell.showModal();
     else shell.show();
-    if (!previewExpanded) focus?.focus({ preventScroll: true });
-  }, [expanded, mode, panel.open, previewExpanded]);
+    if (!previewExpanded && !settingsOpen) {
+      const draft = interruptedDraft.current;
+      if (!modal) interruptedDraft.current = null;
+      if (!modal && draft?.input.isConnected && draft.input.value === draft.value && (inside || document.activeElement === document.body)) {
+        draft.input.focus({ preventScroll: true });
+        draft.input.setSelectionRange(draft.start, draft.end, draft.direction);
+      } else focus?.focus({ preventScroll: true });
+    }
+  }, [expanded, mode, panel.open, previewExpanded, settingsOpen, dialogRevision]);
 
   useLayoutEffect(() => {
-    if (panel.open && document.activeElement === document.body) {
+    if (!settingsOpen && panel.open && document.activeElement === document.body) {
       tabList.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
     }
-  }, [panel.open, tab?.id]);
+  }, [panel.open, tab?.id, settingsOpen]);
 
   const focusActive = () => requestAnimationFrame(() => tabList.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus());
   // Tres vistas fijas (qué hizo el agente, qué archivos hay, qué ha cambiado) y, separadas, las
@@ -124,25 +147,22 @@ export function RightPanel({ mode }: { mode: 'inline' | 'overlay' }) {
       <div className="min-h-0 flex-1 overflow-hidden" id={id + '-view'} role="tabpanel"
         aria-labelledby={`${id}-tab-${Math.max(0, tabOptions.findIndex((item) => item.id === panel.active))}`} tabIndex={0}>
         {projectId && <WorkspacePane key={projectId} projectId={projectId} active={panel.active} latest={latest} result={git.result} refresh={git.refresh} />}
-        {projectId && panel.active === 'preview' && <Suspense fallback={loadingVisual}><LivePreview key={projectId} space={projectId} /></Suspense>}
+        {projectId && panel.open && panel.active === 'preview' && <Suspense fallback={loadingVisual}><LivePreview key={projectId} space={projectId} /></Suspense>}
         {tab ? <TabBody key={tab.id} tab={tab} /> : panel.active === null ? <ActivityPanel /> :
           !projectId && <p className="workspace-note">{tr('Selecciona un proyecto.')}</p>}
       </div>
     </>
   );
 
-  if (!panel.open) return null;
   return (
-    <motion.dialog ref={dialog} id="workbench" data-view={panel.active === 'preview' ? 'preview' : undefined} className="right-panel relative z-20 flex shrink-0 flex-col overflow-hidden"
+    <dialog ref={dialog} id="workbench" data-mode={mode} data-closing={!panel.open || undefined} inert={!panel.open || undefined}
+      onPointerDownCapture={() => { interruptedDraft.current = null; }}
+      onKeyDownCapture={(event) => { if (event.key !== 'Escape') interruptedDraft.current = null; }} data-view={panel.active === 'preview' ? 'preview' : undefined} className="right-panel relative z-20 flex shrink-0 flex-col overflow-hidden"
       aria-labelledby={id + '-title'}
-      // Entrada suave (1.0.9): se desliza unos píxeles desde la derecha mientras aparece. Con
-      // movimiento reducido, MotionConfig deja solo el fundido.
-      initial={{ opacity: 0, x: 18 }}
-      animate={{ opacity: 1, x: 0 }} transition={{ opacity: { duration: 0.22, ease: [0.23, 1, 0.32, 1] }, x: SPRING.surface }}
       onCancel={(event) => { event.preventDefault(); close(); }}
       onClick={(event) => { if (event.target === event.currentTarget && event.currentTarget.matches(':modal')) close(); }}>
       <ExpandedVisualState value={setExpanded}>{contents}</ExpandedVisualState>
-    </motion.dialog>
+    </dialog>
   );
 }
 

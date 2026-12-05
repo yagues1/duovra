@@ -1,8 +1,8 @@
-import { BarChart3, CircleHelp, Command, Bug, MessagesSquare, PanelLeft, Settings2 } from 'lucide-react';
+import { ChartNoAxesCombined, CircleHelp, Command, Bug, MessageCircle, PanelLeft, Settings } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import { useStore } from '../../state/store';
 import { useLayout } from '../../hooks/useLayout';
-import { ActivityButton, besideDock } from '../activity/ActivityCenter';
+import { besideDock } from '../activity/ActivityCenter';
 import { UpdateDockButton, useDistribution } from '../distribution/Distribution';
 import { SupportLink } from '../sidebar/SupportLink';
 import { Popover, MenuItem } from '../ui/Popover';
@@ -39,19 +39,17 @@ export function Dock({ openPalette }: { openPalette: () => void }) {
   return (
     <nav className="dock" aria-label={tr('Navegación global')}>
       <div className="dock-scroll">
-        <button type="button" className="dock-btn" aria-pressed={navShown} aria-label={navLabel} data-tip={`${navLabel} (Ctrl+B)`} data-tip-side="right" onClick={toggleNav}>
+        <button type="button" id="conversation-nav-toggle" className="dock-btn" aria-pressed={navShown} aria-label={navLabel} data-tip={`${navLabel} (Ctrl+B)`} data-tip-side="right" onClick={toggleNav}>
           <PanelLeft size={20} strokeWidth={1.6} aria-hidden />
           {!navShown && waiting > 0 && <span className="dock-wait" aria-hidden />}
           {!navShown && waiting > 0 && <span className="sr-only">{waiting === 1 ? tr('1 conversación espera tu respuesta') : tr('{n} conversaciones esperan tu respuesta', { n: waiting })}</span>}
         </button>
         <span className="dock-sep" aria-hidden />
         <DockLink label={tr('Conversación')} current={view === 'chat' && !settingsOpen} onClick={() => setView('chat')}>
-          <MessagesSquare size={20} strokeWidth={1.6} aria-hidden />
+          <MessageCircle size={20} strokeWidth={1.6} aria-hidden />
         </DockLink>
-        <span className="dock-sep" aria-hidden />
-        <ActivityButton />
         <DockLink label={tr('Estadísticas')} current={inSettings('statistics')} onClick={() => setView('settings', 'statistics')}>
-          <BarChart3 size={20} strokeWidth={1.6} aria-hidden />
+          <ChartNoAxesCombined size={20} strokeWidth={1.6} aria-hidden />
         </DockLink>
       </div>
 
@@ -62,7 +60,7 @@ export function Dock({ openPalette }: { openPalette: () => void }) {
         <SupportLink />
         <HelpMenu openPalette={openPalette} />
         <DockLink label={tr('Ajustes')} shortcut="Ctrl+," current={settingsOpen && !OWN_ACCESS.includes(section)} onClick={() => setView('settings', OWN_ACCESS.includes(section) ? 'appearance' : undefined)}>
-          <Settings2 size={20} strokeWidth={1.6} aria-hidden />
+          <Settings size={20} strokeWidth={1.6} aria-hidden />
         </DockLink>
       </div>
     </nav>

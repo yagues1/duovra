@@ -28,7 +28,7 @@ import { accountSelectionPending, catalogModels, useStore, type SettingsSection 
 import { RequestEpoch } from '../../lib/requestEpoch';
 import { api, errorText } from '../../lib/ipc';
 import { useQuota } from '../../state/quota';
-import { codexPlan, codexWindows, summarize, quotaReadingLabel } from '../../lib/quota';
+import { codexPlan, summarize, quotaReadingLabel } from '../../lib/quota';
 import type { AgentId, Intensity } from '../../lib/types';
 import { DEFAULT_BACKGROUND } from '../../lib/background';
 import { saveBackgroundPreferences } from '../../state/backgroundPreferences';
@@ -42,7 +42,7 @@ import { promptDialog, confirmDialog } from '../ui/Dialog';
 import { ErrorBoundary } from '../ui/ErrorBoundary';
 import { normalizeCatalog } from '../../lib/catalog';
 import { DEFAULT_HUE, HUE_IDS, HUES, hueLabel, type HueId } from '../../lib/hues';
-import { asLanguagePref, fmt, LANGUAGE_KEY, tr, type LanguagePref } from '../../i18n';
+import { asLanguagePref, LANGUAGE_KEY, tr, type LanguagePref } from '../../i18n';
 import { UpdateSettings, useDistribution } from '../distribution/Distribution';
 import { SPRING } from '../../lib/motion';
 import { UsageDashboard } from './UsageDashboard';
@@ -833,7 +833,7 @@ function CodexQuota() {
   }, [active, switching, refresh]);
   // Durante un cambio de cuenta no se reutiliza una lectura perteneciente a otra identidad.
   const data = quota.accountId === active && !switching ? quota.data : null;
-  const windows = codexWindows(data);
+  const windows = quota.accountId === active && !switching ? quota.windows : [];
   const plan = codexPlan(data);
   const summary = summarize(windows, { now: Date.now(), loading: switching || quota.loading, error: quota.accountId === active && !!quota.error });
   return (
@@ -843,13 +843,12 @@ function CodexQuota() {
         <button type="button" className="btn-icon" aria-label={tr('Actualizar cuota')} data-tip={tr('Actualizar cuota')} disabled={quota.loading || switching} onClick={() => void refresh(active)}><RefreshCw size={13} aria-hidden className={quota.loading ? 'animate-spin' : undefined} /></button>
       </div>
       <QuotaStateBadge state={summary.state} refreshing={quota.loading} />
-      {windows.map((w) => <QuotaBar key={w.key} w={w} stale={!!summary.reasons?.[w.key]} readingNote={quotaReadingLabel(summary, w.key)} />)}
+      {windows.map((w) => <QuotaBar key={w.key} w={w} stale={!!summary.reasons?.[w.key]} readingNote={quotaReadingLabel(summary, w.key)} blocked={summary.weeklyBlocked && w.windowDurationMins === 300} />)}
       {summary.state === 'loading' && <p className="text-[13px] muted">{tr('Consultando a Codex App Server…')}</p>}
       {quota.error && quota.accountId === active && <p className="selectable text-[13px]" role="alert" style={{ color: 'var(--danger)' }}>{quota.error}</p>}
       {!windows.length && data && <p className="text-[13px] muted">{tr('Codex no informa ventanas de uso para esta cuenta.')}</p>}
-      {(plan.planType || plan.credits) && <p className="mb-1 mt-1 text-[12px] faint">
-        {[plan.planType ? tr('plan {plan}', { plan: plan.planType }) : null,
-          plan.credits ? tr('créditos {value}', { value: plan.credits.hasCredits ? (plan.credits.balance ?? tr('sí')) : tr('no') }) : null].filter(Boolean).join(' · ')}
+      {plan.credits && <p className="mb-1 mt-1 text-[12px] faint">
+        {tr('créditos {value}', { value: plan.credits.hasCredits ? (plan.credits.balance ?? tr('sí')) : tr('no') })}
       </p>}
     </div>
   );
@@ -874,12 +873,8 @@ function ClaudeQuota() {
           {tr('Claude Code comunica el uso de la suscripción al terminar cada respuesta. Aparecerá aquí después del primer turno con esta cuenta. Con una API key o un proveedor en la nube puede no comunicarse.')}
         </p>
       ) : <>
-        {windows.map((w) => <QuotaBar key={w.key} w={w} stale={!!summary.reasons?.[w.key]} readingNote={quotaReadingLabel(summary, w.key)} />)}
+        {windows.map((w) => <QuotaBar key={w.key} w={w} stale={!!summary.reasons?.[w.key]} readingNote={quotaReadingLabel(summary, w.key)} blocked={summary.weeklyBlocked && w.windowDurationMins === 300} />)}
         {!windows.length && <p className="text-[13px] muted">{tr('El último evento no incluía porcentajes de uso (estado: {status}).', { status: snapshot.status ?? tr('desconocido') })}</p>}
-        <p className="mb-1 mt-1 text-[12px] faint">
-          {snapshot.accountLabel ?? tr('Configuración predeterminada de Claude Code')} · {tr('recibido {date}', { date: fmt.dateTime(snapshot.receivedAt, { dateStyle: 'short', timeStyle: 'short' }) })}
-          {quotaReadingLabel(summary) && ' · ' + quotaReadingLabel(summary)}
-        </p>
       </>}
       {others.length > 0 && <p className="mb-1 text-[12px] faint">{others.length === 1 ? tr('También hay datos de otra cuenta; se muestran al activarla.') : tr('También hay datos de {n} otras cuentas; se muestran al activarlas.', { n: others.length })}</p>}
     </div>

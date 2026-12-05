@@ -116,8 +116,8 @@ export const api = {
     invoke<{ accounts: Account[] }>('add_account', { agent, label, configDir }),
   removeAccount: (id: string) => invoke<{ accounts: Account[] }>('remove_account', { id }),
   sendMessage: (request: SendRequest) => trackOperation(invoke<SendResult>('send_message', { request }), undefined, 'send'),
-  submitMessage: (id: string, request: SendRequest, accountId: string | null) =>
-    trackOperation(invoke<SubmitResult>('submit_message', { id, request, accountId }), undefined, 'send'),
+  submitMessage: (id: string, request: SendRequest, accountId: string | null, continuation?: [string, number, string]) =>
+    trackOperation(invoke<SubmitResult>('submit_message', { id, request, accountId, ...(continuation ? { continuation } : {}) }), undefined, 'send'),
   messageQueue: (conversationId: string) => invoke<QueueView>('message_queue', { conversationId }),
   enqueueMessage: (id: string, request: SendRequest, accountId: string | null, defer: boolean) =>
     trackOperation(invoke<QueueView>('enqueue_message', { id, request, accountId, defer }), undefined, 'queue'),

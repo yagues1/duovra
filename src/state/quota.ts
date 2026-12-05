@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { mergeCodexWindows, type QuotaWindowView } from '../lib/quota';
 import { api, errorText } from '../lib/ipc';
 
 /**
@@ -9,6 +10,7 @@ import { api, errorText } from '../lib/ipc';
  */
 interface CodexQuota {
   data: Record<string, unknown> | null;
+  windows: QuotaWindowView[];
   error: string | null;
   loading: boolean;
   /** Cuenta para la que se leyó (`null` = configuración predeterminada de Codex). */
@@ -30,7 +32,15 @@ interface QuotaStore {
 
 let claudePending: Promise<{ status: string }> | null = null;
 
-const EMPTY: CodexQuota = { data: null, error: null, loading: false, accountId: null, receivedAt: null, epoch: 0 };
+const EMPTY: CodexQuota = { data: null, windows: [], error: null, loading: false, accountId: null, receivedAt: null, epoch: 0 };
+
+const codexHistory = new Map<string | null, QuotaWindowView[]>();
+function codexReading(accountId: string | null, data: Record<string, unknown>, epoch: number): CodexQuota {
+  const receivedAt = Date.now();
+  const windows = mergeCodexWindows(codexHistory.get(accountId) ?? [], data, receivedAt);
+  codexHistory.set(accountId, windows);
+  return { data, windows, error: null, loading: false, accountId, receivedAt, epoch };
+}
 
 export const useQuota = create<QuotaStore>((set, get) => ({
   codex: EMPTY,
@@ -56,11 +66,12 @@ export const useQuota = create<QuotaStore>((set, get) => ({
     finally { if (get().claude.epoch === epoch && get().claude.loading) set((s) => ({ claude: { ...s.claude, loading: false } })); }
   },
   async refreshCodex(accountId) {
+    if (get().codex.loading && get().codex.accountId === accountId) return;
     const epoch = get().codex.epoch + 1;
-    set((s) => ({ codex: { ...s.codex, loading: true, error: null, accountId, epoch, ...(s.codex.accountId === accountId ? {} : { data: null, receivedAt: null }) } }));
+    set((s) => ({ codex: { ...s.codex, loading: true, error: null, accountId, epoch, ...(s.codex.accountId === accountId ? {} : { data: null, receivedAt: null, windows: codexHistory.get(accountId) ?? [] }) } }));
     try {
       const data = await api.codexRateLimits(accountId);
-      if (get().codex.epoch === epoch) set((s) => ({ codex: { ...s.codex, data, loading: false, receivedAt: Date.now() } }));
+      if (get().codex.epoch === epoch) set({ codex: codexReading(accountId, data, epoch) });
     } catch (e) {
       if (get().codex.epoch === epoch) set((s) => ({ codex: { ...s.codex, loading: false, error: errorText(e) } }));
     }
@@ -68,14 +79,14 @@ export const useQuota = create<QuotaStore>((set, get) => ({
   publishCodex(accountId, value) {
     const epoch = get().codex.epoch + 1;
     set({ codex: 'error' in value && typeof value.error === 'string'
-      ? { ...get().codex, accountId, loading: false, error: value.error, epoch }
-      : { data: value, error: null, loading: false, accountId, receivedAt: Date.now(), epoch } });
+      ? { ...(get().codex.accountId === accountId ? get().codex : EMPTY), windows: codexHistory.get(accountId) ?? [], accountId, loading: false, error: value.error, epoch }
+      : codexReading(accountId, value, epoch) });
   },
   applyCodexEvent(accountId, data) {
     if (!data || typeof data !== 'object' || get().codex.accountId !== accountId) return;
-    set((s) => ({ codex: { ...s.codex, data: data as Record<string, unknown>, error: null, loading: false, receivedAt: Date.now(), epoch: s.codex.epoch + 1 } }));
+    set({ codex: codexReading(accountId, data as Record<string, unknown>, get().codex.epoch + 1) });
   },
   resetCodex(accountId) {
-    set((s) => ({ codex: { ...EMPTY, accountId, epoch: s.codex.epoch + 1 } }));
+    set((s) => ({ codex: { ...EMPTY, accountId, windows: codexHistory.get(accountId) ?? [], epoch: s.codex.epoch + 1 } }));
   },
 }));

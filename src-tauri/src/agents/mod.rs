@@ -645,8 +645,15 @@ impl Studio {
     }
 
     fn start_run_for(
-        self: &Arc<Self>, mut req: SendRequest, head: Option<&crate::db::queue::QueueEntry>,
+        self: &Arc<Self>, req: SendRequest, head: Option<&crate::db::queue::QueueEntry>,
         codex_server: Option<Arc<codex::CodexServer>>, target: queue::ProviderTarget,
+    ) -> Result<Option<Value>> {
+        self.start_run_with_resume_policy(req, head, codex_server, target, false)
+    }
+
+    fn start_run_with_resume_policy(
+        self: &Arc<Self>, mut req: SendRequest, head: Option<&crate::db::queue::QueueEntry>,
+        codex_server: Option<Arc<codex::CodexServer>>, target: queue::ProviderTarget, resume_only: bool,
     ) -> Result<Option<Value>> {
         if *self.installing_update.lock() || self.shutting_down.load(Ordering::SeqCst) {
             return Err(anyhow!("La aplicación está cerrándose o iniciando el instalador de la actualización."));
@@ -725,7 +732,15 @@ impl Studio {
             Some(duo) => crate::duo::without_run(&history, &duo.duo_id),
             None => history.clone(),
         };
-        let (resume_plan, fresh_plan) = self.context_plans(&conv, &req.agent, &shared_history, plan_session.as_ref(), &user_text, &fresh_text, &root)?;
+        let (resume_plan, fresh_plan) = if resume_only {
+            let plain = || context::ContextPlan {
+                prompt: req.text.clone(), note: json!({ "mode": "none" }),
+                memories: vec![], retracted: vec![], shared: String::new(),
+            };
+            (Some(plain()), plain())
+        } else {
+            self.context_plans(&conv, &req.agent, &shared_history, plan_session.as_ref(), &user_text, &fresh_text, &root)?
+        };
         let mut provisional_note = resume_plan.as_ref().map(|p| p.note.clone()).unwrap_or(fresh_plan.note.clone());
         if let Some(purpose) = &req.purpose {
             provisional_note["purpose"] = json!(purpose);
@@ -800,7 +815,7 @@ impl Studio {
             "requestedModel": run.model, "requestedEffort": run.effective_effort,
             // Resolución que anunciaba el catálogo al enviar (alias → exacto); no prueba el modelo usado.
             "catalogResolved": capabilities::catalog_resolution(self, &run.agent, run.config_dir.as_deref(), &run.model),
-            "requestedSpeed": run.speed,
+            "requestedSpeed": run.speed, "requestedPermissions": run.permissions,
             "workMode": if run.plan_mode { "plan" } else { "build" },
             "duo": run.duo.as_ref().map(|d| json!({ "duoId": d.duo_id, "phaseId": d.phase_id, "kind": d.kind })),
         }));
@@ -829,6 +844,7 @@ impl Studio {
             fork,
             resume_plan,
             fresh_plan,
+            resume_only,
             user_message_id: user_msg.id.clone(),
             attachments,
             codex_server,
@@ -1507,6 +1523,7 @@ pub struct RunJob {
     pub cwd: PathBuf,
     pub session_id: Option<String>,
     pub fork: Option<NativeFork>,
+    pub resume_only: bool,
     pub resume_plan: Option<context::ContextPlan>,
     pub fresh_plan: context::ContextPlan,
     pub user_message_id: String,

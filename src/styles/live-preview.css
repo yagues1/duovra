@@ -1,7 +1,6 @@
 /* ── Live Preview (1.0.9) · Graphite Glass ──
    La página se pinta en una WebView nativa encima de .lp-frame: aquí solo viven los controles. */
 
-.right-panel[data-view='preview'] { transition: width var(--motion-slow) var(--motion-ease); }
 
 .lp-slot, .lp-host { height: 100%; min-height: 0; }
 .lp-host { display: flex; flex-direction: column; }

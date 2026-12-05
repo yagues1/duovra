@@ -1,4 +1,4 @@
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   Check,
   ChevronRight,
@@ -83,6 +83,7 @@ export function Step({
   defaultOpen?: boolean;
 }) {
   const [open, setOpen] = useState(defaultOpen);
+  const reduced = useReducedMotion();
   const reveal = useContext(RevealStep);
   const expanded = open || reveal;
   const expandable = !!children;
@@ -115,7 +116,7 @@ export function Step({
             initial={reveal ? false : { height: 0, opacity: 0 }}
             animate={{ height: 'auto', opacity: 1 }}
             exit={{ height: 0, opacity: 0 }}
-            transition={reveal ? { duration: 0 } : { type: 'spring', bounce: 0, duration: 0.32 }}
+            transition={reveal || reduced ? { duration: 0 } : { type: 'spring', bounce: 0, duration: 0.32 }}
             className="overflow-hidden"
           >
             <div className="step-detail">{children}</div>

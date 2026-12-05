@@ -4,11 +4,12 @@ import { useStore } from './state/store';
 import { subscribeNotificationOpen, subscribeRunEvents } from './lib/events';
 import { subscribeDuoEvents } from './state/duo';
 import { useAppearance } from './hooks/useAppearance';
-import { useLayout } from './hooks/useLayout';
+import { computeLayout, useLayout } from './hooks/useLayout';
 import { usePreferences } from './hooks/usePreferences';
 import { TitleBar } from './components/shell/TitleBar';
 import { Sidebar } from './components/sidebar/Sidebar';
 import { Dock } from './components/shell/Dock';
+import { RightPanel } from './components/panel/RightPanel';
 import { ChatView } from './components/chat/ChatView';
 import { ProjectsView } from './components/projects/ProjectsView';
 import { DialogHost } from './components/ui/Dialog';
@@ -31,7 +32,7 @@ import { useActivityCenter } from './state/activityCenter';
 
 const viewName = (view: 'chat' | 'projects') => (view === 'chat' ? tr('la conversación') : tr('Proyectos y conversaciones'));
 const SettingsDialog = lazy(() => import('./components/settings/SettingsView').then((m) => ({ default: m.SettingsDialog })));
-const RightPanel = lazy(() => import('./components/panel/RightPanel').then((m) => ({ default: m.RightPanel })));
+
 
 export default function App() {
   const ready = useStore((s) => s.ready);
@@ -42,6 +43,8 @@ export default function App() {
   const analytics = useTelemetryStatus();
   const settingsOpen = useStore((s) => s.settingsOpen);
   const workbenchOpen = useStore((s) => s.panel.open);
+  const preview = useStore((s) => s.panel.active === 'preview');
+  const collapsed = useStore((s) => s.settings['ui.sidebarCollapsed'] === true);
   const activityOpen = useActivityCenter((s) => s.open);
   const { effective } = useAppearance();
   // Al cambiar de idioma se vuelve a pintar el árbol (los componentes memorizados se suscriben con useTr).
@@ -128,7 +131,13 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  const vars = { '--sidebar-w': `${layout.sidebarW}px`, '--panel-w': `${layout.panelW}px` } as CSSProperties;
+  const activityLayout = computeLayout(layout.vw, collapsed);
+  const previewLayout = computeLayout(layout.vw, collapsed, false, true);
+  const vars = {
+    '--sidebar-w': layout.sidebarW + 'px',
+    '--activity-panel-width': activityLayout.panelW + 'px',
+    '--preview-panel-width': previewLayout.panelW + 'px',
+  } as CSSProperties;
 
   return (
     <MotionConfig reducedMotion={effective === 'reduced' ? 'always' : 'user'}>
@@ -149,8 +158,8 @@ export default function App() {
             <LayoutGroup>
               <div className="app-body relative flex min-h-0 flex-1" data-panel={layout.panelMode}>
                 <Dock openPalette={() => setPalette(true)} />
-                <Sidebar />
-                <motion.main id="workspace-main" tabIndex={-1} layout="position" className="relative flex min-h-0 min-w-0 flex-1">
+                <Sidebar rail={layout.rail} compactNav={layout.compactNav} />
+                <main id="workspace-main" tabIndex={-1} className="relative flex min-h-0 min-w-0 flex-1">
                   <AnimatePresence mode="wait" initial={false}>
                     <motion.div
                       key={view}
@@ -166,10 +175,10 @@ export default function App() {
                       </ErrorBoundary>
                     </motion.div>
                   </AnimatePresence>
-                </motion.main>
+                </main>
                 {view === 'chat' && (
                   <ErrorBoundary area={tr('el panel de detalles')} compact>
-                    <Workbench mode={layout.panelMode} />
+                    <WorkbenchSlot mode={layout.panelMode} open={workbenchOpen} preview={preview} activityInline={activityLayout.panelMode === 'inline'} previewInline={previewLayout.panelMode === 'inline'} />
                   </ErrorBoundary>
                 )}
               </div>
@@ -201,9 +210,19 @@ function PreferenceEffects() {
   return null;
 }
 
-function Workbench({ mode }: { mode: 'inline' | 'overlay' }) {
-  const open = useStore((s) => s.panel.open);
-  return open && <Suspense fallback={null}><RightPanel mode={mode} /></Suspense>;
+function WorkbenchSlot({ mode, open, preview, activityInline, previewInline }: {
+  mode: 'inline' | 'overlay'; open: boolean; preview: boolean; activityInline: boolean; previewInline: boolean;
+}) {
+  const [present, setPresent] = useState(open);
+  if (open && !present) setPresent(true);
+  return (
+    <div className="workbench-slot" data-open={open || undefined} data-preview={preview || undefined} data-activity-inline={activityInline || undefined} data-preview-inline={previewInline || undefined}
+      onTransitionEnd={(event) => {
+        if (event.target === event.currentTarget && event.propertyName === '--workbench-visible' && !open) setPresent(false);
+      }}>
+      {(open || present && mode === 'inline') && <RightPanel mode={mode} />}
+    </div>
+  );
 }
 
 function SettingsLayer({ intensity }: { intensity: ReturnType<typeof useAppearance>['effective'] }) {

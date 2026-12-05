@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useStore, accountSelectionPending } from '../../state/store';
 import { useClaudeQuota as useSharedClaudeQuota } from '../../hooks/useClaudeQuota';
 import { useQuota } from '../../state/quota';
-import { codexPlan, codexWindows, summarize, quotaTone, quotaReadingLabel, formatQuotaPercent, type QuotaSummary, type QuotaWindowView } from '../../lib/quota';
+import { codexWindows, quotaBarLabel, summarize, quotaTone, quotaReadingLabel, formatQuotaPercent, type QuotaSummary, type QuotaWindowView } from '../../lib/quota';
 import type { AgentId } from '../../lib/types';
 import { AGENT_NAME, fmtRelative } from '../../lib/format';
 import { besideDock } from '../activity/ActivityCenter';
@@ -31,8 +31,6 @@ export function QuotaOrbs() {
 
 interface Detail {
   summary: QuotaSummary;
-  receivedAt: number | null;
-  source: string | null;
   error?: string | null;
   note?: string | null;
   refresh?: () => void;
@@ -46,8 +44,7 @@ function useNow(open: boolean) {
 
 function useClaudeQuota(): Detail {
   const q = useSharedClaudeQuota(true);
-  return { summary: q.summary, receivedAt: q.snapshot?.receivedAt ?? null,
-    source: q.snapshot?.accountLabel ?? null, note: q.note,
+  return { summary: q.summary, note: q.note,
     refresh: () => void q.refresh(), refreshing: q.loading };
 }
 
@@ -70,12 +67,9 @@ function useCodexQuota(): Detail {
     // La identidad activa puede cambiar antes de que su lectura llegue al store compartido.
     const currentAccount = codex.accountId === active && !switching;
     const data = currentAccount ? codex.data : null;
-    const windows = codexWindows(data);
-    const plan = codexPlan(data);
+    const windows = currentAccount ? codex.windows.length ? codex.windows : codexWindows(data) : [];
     return {
       summary: summarize(windows, { loading: switching || (codex.loading && !data), error: currentAccount && !!codex.error, now }),
-      receivedAt: currentAccount ? codex.receivedAt : null,
-      source: plan.planType ? tr('plan {plan}', { plan: plan.planType }) : null,
       error: currentAccount ? codex.error : null,
       note: data && !windows.length ? tr('Codex no informa ventanas de uso para esta cuenta.') : null,
       refresh: () => { if (!accountSelectionPending('codex')) void refreshCodex(active); },
@@ -93,7 +87,7 @@ function stateText(summary: QuotaSummary) {
     case 'error': return tr('No se pudo consultar');
     case 'empty': return tr('Sin datos todavía');
     case 'stale': return tr('Desactualizado');
-    default: return tr('Dato oficial');
+    default: return summary.remaining === 0 ? tr('Límite alcanzado') : tr('Dato oficial');
   }
 }
 
@@ -114,12 +108,15 @@ function HaloOrb({ agent, summary, detail }: { agent: AgentId; summary: QuotaSum
   const ref = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const point = useMemo(() => (open ? besideDock(ref.current, 'bottom') : undefined), [open]);
-  const [outer, inner] = summary.windows.filter((w) => w.scope !== 'specific');
+  const general = summary.windows.filter((w) => w.scope !== 'specific');
+  const weekly = general.find((w) => w.windowDurationMins === 10080);
+  const outer = general.find((w) => w !== weekly);
+  const inner = weekly ?? general[1];
   const label = orbLabel(agent, summary);
-  const showData = summary.state === 'fresh' || summary.state === 'stale';
+  const showData = summary.windows.length > 0;
   return (
     <>
-      <button ref={ref} type="button" className="halo-orb" data-agent={agent} data-state={summary.state}
+      <button ref={ref} type="button" className="halo-orb" data-agent={agent} data-state={summary.state} data-blocked={summary.weeklyBlocked || undefined}
         data-tone={showData ? summary.tone ?? undefined : undefined} aria-label={label} data-tip={label} data-tip-side="right"
         aria-haspopup="dialog" aria-expanded={open} data-active={open || undefined} onClick={() => setOpen((o) => !o)}>
         <svg viewBox="0 0 56 56" className="halo-svg" aria-hidden focusable="false">
@@ -161,39 +158,37 @@ function QuotaPanel({ agent, detail }: { agent: AgentId; detail: Detail }) {
         <span className="halo-badge" data-tone={badge}>{stateText(summary)}</span>
         {detail.refresh && (
           <button type="button" className="btn-icon halo-refresh" data-popover-focus aria-label={tr('Actualizar cuota')} data-tip={tr('Actualizar cuota')}
-            aria-busy={detail.refreshing || undefined} disabled={detail.refreshing} onClick={detail.refresh}>
-            <RefreshCw size={14} aria-hidden className={detail.refreshing ? 'animate-spin' : undefined} />
+            aria-busy={detail.refreshing || undefined} aria-disabled={detail.refreshing || undefined} onClick={() => { if (!detail.refreshing) detail.refresh?.(); }}>
+            <RefreshCw size={14} aria-hidden className="quota-refresh-icon" />
           </button>
         )}
       </div>
       {summary.windows.map((w) => {
-        const tone = quotaTone(w.remaining);
+        const blocked = w.remaining === 0 || (summary.weeklyBlocked && w.windowDurationMins === 300);
+        const reading = quotaReadingLabel(summary, w.key);
+        const tone = blocked ? 'low' : quotaTone(w.remaining);
         const renewed = w.resetsAt != null && w.resetsAt * 1000 < now;
         return (
           <div key={w.key} className="halo-row">
             <div className="halo-row-top">
               <span>{w.label}</span>
-              <span className="tabular-nums halo-row-pct" data-tone={summary.reasons?.[w.key] ? undefined : tone}>{tr('{pct} restante', { pct: fmtPct(w.remaining) })}</span>
+              <span className="tabular-nums halo-row-pct" data-tone={summary.reasons?.[w.key] && !blocked ? undefined : tone}>{tr('{pct} restante', { pct: fmtPct(w.remaining) })}</span>
             </div>
-            <div className="halo-bar"><span data-tone={summary.reasons?.[w.key] ? undefined : tone} style={{ transform: `scaleX(${w.remaining / 100})` }} /></div>
+            <div className="halo-bar" tabIndex={0} role="meter" aria-valuenow={w.remaining} aria-valuetext={quotaBarLabel(w, reading, blocked)} aria-valuemin={0} aria-valuemax={100} aria-label={w.label} data-tip={quotaBarLabel(w, reading, blocked)} data-blocked={blocked || undefined}><span data-tone={summary.reasons?.[w.key] && !blocked ? undefined : tone} style={{ transform: `scaleX(${w.remaining / 100})` }} /></div>
             <div className="halo-row-sub">
               {w.receivedAt && <span>{tr('Última lectura: {date}', { date: fmtRelative(w.receivedAt) })} · </span>}
               {w.resetsAt == null ? tr('{agent} no informa la renovación', { agent: AGENT_NAME[agent] })
                 : renewed ? tr('Se renovó {date}', { date: fmtRelative(w.resetsAt * 1000) })
                 : tr('Se renueva {date}', { date: `${fmtRelative(w.resetsAt * 1000)} · ${fmt.dateTime(w.resetsAt * 1000, { weekday: 'short', hour: '2-digit', minute: '2-digit' })}` })}
-              {quotaReadingLabel(summary, w.key) && ' · ' + quotaReadingLabel(summary, w.key)}
+              {reading && ' · ' + reading}
+              {blocked && ' · ' + tr('Límite alcanzado')}
             </div>
           </div>
         );
       })}
       {detail.error && <p className="halo-note selectable" role="alert" data-tone="danger">{detail.error}</p>}
       {detail.note && <p className="halo-note">{detail.note}</p>}
-      {(detail.receivedAt || detail.source) && (
-        <p className="halo-note halo-meta">
-          {[detail.source, detail.receivedAt ? tr('recibido {date}', { date: fmtRelative(detail.receivedAt) }) : null].filter(Boolean).join(' · ')}
-          {quotaReadingLabel(summary) && ' · ' + quotaReadingLabel(summary)}
-        </p>
-      )}
+      {!summary.windows.length && !detail.note && !detail.error && summary.state !== 'loading' && <p className="halo-note">{tr('Datos no disponibles')}</p>}
     </div>
   );
 }

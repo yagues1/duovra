@@ -1,3 +1,4 @@
+import { habitualPermission } from '../../lib/habitualPreferences';
 import { AnimatePresence, motion } from 'motion/react';
 import { ArrowUp, ChevronDown, ChevronUp, CircleSlash, ClipboardList, FileText, Folder, Hammer, Image as ImageIcon, Info, ListPlus, Paperclip, Send, Square, StepForward, Terminal, TriangleAlert, X, Zap } from 'lucide-react';
 import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
@@ -147,6 +148,8 @@ export const Composer = memo(function Composer({ conv, attachments, setAttachmen
   const selectedDuoMode = useDuo((s) => s.modality[conv.id]);
   const duoReady = duoOn && Object.entries(duoRoles(settings)).every(([role, r]) => (role === 'reviewer' && (selectedDuoMode ?? duoModality(settings)) === 'quick') || r.status === 'ok');
   useStore((s) => (duoOn ? s.catalogs : null));
+  const habitual = conv.started === false && !conv.permissionPrefs?.[agent] ? habitualPermission(settings, agent) : undefined;
+  const suggested = habitual && (habitual.mode === 'bypassPermissions' || habitual.sandbox === 'danger-full-access' || habitual.approval === 'never') ? habitual : undefined;
   const shield = shieldFor(agent, permissions);
   const models = catalogModels(catalog);
   const model = models.find((m) => m.id === prefs?.model);
@@ -670,7 +673,7 @@ export const Composer = memo(function Composer({ conv, attachments, setAttachmen
             </button>
             <Popover composerMotion open={picker === 'perm'} onClose={() => setPicker(null)} anchor={permBtn.current}
               placement="top-end" width={318} menuId={permMenuId} role="menu" ariaLabel={tr('Permisos')} className="composer-popup">
-              <PermissionMenu key={agent} open={picker === 'perm'} agent={agent} value={permissions} busy={busy} onChange={(next) => {
+              <PermissionMenu key={agent} open={picker === 'perm'} agent={agent} value={permissions} suggested={suggested} busy={busy} onChange={(next) => {
                 if (!samePermissions(next, permissions)) setPermissions(conv.id, agent, next);
                 setPicker(null);
                 permBtn.current?.focus({ preventScroll: true });

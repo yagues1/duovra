@@ -74,6 +74,7 @@ type PendingRpc = oneshot::Sender<Result<Value, RpcError>>;
 
 pub struct CodexServer {
     config_dir: Option<String>,
+    quota_identity: Mutex<Option<String>>,
     stdin: tokio::sync::Mutex<ChildStdin>,
     next_id: AtomicI64,
     pending: Mutex<HashMap<i64, PendingRpc>>,
@@ -113,6 +114,7 @@ impl CodexServer {
 
         let server = Arc::new(CodexServer {
             config_dir: config_dir.clone(),
+            quota_identity: Mutex::new(None),
             stdin: tokio::sync::Mutex::new(stdin),
             next_id: AtomicI64::new(1),
             pending: Mutex::new(HashMap::new()),
@@ -393,6 +395,9 @@ pub async fn execute(studio: Arc<Studio>, job: RunJob) -> Result<()> {
                 .await
             {
                 Ok(response) => {
+                    if job.resume_only && response["thread"]["id"].as_str() != Some(sid.as_str()) {
+                        return Err(anyhow!("Codex no confirmó la identidad del hilo autorizado."));
+                    }
                     established_model = response["model"].as_str().map(str::to_owned);
                     server.loaded.lock().insert(sid.clone());
                     server.applied.lock().insert(sid.clone(), (approval_policy.clone(), sandbox.clone()));
@@ -400,6 +405,7 @@ pub async fn execute(studio: Arc<Studio>, job: RunJob) -> Result<()> {
                     use_resume = true;
                 }
                 Err(e) => {
+                    if job.resume_only { return Err(e); }
                     let safe_error = crate::agents::redact_secrets(&format!("{e:#}"));
                     studio.item(
                         &run,
@@ -413,6 +419,9 @@ pub async fn execute(studio: Arc<Studio>, job: RunJob) -> Result<()> {
         }
     }
     if thread_id.is_none() {
+        if job.resume_only {
+            return Err(anyhow!("No se pudo reanudar el hilo autorizado de Codex."));
+        }
         let mut start = json!({ "model": run.model, "cwd": cwd, "approvalPolicy": approval_policy, "sandbox": sandbox });
         if run.duo.as_ref().is_some_and(|d| d.read_only) {
             let effective = server.request("config/read", json!({"includeLayers":false,"cwd":cwd})).await?;
@@ -902,8 +911,18 @@ fn project_agents(item: &Value, thread: &str) -> Value {
 }
 
 fn handle_notification(studio: &Arc<Studio>, server: &Arc<CodexServer>, method: &str, params: Value) {
+    if matches!(method, "account/updated" | "account/login/completed") {
+        server.quota_identity.lock().take();
+    }
     if method == "account/rateLimits/updated" {
-        studio.emit(json!({ "type": "rateLimits", "agent": "codex", "data": params }));
+        if let Some(id) = params["accountId"].as_str().filter(|id| !id.is_empty()) {
+            *server.quota_identity.lock() = Some(quota_identity(id));
+        }
+        if let Ok(target) = studio.active_provider_target("codex") {
+            if target.config_dir == server.config_dir {
+                studio.emit(json!({ "type": "rateLimits", "agent": "codex", "accountId": target.account_id, "data": params }));
+            }
+        }
         return;
     }
     if compaction_event(studio, server, method, &params) {
@@ -1049,6 +1068,9 @@ fn handle_notification(studio: &Arc<Studio>, server: &Arc<CodexServer>, method: 
                 Some("interrupted") => "interrupted",
                 _ => "failed",
             };
+            if turn["error"]["codexErrorInfo"] == "usageLimitExceeded" {
+                studio.update_insights(&run, json!({ "usageLimitExceeded": true, "quotaIdentity": server.quota_identity.lock().clone() }));
+            }
             if let Some(msg) = turn["error"]["message"].as_str() {
                 run.state.lock().error = Some(provider_diagnostic(msg, "Codex no pudo completar el turno. Revisa la ejecución antes de reintentar."));
             }
@@ -1272,7 +1294,17 @@ pub async fn account_status(studio: &Arc<Studio>, config_dir: Option<String>) ->
 
 pub async fn rate_limits(studio: &Arc<Studio>, config_dir: Option<String>) -> Result<Value> {
     let server = studio.codex_server_for(config_dir).await?;
-    server.request("account/rateLimits/read", json!({})).await
+    let data = server.request("account/rateLimits/read", json!({})).await?;
+    if let Some(id) = data["accountId"].as_str().filter(|id| !id.is_empty()) {
+        *server.quota_identity.lock() = Some(quota_identity(id));
+    }
+    Ok(data)
+}
+
+pub(super) fn quota_identity(id: &str) -> String {
+    use ring::digest::{digest, SHA256};
+    use base64::Engine;
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(digest(&SHA256, id.as_bytes()).as_ref())
 }
 
 pub async fn start_login(studio: &Arc<Studio>, config_dir: Option<String>) -> Result<Value> {
