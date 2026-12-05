@@ -158,6 +158,12 @@ describe('F6-03/F6-04 · precedencia histórica y copia', () => {
     expect(rawChangePatch(result.full)).toBeUndefined();
     expect(result.full.edits?.[0].edits?.map(rawChangePatch)).toEqual(edits.map((edit) => edit.diff));
   });
+  it('un cuerpo textual sin pareja de cabeceras Git solo puede copiarse como resumen', () => {
+    const diff = patch('a').replace(/^--- .*\n^\+\+\+ .*\n/m, '');
+    const result = resolveTurnChanges([general(diff)]);
+    expect(changeLines(result.full).some((line) => line.type === 'add')).toBe(true);
+    expect(rawChangePatch(result.full)).toBeUndefined();
+  });
   it('conserva el parche ambiguo visible sin adjuntarlo a un homónimo', () => {
     const diff = 'diff --git a/one x b/one y b/two z\nBinary files differ\n';
     const result = resolveTurnChanges([files([{ ...change, path: 'two z' }]), general(diff)]);

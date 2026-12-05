@@ -5,7 +5,7 @@ import type { Approval, Message, RunView, TimelineItem } from '../../lib/types';
 import { AGENT_NAME, basename, displayCommand, effortLabel, fmtDuration, fmtTime, fmtTokens, relativeTo } from '../../lib/format';
 import { TURN_DIFF_PATH } from '../../lib/diff';
 import { changeInfo, resolveTurnChanges } from '../../lib/changes';
-import { ChangeStats } from '../panel/ChangeStats';
+import { ChangeStats, hasCompleteDiff, turnDiffTitle } from '../panel/ChangeStats';
 import { WindowedList } from '../panel/WindowedList';
 import { restingPose, turnPhase, TURN_LABEL } from '../../lib/activity';
 import { activeRoot, useStore } from '../../state/store';
@@ -203,13 +203,13 @@ export function ChangesSummary({ items }: { items: TimelineItem[] }) {
       <Files size={13} className="changes-ic" aria-hidden />
       <span className="changes-title">{fileCount ? fileCount === 1 ? tr('1 archivo modificado') : tr('{n} archivos modificados', { n: fileCount }) : tr('Cambios del turno')}</span>
       <ChangeStats info={total} />
-      <button type="button" className="changes-all" onClick={() => openDiffTab(full)}>{total.state === 'available' || total.state === 'empty' ? tr('Ver diff completo') : tr('Ver diff disponible')}</button>
+      <button type="button" className="changes-all" onClick={() => openDiffTab(full)}>{hasCompleteDiff(total) ? tr('Ver diff completo') : tr('Ver diff disponible')}</button>
     </div>
     <div className="changes-list">
       <WindowedList items={visible} rowHeight={30} label={tr('Archivos del turno')} render={(c) => (
         <button key={c.path} className="file-line" onClick={() => openDiffTab(c)}>
           <FileText size={12} className="faint" aria-hidden />
-          <span className="min-w-0 flex-1 truncate text-left font-mono text-[12px]" data-tip={c.path === TURN_DIFF_PATH ? undefined : c.path}>{c.path === TURN_DIFF_PATH ? tr('Diff completo del turno') : relativeTo(c.path, root)}</span>
+          <span className="min-w-0 flex-1 truncate text-left font-mono text-[12px]" data-tip={c.path === TURN_DIFF_PATH ? undefined : c.path}>{c.path === TURN_DIFF_PATH ? turnDiffTitle(changeInfo(c)) : relativeTo(c.path, root)}</span>
           <ChangeStats info={changeInfo(c)} />
         </button>
       )} />

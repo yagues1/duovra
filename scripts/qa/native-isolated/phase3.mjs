@@ -175,6 +175,7 @@ export async function phase3Steps({step,page,invoke,until,result,out,evidence,he
     await page.evaluate(()=>document.querySelector('[aria-label="Cerrar Workbench"]').click());
     assert(await click('.changes-all','Ver diff disponible'));
     await until(()=>page.evaluate(()=>!!document.querySelector('#workbench .diff-view')),'visor completo canónico',8000);
+    await until(()=>page.evaluate(()=>document.querySelector('#workbench [role="tab"][aria-selected="true"]')?.textContent.includes('Diff disponible del turno')),'pestaña de diff con cobertura parcial',8000);
     await click('#workbench button','Seleccionar texto completo');
     const combined=await page.evaluate(()=>document.querySelector('#workbench textarea')?.value);
     assert(combined.includes('agent-00.txt')&&combined.includes('agent-25.txt')&&combined.includes('new 3999'));

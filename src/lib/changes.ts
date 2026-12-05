@@ -256,7 +256,7 @@ function completeBinaryPatch(block: string): boolean {
   if (!match || !/^index [0-9a-f]+\.\.[0-9a-f]+/m.test(block)) return false;
   const body = match[1].replace(/\r\n/g, '\n');
   if (!body.endsWith('\n\n')) return false;
-  const sections = body.trimEnd().split('\n\n');
+  const sections = body.slice(0, -2).split('\n\n');
   return sections.length <= 2 && sections.every((section) => {
     const [header, ...lines] = section.split('\n');
     return /^(literal|delta) \d+$/.test(header) && lines.length > 0 && lines.every((line) => {
@@ -274,8 +274,8 @@ function canCopyPatch(diff: string | null | undefined): diff is string {
     const part = unifiedInfo(block);
     if (part.state !== 'available' && part.state !== 'empty') return false;
     return part.binary ? completeBinaryPatch(block)
-      : /^(?:--- .+\r?\n\+\+\+ .+|diff --git .+)$/m.test(block) &&
-        (part.state === 'empty' ? block.startsWith('diff --git ') : /^@@ /m.test(block));
+      : part.state === 'empty' ? block.startsWith('diff --git ')
+        : block.endsWith('\n') && /^--- .+\r?\n\+\+\+ .+\r?$/m.test(block) && /^@@ /m.test(block);
   });
 }
 

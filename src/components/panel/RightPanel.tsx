@@ -15,7 +15,7 @@ import { CopyButton, Markdown, openFileTab } from '../chat/Markdown';
 import { VisualCanvas } from '../visual/VisualCanvas';
 import { changeLines } from '../chat/TimelineItems';
 import { changeInfo, collectChanges, rawChangePatch, unifiedInfo } from '../../lib/changes';
-import { ChangeStats, DiffNotice } from './ChangeStats';
+import { ChangeStats, DiffNotice, turnDiffTitle } from './ChangeStats';
 
 import { RefreshButton, WorkspaceFiles, WorkspaceGit, useWorkspaceQuery } from './WorkspaceViews';
 import { DiffRows, InlineChanges, MAX_LINES } from './DiffParts';
@@ -458,7 +458,7 @@ function DiffView({ change, root }: { change: FileChange; root?: string }) {
   const isFile = change.path !== TURN_DIFF_PATH && !change.path.startsWith('Diff completo');
   return (
     <div className="flex h-full flex-col">
-      <Toolbar title={isFile ? basename(change.path) : (info.state === 'available' || info.state === 'empty' ? tr('Diff completo del turno') : tr('Diff disponible del turno'))} sub={isFile ? relativeTo(change.path, root) : undefined}>
+      <Toolbar title={isFile ? basename(change.path) : turnDiffTitle(info)} sub={isFile ? relativeTo(change.path, root) : undefined}>
         <ChangeStats info={info} />
         {text && <CopyButton text={text} label={patch ? tr('Copiar diff') : tr('Copiar resumen de cambios')} />}
         {isFile && (

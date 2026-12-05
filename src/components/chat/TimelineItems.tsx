@@ -28,7 +28,7 @@ import { VISUAL_LABEL } from '../../lib/visual/types';
 import { asText, basename, displayCommand, fmtDuration, relativeTo } from '../../lib/format';
 import { TURN_DIFF_PATH, type DiffLine } from '../../lib/diff';
 import { changeInfo, changeLines, resolveTurnChanges } from '../../lib/changes';
-import { ChangeStats } from '../panel/ChangeStats';
+import { ChangeStats, turnDiffTitle } from '../panel/ChangeStats';
 import { activeRoot, useStore } from '../../state/store';
 import { RevealStep } from '../../lib/conversationFind';
 import { openFileTab, Markdown } from './Markdown';
@@ -39,7 +39,7 @@ export { changeLines } from '../../lib/changes';
 export function openDiffTab(ch: FileChange) {
   const s = useStore.getState();
   const root = activeRoot(s);
-  s.openTab({ id: `diff:${ch.path}:${(ch.diff ?? ch.newText ?? '').length}`, kind: 'diff', title: ch.path === TURN_DIFF_PATH ? tr('Diff completo del turno') : basename(ch.path), payload: { change: ch, root } });
+  s.openTab({ id: `diff:${ch.path}:${(ch.diff ?? ch.newText ?? '').length}`, kind: 'diff', title: ch.path === TURN_DIFF_PATH ? turnDiffTitle(changeInfo(ch)) : basename(ch.path), payload: { change: ch, root } });
 }
 
 export function openTerminalTab(item: TimelineItem) {

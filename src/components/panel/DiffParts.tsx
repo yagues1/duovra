@@ -5,7 +5,7 @@ import { basename } from '../../lib/format';
 import type { FileChange } from '../../lib/types';
 import { openDiffTab } from '../chat/TimelineItems';
 import { changeInfo, changeLines } from '../../lib/changes';
-import { ChangeStats, DiffNotice } from './ChangeStats';
+import { ChangeStats, DiffNotice, turnDiffTitle } from './ChangeStats';
 import { WindowedList } from './WindowedList';
 import { tr } from '../../i18n';
 import { FileIdentity } from './FileIdentity';
@@ -38,7 +38,7 @@ export function ChangeRows({ changes, root, selected, onSelect }: {
     <WindowedList items={changes} rowHeight={32} label={tr('Archivos del turno')} render={(c) => (
       <button type="button" className="wb-change" aria-current={selected === c.path || undefined} onClick={() => onSelect(c)}>
         <FileText size={13} aria-hidden />
-        {c.path === TURN_DIFF_PATH ? <span className="workspace-file-label">{tr('Diff completo del turno')}</span> : <FileIdentity path={c.path} root={root} paths={paths} />}
+        {c.path === TURN_DIFF_PATH ? <span className="workspace-file-label">{turnDiffTitle(changeInfo(c))}</span> : <FileIdentity path={c.path} root={root} paths={paths} />}
         <ChangeStats info={changeInfo(c)} />
       </button>
     )} />
@@ -55,10 +55,10 @@ export function InlineChanges({ changes, root }: { changes: FileChange[]; root?:
     <div className="wb-inline-changes">
       <ChangeRows changes={changes} root={root} selected={change?.path} onSelect={(c) => setPath(c.path)} />
       {!change && <p className="workspace-note">{tr('Selecciona un archivo para consultar su diff.')}</p>}
-      {change && info && <section className="wb-diff" aria-label={change.path === TURN_DIFF_PATH ? tr('Diff completo del turno') : tr('Diff de {name}', { name: basename(change.path) })}>
+      {change && info && <section className="wb-diff" aria-label={change.path === TURN_DIFF_PATH ? turnDiffTitle(info) : tr('Diff de {name}', { name: basename(change.path) })}>
         <header className="wb-diff-head">
           <span className="wb-diff-path">
-            {change.path === TURN_DIFF_PATH ? tr('Diff completo del turno') : <FileIdentity path={change.path} root={root} paths={changes.map((entry) => entry.path)} />}
+            {change.path === TURN_DIFF_PATH ? turnDiffTitle(info) : <FileIdentity path={change.path} root={root} paths={changes.map((entry) => entry.path)} />}
           </span>
           <ChangeStats info={info} />
           <button type="button" className="btn-icon" aria-label={tr('Abrir en una pestaña')} data-tip={tr('Abrir en una pestaña')}
