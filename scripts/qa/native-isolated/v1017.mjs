@@ -58,7 +58,10 @@ export async function v1017Steps({ step, page, invoke, until, result, out, evide
     await page.screenshot({ path: prefix + agent + '-imagen.png' }); latest = c.id;
   });
   if (phase6c) await step('Fase 6C · geometría WebView2, foco y selección', async () => {
-    const metrics = v.phase6c = { wide: win('Size', ['-Width', '1366', '-Height', '768']) };
+    const systemReduced = await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches);
+    await page.emulateReducedMotion('no-preference');
+    await until(() => page.evaluate(() => document.documentElement.dataset.intensity !== 'reduced'), 'modo normal en el perfil QA', 5000);
+    const metrics = v.phase6c = { systemReduced, wide: win('Size', ['-Width', '1366', '-Height', '768']) };
     const clickToggle = () => page.evaluate(() => document.querySelector('#workbench-toggle').click());
     const waitPanel = () => until(() => page.evaluate(() => !!document.querySelector('#workbench[open]')), 'Workbench visible', 8000);
     const startFrames = () => page.evaluate(() => {
@@ -82,6 +85,15 @@ export async function v1017Steps({ step, page, invoke, until, result, out, evide
     assert(new Set(metrics.open.map(f => f.chat.width)).size > 2, 'Se espera ocupación intermedia del chat integrado');
     assert(await page.evaluate(() => !document.querySelector('#workbench').matches(':modal')));
     await page.screenshot({path: prefix + 'phase6c-workbench.png'});
+    await startFrames();
+    await click('#workbench [role="tab"]', '^Live Preview$');
+    metrics.preview = await readFrames();
+    await startFrames();
+    await click('#workbench [role="tab"]', '^Actividad$');
+    metrics.activity = await readFrames();
+    assert(metrics.preview.at(-1).panel.width > metrics.preview[0].panel.width);
+    assert(metrics.activity.at(-1).panel.width < metrics.activity[0].panel.width);
+
     await fill('.composer-input', 'Selección QA');
     await page.evaluate(() => {
       const field = document.querySelector('.composer-input');
@@ -105,6 +117,14 @@ export async function v1017Steps({ step, page, invoke, until, result, out, evide
     await until(() => page.evaluate(() => !!document.querySelector('#workbench:modal')), 'Workbench recupera modalidad', 5000);
     await page.keyboard.press('Escape');
     await until(() => page.evaluate(() => !document.querySelector('#workbench:modal')), 'Escape cierra Workbench', 5000);
+    await page.emulateReducedMotion('reduce');
+    await until(() => page.evaluate(() => document.documentElement.dataset.intensity === 'reduced'), 'modo reducido en el perfil QA', 5000);
+    win('Size', ['-Width', '1366', '-Height', '768']);
+    await startFrames(); await clickToggle(); await waitPanel(); metrics.reduced = await readFrames();
+    assert(new Set(metrics.reduced.map(f => f.chat.width)).size <= 2);
+    await clickToggle();
+    await page.emulateReducedMotion('');
+    win('Size', ['-Width', '760', '-Height', '520']);
     writeFileSync(prefix + 'phase6c-frames.json', JSON.stringify(metrics, null, 2));
   });
   await step('1.0.17 · Señalar en WebView2 y preparar la nota en el compositor a 760×520', async () => {

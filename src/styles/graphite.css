@@ -90,7 +90,7 @@ html, body, #root {
   --preview-slot: calc(var(--workbench-preview-inline) * (var(--preview-panel-width) + var(--pane-gap)));
   width: calc(var(--workbench-visible) * ((1 - var(--workbench-preview)) * var(--activity-slot) + var(--workbench-preview) * var(--preview-slot)));
   margin-inline-start: calc(-1 * var(--pane-gap));
-  transition: var(--motion-slow) var(--motion-ease);
+  transition: var(--motion-slow) var(--p-ease-in-out);
   transition-property: --workbench-activity-inline, --workbench-preview-inline, --workbench-visible, --workbench-preview;
 }
 .workbench-slot[data-activity-inline] { --workbench-activity-inline: 1; }

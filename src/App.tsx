@@ -179,7 +179,7 @@ export default function App() {
                 </main>
                 {view === 'chat' && (
                   <ErrorBoundary area={tr('el panel de detalles')} compact>
-                    <WorkbenchSlot mode={layout.panelMode} open={workbenchOpen} preview={preview} activityInline={activityLayout.panelMode === 'inline'} previewInline={previewLayout.panelMode === 'inline'} />
+                    <WorkbenchSlot mode={layout.panelMode} open={workbenchOpen} preview={preview} reduced={effective === 'reduced'} activityInline={activityLayout.panelMode === 'inline'} previewInline={previewLayout.panelMode === 'inline'} />
                   </ErrorBoundary>
                 )}
               </div>
@@ -212,17 +212,17 @@ function PreferenceEffects() {
   return null;
 }
 
-function WorkbenchSlot({ mode, open, preview, activityInline, previewInline }: {
-  mode: 'inline' | 'overlay'; open: boolean; preview: boolean; activityInline: boolean; previewInline: boolean;
+function WorkbenchSlot({ mode, open, preview, activityInline, previewInline, reduced }: {
+  mode: 'inline' | 'overlay'; open: boolean; preview: boolean; activityInline: boolean; previewInline: boolean; reduced: boolean;
 }) {
   const [present, setPresent] = useState(open);
-  if (open && !present) setPresent(true);
+  if (open !== present && (open || reduced || mode === 'overlay')) setPresent(open);
   return (
     <div className="workbench-slot" data-open={open || undefined} data-preview={preview || undefined} data-activity-inline={activityInline || undefined} data-preview-inline={previewInline || undefined}
       onTransitionEnd={(event) => {
         if (event.target === event.currentTarget && event.propertyName === '--workbench-visible' && !open) setPresent(false);
       }}>
-      {(open || present && mode === 'inline') && <RightPanel mode={mode} />}
+      {(open || present && !reduced && mode === 'inline') && <RightPanel mode={mode} />}
     </div>
   );
 }

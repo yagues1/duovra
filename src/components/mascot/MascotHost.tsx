@@ -106,7 +106,7 @@ export function MascotHost({ view, agent, empty, input }: {
         s = PERCH + (stageSize - PERCH) * roomShare;
         x = perchX + (stageX - perchX) * roomShare;
         y = top + (cr.bottom - top) * roomShare - sr.top - s * FEET;
-          ground = roomShare === 1;
+        ground = roomShare === 1;
       }
       el.style.setProperty('--mascot-host-size', `${s}px`);
       el.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
