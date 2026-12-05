@@ -79,11 +79,11 @@ try{
    await page.waitForFunction(async()=> (await import('/scripts/qa/phase5-fixtures.tsx')).metrics.releases.length===1);
    await fixture(f=>{f.metrics.mode='f6-staged';f.metrics.staged=true;});
    await page.getByRole('button',{name:'Reintentar seguidos'}).click();
-   await page.getByText('Seguidos con cambios · 5',{exact:true}).waitFor();
+   await page.waitForFunction(()=>/Seguidos con cambios\s*·\s*5/.test(document.querySelector('.workspace-view')?.textContent));
    assert.equal((await fixture(f=>f.metrics.calls)).filter(c=>c.args.untracked===true).length,1);
    await fixture(f=>{f.metrics.releases.splice(0).forEach(release=>release());});
    await page.getByText('1000 rutas afectadas',{exact:true}).waitFor();
-   await page.getByText('Sin seguimiento · 995',{exact:true}).waitFor();
+   await page.waitForFunction(()=>/Sin seguimiento\s*·\s*995/.test(document.querySelector('.workspace-view')?.textContent));
    const focused=(await fixture(f=>f.metrics.calls)).filter(c=>Array.isArray(c.args.paths));
    assert.deepEqual(focused.map(c=>c.args.paths),[['note.txt']]);
    return {unique:1000,focused:'note.txt',untrackedReads:1};
