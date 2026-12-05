@@ -164,7 +164,7 @@ export function Popover({
       }}
       onKeyDown={(event) => {
         if (!open) return;
-        const selector = role === 'menu' ? '[role^="menuitem"]:not(:disabled)' : 'button:not(:disabled):not([tabindex="-1"])';
+        const selector = role === 'menu' ? '[role^="menuitem"]:not(:disabled)' : 'button:not(:disabled):not([tabindex="-1"]), [tabindex="0"]';
         const options = [...event.currentTarget.querySelectorAll<HTMLElement>(selector)];
         const current = options.indexOf(document.activeElement as HTMLElement);
         if (event.key === 'Tab') {

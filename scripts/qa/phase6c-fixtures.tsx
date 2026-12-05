@@ -2,6 +2,7 @@ import { mockWindows, mockIPC } from '@tauri-apps/api/mocks';
 import { createRoot } from 'react-dom/client';
 import App from '../../src/App';
 import '../../src/styles/globals.css';
+import { setLocale } from '../../src/i18n';
 import { useQuota } from '../../src/state/quota';
 import { useStore } from '../../src/state/store';
 import { installFixtureTransport } from '../../src/lib/tauriTransport';
@@ -17,6 +18,7 @@ let cycle = 0;
 let recoverable = true;
 installFixtureTransport(async (command, args = {}) => {
   if (command === 'live_preview_state') return { space: 'qa', alive: false };
+  if (command === 'queue_overview') return [];
   if (command === 'run_insights') return { details: { usageLimitExceeded: true, accountId: 'qa-codex', sessionId: recoverable ? 'qa-session' : null, quotaIdentity: 'synthetic' } };
   if (command === 'submit_message') {
     submitted.push(args);
@@ -73,4 +75,4 @@ export function refreshGate(hold: boolean) {
   if (!hold) { releaseRefresh?.(); releaseRefresh = null; }
 }
 export function seedHistory() { useStore.setState({ messages: { 'qa-7': messages } }); }
-export { useStore, submitted };
+export { useStore, submitted, setLocale };

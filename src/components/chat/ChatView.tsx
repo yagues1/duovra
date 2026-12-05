@@ -52,6 +52,7 @@ export const ChatView = memo(function ChatView({ intensity }: { intensity: Inten
   const composerInput = useRef<HTMLTextAreaElement>(null);
   const composerAgent = useStore((s) => (convId ? s.prefs[convId]?.agent : undefined));
   const stick = useRef(true);
+  const readingAnchor = useRef<{ element: HTMLElement; top: number } | null>(null);
   const [showJump, setShowJump] = useState(false);
   const request = useStore((s) => s.chatFind?.conversationId === convId ? s.chatFind : null);
   const focusHeading = useStore((s) => convId != null && s.focusConversationId === convId);
@@ -66,6 +67,7 @@ export const ChatView = memo(function ChatView({ intensity }: { intensity: Inten
     if (!searching || !box) return;
     const focus = document.activeElement;
     const wasStuck = stick.current;
+    readingAnchor.current = null;
     const top = box.scrollTop;
     stick.current = false;
     return () => {
@@ -101,7 +103,6 @@ export const ChatView = memo(function ChatView({ intensity }: { intensity: Inten
     return () => { cancelled = true; un?.(); };
   }, []);
 
-  const readingAnchor = useRef<{ element: HTMLElement; top: number } | null>(null);
   const releaseReadingAnchor = useCallback(() => { readingAnchor.current = null; }, []);
   const onScroll = useCallback(() => {
     const el = scroller.current;

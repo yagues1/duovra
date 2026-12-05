@@ -41,7 +41,11 @@ try {
     const {useStore} = await import('/scripts/qa/phase6c-fixtures.tsx');
     useStore.setState((s) => ({ panel: { ...s.panel, ...patch } }));
   }, patch);
-  const measure = async (patch) => {
+  const fixture = (fn, arg) => page.evaluate(async ({source,arg}) => {
+    const fixture = await import('/scripts/qa/phase6c-fixtures.tsx');
+    return new Function('fixture','arg', `return (${source})(fixture,arg)`)(fixture,arg);
+  }, {source: fn.toString(),arg});
+  const measure = async (patchOrSteps) => {
     const frames = page.evaluate(() => new Promise(resolve => {
       const result = [];
       const sample = t => setTimeout(() => {
@@ -57,7 +61,12 @@ try {
       requestAnimationFrame(sample);
     }));
     await page.waitForTimeout(70);
-    await update(patch);
+    if (Array.isArray(patchOrSteps)) {
+      for (const step of patchOrSteps) {
+        await update(step);
+        await page.waitForTimeout(85);
+      }
+    } else await update(patchOrSteps);
     return frames;
   };
   await update({open:true,active:null});
@@ -74,6 +83,36 @@ try {
   const reduced = await measure({open:false});
   const sections = { close, open, preview, activity, reduced };
   writeFileSync(resolve(out, 'frames.json'), JSON.stringify({sha, browser: await browser.version(), dpr: await page.evaluate(() => devicePixelRatio), ...sections}, null, 2));
+  const refreshProbe = async () => {
+    const panel = page.locator('.halo-panel-body[data-agent=codex]');
+    const refresh = panel.locator('.halo-refresh');
+    await fixture(f => f.refreshGate(true));
+    try {
+      await refresh.waitFor();
+      const button = await refresh.boundingBox();
+      await refresh.click();
+      await refresh.evaluate(e => e.click());
+      const sample = () => refresh.locator('svg').evaluate(e => {
+        const {x,y,width,height} = e.getBoundingClientRect();
+        return { cx: x + width / 2, cy: y + height / 2, transform: getComputedStyle(e).transform };
+      });
+      await page.waitForTimeout(140);
+      const first = await sample();
+      await page.waitForTimeout(140);
+      const second = await sample();
+      const working = await refresh.boundingBox();
+      await fixture(f => f.refreshGate(false));
+      await page.waitForTimeout(60);
+      return { button, working, first, second, final: await sample() };
+    } finally { await fixture(f => f.refreshGate(false)); }
+  };
+  if (base) {
+    await page.emulateMedia({reducedMotion:'no-preference'});
+    await page.setViewportSize({width:1366,height:768});
+    await page.locator('.halo-orb[data-agent=codex]').click();
+    writeFileSync(resolve(out,'refresh.json'), JSON.stringify(await refreshProbe(),null,2));
+    await page.screenshot({path: resolve(out, 'quota.png')});
+  }
   if (!base) {
     const results = [];
     const check = async (name, action) => {
@@ -169,10 +208,28 @@ try {
         assert(new Set(frames.map(f => f.pet.x)).size > 2);
       }
     });
-    const fixture = (fn, arg) => page.evaluate(async ({source,arg}) => {
-      const fixture = await import('/scripts/qa/phase6c-fixtures.tsx');
-      return new Function('fixture','arg', `return (${source})(fixture,arg)`)(fixture,arg);
-    }, {source: fn.toString(),arg});
+    await check('11/15 · estados en ES/EN y Aura durante un turno simulado con inversión', async () => {
+      await fixture(f => {
+        f.useStore.setState(s => ({
+          prefs: { ...s.prefs, 'qa-7': { model: '', agent: 'claude', effort: null } },
+          runs: { 'qa-7': { runId: 'qa-run', conversationId:'qa-7', messageId: s.messages['qa-7'].at(-1).id,
+            agent:'claude', model:'haiku', items:[], usage:null, approvals:[], ready:true, startedAt:Date.now() } }
+        }));
+      });
+      await page.locator('.mascot-host[data-agent=claude]').waitFor();
+      const state = page.locator('.tree-conv[aria-current=page] .tree-busy');
+      assert.equal((await state.innerText()).trim(),'activo');
+      await fixture(f => f.setLocale('en'));
+      assert.equal((await state.innerText()).trim(),'active');
+      await fixture(f => f.setLocale('es'));
+      const reversed = await measure([{open:true},{open:false},{open:true}]);
+      assert.equal(reversed.at(-1).panel.width,342);
+      assert(reversed.some((frame, i) => i > 0 && frame.chat.width > reversed[i-1].chat.width));
+      assert(reversed.every(f => f.pet && f.pet.y > f.chat.y));
+      writeFileSync(resolve(out,'aura-reversed.json'), JSON.stringify({sha,frames:reversed},null,2));
+      await update({open:false});
+      await fixture(f => f.useStore.setState({ runs: {}, prefs: {} }));
+    });
     await check('03/04/12 · lectura con teclado, pie y geometría del refresco', async () => {
       await page.locator('.halo-orb[data-agent=codex]').click();
       const panel = page.locator('.halo-panel-body[data-agent=codex]');
@@ -186,19 +243,12 @@ try {
       await page.keyboard.press('Tab');
       await page.getByRole('tooltip', { name:'Ventana de 5 h · 38 % restante', exact:true }).waitFor();
       assert.equal(await panel.locator('.halo-meta').count(), 0);
-      await fixture(f => f.refreshGate(true));
-      const refresh = panel.locator('.halo-refresh');
-      const control = await refresh.boundingBox();
-      try {
-        await refresh.click();
-        await refresh.evaluate(e => e.click());
-        await page.waitForTimeout(120);
-        const first = await refresh.locator('svg').evaluate(e => getComputedStyle(e).transform);
-        await page.waitForTimeout(120);
-        const second = await refresh.locator('svg').evaluate(e => getComputedStyle(e).transform);
-        assert.notEqual(first, second);
-        assert.deepEqual(await refresh.boundingBox(), control);
-      } finally { await fixture(f => f.refreshGate(false)); }
+      await page.screenshot({path: resolve(out, 'quota.png')});
+      const metric = await refreshProbe();
+      assert.notEqual(metric.first.transform, metric.second.transform);
+      assert(Math.abs(metric.first.cx - metric.second.cx) < 0.1 && Math.abs(metric.first.cy - metric.second.cy) < 0.1);
+      assert.deepEqual(metric.working, metric.button);
+      writeFileSync(resolve(out,'refresh.json'), JSON.stringify(metric,null,2));
       await page.keyboard.press('Escape');
     });
     await check('05/06 · continuación por señal explícita, duplicados y cancelación', async () => {
