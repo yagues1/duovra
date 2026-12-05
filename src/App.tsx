@@ -29,6 +29,7 @@ import { handleWindowClose, reportCloseError } from './state/windowClose';
 import { initTelemetry, recordTelemetryFeature, recordTelemetryLanguage, telemetryCollecting, useTelemetryStatus } from './lib/telemetry';
 import { TelemetryNotice } from './components/settings/TelemetryPrivacy';
 import { useActivityCenter } from './state/activityCenter';
+import { ActivityCenterHost } from './components/activity/ActivityCenter';
 
 const viewName = (view: 'chat' | 'projects') => (view === 'chat' ? tr('la conversación') : tr('Proyectos y conversaciones'));
 const SettingsDialog = lazy(() => import('./components/settings/SettingsView').then((m) => ({ default: m.SettingsDialog })));
@@ -196,6 +197,7 @@ export default function App() {
         {ready && <MessageMenuHost />}
         {ready && <SessionDialogHost />}
         {ready && palette && <CommandPalette close={() => setPalette(false)} />}
+        {ready && <ActivityCenterHost />}
         <TooltipHost />
         <Intro reduced={effective === 'reduced'} />
         {ready && !bootError && <TelemetryNotice />}

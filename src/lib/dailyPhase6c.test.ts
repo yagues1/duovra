@@ -15,7 +15,7 @@ describe('Fase 6C · cuotas', () => {
     const first = mergeCodexWindows([], quota(100, 30, epoch + 200), epoch * 1000);
     const incomplete = mergeCodexWindows(first, { secondary: quota(100, 40, epoch).secondary }, epoch * 1000);
     expect(incomplete.map((w) => w.remaining)).toEqual([0, 60]);
-    expect(mergeCodexWindows(incomplete, quota(20, 40, epoch + 100), epoch * 1000)[0]).toEqual(incomplete[0]);
+    expect(mergeCodexWindows(incomplete, quota(20, 40, epoch + 100), epoch * 1000)[0]).toMatchObject({ remaining: 0, incomplete: true });
     expect(mergeCodexWindows(incomplete, quota(20, 40, epoch + 500), epoch * 1000)[0].remaining).toBe(80);
   });
 

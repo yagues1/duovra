@@ -17,6 +17,7 @@ export interface QuotaWindowView {
   resetsAt: number | null;
   windowDurationMins: number | null;
   receivedAt?: number;
+  incomplete?: boolean;
   scope?: 'specific';
 }
 
@@ -31,12 +32,12 @@ export interface QuotaSummary {
   remaining: number | null;
   tone: QuotaTone | null;
   weeklyBlocked?: boolean;
-  reasons?: Record<string, 'aged' | 'reset' | 'error'>;
+  reasons?: Record<string, 'aged' | 'reset' | 'error' | 'missing'>;
 }
 
 export function quotaReadingLabel(summary: QuotaSummary, key?: string): string {
   const reasons = new Set(key ? [summary.reasons?.[key]] : Object.values(summary.reasons ?? {}));
-  return [reasons.has('error') && tr('Consulta fallida'), reasons.has('reset') && tr('Fecha de renovación alcanzada'), reasons.has('aged') && tr('Lectura desactualizada')].filter(Boolean).join(' · ')
+  return [reasons.has('missing') && tr('Datos no disponibles'), reasons.has('error') && tr('Consulta fallida'), reasons.has('reset') && tr('Fecha de renovación alcanzada'), reasons.has('aged') && tr('Lectura desactualizada')].filter(Boolean).join(' · ')
     || (!key && summary.state === 'error' ? tr('Consulta fallida') : !key && summary.state === 'empty' ? tr('Datos no disponibles') : '');
 }
 
@@ -131,7 +132,7 @@ export function codexPlan(data: unknown): { planType?: string; credits?: { hasCr
 export function summarize(windows: QuotaWindowView[], opts: { loading?: boolean; error?: boolean; now: number }): QuotaSummary {
   const reasons: NonNullable<QuotaSummary['reasons']> = {};
   for (const w of windows) {
-    const reason = opts.error ? 'error' : w.resetsAt != null && w.resetsAt * 1000 <= opts.now ? 'reset' : w.receivedAt != null && opts.now - w.receivedAt > 10 * 60_000 ? 'aged' : null;
+    const reason = opts.error ? 'error' : w.incomplete ? 'missing' : w.resetsAt != null && w.resetsAt * 1000 <= opts.now ? 'reset' : w.receivedAt != null && opts.now - w.receivedAt > 10 * 60_000 ? 'aged' : null;
     if (reason) reasons[w.key] = reason;
   }
   const general = windows.filter((w) => w.scope !== 'specific');
@@ -165,14 +166,14 @@ export function mergeClaudeSnapshots(current: unknown, incoming: unknown): Recor
 
 /** Conserva ventanas acreditadas ante lecturas parciales o eventos de ciclos anteriores. */
 export function mergeCodexWindows(previous: QuotaWindowView[], data: unknown, now: number): QuotaWindowView[] {
-  const next = new Map(previous.map((w) => [w.windowDurationMins ?? w.key, w]));
+  const next = new Map(previous.map((w) => [w.windowDurationMins ?? w.key, { ...w, incomplete: true }]));
   for (const w of codexWindows(data)) {
     const key = w.windowDurationMins ?? w.key;
     const old = next.get(key);
     const expired = w.resetsAt != null && w.resetsAt * 1000 <= now;
     if (old && (old.resetsAt != null && (w.resetsAt == null || w.resetsAt < old.resetsAt)
       || (old.remaining === 0 && w.remaining > 0 && (expired || w.resetsAt == null)))) continue;
-    next.set(key, { ...w, key: w.windowDurationMins == null ? w.key : String(w.windowDurationMins), receivedAt: now });
+    next.set(key, { ...w, key: w.windowDurationMins == null ? w.key : String(w.windowDurationMins), receivedAt: now, incomplete: false });
   }
   return [...next.values()]
     .sort((a, b) => (a.windowDurationMins ?? Infinity) - (b.windowDurationMins ?? Infinity));

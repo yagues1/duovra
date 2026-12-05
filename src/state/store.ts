@@ -791,7 +791,12 @@ export const useStore = create<State>((set, get) => ({
         if (!habitual) continue;
         // Las opciones que requieren confirmación se proponen en el compositor.
         if (habitual.mode === 'bypassPermissions' || habitual.sandbox === 'danger-full-access' || habitual.approval === 'never') continue;
-        await api.setConversationPermissions(conv.id, agent, habitual);
+        try {
+          await api.setConversationPermissions(conv.id, agent, habitual);
+        } catch (error) {
+          get().toast(errorText(error), 'error');
+          continue;
+        }
         set((s) => ({ conversations: s.conversations.map((c) => c.id === conv.id
           ? { ...c, permissionPrefs: { ...c.permissionPrefs, [agent]: habitual } } : c) }));
       }

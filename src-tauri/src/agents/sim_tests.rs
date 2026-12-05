@@ -723,3 +723,80 @@ await sleep(20000);
     let notes = done.items.as_array().map(|a| a.iter().filter(|i| i["text"].as_str().is_some_and(|t| t.contains("sin volver a preguntar"))).count()).unwrap_or(0);
     assert_eq!(notes, 1, "una nota visible de la aprobación automática");
 }
+
+#[tokio::test]
+async fn phase6c_continuation_sends_literal_once_in_the_same_codex_thread() {
+    let sim = Sim::new("phase6c-quota");
+    let profile = sim.dir.join("profiles").join("codex-quota");
+    std::fs::create_dir(&profile).unwrap();
+    let account = "quota-account-qa";
+    sim.studio.db.add_account(account, "codex", "QA", Some(&profile.to_string_lossy())).unwrap();
+    sim.studio.db.set_setting("accounts.active.codex", &json!(account)).unwrap();
+    let control = sim.marker("quota-mode");
+    let log = sim.marker("quota-turns.jsonl");
+    let reset = crate::util::now_ms() / 1000 + 300;
+    std::fs::write(&control, "blocked").unwrap();
+    sim.agent("codex", &format!("const control = {}; const log = {}; const reset = {};\n{}",
+        json!(control), json!(log), reset, r#"
+import { createInterface } from 'node:readline';
+import { appendFileSync, readFileSync } from 'node:fs';
+const out = value => process.stdout.write(JSON.stringify(value) + '\n');
+let turns = 0;
+createInterface({ input: process.stdin }).on('line', line => {
+  const m = JSON.parse(line);
+  if (m.id === undefined || !m.method) return;
+  const ok = result => out({ id: m.id, result });
+  switch (m.method) {
+    case 'initialize': return ok({ userAgent: 'codex-quota-qa' });
+    case 'duovra/methodProbe': return out({ id: m.id, error: { code: -32601, message: 'unknown variant' } });
+    case 'collaborationMode/list': return ok({ data: [] });
+    case 'thread/start':
+      appendFileSync(log, JSON.stringify({ start: true }) + '\n');
+      return ok({ thread: { id: 'existing-thread' }, model: 'gpt-6-luna' });
+    case 'account/rateLimits/read': {
+      const mode = readFileSync(control, 'utf8');
+      return ok({
+        accountId: mode === 'wrong-account' ? 'wrong-account' : 'provider-fixture',
+        ordinaryUsageAllowed: mode === 'unknown' ? null : mode !== 'blocked',
+        rateLimits: {
+          primary: { windowDurationMins: 300, usedPercent: mode === 'blocked' ? 100 : 30, resetsAt: reset + (mode === 'blocked' ? 0 : 3600) },
+          secondary: { windowDurationMins: 10080, usedPercent: mode === 'weekly' ? 100 : 20, resetsAt: reset + 100000 },
+        }
+      });
+    }
+    case 'turn/start': {
+      const count = ++turns, threadId = m.params.threadId, id = 'turn-' + count;
+      appendFileSync(log, JSON.stringify({ threadId, input: m.params.input }) + '\n');
+      ok({ turn: { id, status: 'inProgress' } });
+      out({ method: 'turn/started', params: { threadId, turn: { id, status: 'inProgress' } } });
+      setTimeout(() => out({ method: 'turn/completed', params: { threadId, turn: count === 1 ?
+        { id, status: 'failed', error: { message: 'Quota fixture', codexErrorInfo: 'usageLimitExceeded' } } :
+        { id, status: 'completed' } } }), 100);
+      return;
+    }
+    default: return ok({});
+  }
+});
+"#));
+    let target = sim.studio.active_provider_target("codex").unwrap();
+    codex::rate_limits(&sim.studio, target.config_dir.clone()).await.unwrap();
+    let started = sim.send("codex", "Trabajo QA");
+    let blocked = started["assistantMessage"]["id"].as_str().unwrap();
+    assert_eq!(sim.finished(blocked).await.status, "failed");
+    let req = sim.request(&sim.conversation, "codex", "Contin\u{00fa}a");
+    for mode in ["unknown", "weekly", "wrong-account"] {
+        std::fs::write(&control, mode).unwrap();
+        assert!(sim.studio.continue_after_quota(req.clone(), account, blocked, reset, "provider-fixture").await.is_err(), "{mode}");
+    }
+    std::fs::write(&control, "recovered").unwrap();
+    assert!(sim.studio.continue_after_quota(req.clone(), account, blocked, reset, "wrong-account").await.is_err());
+    let resumed = sim.studio.continue_after_quota(req.clone(), account, blocked, reset, "provider-fixture").await.unwrap();
+    let resumed_id = resumed["started"]["assistantMessage"]["id"].as_str().unwrap();
+    assert_eq!(sim.finished(resumed_id).await.status, "done");
+    assert!(sim.studio.continue_after_quota(req, account, blocked, reset, "provider-fixture").await.is_err());
+    let records = std::fs::read_to_string(log).unwrap().lines().map(|line| serde_json::from_str::<Value>(line).unwrap()).collect::<Vec<_>>();
+    assert_eq!(records.len(), 3);
+    assert_eq!(records[2]["threadId"], "existing-thread");
+    assert_eq!(records[2]["input"].as_array().unwrap().len(), 1);
+    assert_eq!(records[2]["input"][0]["text"], "Contin\u{00fa}a");
+}

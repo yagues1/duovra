@@ -661,10 +661,12 @@ export const Composer = memo(function Composer({ conv, attachments, setAttachmen
               type="button"
               className="perm-btn composer-picker composer-icon-picker"
               data-risk={shield.risk}
+              data-habitual={suggested ? shieldFor(agent, suggested).risk : undefined}
               data-restricted={shield.restricted || undefined}
               onClick={() => setPicker(picker === 'perm' ? null : 'perm')}
               aria-label={tr('Permisos: {summary}', { summary: permissionSummary(agent, permissions) })}
-              data-tip={tr('Permisos: {summary}', { summary: permissionSummary(agent, permissions) })}
+              data-tip={[tr('Permisos: {summary}', { summary: permissionSummary(agent, permissions) }),
+                suggested && tr('Permiso habitual: {summary}', { summary: permissionSummary(agent, suggested) })].filter(Boolean).join(' · ')}
               aria-haspopup="menu"
               aria-expanded={picker === 'perm'}
               aria-controls={picker === 'perm' ? permMenuId : undefined}

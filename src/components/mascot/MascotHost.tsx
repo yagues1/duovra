@@ -100,7 +100,7 @@ export function MascotHost({ view, agent, empty, input }: {
         const top = [...root.querySelectorAll<HTMLElement>('.composer-wrap > .execution-queue, .composer-wrap > .composer-notice')]
           .reduce((min, item) => Math.min(min, item.getBoundingClientRect().top), cr.top);
         const stageSize = Math.max(STAGE_MIN, Math.min(STAGE_MAX, room - 28));
-        const roomShare = Math.max(0, Math.min(1, (room - STAGE_MIN) / (STAGE_MIN / 2)));
+        const roomShare = Math.max(0, Math.min(1, (room - STAGE_MIN) / 44));
         const perchX = cr.right - sr.left - PERCH - 18;
         const stageX = cr.right - sr.left + (room - stageSize) / 2;
         s = PERCH + (stageSize - PERCH) * roomShare;

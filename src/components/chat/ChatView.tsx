@@ -182,9 +182,15 @@ export const ChatView = memo(function ChatView({ intensity }: { intensity: Inten
         }}
         onClickCapture={(event) => {
           const box = event.currentTarget;
-          if (stick.current || searching || !(event.target instanceof Element)) return;
+          if (searching || !(event.target instanceof Element)) return;
           const trigger = event.target.closest<HTMLElement>('.activity-head[aria-expanded], .step-row[aria-expanded]');
-          if (trigger) readingAnchor.current = { element: trigger, top: trigger.getBoundingClientRect().top - box.getBoundingClientRect().top };
+          if (!trigger) return;
+          if (stick.current || box.scrollHeight - box.clientHeight - box.scrollTop < 2) {
+            stick.current = true;
+            releaseReadingAnchor();
+          } else {
+            readingAnchor.current = { element: trigger, top: trigger.getBoundingClientRect().top - box.getBoundingClientRect().top };
+          }
         }} aria-label={tr('Historial de la conversación')}
         data-searching={searching || undefined} className="chat-scroll min-h-0 flex-1 overflow-y-auto">
         <div className="chat-column">
@@ -212,7 +218,7 @@ export const ChatView = memo(function ChatView({ intensity }: { intensity: Inten
         )}
       </AnimatePresence>
 
-      <QuotaNotice key={conv.id} conversation={conv} last={list.at(-1)} />
+      <QuotaNotice key={'quota:' + conv.id} conversation={conv} last={list.at(-1)} />
       <Composer key={conv.id} conv={conv} attachments={attachments} setAttachments={setAttachments} activity={activity} inputRef={composerInput} />
       <MascotHost key={'mascot:' + conv.id} view={activity} agent={composerAgent ?? conv.lastAgent ?? 'codex'} empty={empty} input={composerInput} />
 

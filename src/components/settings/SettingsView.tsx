@@ -28,7 +28,7 @@ import { accountSelectionPending, catalogModels, useStore, type SettingsSection 
 import { RequestEpoch } from '../../lib/requestEpoch';
 import { api, errorText } from '../../lib/ipc';
 import { useQuota } from '../../state/quota';
-import { codexPlan, summarize, quotaReadingLabel } from '../../lib/quota';
+import { codexPlan, summarize, quotaReadingLabel, windowLabel } from '../../lib/quota';
 import type { AgentId, Intensity } from '../../lib/types';
 import { DEFAULT_BACKGROUND } from '../../lib/background';
 import { saveBackgroundPreferences } from '../../state/backgroundPreferences';
@@ -833,7 +833,7 @@ function CodexQuota() {
   }, [active, switching, refresh]);
   // Durante un cambio de cuenta no se reutiliza una lectura perteneciente a otra identidad.
   const data = quota.accountId === active && !switching ? quota.data : null;
-  const windows = quota.accountId === active && !switching ? quota.windows : [];
+  const windows = quota.accountId === active && !switching ? quota.windows.map(w => ({ ...w, label: windowLabel(w.windowDurationMins) })) : [];
   const plan = codexPlan(data);
   const summary = summarize(windows, { now: Date.now(), loading: switching || quota.loading, error: quota.accountId === active && !!quota.error });
   return (

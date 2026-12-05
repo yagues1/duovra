@@ -63,7 +63,7 @@ export async function v1017Steps({ step, page, invoke, until, result, out, evide
     const waitPanel = () => until(() => page.evaluate(() => !!document.querySelector('#workbench[open]')), 'Workbench visible', 8000);
     const startFrames = () => page.evaluate(() => {
       window.phase6cFrames = [];
-      const measure = t => {
+      const measure = t => setTimeout(() => {
         const rect = selector => {
           const element = document.querySelector(selector);
           if (!element?.getClientRects().length) return null;
@@ -73,7 +73,7 @@ export async function v1017Steps({ step, page, invoke, until, result, out, evide
         window.phase6cFrames.push({ t, chat: rect('.chat-stage'), composer: rect('.composer'),
           panel: rect('#workbench'), capsule: rect('.title-capsule'), pet: rect('.mascot-actor') });
         if (window.phase6cFrames.length < 50) requestAnimationFrame(measure);
-      };
+      }, 0);
       requestAnimationFrame(measure);
     });
     const readFrames = () => until(() => page.evaluate(() => window.phase6cFrames?.length === 50 ? window.phase6cFrames : null), '50 cuadros WebView2', 10000);
@@ -102,6 +102,7 @@ export async function v1017Steps({ step, page, invoke, until, result, out, evide
     assert(await page.evaluate(() => document.activeElement?.closest('.settings-dialog') && !document.querySelector('#workbench')?.matches(':modal')));
     await page.keyboard.press('Escape');
     await until(() => page.evaluate(() => !document.querySelector('.settings-dialog:modal')), 'Escape cierra Ajustes', 5000);
+    await until(() => page.evaluate(() => !!document.querySelector('#workbench:modal')), 'Workbench recupera modalidad', 5000);
     await page.keyboard.press('Escape');
     await until(() => page.evaluate(() => !document.querySelector('#workbench:modal')), 'Escape cierra Workbench', 5000);
     writeFileSync(prefix + 'phase6c-frames.json', JSON.stringify(metrics, null, 2));

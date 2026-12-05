@@ -1132,8 +1132,14 @@ impl Db {
         for w in windows.values_mut() { if w.get("receivedAt").is_none() { w["receivedAt"] = json!(old_at); } }
         let mut accepted = false;
         for (key, w) in incoming["windows"].as_object().into_iter().flatten() {
-            let prior = windows.get(key).and_then(|v| v["receivedAt"].as_i64()).unwrap_or(0);
-            if at > prior || (at == prior && incoming["source"] != "get_usage") {
+            let Some(used) = w["usedPercent"].as_f64() else { continue };
+            let old_window = windows.get(key).unwrap_or(&Value::Null);
+            let prior = old_window["receivedAt"].as_i64().unwrap_or(0);
+            let reset = w["resetsAt"].as_i64();
+            let older_cycle = old_window["resetsAt"].as_i64().is_some_and(|old| reset.is_none_or(|next| next < old));
+            let uncertain_recovery = old_window["usedPercent"].as_f64().is_some_and(|old| old >= 100.0)
+                && used < 100.0 && (at <= prior || reset.is_none_or(|time| time <= at / 1000));
+            if !older_cycle && !uncertain_recovery && (at > prior || (at == prior && incoming["source"] != "get_usage")) {
                 let mut w = w.clone(); w["receivedAt"] = json!(at); windows.insert(key.clone(), w); accepted = true;
             }
         }

@@ -1,9 +1,9 @@
-import { Activity, CircleStop, ListChecks } from 'lucide-react';
+import { CircleStop, ListChecks } from 'lucide-react';
 import { useDuo } from '../../state/duo';
 import { isTerminal, phaseLabel, stateLabel, type DuoView } from '../../lib/duo';
 import { DuoGlyph } from '../duo/DuoGlyph';
 import { fmtTokens } from '../../lib/format';
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { activityLabel, deriveActivity } from '../../lib/activity';
 import { activityCountLabel, centerRows, centerSummary, isActive, subagentSummary, taskProgress, type CenterRow, type CenterStatus, type QueueOverview } from '../../lib/activityCenter';
@@ -47,29 +47,17 @@ export function besideDock(anchor: HTMLElement | null, align: 'top' | 'bottom' =
   return { x: r.right + 12, y: align === 'top' ? r.top : r.bottom };
 }
 
-/** Botón de Actividad del Dock (1.0.15): es el único acceso, en lugar del pie de la barra lateral. */
-export function ActivityButton() {
+/** La paleta conserva el acceso al centro global de actividad. */
+export function ActivityCenterHost() {
   const tr = useTr();
-  const ref = useRef<HTMLButtonElement>(null);
   const open = useActivityCenter((s) => s.open);
   const setOpen = useActivityCenter((s) => s.setOpen);
-  const count = useActiveCount();
-  const label = count ? activityCountLabel('activity', count) : tr('Actividad');
-  const point = useMemo(() => (open ? besideDock(ref.current) : undefined), [open]);
-  return (
-    <>
-      <button ref={ref} type="button" data-activity-center className="dock-btn" data-tip-side="right"
-        data-tip={label} aria-label={label} aria-expanded={open} aria-haspopup="dialog" data-active={open || undefined}
-        onClick={() => setOpen(!open)}>
-        <Activity size={20} strokeWidth={1.6} aria-hidden />
-        {count > 0 && <span className="activity-count" aria-hidden>{count}</span>}
-      </button>
-      <Popover open={open} onClose={() => setOpen(false)} anchor={ref.current} point={point} role="dialog" width={372}
-        ariaLabel={tr('Activity Center')} className="activity-center">
-        {open && <ActivityCenterBody close={() => setOpen(false)} />}
-      </Popover>
-    </>
-  );
+  const anchor = open ? document.getElementById('conversation-nav-toggle') : null;
+  const point = useMemo(() => besideDock(anchor), [anchor]);
+  return <Popover open={open} onClose={() => setOpen(false)} anchor={anchor} point={point} role="dialog" width={372}
+    ariaLabel={tr('Activity Center')} className="activity-center">
+    {open && <ActivityCenterBody close={() => setOpen(false)} />}
+  </Popover>;
 }
 
 function ActivityCenterBody({ close }: { close: () => void }) {

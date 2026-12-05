@@ -170,7 +170,8 @@
 /* El cajón de conversaciones (ventanas estrechas) se abre junto al Dock, no encima. */
 .nav-drawer { left: calc(var(--pane-gap) * 2 + var(--dock-w)); }
 
-.halo-orb[data-blocked] :is(.halo-ring, .halo-track) { stroke: var(--danger); }
+.halo-orb[data-blocked] :is(.halo-ring, .halo-track),
+.halo-orb .halo-track[data-exhausted] { stroke: var(--danger); }
 .halo-bar[data-blocked], .quota-track[data-blocked] { box-shadow: inset 0 0 0 1px var(--danger); }
 .halo-refresh > svg { display: block; flex: none; transform-origin: center; }
 .quota-refresh-icon { animation: quota-refresh-spin 900ms linear infinite paused; }

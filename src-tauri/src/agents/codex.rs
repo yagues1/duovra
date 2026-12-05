@@ -1043,6 +1043,9 @@ fn handle_notification(studio: &Arc<Studio>, server: &Arc<CodexServer>, method: 
                     json!({ "id": format!("retry-{}", crate::util::now_ms()), "kind": "notice", "status": "completed", "text": format!("Codex reintenta tras un error: {message}") }),
                 );
             } else {
+                if params["error"]["codexErrorInfo"] == "usageLimitExceeded" {
+                    studio.update_insights(&run, json!({ "usageLimitExceeded": true, "quotaIdentity": server.quota_identity.lock().clone() }));
+                }
                 run.state.lock().error = Some(message);
             }
         }

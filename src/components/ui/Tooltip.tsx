@@ -1,4 +1,4 @@
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, motion, useIsPresent } from 'motion/react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { SPRING } from '../../lib/motion';
@@ -122,11 +122,12 @@ export function TooltipHost() {
 
   return createPortal(
     <AnimatePresence>{tip && <Bubble key={tip.text + tip.side} tip={tip} />}</AnimatePresence>,
-    document.body,
+    tip?.el.closest('dialog:modal') ?? document.body,
   );
 }
 
 function Bubble({ tip }: { tip: Tip }) {
+  const present = useIsPresent();
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number; below: boolean; origin: string } | null>(null);
 
@@ -153,7 +154,7 @@ function Bubble({ tip }: { tip: Tip }) {
   return (
     <motion.div
       ref={ref}
-      id={TIP_ID}
+      id={present ? TIP_ID : undefined} aria-hidden={!present || undefined}
       role="tooltip"
       className="tooltip"
       // La posición se mide en useLayoutEffect, antes del primer pintado: nunca se ve fuera de sitio.

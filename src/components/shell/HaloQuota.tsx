@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useStore, accountSelectionPending } from '../../state/store';
 import { useClaudeQuota as useSharedClaudeQuota } from '../../hooks/useClaudeQuota';
 import { useQuota } from '../../state/quota';
-import { codexWindows, quotaBarLabel, summarize, quotaTone, quotaReadingLabel, formatQuotaPercent, type QuotaSummary, type QuotaWindowView } from '../../lib/quota';
+import { codexWindows, quotaBarLabel, summarize, quotaTone, quotaReadingLabel, windowLabel, formatQuotaPercent, type QuotaSummary, type QuotaWindowView } from '../../lib/quota';
 import type { AgentId } from '../../lib/types';
 import { AGENT_NAME, fmtRelative } from '../../lib/format';
 import { besideDock } from '../activity/ActivityCenter';
@@ -37,11 +37,6 @@ interface Detail {
   refreshing?: boolean;
 }
 
-function useNow(open: boolean) {
-  // Se recalcula al abrir y al cambiar los datos; sin temporizadores permanentes.
-  return useMemo(() => Date.now(), [open]);
-}
-
 function useClaudeQuota(): Detail {
   const q = useSharedClaudeQuota(true);
   return { summary: q.summary, note: q.note,
@@ -61,21 +56,20 @@ function useCodexQuota(): Detail {
     if (current.accountId === active && (current.data || current.loading)) return;
     void refreshCodex(active);
   }, [ready, active, switching, refreshCodex]);
-  const now = useNow(codex.receivedAt != null);
   const locale = useLocale();
   return useMemo(() => {
     // La identidad activa puede cambiar antes de que su lectura llegue al store compartido.
     const currentAccount = codex.accountId === active && !switching;
     const data = currentAccount ? codex.data : null;
-    const windows = currentAccount ? codex.windows.length ? codex.windows : codexWindows(data) : [];
+    const windows = currentAccount ? codex.windows.length ? codex.windows.map(w => ({ ...w, label: windowLabel(w.windowDurationMins) })) : codexWindows(data) : [];
     return {
-      summary: summarize(windows, { loading: switching || (codex.loading && !data), error: currentAccount && !!codex.error, now }),
+      summary: summarize(windows, { loading: switching || (codex.loading && !data), error: currentAccount && !!codex.error, now: Date.now() }),
       error: currentAccount ? codex.error : null,
       note: data && !windows.length ? tr('Codex no informa ventanas de uso para esta cuenta.') : null,
       refresh: () => { if (!accountSelectionPending('codex')) void refreshCodex(active); },
       refreshing: codex.loading,
     };
-  }, [codex, now, active, switching, refreshCodex, locale]);
+  }, [codex, active, switching, refreshCodex, locale]);
 }
 
 const fmtPct = formatQuotaPercent;
@@ -121,8 +115,8 @@ function HaloOrb({ agent, summary, detail }: { agent: AgentId; summary: QuotaSum
         aria-haspopup="dialog" aria-expanded={open} data-active={open || undefined} onClick={() => setOpen((o) => !o)}>
         <svg viewBox="0 0 56 56" className="halo-svg" aria-hidden focusable="false">
           <circle className="halo-bg" cx="28" cy="28" r="27" />
-          <circle className="halo-track" cx="28" cy="28" r={OUTER_R} strokeWidth="4" />
-          <circle className="halo-track halo-track-inner" cx="28" cy="28" r={INNER_R} strokeWidth="1.6" />
+          <circle className="halo-track" cx="28" cy="28" r={OUTER_R} strokeWidth="4" data-exhausted={outer?.remaining === 0 || undefined} />
+          <circle className="halo-track halo-track-inner" cx="28" cy="28" r={INNER_R} strokeWidth="1.6" data-exhausted={inner?.remaining === 0 || undefined} />
           {showData && outer && <Ring r={OUTER_R} c={OUTER_C} width={4} w={outer} main />}
           {showData && inner && <Ring r={INNER_R} c={INNER_C} width={1.6} w={inner} />}
           <g className="halo-glyph" transform="translate(17.2 17.2) scale(.9)">
@@ -148,7 +142,7 @@ function Ring({ r, c, width, w, main }: { r: number; c: number; width: number; w
 }
 
 function QuotaPanel({ agent, detail }: { agent: AgentId; detail: Detail }) {
-  const { summary } = detail;
+  const summary = summarize(detail.summary.windows, { now: Date.now(), loading: detail.refreshing, error: detail.summary.state === 'error' || !!detail.error || Object.values(detail.summary.reasons ?? {}).includes('error') });
   const now = Date.now();
   const badge = summary.state === 'fresh' ? 'ok' : summary.state === 'stale' ? 'warn' : summary.state === 'error' ? 'danger' : 'neutral';
   return (
@@ -188,6 +182,8 @@ function QuotaPanel({ agent, detail }: { agent: AgentId; detail: Detail }) {
       })}
       {detail.error && <p className="halo-note selectable" role="alert" data-tone="danger">{detail.error}</p>}
       {detail.note && <p className="halo-note">{detail.note}</p>}
+      {summary.weeklyBlocked && !summary.windows.some(w => w.windowDurationMins === 300) &&
+        <p className="halo-note">{tr('Ventana de 5 h')} · {tr('Datos no disponibles')} · {tr('Límite alcanzado')}</p>}
       {!summary.windows.length && !detail.note && !detail.error && summary.state !== 'loading' && <p className="halo-note">{tr('Datos no disponibles')}</p>}
     </div>
   );

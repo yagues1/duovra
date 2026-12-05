@@ -35,9 +35,17 @@ let claudePending: Promise<{ status: string }> | null = null;
 const EMPTY: CodexQuota = { data: null, windows: [], error: null, loading: false, accountId: null, receivedAt: null, epoch: 0 };
 
 const codexHistory = new Map<string | null, QuotaWindowView[]>();
+const codexIdentities = new Map<string | null, string>();
 function codexReading(accountId: string | null, data: Record<string, unknown>, epoch: number): CodexQuota {
   const receivedAt = Date.now();
-  const windows = mergeCodexWindows(codexHistory.get(accountId) ?? [], data, receivedAt);
+  const identity = typeof data.accountId === 'string' && data.accountId ? data.accountId : null;
+  const previousIdentity = codexIdentities.get(accountId);
+  let previous = codexHistory.get(accountId) ?? [];
+  if (identity) {
+    if (previousIdentity && previousIdentity !== identity) previous = [];
+    codexIdentities.set(accountId, identity);
+  }
+  const windows = mergeCodexWindows(previous, previousIdentity && !identity ? null : data, receivedAt);
   codexHistory.set(accountId, windows);
   return { data, windows, error: null, loading: false, accountId, receivedAt, epoch };
 }

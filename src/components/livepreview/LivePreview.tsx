@@ -259,8 +259,6 @@ function useNativeView(space: string, frame: RefObject<HTMLDivElement | null>, a
     }
     let raf = 0;
     let last = '';
-    let watch = 0;
-    const timers = new Set<number>();
     // Una WebView nativa siempre se pinta encima del HTML: se oculta mientras un diálogo modal de
     // Duovra está abierto o mientras un menú se superpone a su hueco (no por menús lejanos).
     const covered = (r: DOMRect) => {
@@ -270,56 +268,48 @@ function useNativeView(space: string, frame: RefObject<HTMLDivElement | null>, a
         return m.right > r.left && m.left < r.right && m.bottom > r.top && m.top < r.bottom;
       });
     };
+    const place = () => {
+      const el = frame.current;
+      const r = el?.getBoundingClientRect();
+      const visible = !!el && !!r && r.width > 2 && r.height > 2 && el.checkVisibility() && !covered(r);
+      const { device: simulated, zoom: scale } = view.current;
+      const b: Bounds | null = visible ? { x: r.left, y: r.top, width: r.width, height: r.height, cssWidth: window.innerWidth, zoom: scale, device: simulated } : null;
+      const key = JSON.stringify(b);
+      if (key === last) return;
+      last = key;
+      placeToasts(b);
+      void lpApi.bounds(space, b).catch(() => undefined);
+    };
     const sync = () => {
-      cancelAnimationFrame(raf);
-      raf = requestAnimationFrame(() => {
-        const el = frame.current;
-        const r = el?.getBoundingClientRect();
-        const visible = !!el && !!r && r.width > 2 && r.height > 2 && el.checkVisibility() && !covered(r);
-        // Un diálogo puede desaparecer sin mutación observable: React lo desmonta dentro de #root
-        // tras su animación de salida, después de que `open` ya se midiera. Mientras esté abierto se
-        // vuelve a medir, o la vista nativa seguiría oculta al cerrarlo (Ajustes, Escape).
-        if (!visible && !watch && document.querySelector('dialog[open]:not(#workbench)')) {
-          watch = window.setTimeout(() => { watch = 0; sync(); }, 250);
-        }
-        const { device: simulated, zoom: scale } = view.current;
-        const b: Bounds | null = visible ? { x: r.left, y: r.top, width: r.width, height: r.height, cssWidth: window.innerWidth, zoom: scale, device: simulated } : null;
-        placeToasts(b);
-        const key = JSON.stringify(b);
-        if (key === last) return;
-        last = key;
-        void lpApi.bounds(space, b).catch(() => undefined);
-      });
+      if (raf) return;
+      raf = requestAnimationFrame(() => { raf = 0; place(); });
     };
-    // Tras una animación (entrada de Workbench, vista ampliada) se vuelve a medir al terminar.
-    const settle = () => {
-      sync();
-      for (const delay of [280, 620]) {
-        const t = window.setTimeout(() => { timers.delete(t); sync(); }, delay);
-        timers.add(t);
-      }
-    };
-    resync.current = settle;
-    settle();
-    const ro = new ResizeObserver(sync);
+    resync.current = sync;
+    sync();
+    const ro = new ResizeObserver(place);
     if (frame.current) ro.observe(frame.current);
-    const mo = new MutationObserver(sync);
-    mo.observe(document.body, { subtree: true, attributes: true, attributeFilter: ['open', 'data-state'] });
-    mo.observe(document.body, { childList: true });
-    // Los menús abiertos desde Workbench se montan dentro de su diálogo, no en `body`.
     const workbench = document.getElementById('workbench');
-    if (workbench) mo.observe(workbench, { childList: true });
+    if (workbench) ro.observe(workbench);
+    const overlay = 'dialog, .popover';
+    const mo = new MutationObserver((records) => {
+      const affected = records.some((record) => record.type === 'attributes'
+        ? record.target instanceof Element && record.target.matches(overlay)
+        : [...record.addedNodes, ...record.removedNodes].some((node) =>
+          node instanceof Element && (node.matches(overlay) || node.querySelector(overlay))));
+      if (affected) sync();
+    });
+    mo.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['open', 'data-state'] });
     window.addEventListener('resize', sync);
     window.addEventListener('animationend', sync, true);
+    window.addEventListener('transitionend', sync, true);
     return () => {
       resync.current = () => undefined;
       cancelAnimationFrame(raf);
-      window.clearTimeout(watch);
-      timers.forEach((t) => window.clearTimeout(t));
       ro.disconnect();
       mo.disconnect();
       window.removeEventListener('resize', sync);
       window.removeEventListener('animationend', sync, true);
+      window.removeEventListener('transitionend', sync, true);
       placeToasts(null);
       void lpApi.bounds(space, null).catch(() => undefined);
     };
