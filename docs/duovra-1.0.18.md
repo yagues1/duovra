@@ -49,7 +49,7 @@ Antes de modificar cualquier superficie se verificaron y conservan íntegros los
 | 19 | Continuación automática de Codex | Fase 5 | Completada (pendiente verificación con cuenta real) | Corregido soporte para perfil predeterminado (`accountId: null`) en `QuotaNotice.tsx`, `store.ts`, `commands.rs` y `agents/queue.rs` conservando todas las guardas de seguridad |
 | 20 | Cuotas agotadas | Fase 5 | Completada (pendiente verificación visual) | Bloqueo semanal marca todas las ventanas generales como indisponibles en gris neutro (`--quota-exhausted`, `data-blocked`) sin falsear el porcentaje usado |
 | 21 | Cinco conversaciones recientes por carpeta (Mostrar más / menos) | Fase 1 | Verificada (1.0.17) | `ConversationRows` en `Sidebar.tsx` |
-| 22 | Preferencias habituales de esfuerzo y permisos | Fase 7 | Pendiente | — |
+| 22 | Preferencias habituales de esfuerzo y permisos | Fase 7 | Completada | Re-resolución de `resolvePrefs` y aplicación de permisos habituales seguros en conversaciones provisionales reutilizadas (`store.ts`), respaldo `defaults.effort.<agent>` en `ModelPicker.tsx`; tests en `dailyPhase6c.test.ts` (9/9) |
 | 23 | Eliminación del fondo resaltado del selector de permisos peligrosos | Fase 1 | Verificada (1.0.17) | `.perm-btn[data-risk='danger']` neutro en `composer.css` |
 | 24 | Fondos neutros en los bloques técnicos del chat | Fase 1 | Verificada (1.0.17) | `--surface-sunken` / `--surface-hover` en `conversation.css` |
 | 25 | Traducción de los estados de las conversaciones | Fase 1 | Verificada (1.0.17) | `permiso`, `espera`, `parando`, `activo` con `tr()` en `Sidebar.tsx` y `en.ts` |

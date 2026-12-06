@@ -691,7 +691,9 @@ export const useStore = create<State>((set, get) => ({
       activeConversationId: id, activeProjectId: conv.projectId, activeWorktreeId: space, view: 'chat', settingsOpen: false, navDrawer: false, chatFind: null,
       focusConversationId: focusHeading ? id : null,
       activityFinish: s.activeConversationId === id ? s.activityFinish : undefined,
-      prefs: s.prefs[id] ? s.prefs : { ...s.prefs, [id]: resolvePrefs(conv, s) },
+      prefs: s.prefs[id] && !(conv.started === false && !conv.lastModel && !conv.agentPrefs)
+        ? s.prefs
+        : { ...s.prefs, [id]: resolvePrefs(conv, s) },
       // Workbench nunca mezcla espacios: al cambiar de proyecto o de worktree se cierran sus pestañas.
       ...(s.activeProjectId !== conv.projectId || s.activeWorktreeId !== space ? { panel: { ...s.panel, tabs: [], active: null } }
         : s.activeConversationId !== id ? { panel: closeConversationWidgets(s.panel) } : {}),
@@ -782,6 +784,26 @@ export const useStore = create<State>((set, get) => ({
       const reusable = [state.conversations.find((c) => c.id === state.activeConversationId), ...state.conversations]
         .find((c): c is Conversation => c?.projectId === pid && (c.worktreeId ?? null) === wid && isAbandonable(c, state));
       if (reusable) {
+        if (reusable.started === false) {
+          if (!reusable.lastModel && !reusable.agentPrefs) {
+            const resolved = resolvePrefs(reusable, get());
+            set((s) => ({ prefs: { ...s.prefs, [reusable.id]: resolved } }));
+          }
+          for (const agent of ['claude', 'codex'] as const) {
+            if (reusable.permissionPrefs?.[agent]) continue;
+            const habitual = habitualPermission(get().settings, agent);
+            if (!habitual) continue;
+            // Las opciones que requieren confirmación se proponen en el compositor.
+            if (habitual.mode === 'bypassPermissions' || habitual.sandbox === 'danger-full-access' || habitual.approval === 'never') continue;
+            try {
+              await api.setConversationPermissions(reusable.id, agent, habitual);
+              set((s) => ({ conversations: s.conversations.map((c) => c.id === reusable.id
+                ? { ...c, permissionPrefs: { ...c.permissionPrefs, [agent]: habitual } } : c) }));
+            } catch (error) {
+              get().toast(errorText(error), 'error');
+            }
+          }
+        }
         if (reusable.id !== state.activeConversationId || state.view !== 'chat' || state.settingsOpen) await get().selectConversation(reusable.id);
         focusComposer();
         return;

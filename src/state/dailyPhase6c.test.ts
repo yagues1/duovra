@@ -162,3 +162,53 @@ describe('Fase 6D · vigencia de las cuotas', () => {
     expect(useQuota.getState().codex.windows[0]).toMatchObject({ usedPercent: 30, remaining: 0 });
   });
 });
+
+describe('Actuación 22 · preferencias habituales en flujos reales', () => {
+  it('recuerda el esfuerzo por proveedor y modelo al cambiar entre modelos y al reutilizar una conversación vacía', async () => {
+    vi.spyOn(api, 'setSetting').mockResolvedValue(undefined);
+    vi.spyOn(api, 'setConversationPrefs').mockResolvedValue(undefined);
+    vi.spyOn(api, 'setConversationPermissions').mockResolvedValue(undefined);
+    vi.spyOn(api, 'listMessages').mockResolvedValue({ messages: [], sessions: [] });
+    vi.spyOn(api, 'messageQueue').mockResolvedValue({ entries: [], pauseReason: null } as never);
+    const existing = conversation('existing', { lastAgent: 'codex', lastModel: 'gpt-6-luna', lastEffort: 'low', started: true });
+    const provisional = conversation('empty', { started: false, lastAgent: null, lastModel: null, lastEffort: null });
+    useStore.setState({
+      activeProjectId: 'p',
+      activeConversationId: 'existing',
+      conversations: [provisional, existing],
+      projects: [{ id: 'p', name: 'QA', path: 'C:/fixture', createdAt: 1, updatedAt: 1 }],
+      catalogs: {
+        codex: {
+          source: 'fixture',
+          models: [
+            { id: 'gpt-6-luna', label: 'Luna', efforts: ['low', 'medium', 'high'], defaultEffort: 'medium', isDefault: true },
+            { id: 'gpt-6-sol', label: 'Sol', efforts: ['low', 'high'], defaultEffort: 'low' },
+          ],
+        },
+        claude: {
+          source: 'fixture',
+          models: [{ id: 'claude-haiku-5-5', label: 'Haiku', efforts: ['low', 'medium'], defaultEffort: 'medium', isDefault: true }],
+        },
+      },
+      prefs: {
+        existing: { agent: 'codex', model: 'gpt-6-luna', effort: 'low' },
+        empty: { agent: 'codex', model: 'gpt-6-luna', effort: 'medium' },
+      },
+      settings: { [permissionKey('codex')]: { 'workspace-write/on-request': 2 }, [permissionKey('claude')]: { bypassPermissions: 5 } },
+    });
+    // Guardar esfuerzo en una conversación nueva/otra actualiza settings al instante.
+    useStore.getState().setPrefs('existing', { effort: 'high' });
+    expect(useStore.getState().settings[effortKey('codex', 'gpt-6-luna')]).toBe('high');
+    // Reutilizar la conversación provisional vacía recoge el último esfuerzo y el permiso seguro habitual.
+    await useStore.getState().newConversation();
+    expect(useStore.getState().activeConversationId).toBe('empty');
+    expect(useStore.getState().prefs.empty).toEqual({ agent: 'codex', model: 'gpt-6-luna', effort: 'high' });
+    expect(useStore.getState().conversations.find((c) => c.id === 'empty')?.permissionPrefs?.codex).toEqual({ sandbox: 'workspace-write', approval: 'on-request' });
+    expect(useStore.getState().conversations.find((c) => c.id === 'empty')?.permissionPrefs?.claude).toBeUndefined();
+    // La conversación existente conserva su propia preferencia explícita sin alterarse al reiniciar.
+    const restarted = conversation('new-after-restart', { started: false });
+    expect(resolvePrefs(existing, useStore.getState())).toEqual({ agent: 'codex', model: 'gpt-6-luna', effort: 'low' });
+    expect(resolvePrefs(conversation('untouched', { lastAgent: 'codex', lastModel: 'gpt-6-sol', lastEffort: 'low', started: true }), useStore.getState())).toEqual({ agent: 'codex', model: 'gpt-6-sol', effort: 'low' });
+    expect(resolvePrefs(restarted, useStore.getState())).toEqual({ agent: 'codex', model: 'gpt-6-luna', effort: 'high' });
+  });
+});

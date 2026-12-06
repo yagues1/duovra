@@ -63,8 +63,10 @@ export function ModelPicker({ conv, onDone }: { conv: Conversation; onDone: () =
     setMore(value);
   };
   const pick = (m: ModelInfo) => {
-    const saved = rememberedEffort(useStore.getState().settings, prefs.agent, m);
-    const effort = m.id === prefs.model ? prefs.effort : saved !== undefined ? saved : m.defaultEffort ?? null;
+    const settings = useStore.getState().settings;
+    const saved = rememberedEffort(settings, prefs.agent, m);
+    const fallback = settings[`defaults.effort.${prefs.agent}`] as string | undefined;
+    const effort = m.id === prefs.model ? prefs.effort : saved !== undefined ? saved : fallback && m.efforts.includes(fallback) ? fallback : m.defaultEffort ?? null;
     setPrefs(conv.id, { model: m.id, effort }, prefs);
     onDone();
   };
