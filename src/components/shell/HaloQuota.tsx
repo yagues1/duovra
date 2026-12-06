@@ -103,7 +103,7 @@ const OUTER_C = 2 * Math.PI * OUTER_R;
 const INNER_C = 2 * Math.PI * INNER_R;
 
 function windowBlocked(w: QuotaWindowView, summary: QuotaSummary) {
-  return w.remaining === 0 || !!summary.weeklyBlocked && w.windowDurationMins === 300;
+  return w.remaining === 0 || !!summary.weeklyBlocked && w.scope !== 'specific';
 }
 
 function HaloOrb({ agent, summary, detail }: { agent: AgentId; summary: QuotaSummary; detail: Detail }) {
@@ -172,6 +172,15 @@ function QuotaPanel({ agent, detail }: { agent: AgentId; detail: Detail }) {
         const reading = quotaReadingLabel(summary, w.key);
         const tone = blocked ? 'exhausted' : quotaTone(w.remaining);
         const renewed = w.resetsAt != null && w.resetsAt * 1000 < now;
+        const resetText = w.resetsAt == null ? tr('{agent} no informa la renovación', { agent: AGENT_NAME[agent] })
+          : renewed ? tr('Se renovó {date}', { date: fmtRelative(w.resetsAt * 1000) })
+          : tr('Se renueva {date}', { date: `${fmtRelative(w.resetsAt * 1000)} · ${fmt.dateTime(w.resetsAt * 1000, { weekday: 'short', hour: '2-digit', minute: '2-digit' })}` });
+        const meta = [
+          w.receivedAt ? tr('Última lectura: {date}', { date: fmtRelative(w.receivedAt) }) : '',
+          resetText,
+          reading,
+          blocked ? tr('Límite alcanzado') : '',
+        ].filter(Boolean).join(' · ');
         return (
           <div key={w.key} className="halo-row">
             <div className="halo-row-top">
@@ -179,14 +188,7 @@ function QuotaPanel({ agent, detail }: { agent: AgentId; detail: Detail }) {
               <span className="tabular-nums halo-row-pct" data-tone={summary.reasons?.[w.key] && !blocked ? undefined : tone}>{tr('{pct} restante', { pct: fmtPct(remaining) })}</span>
             </div>
             <div className="halo-bar" tabIndex={0} role="meter" aria-valuenow={remaining} aria-valuetext={quotaBarLabel(w, reading, blocked)} aria-valuemin={0} aria-valuemax={100} aria-label={w.label} data-tip={quotaBarLabel(w, reading, blocked)} data-blocked={blocked || undefined}><span data-tone={summary.reasons?.[w.key] && !blocked ? undefined : tone} style={{ transform: `scaleX(${remaining / 100})` }} /></div>
-            <div className="halo-row-sub">
-              {w.receivedAt && <span>{tr('Última lectura: {date}', { date: fmtRelative(w.receivedAt) })} · </span>}
-              {w.resetsAt == null ? tr('{agent} no informa la renovación', { agent: AGENT_NAME[agent] })
-                : renewed ? tr('Se renovó {date}', { date: fmtRelative(w.resetsAt * 1000) })
-                : tr('Se renueva {date}', { date: `${fmtRelative(w.resetsAt * 1000)} · ${fmt.dateTime(w.resetsAt * 1000, { weekday: 'short', hour: '2-digit', minute: '2-digit' })}` })}
-              {reading && ' · ' + reading}
-              {blocked && ' · ' + tr('Límite alcanzado')}
-            </div>
+            <div className="halo-row-sub">{meta}</div>
           </div>
         );
       })}

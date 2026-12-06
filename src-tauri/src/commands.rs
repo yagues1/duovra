@@ -372,8 +372,7 @@ pub async fn submit_message(
     continuation: Option<(String, i64, String)>,
 ) -> Res<Value> {
     if let Some((message_id, blocked_until, provider_account_id)) = continuation {
-        let account = account_id.as_deref().ok_or_else(|| "No hay una cuenta autorizada.".to_string())?;
-        return studio.inner().continue_after_quota(request, account, &message_id, blocked_until, &provider_account_id).await.map_err(e);
+        return studio.inner().continue_after_quota(request, account_id.as_deref(), &message_id, blocked_until, &provider_account_id).await.map_err(e);
     }
     studio.inner().submit(&id, request, account_id.as_deref()).await.map_err(e)
 }

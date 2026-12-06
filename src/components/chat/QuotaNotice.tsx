@@ -14,7 +14,7 @@ const consumedTurns = new Set<string>();
 type Authorization = { key: string; until: number; after: number; providerAccountId: string };
 type FollowUp = 'waiting' | 'unavailable' | 'unconfirmed' | 'sendUnconfirmed';
 
-function recoveryAvailable(codex: ReturnType<typeof useQuota.getState>['codex'], armed: Authorization, account: string) {
+function recoveryAvailable(codex: ReturnType<typeof useQuota.getState>['codex'], armed: Authorization, account: string | null) {
   const official = codex.official;
   if (codex.accountId !== account || codex.providerAccountId !== armed.providerAccountId || codex.error
     || !official || official.observation <= armed.after
@@ -45,7 +45,7 @@ export function QuotaNotice({ conversation, last }: { conversation: Conversation
   const providerAccountId = official?.data.accountId as string | undefined;
   const report = codexWindows(official?.data).find(w => w.windowDurationMins === 300);
   const blockedUntil = window?.exhausted?.official && window.exhausted.resetsAt === report?.resetsAt ? report?.resetsAt : null;
-  const eligible = active && agent === 'codex' && account && !switching && signature && last?.agent === 'codex' && last.status === 'failed';
+  const eligible = active && agent === 'codex' && !switching && signature && last?.agent === 'codex' && last.status === 'failed';
   const [verified, setVerified] = useState('');
   const key = eligible ? JSON.stringify([conversation.id, account, last.id, signature]) : '';
   const turn = JSON.stringify([conversation.id, last?.id]);
@@ -56,12 +56,12 @@ export function QuotaNotice({ conversation, last }: { conversation: Conversation
     let live = true;
     void api.runInsights(last.id).then((value) => {
       const turn = value?.details as Record<string, unknown> | undefined;
-      if (live && turn?.usageLimitExceeded === true && turn.accountId === account && typeof turn.sessionId === 'string' && typeof turn.quotaIdentity === 'string') setVerified(key);
+      if (live && turn?.usageLimitExceeded === true && (turn.accountId ?? null) === account && typeof turn.sessionId === 'string' && typeof turn.quotaIdentity === 'string') setVerified(key);
     }, () => undefined);
     return () => { live = false; };
   }, [key, last, account, verified, blockedUntil]);
 
-  const invalid = !!armed && (key !== armed.key || running || !account
+  const invalid = !!armed && (key !== armed.key || running
     || codex.accountId !== account || codex.providerAccountId !== armed.providerAccountId);
 
   useEffect(() => {
@@ -71,7 +71,7 @@ export function QuotaNotice({ conversation, last }: { conversation: Conversation
   }, [armed, invalid, turn]);
 
   useEffect(() => {
-    if (!armed || invalid || !account || !last || consumedTurns.has(turn) || !recoveryAvailable(codex, armed, account)) return;
+    if (!armed || invalid || !last || consumedTurns.has(turn) || !recoveryAvailable(codex, armed, account)) return;
     consumedTurns.add(turn);
     setArmed(null);
     setFollowUp(null);
@@ -83,7 +83,7 @@ export function QuotaNotice({ conversation, last }: { conversation: Conversation
   }, [armed, invalid, account, codex, last, turn, conversation.id]);
 
   useEffect(() => {
-    if (!armed || invalid || !account) return;
+    if (!armed || invalid) return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout>;
     let attempts = 0;

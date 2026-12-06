@@ -24,10 +24,11 @@ export function useClaudeQuota(poll = false) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     if (!poll || !ready || switching) return;
-    void refresh();
-    const timer = window.setInterval(() => { setNow(Date.now()); void refresh(); }, 5 * 60_000);
+    // El sondeo experimental está desactivado hasta validarse con una cuenta real: solo se
+    // actualiza el reloj local para recalcular antigüedad y fechas de renovación sin invocar CLI.
+    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
     return () => window.clearInterval(timer);
-  }, [poll, ready, active, switching, refresh]);
+  }, [poll, ready, active, switching]);
   const snapshot = switching ? undefined : stored?.[active ?? 'default'];
   const status = query.accountId === active ? query.status : null;
   const windows = claudeWindows(snapshot);

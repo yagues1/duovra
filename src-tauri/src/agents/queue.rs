@@ -205,7 +205,7 @@ impl Studio {
 
     /// Continuación explícita de un único turno, fuera de la cola y del arranque de hilos.
     pub async fn continue_after_quota(
-        self: &Arc<Self>, mut req: SendRequest, account_id: &str, message_id: &str, blocked_until: i64, provider_account_id: &str,
+        self: &Arc<Self>, mut req: SendRequest, account_id: Option<&str>, message_id: &str, blocked_until: i64, provider_account_id: &str,
     ) -> Result<Value> {
         let unavailable = || anyhow!("Ya no se puede continuar automáticamente este turno.");
         if req.agent != "codex" || req.text != "Contin\u{00fa}a" || !req.attachments.is_empty() || blocked_until <= 0 {
@@ -214,7 +214,7 @@ impl Studio {
         req.direct_only()?;
         req.validate()?;
         let target = self.active_provider_target("codex")?;
-        if target.account_id.as_deref() != Some(account_id) { return Err(unavailable()); }
+        if target.account_id.as_deref() != account_id { return Err(unavailable()); }
         let quota = super::codex::rate_limits(self, target.config_dir.clone()).await?;
         if !quota_recovered(&quota, blocked_until, crate::util::now_ms() / 1000, provider_account_id) { return Err(unavailable()); }
         let _gate = self.lifecycle.lock();
@@ -231,7 +231,7 @@ impl Studio {
         if last.id != message_id || last.status != "failed" || last.agent.as_deref() != Some("codex")
             || session.account_id != target.account_id || session.uncertain_seq.is_some()
             || turn["sessionId"].as_str() != Some(session.session_id.as_str())
-            || turn["accountId"].as_str() != Some(account_id) || turn["usageLimitExceeded"] != true
+            || turn["accountId"].as_str() != account_id || turn["usageLimitExceeded"] != true
             || turn["quotaIdentity"] != super::codex::quota_identity(provider_account_id)
             || turn["requestedModel"] != json!(req.model) || turn["requestedEffort"] != json!(req.effort)
             || turn["requestedSpeed"] != json!(req.speed) || turn["requestedPermissions"] != json!(req.permissions)

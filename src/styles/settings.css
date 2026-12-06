@@ -804,9 +804,11 @@
 .account-active-identity > span { color: var(--text-tertiary); font: var(--fs-xs) var(--font-mono); }
 .account-management { padding: 8px 0 12px; border-top: 1px solid var(--hairline); }
 .account-management > summary { cursor: pointer; color: var(--text-secondary); font-size: var(--fs-sm); }
-.settings-provider-quota { padding: 9px 0 12px; border-top: 1px solid var(--hairline); }
-.settings-quota-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; font-size: var(--fs-sm); }
-.settings-quota-heading h4 { margin: 0; color: var(--text-secondary); font-size: var(--fs-xs); font-weight: 600; }
+.settings-provider-quota { padding: 10px 0 12px; border-top: 1px solid var(--hairline); }
+.settings-quota-heading { display: flex; flex-wrap: nowrap; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; font-size: var(--fs-sm); }
+.settings-quota-heading h4 { flex: 1; min-width: 0; margin: 0; color: var(--text-secondary); font-size: var(--fs-xs); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.settings-quota-actions { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.quota-refresh-btn { width: 26px; height: 26px; flex: none; }
 .settings-quota-heading strong { font-weight: 550; }
 .settings-quota-row { padding: 9px 0; }
 .account-option > button > span { overflow-wrap: anywhere; }

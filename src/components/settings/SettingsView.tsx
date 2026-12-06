@@ -840,10 +840,15 @@ function CodexQuota() {
     <div className="settings-provider-quota">
       <div className="settings-quota-heading">
         <h4>{tr('Cuota de Codex')}</h4>
-        <button type="button" className="btn-icon" aria-label={tr('Actualizar cuota')} data-tip={tr('Actualizar cuota')} disabled={quota.loading || switching} onClick={() => void refresh(active)}><RefreshCw size={13} aria-hidden className={quota.loading ? 'animate-spin' : undefined} /></button>
+        <div className="settings-quota-actions">
+          <QuotaStateBadge state={summary.state} exhausted={summary.remaining === 0} refreshing={quota.loading} />
+          <button type="button" className="btn-icon quota-refresh-btn" aria-label={tr('Actualizar cuota')} data-tip={tr('Actualizar cuota')}
+            aria-busy={quota.loading || undefined} disabled={quota.loading || switching} onClick={() => void refresh(active)}>
+            <RefreshCw size={13} aria-hidden className="quota-refresh-icon" />
+          </button>
+        </div>
       </div>
-      <QuotaStateBadge state={summary.state} exhausted={summary.remaining === 0} refreshing={quota.loading} />
-      {summary.windows.map((w) => <QuotaBar key={w.key} w={w} stale={!!summary.reasons?.[w.key]} readingNote={quotaReadingLabel(summary, w.key)} blocked={summary.weeklyBlocked && w.windowDurationMins === 300} />)}
+      {summary.windows.map((w) => <QuotaBar key={w.key} w={w} stale={!!summary.reasons?.[w.key]} readingNote={quotaReadingLabel(summary, w.key)} blocked={!!summary.weeklyBlocked && w.scope !== 'specific'} />)}
       {summary.state === 'loading' && <p className="text-[13px] muted">{tr('Consultando a Codex App Server…')}</p>}
       {quota.error && quota.accountId === active && <p className="selectable text-[13px]" role="alert" style={{ color: 'var(--danger)' }}>{quota.error}</p>}
       {!windows.length && data && <p className="text-[13px] muted">{tr('Codex no informa ventanas de uso para esta cuenta.')}</p>}
@@ -866,17 +871,26 @@ function ClaudeQuota() {
   const others = Object.entries(stored ?? {}).filter(([key]) => key !== (activeId ?? 'default'));
   return (
     <div className="settings-provider-quota">
-      <div className="settings-quota-heading"><h4>{tr('Cuota de Claude Code')}</h4>{summary.remaining == null && windows.length ? <Badge tone="neutral">{tr('Cuota global desconocida')}</Badge> : <QuotaStateBadge state={summary.state} exhausted={summary.remaining === 0} />}<button type="button" className="btn-icon" aria-label={tr('Actualizar cuota')} disabled={loading} onClick={() => void refresh()}><RefreshCw size={13} aria-hidden /></button></div>
+      <div className="settings-quota-heading">
+        <h4>{tr('Cuota de Claude Code')}</h4>
+        <div className="settings-quota-actions">
+          {summary.remaining == null && windows.length ? <Badge tone="neutral">{tr('Cuota global desconocida')}</Badge> : <QuotaStateBadge state={summary.state} exhausted={summary.remaining === 0} refreshing={loading} />}
+          <button type="button" className="btn-icon quota-refresh-btn" aria-label={tr('Actualizar cuota')} data-tip={tr('Actualizar cuota')}
+            aria-busy={loading || undefined} disabled={loading} onClick={() => void refresh()}>
+            <RefreshCw size={13} aria-hidden className="quota-refresh-icon" />
+          </button>
+        </div>
+      </div>
       {note && <p className="text-[12px] faint" role="status">{note}</p>}
       {!snapshot ? (
         <p className="text-[13px] leading-relaxed muted">
           {tr('Claude Code comunica el uso de la suscripción al terminar cada respuesta. Aparecerá aquí después del primer turno con esta cuenta. Con una API key o un proveedor en la nube puede no comunicarse.')}
         </p>
       ) : <>
-        {summary.windows.map((w) => <QuotaBar key={w.key} w={w} stale={!!summary.reasons?.[w.key]} readingNote={quotaReadingLabel(summary, w.key)} blocked={summary.weeklyBlocked && w.windowDurationMins === 300} />)}
+        {summary.windows.map((w) => <QuotaBar key={w.key} w={w} stale={!!summary.reasons?.[w.key]} readingNote={quotaReadingLabel(summary, w.key)} blocked={!!summary.weeklyBlocked && w.scope !== 'specific'} />)}
         {!windows.length && <p className="text-[13px] muted">{tr('El último evento no incluía porcentajes de uso (estado: {status}).', { status: snapshot.status ?? tr('desconocido') })}</p>}
       </>}
-      {others.length > 0 && <p className="mb-1 text-[12px] faint">{others.length === 1 ? tr('También hay datos de otra cuenta; se muestran al activarla.') : tr('También hay datos de {n} otras cuentas; se muestran al activarlas.', { n: others.length })}</p>}
+      {!windows.length && others.length > 0 && <p className="mb-1 text-[12px] faint">{others.length === 1 ? tr('También hay datos de otra cuenta; se muestran al activarla.') : tr('También hay datos de {n} otras cuentas; se muestran al activarlas.', { n: others.length })}</p>}
     </div>
   );
 }

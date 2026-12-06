@@ -786,14 +786,14 @@ createInterface({ input: process.stdin }).on('line', line => {
     let req = sim.request(&sim.conversation, "codex", "Contin\u{00fa}a");
     for mode in ["unknown", "weekly", "wrong-account"] {
         std::fs::write(&control, mode).unwrap();
-        assert!(sim.studio.continue_after_quota(req.clone(), account, blocked, reset, "provider-fixture").await.is_err(), "{mode}");
+        assert!(sim.studio.continue_after_quota(req.clone(), Some(account), blocked, reset, "provider-fixture").await.is_err(), "{mode}");
     }
     std::fs::write(&control, "recovered").unwrap();
-    assert!(sim.studio.continue_after_quota(req.clone(), account, blocked, reset, "wrong-account").await.is_err());
-    let resumed = sim.studio.continue_after_quota(req.clone(), account, blocked, reset, "provider-fixture").await.unwrap();
+    assert!(sim.studio.continue_after_quota(req.clone(), Some(account), blocked, reset, "wrong-account").await.is_err());
+    let resumed = sim.studio.continue_after_quota(req.clone(), Some(account), blocked, reset, "provider-fixture").await.unwrap();
     let resumed_id = resumed["started"]["assistantMessage"]["id"].as_str().unwrap();
     assert_eq!(sim.finished(resumed_id).await.status, "done");
-    assert!(sim.studio.continue_after_quota(req, account, blocked, reset, "provider-fixture").await.is_err());
+    assert!(sim.studio.continue_after_quota(req, Some(account), blocked, reset, "provider-fixture").await.is_err());
     let records = std::fs::read_to_string(log).unwrap().lines().map(|line| serde_json::from_str::<Value>(line).unwrap()).collect::<Vec<_>>();
     assert_eq!(records.len(), 3);
     assert_eq!(records[2]["threadId"], "existing-thread");

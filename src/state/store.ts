@@ -51,7 +51,7 @@ export type ComposerRequestKind = 'agent' | 'model' | 'effort' | 'perm' | 'fast'
 export interface SendOptions {
   /** Interrumpir la ejecución activa y enviar este mensaje a continuación. */
   interrupt?: boolean;
-  continuation?: { messageId: string; blockedUntil: number; accountId: string; providerAccountId: string };
+  continuation?: { messageId: string; blockedUntil: number; accountId: string | null; providerAccountId: string };
   /** Revisión nativa de Codex. */
   review?: import('../lib/types').ReviewTarget;
   /** Comando de Claude Code elegido en el menú «/». */

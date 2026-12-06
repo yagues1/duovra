@@ -28,7 +28,7 @@ Antes de modificar cualquier superficie se verificaron y conservan íntegros los
 
 | ID | Actuación | Fase | Estado real | Notas técnicas |
 |---|---|---|---|---|
-| 01 | Cuota de Claude | Fase 5 | Pendiente | — |
+| 01 | Cuota de Claude | Fase 5 | Completada (limitación declarada) | Sondeo experimental desactivado (`claude_quota.rs`) al no poder validarse con cuenta real; retirado el auto-sondeo al abrir en `useClaudeQuota.ts` manteniendo reloj local y lecturas de turnos |
 | 02 | Selección de elementos en Live Preview | Fase 2 | Completada (pendiente verificación visual) | Retoque visual Liquid Glass en `PreviewNote.tsx` y `live-preview.css` conservando identidad y borrador |
 | 03 | Tarjeta de progreso de Duo | Fase 6 | Pendiente | — |
 | 04 | Rediseño de Datos y privacidad | Fase 1 | Verificada (1.0.17) | `TelemetryPrivacy.tsx`, `telemetry.ts` intactos |
@@ -44,16 +44,16 @@ Antes de modificar cualquier superficie se verificaron y conservan íntegros los
 | 14 | Resumen de archivos modificados | Fase 4 | Completada (pendiente verificación visual) | `ChangesSummary` en `Messages.tsx` activo también durante el turno (`items` en vivo), límite inicial de 5 y totales completos/parciales |
 | 15 | Nuevos iconos de Chat, Estadísticas y Ajustes del Dock | Fase 1 | Verificada (1.0.17) | `Dock.tsx` (`MessageCircle`, `ChartNoAxesCombined`, `Settings`) |
 | 16 | Eliminación de Actividad global del Dock | Fase 1 | Verificada (1.0.17) | `ActivityButton` retirado de `Dock.tsx` |
-| 17 | Porcentaje restante de cuotas | Fase 5 | Pendiente | — |
-| 18 | Estructura visual de cuotas | Fase 5 | Pendiente | — |
-| 19 | Continuación automática de Codex | Fase 5 | Pendiente | — |
-| 20 | Cuotas agotadas | Fase 5 | Pendiente | — |
+| 17 | Porcentaje restante de cuotas | Fase 5 | Completada (pendiente verificación visual) | Coherencia de porcentaje restante y tooltips entre `HaloQuota.tsx` y `QuotaBar.tsx` |
+| 18 | Estructura visual de cuotas | Fase 5 | Completada (pendiente verificación visual) | Cabecera unificada y estable sin saltos (`.halo-panel-head`, `.settings-quota-heading`, `.settings-quota-actions`) en `SettingsView.tsx`, `dock.css` y `settings.css` |
+| 19 | Continuación automática de Codex | Fase 5 | Completada (pendiente verificación con cuenta real) | Corregido soporte para perfil predeterminado (`accountId: null`) en `QuotaNotice.tsx`, `store.ts`, `commands.rs` y `agents/queue.rs` conservando todas las guardas de seguridad |
+| 20 | Cuotas agotadas | Fase 5 | Completada (pendiente verificación visual) | Bloqueo semanal marca todas las ventanas generales como indisponibles en gris neutro (`--quota-exhausted`, `data-blocked`) sin falsear el porcentaje usado |
 | 21 | Cinco conversaciones recientes por carpeta (Mostrar más / menos) | Fase 1 | Verificada (1.0.17) | `ConversationRows` en `Sidebar.tsx` |
 | 22 | Preferencias habituales de esfuerzo y permisos | Fase 7 | Pendiente | — |
 | 23 | Eliminación del fondo resaltado del selector de permisos peligrosos | Fase 1 | Verificada (1.0.17) | `.perm-btn[data-risk='danger']` neutro en `composer.css` |
 | 24 | Fondos neutros en los bloques técnicos del chat | Fase 1 | Verificada (1.0.17) | `--surface-sunken` / `--surface-hover` en `conversation.css` |
 | 25 | Traducción de los estados de las conversaciones | Fase 1 | Verificada (1.0.17) | `permiso`, `espera`, `parando`, `activo` con `tr()` en `Sidebar.tsx` y `en.ts` |
-| 26 | Animación de refresco de cuotas | Fase 5 | Pendiente | — |
+| 26 | Animación de refresco de cuotas | Fase 5 | Completada (pendiente verificación visual) | Giro centrado y estable con `.quota-refresh-icon` (`transform-box: fill-box; transform-origin: center`) en Dock y Ajustes respetando movimiento reducido |
 | 27 | Transiciones de Workbench | Fase 3 | Completada (pendiente medición comparativa) | Transición solo con `opacity` y `translate` sobre el panel en `graphite.css`/`App.tsx`, eliminando interpolación CSS `@property` del ancho del chat |
 | 28 | Desplazamiento del chat | Fase 3 | Completada (pendiente medición/verificación visual) | Retirados `readingAnchor`, `followingOperation`, listeners de captura y compensación manual de `scrollTop` de 1.0.17 en `ChatView.tsx`; recuperado scroll directo de 1.0.16 conservando `overflow-anchor: none` en CSS |
 | 29 | Aura y Flujo | Fase 3 | Completada (pendiente medición/verificación visual) | Recuperados `MascotHost.tsx` y `mascot.css` de `v1.0.16` (coalescencia `rAF`, transiciones CSS de muelle, colocación binaria escenario/posada sin re-renders por cuadro) |
@@ -81,3 +81,12 @@ Antes de modificar cualquier superficie se verificaron y conservan íntegros los
 - `npm --prefix Duovra-1.0.18 run typecheck`: OK (código 0)
 - `npm --prefix Duovra-1.0.18 test`: 84 archivos, 552 pruebas en verde (incluye `localLinks.test.ts` 21/21 y `i18n.test.ts` 11/11)
 - `npm --prefix Duovra-1.0.18 run build`: OK (`vite build` en 5.44s)
+
+
+## Pruebas tras Bloque 4 (Fase 5 y Fase 7: 01, 17, 18, 19, 20, 22, 26)
+
+- `npm --prefix Duovra-1.0.18 run typecheck`: OK (código 0)
+- `npm --prefix Duovra-1.0.18 test`: 85 archivos, 555 pruebas en verde (incluye `QuotaSystem.test.tsx` 2/2 y `dailyPhase6c.test.ts` 9/9)
+- `npm --prefix Duovra-1.0.18 run build`: OK (`vite build` en 17.12s)
+- `cargo test --manifest-path Duovra-1.0.18/src-tauri/Cargo.toml --lib --locked duovra_1018`: OK (1 passed)
+- `cargo test --manifest-path Duovra-1.0.18/src-tauri/Cargo.toml --lib --locked phase6c_continuation`: OK (1 passed)
