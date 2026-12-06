@@ -29,13 +29,13 @@ Antes de modificar cualquier superficie se verificaron y conservan íntegros los
 | ID | Actuación | Fase | Estado real | Notas técnicas |
 |---|---|---|---|---|
 | 01 | Cuota de Claude | Fase 5 | Pendiente | — |
-| 02 | Selección de elementos en Live Preview | Fase 2 | Pendiente | Retoque visual conservando identidad y borrador |
+| 02 | Selección de elementos en Live Preview | Fase 2 | Completada (pendiente verificación visual) | Retoque visual Liquid Glass en `PreviewNote.tsx` y `live-preview.css` conservando identidad y borrador |
 | 03 | Tarjeta de progreso de Duo | Fase 6 | Pendiente | — |
 | 04 | Rediseño de Datos y privacidad | Fase 1 | Verificada (1.0.17) | `TelemetryPrivacy.tsx`, `telemetry.ts` intactos |
 | 05 | Selector Duo en Chat y Ajustes | Fase 6 | Pendiente | — |
 | 06 | Arranque maximizado y restauración de ventana | Fase 1 | Verificada (1.0.17) | `window_geometry.rs`, `lib.rs` intactos |
-| 07 | Imágenes de herramientas | Fase 2 | Pendiente | Agrupación dentro de `TurnActivity` y miniaturas compactas |
-| 08 | Desglose de operaciones | Fase 2 | Pendiente | Leyenda en una sola línea en `panel.css` |
+| 07 | Imágenes de herramientas | Fase 2 | Completada (pendiente verificación visual) | Agrupadas dentro de `TurnActivity`, ocultas y sin cargar si contraído, miniaturas compactas en `ToolImages.tsx`/`visual.css`; test en `TurnActivityImages.test.tsx` |
+| 08 | Desglose de operaciones | Fase 2 | Completada (pendiente verificación visual) | Leyenda en una sola línea en `panel.css` (`.ap-composition`/`.ap-legend`) con `@container (max-width: 300px)` |
 | 09 | Contadores de cambios | Fase 4 | Pendiente | WIP previo en worktree pendiente de revisión en Fase 4 |
 | 10 | Visor de diffs | Fase 4 | Pendiente | — |
 | 11 | Rendimiento de Workbench | Fase 3 | Pendiente | WIP previo en worktree pendiente de revisión en Fase 3 |
@@ -63,3 +63,9 @@ Antes de modificar cualquier superficie se verificaron y conservan íntegros los
 
 - `npm --prefix Duovra-1.0.18 run typecheck`: OK (código 0)
 - `npm --prefix Duovra-1.0.18 test`: 83 archivos, 549 pruebas en verde (Vitest)
+
+## Pruebas tras Bloque 1 (Fase 2)
+
+- `npm --prefix Duovra-1.0.18 run typecheck`: OK (código 0)
+- `npm --prefix Duovra-1.0.18 test`: 84 archivos, 551 pruebas en verde (incluye `TurnActivityImages.test.tsx`, 2/2)
+- `npm --prefix Duovra-1.0.18 run build`: OK (`vite build` en 5.53s)

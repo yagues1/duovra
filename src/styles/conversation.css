@@ -231,7 +231,8 @@ button.bubble-file:hover { background: var(--surface-hover); }
 .activity-alert { display: inline-flex; flex: none; align-items: center; gap: 4px; margin-left: auto; color: var(--danger); font-size: var(--fs-xs); white-space: nowrap; }
 .turn-op-count + .activity-alert { margin-left: 0; }
 .activity-meta { margin-left: auto; }
-.activity-alert + .activity-meta { margin-left: 0; }
+.turn-op-count + .activity-meta, .activity-alert + .activity-meta, .activity-meta + .activity-meta { margin-left: 0; }
+.activity-images-pill { display: inline-flex; align-items: center; gap: 4px; }
 .activity-chev { flex: none; margin-left: 2px; color: var(--text-faint); transition: transform 220ms var(--p-ease-out); }
 .activity-title + .activity-chev { margin-left: auto; }
 .activity-breakdown { margin: -2px 0 2px 40px; color: var(--text-tertiary); font-size: var(--fs-xs); }

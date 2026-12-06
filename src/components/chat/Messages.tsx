@@ -12,8 +12,6 @@ import { activeRoot, useStore } from '../../state/store';
 import { Mascot } from '../mascot/Mascot';
 import { Markdown, openFileTab } from './Markdown';
 import { openDiffTab } from './TimelineItems';
-import { ToolImages } from './ToolImages';
-import { Fragment } from 'react';
 import { TurnActivity } from './TurnActivity';
 import { layoutTurn } from '../../lib/turnActivity';
 import { findId } from '../../lib/conversationFind';
@@ -497,8 +495,8 @@ export const AssistantMessage = memo(function AssistantMessage({ m, run }: { m: 
           <TurnActivity items={[]} run={run} messageId={m.id} />
         )}
         {turn.segments.map((segment, index) => segment.kind === 'group' ? (
-          <Fragment key={segment.key}><TurnActivity items={segment.items} messageId={m.id} turnLive={live}
-            run={live && index === turn.segments.length - 1 ? run : undefined} /><ToolImages items={segment.items} message={m} /></Fragment>
+          <TurnActivity key={segment.key} items={segment.items} messageId={m.id} message={m} turnLive={live}
+            run={live && index === turn.segments.length - 1 ? run : undefined} />
         ) : segment.kind === 'decision' ? (
           <DecisionSegment key={segment.key} item={segment.item} message={m} live={live} />
         ) : segment.item.questions?.length ? (

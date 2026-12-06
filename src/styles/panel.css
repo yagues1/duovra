@@ -224,9 +224,18 @@
 [data-kind='edit'] { --k: var(--k-edit); }
 [data-kind='web'] { --k: var(--k-web); }
 [data-kind='tool'] { --k: var(--k-tool); }
-.ap-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0; padding: 0 2px; list-style: none; color: var(--text-secondary); font-size: var(--fs-xs); }
-.ap-legend li { display: inline-flex; align-items: center; gap: 6px; }
-.ap-legend i { width: 7px; height: 7px; border-radius: 2px; background: var(--k); }
+.ap-composition { flex: none; container-type: inline-size; }
+.ap-legend {
+  display: flex; flex-wrap: nowrap; align-items: center; gap: 4px 10px; margin: 0; padding: 0 2px;
+  list-style: none; color: var(--text-secondary); font-size: 11px; line-height: 1.3;
+  overflow-x: auto; scrollbar-width: none;
+}
+.ap-legend::-webkit-scrollbar { display: none; }
+.ap-legend li { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; flex: none; }
+.ap-legend i { width: 6px; height: 6px; border-radius: 2px; background: var(--k); flex: none; }
+@container (max-width: 300px) {
+  .ap-legend { flex-wrap: wrap; gap: 3px 8px; overflow-x: visible; }
+}
 .ap-blocks { display: inline-flex; gap: 2px; }
 .ap-blocks > i { width: 7px; height: 7px; border-radius: 1.5px; background: rgb(238 240 236 / .1); }
 .ap-blocks > i[data-t='add'] { background: var(--success); }

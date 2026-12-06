@@ -43,8 +43,13 @@ function Note({ selection }: { selection: NonNullable<ReturnType<typeof useLiveP
     finally { setBusy(false); }
   };
   return <section className="lp-note" aria-label={tr('Nota para el agente')} onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); cancel(); } }}>
-    <header><span>{selection.info.text.slice(0, 60)} · <code>{selection.info.selector}</code></span>
-      <button type="button" className="btn-icon" aria-label={tr('Cancelar selección')} onClick={cancel}><X size={13} aria-hidden /></button></header>
+    <header>
+      <span className="lp-note-target">
+        {selection.info.text.trim() && <span className="lp-note-text">{selection.info.text.slice(0, 60)}</span>}
+        <code className="lp-note-selector">{selection.info.selector}</code>
+      </span>
+      <button type="button" className="btn-icon" aria-label={tr('Cancelar selección')} onClick={cancel}><X size={13} aria-hidden /></button>
+    </header>
     <textarea className="selectable" rows={2} aria-label={tr('Nota para el agente')} value={note} maxLength={4000} onChange={(e) => update({ text: e.target.value })} />
     <div className="lp-note-actions">
       <label><input type="checkbox" checked={include} onChange={(e) => update({ include: e.target.checked, confirmed: false })} />{tr('Incluir captura')}</label>

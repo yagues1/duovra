@@ -12,7 +12,21 @@ export function ToolImages({ items, message }: { items: TimelineItem[]; message:
   const active = useStore((s) => s.activeConversationId === message.conversationId && s.activeProjectId === conv?.projectId);
   if (!conv || !active) return null;
   const space = spaceOf(conv);
-  return <>{items.some((item) => item.artifactError) && <p className="turn-error" role="status">{tr('No se pudo guardar la imagen de la herramienta.')}</p>}{items.flatMap((item) => (item.artifacts ?? []).map((ref) => <ToolImage key={`${space}:${message.conversationId}:${message.id}:${ref.id}`} artifact={ref} itemId={item.id} message={message} space={space} />))}</>;
+  const artifacts = items.flatMap((item) => (item.artifacts ?? []).map((ref) => ({ itemId: item.id, ref })));
+  const hasError = items.some((item) => item.artifactError);
+  if (!artifacts.length && !hasError) return null;
+  return (
+    <>
+      {hasError && <p className="turn-error" role="status">{tr('No se pudo guardar la imagen de la herramienta.')}</p>}
+      {artifacts.length > 0 && (
+        <div className="tool-images-grid">
+          {artifacts.map(({ itemId, ref }) => (
+            <ToolImage key={`${space}:${message.conversationId}:${message.id}:${ref.id}`} artifact={ref} itemId={itemId} message={message} space={space} />
+          ))}
+        </div>
+      )}
+    </>
+  );
 }
 
 function isCurrentOwner(message: Message, space: string) {
@@ -57,8 +71,8 @@ function ToolImage({ artifact, itemId, message, space }: { artifact: ArtifactRef
     <figcaption>{title}</figcaption>
     {error && <p role="status">{tr('Imagen no disponible')} <button type="button" onClick={() => setRetry((n) => n + 1)}>{tr('Reintentar')}</button></p>}
     <button ref={button} type="button" className="tool-image-open" disabled={!url} aria-label={tr('Ampliar imagen')} onClick={() => setExpanded(true)}>
-      {url ? <img src={url} alt={title} width={artifact.width} height={artifact.height} /> : <span style={{ display: 'block', height: Math.min(240, artifact.height), minWidth: 120 }} aria-hidden />}
-      <span>{artifact.mime === 'image/png' ? 'PNG' : 'JPEG'} · {artifact.width} × {artifact.height}<Expand size={14} aria-hidden /></span>
+      {url ? <img src={url} alt={title} width={artifact.width} height={artifact.height} /> : <span className="tool-image-placeholder" aria-hidden />}
+      <span>{artifact.mime === 'image/png' ? 'PNG' : 'JPEG'} · {artifact.width} × {artifact.height}<Expand size={12} aria-hidden /></span>
     </button>
     {expanded && <ImageDialog url={original} title={title} error={error} retry={() => setRetry((n) => n + 1)} close={() => { setExpanded(false); setOriginal(null); requestAnimationFrame(() => button.current?.focus({ preventScroll: true })); }} />}
   </figure>;
