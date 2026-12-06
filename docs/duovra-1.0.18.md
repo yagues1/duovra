@@ -1,0 +1,65 @@
+# Duovra 1.0.18 — Recovery & Refinement
+
+Documento de seguimiento técnico e inventario de las 30 actuaciones para la reconstrucción selectiva de **Duovra 1.0.18**.
+
+## Referencias oficiales y entorno de trabajo
+
+- **Repositorio**: `yagues1/duovra`
+- **Referencia `v1.0.16`**: `359ac7a233dba95f4d13cb9240ef10597b46f5c3` (referencia de rendimiento, fluidez y estabilidad visual)
+- **Referencia `v1.0.17`**: `4aa3fbac4c2472843f1c3bccbf2b7cdd0ae8b798` (base de migración, compatibilidad y correcciones de seguridad)
+- **Worktree de desarrollo**: `Duovra-1.0.18`
+- **Rama**: `feat/duovra-1.0.18`
+
+## Matriz de compatibilidad y seguridad preservada (Fase 0)
+
+Antes de modificar cualquier superficie se verificaron y conservan íntegros los contratos de datos y seguridad procedentes de 1.0.17:
+
+| Área | Garantía preservada |
+|---|---|
+| Base de datos y migraciones | Esquema SQLite compatible con `1.0.16` y `1.0.17` (`src-tauri/src/db.rs`, `src-tauri/src/db/fixtures/schema-1.0.16.sql`), tablas de conversaciones, mensajes, proyectos, worktrees, borradores e insights sin eliminaciones destructivas. |
+| Imágenes y artefactos | Aislamiento por conversación/mensaje/espacio, moderación y revocación de lecturas obsoletas (`src-tauri/src/db/artifacts.rs`, `src/lib/toolImageReads.ts`). |
+| Analizador de diffs y enlaces | Protección frente a ReDoS y validación estricta de rutas locales (`src/lib/localLinks.ts`, `src/lib/changes.ts`). |
+| Live Preview | Identidad de documento e instancia, protección frente a eventos obsoletos y conservación del borrador (`src/state/livePreview.ts`, `src/components/livepreview/PreviewNote.tsx`). |
+| Telemetría y privacidad | Consentimiento explícito, ramas híbrida/automática/opcional y estado pendiente sin atribución retroactiva (`src/lib/telemetry.ts`, `src/components/settings/TelemetryPrivacy.tsx`). |
+| Copias de seguridad y actualizaciones | Integridad de respaldo/restauración (`src-tauri/src/backup.rs`) y compatibilidad del flujo de distribución (`src/components/distribution/`). |
+| Procesos y sesiones Duo | Contención de procesos (`src-tauri/src/process_tree.rs`) y separación de sesiones/permisos de Duo (`src-tauri/src/duo/mod.rs`, `src-tauri/src/duo/handoff.rs`). |
+
+## Inventario de las 30 actuaciones
+
+| ID | Actuación | Fase | Estado real | Notas técnicas |
+|---|---|---|---|---|
+| 01 | Cuota de Claude | Fase 5 | Pendiente | — |
+| 02 | Selección de elementos en Live Preview | Fase 2 | Pendiente | Retoque visual conservando identidad y borrador |
+| 03 | Tarjeta de progreso de Duo | Fase 6 | Pendiente | — |
+| 04 | Rediseño de Datos y privacidad | Fase 1 | Verificada (1.0.17) | `TelemetryPrivacy.tsx`, `telemetry.ts` intactos |
+| 05 | Selector Duo en Chat y Ajustes | Fase 6 | Pendiente | — |
+| 06 | Arranque maximizado y restauración de ventana | Fase 1 | Verificada (1.0.17) | `window_geometry.rs`, `lib.rs` intactos |
+| 07 | Imágenes de herramientas | Fase 2 | Pendiente | Agrupación dentro de `TurnActivity` y miniaturas compactas |
+| 08 | Desglose de operaciones | Fase 2 | Pendiente | Leyenda en una sola línea en `panel.css` |
+| 09 | Contadores de cambios | Fase 4 | Pendiente | WIP previo en worktree pendiente de revisión en Fase 4 |
+| 10 | Visor de diffs | Fase 4 | Pendiente | — |
+| 11 | Rendimiento de Workbench | Fase 3 | Pendiente | WIP previo en worktree pendiente de revisión en Fase 3 |
+| 12 | Enlaces locales | Fase 4 | Pendiente | — |
+| 13 | Agrupación de comandos y operaciones fallidas | Fase 1 | Verificada (1.0.17) | `TurnActivity.tsx`, `turnActivity.ts` intactos |
+| 14 | Resumen de archivos modificados | Fase 4 | Pendiente | — |
+| 15 | Nuevos iconos de Chat, Estadísticas y Ajustes del Dock | Fase 1 | Verificada (1.0.17) | `Dock.tsx` (`MessageCircle`, `ChartNoAxesCombined`, `Settings`) |
+| 16 | Eliminación de Actividad global del Dock | Fase 1 | Verificada (1.0.17) | `ActivityButton` retirado de `Dock.tsx` |
+| 17 | Porcentaje restante de cuotas | Fase 5 | Pendiente | — |
+| 18 | Estructura visual de cuotas | Fase 5 | Pendiente | — |
+| 19 | Continuación automática de Codex | Fase 5 | Pendiente | — |
+| 20 | Cuotas agotadas | Fase 5 | Pendiente | — |
+| 21 | Cinco conversaciones recientes por carpeta (Mostrar más / menos) | Fase 1 | Verificada (1.0.17) | `ConversationRows` en `Sidebar.tsx` |
+| 22 | Preferencias habituales de esfuerzo y permisos | Fase 7 | Pendiente | — |
+| 23 | Eliminación del fondo resaltado del selector de permisos peligrosos | Fase 1 | Verificada (1.0.17) | `.perm-btn[data-risk='danger']` neutro en `composer.css` |
+| 24 | Fondos neutros en los bloques técnicos del chat | Fase 1 | Verificada (1.0.17) | `--surface-sunken` / `--surface-hover` en `conversation.css` |
+| 25 | Traducción de los estados de las conversaciones | Fase 1 | Verificada (1.0.17) | `permiso`, `espera`, `parando`, `activo` con `tr()` en `Sidebar.tsx` y `en.ts` |
+| 26 | Animación de refresco de cuotas | Fase 5 | Pendiente | — |
+| 27 | Transiciones de Workbench | Fase 3 | Pendiente | WIP previo en worktree pendiente de revisión en Fase 3 |
+| 28 | Desplazamiento del chat | Fase 3 | Pendiente | — |
+| 29 | Aura y Flujo | Fase 3 | Pendiente | — |
+| 30 | Unificación de los colores del Dock y la barra lateral | Fase 1 | Verificada (1.0.17) | `--glass-solid` en `dock.css` y `graphite.css` |
+
+## Pruebas base verificadas al inicio
+
+- `npm --prefix Duovra-1.0.18 run typecheck`: OK (código 0)
+- `npm --prefix Duovra-1.0.18 test`: 83 archivos, 549 pruebas en verde (Vitest)
