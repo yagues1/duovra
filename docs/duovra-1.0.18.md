@@ -55,8 +55,8 @@ Antes de modificar cualquier superficie se verificaron y conservan íntegros los
 | 25 | Traducción de los estados de las conversaciones | Fase 1 | Verificada (1.0.17) | `permiso`, `espera`, `parando`, `activo` con `tr()` en `Sidebar.tsx` y `en.ts` |
 | 26 | Animación de refresco de cuotas | Fase 5 | Pendiente | — |
 | 27 | Transiciones de Workbench | Fase 3 | Pendiente | WIP previo en worktree pendiente de revisión en Fase 3 |
-| 28 | Desplazamiento del chat | Fase 3 | Pendiente | — |
-| 29 | Aura y Flujo | Fase 3 | Pendiente | — |
+| 28 | Desplazamiento del chat | Fase 3 | Completada (pendiente medición/verificación visual) | Retirados `readingAnchor`, `followingOperation`, listeners de captura y compensación manual de `scrollTop` de 1.0.17 en `ChatView.tsx`; recuperado scroll directo de 1.0.16 conservando `overflow-anchor: none` en CSS |
+| 29 | Aura y Flujo | Fase 3 | Completada (pendiente medición/verificación visual) | Recuperados `MascotHost.tsx` y `mascot.css` de `v1.0.16` (coalescencia `rAF`, transiciones CSS de muelle, colocación binaria escenario/posada sin re-renders por cuadro) |
 | 30 | Unificación de los colores del Dock y la barra lateral | Fase 1 | Verificada (1.0.17) | `--glass-solid` en `dock.css` y `graphite.css` |
 
 ## Pruebas base verificadas al inicio
@@ -69,3 +69,9 @@ Antes de modificar cualquier superficie se verificaron y conservan íntegros los
 - `npm --prefix Duovra-1.0.18 run typecheck`: OK (código 0)
 - `npm --prefix Duovra-1.0.18 test`: 84 archivos, 551 pruebas en verde (incluye `TurnActivityImages.test.tsx`, 2/2)
 - `npm --prefix Duovra-1.0.18 run build`: OK (`vite build` en 5.53s)
+
+## Pruebas tras Fase 3A (Actuaciones 28 y 29)
+
+- `npm --prefix Duovra-1.0.18 run typecheck`: OK (código 0)
+- `npm --prefix Duovra-1.0.18 test`: 84 archivos, 551 pruebas en verde
+- `npm --prefix Duovra-1.0.18 run build`: OK (`vite build` en 4.88s)
