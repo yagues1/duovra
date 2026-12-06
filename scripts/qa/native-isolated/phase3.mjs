@@ -35,7 +35,7 @@ export async function phase3Steps({step,page,invoke,until,result,out,evidence,he
     assert(data.text.includes('Copias de seguridad')&&data.text.includes('Diagnóstico'));assert(data.overflow<=2);
     await page.keyboard.press('Escape');
     await until(()=>page.evaluate(()=>{if(document.querySelector('.duo-menu'))return true;document.querySelector('.duo-btn').click();return false;}),'selector Duo',5000);
-    const selector=await page.evaluate(()=>({roles:document.querySelectorAll('.duo-menu .duo-role-slot').length,text:document.querySelector('.duo-menu').textContent}));
+    const selector=await page.evaluate(()=>({roles:document.querySelectorAll('.duo-menu .duo-phase').length,text:document.querySelector('.duo-menu').textContent}));
     assert.equal(selector.roles,3);v.settings={data,selector};await shot('datos-selector');
     await page.keyboard.press('Escape');
   });
@@ -208,9 +208,13 @@ export async function phase3Steps({step,page,invoke,until,result,out,evidence,he
       window.__DUOVRA_NATIVE_QA_IPC__.events=[];delete window.__DUOVRA_NATIVE_QA_IPC__.delay;
       document.querySelector('[aria-label="Actualizar Git"]').click();
     });
-    await until(()=>page.evaluate(()=>document.querySelector('.workspace-view')?.textContent.includes('1000 rutas afectadas')),'recuento completo',15000);
-    const measure=await page.evaluate(()=>({text:document.querySelector('.workspace-view').textContent,rows:document.querySelectorAll('.workspace-group[aria-label="Sin seguimiento"] .workspace-row').length,calls:window.__DUOVRA_NATIVE_QA_IPC__.events.filter(e=>e.phase==='settled'&&e.command.startsWith('workspace_'))}));
-    assert(/Seguidos con cambios\s*·\s*4/.test(measure.text)&&/Sin seguimiento\s*·\s*996/.test(measure.text));
+    await until(()=>page.evaluate(()=>document.querySelector('.git-section:not([data-untracked]) .git-count')?.textContent?.trim()==='4'&&document.querySelector('.git-section[data-untracked] .git-count')?.textContent?.trim()==='996'),'recuento separado 4/996',15000);
+    const collapsed=await page.evaluate(()=>document.querySelectorAll('.git-section[data-untracked] .workspace-row').length);
+    assert.equal(collapsed,0,'Sin seguimiento debe iniciar plegado en 1.0.18');
+    await page.evaluate(()=>document.querySelector('.git-section-toggle')?.click());
+    await until(()=>page.evaluate(()=>document.querySelectorAll('.git-section[data-untracked] .workspace-row').length>0),'filas sin seguimiento al desplegar',8000);
+    const measure=await page.evaluate(()=>({text:document.querySelector('.workspace-view').textContent,rows:document.querySelectorAll('.git-section[data-untracked] .workspace-row').length,calls:window.__DUOVRA_NATIVE_QA_IPC__.events.filter(e=>e.phase==='settled'&&e.command.startsWith('workspace_'))}));
+    assert(measure.text.includes('Cambios en Git')&&measure.text.includes('Sin seguimiento'));
     assert(measure.rows>0&&measure.rows<50);
     assert(measure.calls.some(c=>c.command==='workspace_git_status'&&!c.args.untracked));
     assert(measure.calls.some(c=>c.command==='workspace_git_status'&&c.args.untracked));
@@ -239,14 +243,14 @@ export async function phase3Steps({step,page,invoke,until,result,out,evidence,he
     assert((await invoke('workspace_git_diff',{projectId:'qa-project',path:'tracked1.txt',scope:'staged'})).diff.includes('after 1'));
     await click('#workbench [role="tab"]','Cambios');
     await page.evaluate(()=>document.querySelector('[aria-label="Actualizar Git"]').click());
-    await until(()=>page.evaluate(()=>document.querySelector('.workspace-view')?.textContent.includes('1000 rutas afectadas')&&document.querySelector('.workspace-group[aria-label="Preparados (staged)"] h4')?.textContent.includes('1')),'Git actualizado tras preparar el archivo',15000);
+    await until(()=>page.evaluate(()=>document.querySelector('.git-section:not([data-untracked]) .git-count')?.textContent?.trim()==='4'&&document.querySelector('.workspace-group[aria-label="Preparados (staged)"] h5')?.textContent.includes('1')),'Git actualizado tras preparar el archivo',15000);
     git(['add','new/0000.txt']);
     await page.evaluate(()=>document.querySelector('[aria-label="Actualizar Git"]').click());
-    await until(()=>page.evaluate(()=>{const t=document.querySelector('.workspace-view')?.textContent;return /Seguidos con cambios\s*·\s*5/.test(t)&&/Sin seguimiento\s*·\s*995/.test(t)&&t.includes('1000 rutas afectadas');}),'DX-16 transición 5/995',15000);
+    await until(()=>page.evaluate(()=>document.querySelector('.git-section:not([data-untracked]) .git-count')?.textContent?.trim()==='5'&&document.querySelector('.git-section[data-untracked] .git-count')?.textContent?.trim()==='995'),'DX-16 transición 5/995',15000);
     const focused = await invoke('workspace_git_status', {projectId:'qa-project',untracked:null,statusPaths:['new/0000.txt','new/0001.txt']});
     assert.deepEqual(focused.entries.map(({path,index,worktree})=>[path,index,worktree]), [['new/0000.txt','A','.'],['new/0001.txt','.','?']]);
     measure.afterStagingNew={tracked:5,untracked:995,unique:1000,focused:focused.entries};
-    await page.evaluate(()=>[...document.querySelectorAll('.workspace-note[role="status"]')].find(e=>e.textContent.includes('Seguidos con cambios'))?.scrollIntoView({block:'start'}));
+    await page.evaluate(()=>document.querySelector('.git-section:not([data-untracked])')?.scrollIntoView({block:'start'}));
     v.git=measure;await shot('git-4-996');
   });
 }
