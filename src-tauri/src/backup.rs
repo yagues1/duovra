@@ -1056,4 +1056,69 @@ mod tests {
         std::fs::remove_dir_all(&source).unwrap();
         std::fs::remove_dir_all(&target).unwrap();
     }
+
+    #[test]
+    fn duovra_1018_compatibilidad_sintetica_1017_y_backup() {
+        let source = temp_dir("compat-1017-source");
+        let source_path = source.join("studio.sqlite3");
+        {
+            let conn = Connection::open(&source_path).unwrap();
+            conn.execute_batch(include_str!("db/fixtures/schema-1.0.16.sql")).unwrap();
+            conn.execute_batch(r#"
+                INSERT INTO projects VALUES('p17','Proyecto 1.0.17','C:/QA/p17',100,200);
+                INSERT INTO conversations(id,project_id,title,created_at,updated_at,last_agent,last_model,last_effort,draft,agent_prefs,permission_prefs)
+                  VALUES('c17','p17','Hilo 1.0.17',100,200,'codex','gpt-6-luna','high','Borrador 1.0.17',
+                  '{"codex":{"model":"gpt-6-luna","effort":"high"},"claude":{"model":"haiku","effort":"medium"}}',
+                  '{"codex":{"sandbox":"workspace-write","approval":"on-request"},"claude":{"mode":"manual"}}');
+                INSERT INTO messages(id,conversation_id,seq,role,agent,content,created_at)
+                  VALUES('u17','c17',1,'user','codex','Revisa la imagen',110);
+                INSERT INTO messages(id,conversation_id,seq,role,agent,model,effort,content,items,created_at,completed_at)
+                  VALUES('a17','c17',2,'assistant','codex','gpt-6-luna','high','Hecho','[]',120,130);
+                INSERT INTO settings VALUES('defaults.effort.codex','"high"'),
+                  ('duo.mode','"verified"'),
+                  ('duo.architect','{"agent":"claude","model":"haiku","effort":"medium"}');
+            "#).unwrap();
+        }
+        let db = Db::open(&source_path).unwrap();
+        let mut item = json!({
+            "id": "cmd-img-1",
+            "kind": "command",
+            "status": "completed",
+            "result": {
+                "content": [{
+                    "type": "image",
+                    "mimeType": "image/png",
+                    "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="
+                }]
+            }
+        });
+        db.tool_artifacts("a17", "codex", &mut item).unwrap();
+        let artifact_id = item["artifacts"][0]["id"].as_str().unwrap().to_owned();
+        let expected_img = db.read_tool_artifact(&artifact_id, "c17", "a17", "p17").unwrap();
+
+        let copy = source.join("perfil-1017.duovra");
+        write(&db, &copy).unwrap();
+        drop(db);
+
+        let target = temp_dir("compat-1017-target");
+        drop(seeded(&target, "actual", 2));
+        stage(&copy, &target).unwrap();
+
+        let restored = Db::open(&target.join("studio.sqlite3")).unwrap();
+        let convs = restored.list_conversations().unwrap();
+        assert_eq!(convs.len(), 1);
+        assert_eq!(convs[0].id, "c17");
+        assert_eq!(convs[0].draft, "Borrador 1.0.17");
+        assert_eq!(convs[0].last_model.as_deref(), Some("gpt-6-luna"));
+        assert_eq!(convs[0].last_effort.as_deref(), Some("high"));
+        assert_eq!(user_texts(&restored, "c17"), vec!["Revisa la imagen", "Hecho"]);
+        assert_eq!(restored.get_setting("defaults.effort.codex"), Some(json!("high")));
+        assert_eq!(restored.get_setting("duo.mode"), Some(json!("verified")));
+        assert_eq!(restored.read_tool_artifact(&artifact_id, "c17", "a17", "p17").unwrap(), expected_img);
+        let notice = take_notice(&restored).expect("aviso de restauración");
+        assert_eq!(notice["status"], "restored");
+        drop(restored);
+        std::fs::remove_dir_all(&source).unwrap();
+        std::fs::remove_dir_all(&target).unwrap();
+    }
 }

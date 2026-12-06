@@ -44,7 +44,7 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 // Sin 1.0.13 aquí, la migración del esquema 2 (que etiqueta desde el 01/12 como 1.0.13) los borraría;
 // sin 1.0.14, la purga del arranque de 1.0.15 borraría lo que 1.0.14 dejó pendiente de enviar; y sin
 // 1.0.15, la de 1.0.16 borraría lo que dejó 1.0.15.
-const ACCEPTED_VERSIONS: [&str; 5] = ["1.0.12", "1.0.13", "1.0.14", "1.0.15", VERSION];
+const ACCEPTED_VERSIONS: [&str; 7] = ["1.0.12", "1.0.13", "1.0.14", "1.0.15", "1.0.16", "1.0.17", VERSION];
 // El esquema v2 no registraba la versión por fila. Conservamos las aportaciones con este
 // corte por día UTC, que aproxima la versión desde la publicación de 1.0.13.
 const LEGACY_V2_SPLIT_DAY: &str = "2026-12-01";
@@ -538,9 +538,9 @@ impl Store {
     }
     fn prune_aggregates(db: &Connection) -> Result<()> {
         // Incluso con cambios arbitrarios del reloj, la cola mantiene una cota absoluta.
-        let [v12, v13, v14, v15, current] = ACCEPTED_VERSIONS;
-        db.execute("DELETE FROM aggregates WHERE day<?1 OR day>?2 OR version NOT IN (?3,?4,?5,?6,?7)",
-            params![utc_day(1-LIVE_DAYS), utc_day(0), v12, v13, v14, v15, current])?;
+        let [v12, v13, v14, v15, v16, v17, current] = ACCEPTED_VERSIONS;
+        db.execute("DELETE FROM aggregates WHERE day<?1 OR day>?2 OR version NOT IN (?3,?4,?5,?6,?7,?8,?9)",
+            params![utc_day(1-LIVE_DAYS), utc_day(0), v12, v13, v14, v15, v16, v17, current])?;
         Ok(())
     }
     fn record_batch(&mut self, events: &[Event]) -> Result<()> {
@@ -1619,6 +1619,22 @@ mod tests {
         assert_eq!(batch.version, "1.0.15");
         assert!(batch.valid());
         assert_eq!(value(&batch, "messages", "total"), Some(6));
+        assert!(ACCEPTED_VERSIONS.contains(&VERSION));
+    }
+    #[test]
+    fn la_actualizacion_conserva_lo_registrado_por_1_0_17() {
+        // 1.0.18: los agregados pendientes de 1.0.16 y 1.0.17 sobreviven a la purga del arranque.
+        let mut s = store();
+        s.set_consent(true).unwrap();
+        let day = utc_day(-1);
+        Store::add_versioned(&s.0, &day, "messages", "total", 5, "1.0.17").unwrap();
+        Store::add_versioned(&s.0, &day, "messages", "total", 9, "1.0.17-beta").unwrap();
+        Store::prune_aggregates(&s.0).unwrap();
+        assert_eq!(count(&s, "SELECT COUNT(*) FROM aggregates"), 1);
+        let batch = s.batch().unwrap().unwrap();
+        assert_eq!(batch.version, "1.0.17");
+        assert!(batch.valid());
+        assert_eq!(value(&batch, "messages", "total"), Some(5));
         assert!(ACCEPTED_VERSIONS.contains(&VERSION));
     }
     #[test]
