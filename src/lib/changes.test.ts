@@ -90,6 +90,30 @@ describe('C02 · contrato común de cambios históricos', () => {
     const text = 'diff --git "a/mi \\303\\241.ts" "b/mi \\303\\241.ts"\n--- "a/mi \\303\\241.ts"\n+++ "b/mi \\303\\241.ts"\n@@ -0,0 +1 @@\n+hola\n';
     expect(splitTurnDiff(text)[0].path).toBe('mi á.ts');
   });
+  it.each(['\\q', '\\31', '\\400', '\\377', '\\000', '\t', '"resto'])(
+    'F8: rechaza el escape o cierre Git inválido %j también con metadatos de texto',
+    (suffix) => {
+      const diff = patch('safe.ts').replace('diff --git a/safe.ts b/safe.ts', 'diff --git a/safe.ts "b/safe.ts' + suffix + '"');
+      expect(splitTurnDiff(diff)).toEqual([]);
+      const result = resolveTurnChanges([general(diff)]);
+      expect(result.total).toEqual({ state: 'partial', stats: { added: 1, removed: 1 } });
+      expect(result.changes[0].diff).toBe(diff);
+      expect(rawChangePatch(result.full)).toBeUndefined();
+    },
+  );
+  it('F8: acepta comillas escapadas y mezcla de rutas con y sin comillas', () => {
+    const binary = '\nBinary files differ\n';
+    expect(splitTurnDiff('diff --git "a/a\\" é" "b/a\\" é"' + binary)[0].path).toBe('a" é');
+    expect(splitTurnDiff('diff --git a/a name "b/\\303\\241 name"' + binary)[0].path).toBe('á name');
+    expect(splitTurnDiff('diff --git "a/\\303\\241 name" b/a name' + binary)[0].path).toBe('a name');
+  });
+  it('F8: conserva las altas y bajas con espacios y tabulador de cabecera', () => {
+    const path = 'a b/p á.ts';
+    const add = patch(path).replace('--- a/' + path, '--- /dev/null').replace('+++ b/' + path, '+++ b/' + path + '\t');
+    const remove = patch(path).replace('+++ b/' + path, '+++ /dev/null');
+    expect(splitTurnDiff(add)).toEqual([{ path, kind: 'add', diff: add }]);
+    expect(splitTurnDiff(remove)).toEqual([{ path, kind: 'delete', diff: remove }]);
+  });
   it.each([{ path: 'x', kind: 'update' }, { path: 'x', kind: 'write', newText: 'final' }])('no inventa +0/−0 sin original ni parche', (change) => {
     expect(changeInfo(change)).toEqual({ state: 'unavailable' });
     expect(changeLines(change)).toEqual([]);

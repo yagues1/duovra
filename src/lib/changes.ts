@@ -16,65 +16,145 @@ export function changePath(path: string, root?: string, foldCase = true): string
   return foldCase ? compare(value) : value;
 }
 
-/** Cabeceras Git entrecomilladas (incluido UTF-8 octal), sin evaluar escapes como código. */
-function patchPath(text: string, prefix = true): string | undefined {
-  let path = text.split('\t', 1)[0];
-  if (path.startsWith('"')) {
-    if (!/^"(?:\\.|[^"\\])*"$/.test(path)) return undefined;
-    const bytes: number[] = [];
-    const encoder = new TextEncoder();
-    const escapes: Record<string, string> = { '"': '"', '\\': '\\', a: '\x07', b: '\b', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v' };
-    for (const token of path.slice(1, -1).matchAll(/\\([0-3][0-7]{2}|.)|./gu)) {
-      const escaped = token[1];
-      if (!escaped) bytes.push(...encoder.encode(token[0]));
-      else if (escaped.length === 3) bytes.push(parseInt(escaped, 8));
-      else if (Object.hasOwn(escapes, escaped)) bytes.push(escapes[escaped].charCodeAt(0));
-      else return undefined;
-    }
-    try { path = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(new Uint8Array(bytes)); }
-    catch { return undefined; }
+const GIT_HEADER = 'diff --git ';
+const DEV_NULL = '/dev/null';
+// Dos rutas de 4 KiB, incluso si Git representa cada byte con cuatro caracteres octales.
+const MAX_GIT_HEADER = 36 * 1024;
+const pathEncoder = new TextEncoder();
+const pathDecoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+const gitEscapes = new Map<number, number>([
+  [34, 34], [92, 92], [97, 7], [98, 8], [102, 12], [110, 10], [114, 13], [116, 9], [118, 11],
+]);
+
+function quotedEnd(text: string, start: number): number {
+  for (let i = start + 1; i < text.length; i++) {
+    if (text[i] === '"') return i;
+    if (text[i] === '\\') i++;
   }
-  if (path === '/dev/null') return undefined;
-  return prefix ? path.replace(/^[ab][\\/]/, '') : path;
+  return -1;
+}
+
+/** Decodifica los escapes de Git en el mismo búfer UTF-8, sin expandir sus bytes. */
+function patchPath(text: string, tabSuffix = false): string | undefined {
+  if (!text || text.length > MAX_GIT_HEADER) return undefined;
+  if (!text.startsWith('"')) {
+    const tab = tabSuffix ? text.indexOf('\t') : -1;
+    const path = tab === -1 ? text : text.slice(0, tab);
+    return path && !/["\x00-\x1f\x7f]/.test(path) ? path : undefined;
+  }
+  const end = quotedEnd(text, 0);
+  if (end < 2 || end !== text.length - 1 && !(tabSuffix && text[end + 1] === '\t')) return undefined;
+  const bytes = pathEncoder.encode(text.slice(1, end));
+  let written = 0;
+  for (let i = 0; i < bytes.length; i++) {
+    let byte = bytes[i];
+    if (byte === 92) {
+      const code = bytes[++i];
+      if (code >= 48 && code <= 51) {
+        const second = bytes[++i] - 48;
+        const third = bytes[++i] - 48;
+        if (!(second >= 0 && second <= 7 && third >= 0 && third <= 7)) return undefined;
+        byte = (code - 48) * 64 + second * 8 + third;
+      } else {
+        const decoded = gitEscapes.get(code);
+        if (decoded === undefined) return undefined;
+        byte = decoded;
+      }
+    } else if (byte < 32 || byte === 127) return undefined;
+    if (byte === 0) return undefined;
+    bytes[written++] = byte;
+  }
+  try { return pathDecoder.decode(bytes.subarray(0, written)); }
+  catch { return undefined; }
+}
+
+function gitPrefix(path: string, side: 'a' | 'b'): boolean {
+  return path[0] === side && (path[1] === '/' || path[1] === '\\');
+}
+
+function stripGitPrefix(path: string, side: 'a' | 'b'): string {
+  return gitPrefix(path, side) ? path.slice(2) : path;
+}
+
+function gitHeaderPath(raw: string, before?: string, after?: string): string | undefined {
+  if (raw.length > MAX_GIT_HEADER) return undefined;
+  const quote = raw.indexOf('"');
+  const firstSpace = raw.indexOf(' ');
+  const multipleSpaces = firstSpace !== raw.lastIndexOf(' ');
+  let separator: number;
+  if (quote === 0) {
+    const end = quotedEnd(raw, 0);
+    if (end === -1) return undefined;
+    separator = end + 1;
+  } else if (quote > 0) separator = quote - 1;
+  else if (!multipleSpaces) separator = firstSpace;
+  // Los metadatos fijan una frontera aunque un nombre incluya la secuencia « b/».
+  else if (after !== undefined) separator = raw.length - after.length - 3;
+  else if (before !== undefined) separator = before.length + 2;
+  // Sin metadatos, dos rutas con espacios solo se acreditan si tienen el mismo nombre.
+  // El separador es el punto medio: la normalización de barras conserva la longitud.
+  else separator = (raw.length - 1) / 2;
+
+  if (!Number.isInteger(separator) || raw[separator] !== ' ') return undefined;
+  const left = patchPath(raw.slice(0, separator));
+  const right = patchPath(raw.slice(separator + 1));
+  if (!left || !right || left === DEV_NULL || right === DEV_NULL) return undefined;
+  const prefixed = gitPrefix(left, 'a') && gitPrefix(right, 'b');
+  if (!prefixed && (gitPrefix(left, 'a') || gitPrefix(right, 'b') || quote === -1 && multipleSpaces)) return undefined;
+  const old = prefixed ? left.slice(2) : left;
+  const next = prefixed ? right.slice(2) : right;
+  if (!old || !next) return undefined;
+  if (before !== undefined && before !== old || after !== undefined && after !== next) return undefined;
+  if (quote === -1 && multipleSpaces && (before === undefined || after === undefined)) {
+    // Una sola ruta explícita basta para altas/bajas: Git repite el nombre en ambas posiciones.
+    if (old.replaceAll('\\', '/') !== next.replaceAll('\\', '/')) return undefined;
+  }
+  return next;
 }
 
 function patchBlocks(diff: string): string[] {
-  return diff.split(/(?=^diff --git )/m).filter(Boolean);
+  return diff.split(/(?<=\n)(?=diff --git )/).filter(Boolean);
+}
+
+function patchChange(block: string): FileChange | undefined {
+  const metadata = new Map<string, string>();
+  const fields = ['--- ', '+++ ', 'rename from ', 'rename to ', 'copy from ', 'copy to '];
+  const git = block.startsWith(GIT_HEADER);
+  let header: string | undefined;
+  for (let start = 0; start < block.length;) {
+    const newline = block.indexOf('\n', start);
+    let end = newline === -1 ? block.length : newline;
+    if (block[end - 1] === '\r') end--;
+    if (start === 0 && git) {
+      if (end - GIT_HEADER.length > MAX_GIT_HEADER) return undefined;
+      header = block.slice(GIT_HEADER.length, end);
+    } else {
+      if (block.startsWith('@@ ', start) || block.startsWith('GIT binary patch', start)) break;
+      const field = fields.find((prefix) => block.startsWith(prefix, start));
+      if (field) {
+        if (metadata.has(field) || end - start - field.length > MAX_GIT_HEADER) return undefined;
+        const path = patchPath(block.slice(start + field.length, end), field === '--- ' || field === '+++ ');
+        if (path === undefined) return undefined;
+        metadata.set(field, path);
+      }
+    }
+    if (newline === -1) break;
+    start = newline + 1;
+  }
+  const old = metadata.get('--- '), next = metadata.get('+++ ');
+  const rename = metadata.has('rename from ') || metadata.has('rename to ');
+  const copy = metadata.has('copy from ') || metadata.has('copy to ');
+  const source = metadata.get('rename from ') ?? metadata.get('copy from ');
+  const target = metadata.get('rename to ') ?? metadata.get('copy to ');
+  const before = old && old !== DEV_NULL ? stripGitPrefix(old, 'a') : undefined;
+  const after = next && next !== DEV_NULL ? stripGitPrefix(next, 'b') : undefined;
+  if (rename && copy || source && before !== undefined && source !== before || target && after !== undefined && target !== after) return undefined;
+  const path = header !== undefined ? gitHeaderPath(header, source ?? before, target ?? after) : target ?? after ?? before;
+  return path ? { path, kind: old === DEV_NULL ? 'add' : next === DEV_NULL ? 'delete' : 'update', diff: block } : undefined;
 }
 
 export function splitTurnDiff(diff: string, _knownPaths: string[] = []): FileChange[] {
-  // Git diffs son la fuente inequívoca. Los diffs sin diff --git solo admiten una pareja de cabeceras.
-  const blocks = patchBlocks(diff);
-  if (blocks.length === 1 && !blocks[0].startsWith('diff --git ') && (blocks[0].match(/^--- /gm)?.length ?? 0) > 1) return [];
-  const result: FileChange[] = [];
-  for (const block of blocks) {
-    const metadata = block.split(/^(?:@@ |GIT binary patch\r?$)/m, 1)[0].replace(/\r\n/g, '\n');
-    const old = /^--- (.+)$/m.exec(metadata)?.[1];
-    const next = /^\+\+\+ (.+)$/m.exec(metadata)?.[1];
-    const destination = /^(?:rename|copy) to (.+)$/m.exec(metadata)?.[1];
-    let path = destination ? patchPath(destination, false) : next && next !== '/dev/null' ? patchPath(next) : old && patchPath(old);
-    if (!path && (destination || next)) continue;
-    if (!path) {
-      const header = /^diff --git ("(?:\\.|[^"])*"|\S+) ("(?:\\.|[^"])*"|\S+)$/m.exec(metadata);
-      path = header && patchPath(header[2]) || undefined;
-      if (!path) {
-        // Git no entrecomilla los espacios. Enumera parejas completas, nunca basenames.
-        const raw = /^diff --git (.+)$/m.exec(metadata)?.[1];
-        const pairs: { old: string; next: string }[] = [];
-        if (raw) for (let i = 1; i < raw.length; i++) {
-          if (raw[i] !== ' ') continue;
-          const a = raw.slice(0, i), b = raw.slice(i + 1);
-          if (!/^(a[\\/]|"a[\\/])/.test(a) || !/^(b[\\/]|"b[\\/])/.test(b)) continue;
-          const oldPath = patchPath(a), nextPath = patchPath(b);
-          if (oldPath && nextPath) pairs.push({ old: oldPath.replaceAll('\\', '/'), next: nextPath.replaceAll('\\', '/') });
-        }
-        const candidates = pairs.filter((p) => p.old === p.next);
-        if (candidates.length === 1) path = candidates[0].next;
-      }
-    }
-    if (path) result.push({ path, kind: old === '/dev/null' ? 'add' : next === '/dev/null' ? 'delete' : 'update', diff: block });
-  }
-  return result;
+  return patchBlocks(diff).flatMap((block) => patchChange(block) ?? []);
 }
 
 const infos = new WeakMap<FileChange, ChangeInfo>();
@@ -271,6 +351,7 @@ function completeBinaryPatch(block: string): boolean {
 function canCopyPatch(diff: string | null | undefined): diff is string {
   if (!diff?.trim()) return false;
   return patchBlocks(diff).every((block) => {
+    if (block.startsWith(GIT_HEADER) && !patchChange(block)) return false;
     const part = unifiedInfo(block);
     if (part.state !== 'available' && part.state !== 'empty') return false;
     return part.binary ? completeBinaryPatch(block)
