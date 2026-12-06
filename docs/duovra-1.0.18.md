@@ -28,7 +28,7 @@ Antes de modificar cualquier superficie se verificaron y conservan íntegros los
 
 | ID | Actuación | Fase | Estado real | Notas técnicas |
 |---|---|---|---|---|
-| 01 | Cuota de Claude | Fase 5 | Completada (limitación declarada) | Sondeo experimental desactivado (`claude_quota.rs`) al no poder validarse con cuenta real; retirado el auto-sondeo al abrir en `useClaudeQuota.ts` manteniendo reloj local y lecturas de turnos |
+| 01 | Cuota de Claude | Fase 5 | Pendiente (sondeo experimental desactivado) | Sondeo experimental desactivado (`claude_quota.rs`) al no poder validarse con cuenta real; retirado el auto-sondeo al abrir en `useClaudeQuota.ts` manteniendo reloj local y lecturas de turnos |
 | 02 | Selección de elementos en Live Preview | Fase 2 | Completada (tests en verde; pendiente revisión visual en WebView2) | Retoque visual Liquid Glass en `PreviewNote.tsx` y `live-preview.css` conservando identidad y borrador (`Phase2.test.tsx`, `livePreview.test.ts`) |
 | 03 | Tarjeta de progreso de Duo | Fase 6 | Completada y verificada visualmente (Chromium/fixtures) | Reconstruidos los estilos Liquid Glass de `.duo-card` y pasos en `duo.css` e iconos de proveedor (`ProviderMark` + `data-agent`) en `DuoCard.tsx`; verificada en `duo-card-1366-es.png` y `duo-card-completed-1366-es.png` |
 | 04 | Rediseño de Datos y privacidad | Fase 1 | Verificada (1.0.17) | `TelemetryPrivacy.tsx`, `telemetry.ts` intactos |
@@ -46,7 +46,7 @@ Antes de modificar cualquier superficie se verificaron y conservan íntegros los
 | 16 | Eliminación de Actividad global del Dock | Fase 1 | Verificada (1.0.17) | `ActivityButton` retirado de `Dock.tsx` |
 | 17 | Porcentaje restante de cuotas | Fase 5 | Completada (tests en verde; pendiente revisión visual en Ajustes) | Coherencia de porcentaje restante y tooltips entre `HaloQuota.tsx` y `QuotaBar.tsx` (`QuotaSystem.test.tsx`, `HaloQuota.test.tsx`, `QuotaBar.test.tsx`) |
 | 18 | Estructura visual de cuotas | Fase 5 | Completada (tests en verde; pendiente revisión visual en Ajustes) | Cabecera unificada y estable sin saltos (`.halo-panel-head`, `.settings-quota-heading`, `.settings-quota-actions`) en `SettingsView.tsx`, `dock.css` y `settings.css` |
-| 19 | Continuación automática de Codex | Fase 5 | Completada (simulación Rust/TS en verde; pendiente cuenta real) | Corregido soporte para perfil predeterminado (`accountId: null`) en `QuotaNotice.tsx`, `store.ts`, `commands.rs` y `agents/queue.rs` conservando guardas de seguridad (`phase6c_continuation`) |
+| 19 | Continuación automática de Codex | Fase 5 | Implementada (solo simulación acreditada; pendiente validación con cuenta real de Codex) | Corregido soporte para perfil predeterminado (`accountId: null`) en `QuotaNotice.tsx`, `store.ts`, `commands.rs` y `agents/queue.rs` conservando guardas de seguridad (`phase6c_continuation`) |
 | 20 | Cuotas agotadas | Fase 5 | Completada (tests en verde; pendiente revisión visual dedicada) | Bloqueo semanal marca todas las ventanas generales como indisponibles en gris neutro (`--quota-exhausted`, `data-blocked`) sin falsear el porcentaje usado |
 | 21 | Cinco conversaciones recientes por carpeta (Mostrar más / menos) | Fase 1 | Verificada (1.0.17) | `ConversationRows` en `Sidebar.tsx` |
 | 22 | Preferencias habituales de esfuerzo y permisos | Fase 7 | Completada y verificada (Vitest) | Re-resolución de `resolvePrefs` y aplicación de permisos habituales seguros en conversaciones provisionales reutilizadas (`store.ts`), respaldo `defaults.effort.<agent>` en `ModelPicker.tsx`; `dailyPhase6c.test.ts` (9/9) |
