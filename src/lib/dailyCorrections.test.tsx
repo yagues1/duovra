@@ -1,6 +1,7 @@
 import { mergeGitObservations } from '../components/panel/RightPanel';
 import { afterEach, describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { parseFragment, type DefaultTreeAdapterTypes } from 'parse5';
 import { Markdown } from '../components/chat/Markdown';
 import { WorkspaceGit } from '../components/panel/WorkspaceViews';
 import { normalizeTelemetryStatus, telemetryStateLabel } from './telemetry';
@@ -9,6 +10,15 @@ import { editRolePreference, hasReviewer, resolveRole, roleFallback, switchRoleP
 import { setLocale } from '../i18n';
 import { trBackend } from '../i18n/backend';
 import type { Settings } from './types';
+
+// Texto visible del marcado, obtenido del árbol DOM de parse5 (sin expresiones regulares sobre HTML).
+const textOf = (markup: string) => {
+  const walk = (nodes: DefaultTreeAdapterTypes.ChildNode[]): string => nodes.map((node) =>
+    node.nodeName === '#text' ? (node as DefaultTreeAdapterTypes.TextNode).value
+      : node.nodeName === 'br' ? '\n'
+        : 'childNodes' in node ? walk(node.childNodes) : '').join('');
+  return walk(parseFragment(markup).childNodes);
+};
 
 afterEach(() => setLocale('es'));
 describe('Fase 5 · contratos de presentación', () => {
@@ -52,7 +62,7 @@ describe('Fase 5 · contratos de presentación', () => {
   it('DX-16: A/AM/D/MM, ignorados ausentes, transición 4/996 → 5/995, rutas únicas', () => {
     const tracked = ['A', 'AM', 'D', 'MM'].map((xy, i) => ({ path: `tracked${i}`, index: xy[0], worktree: xy[1] ?? '.' }));
     const entries = [...tracked, ...Array.from({ length: 996 }, (_, i) => ({ path: `new${i}`, index: '.', worktree: '?' }))];
-    const render = (limited = false) => renderToStaticMarkup(<WorkspaceGit projectId="p" result={{ data: { repository: true, branch: 'qa', entries, limited, initial: false }, pending: false }} refresh={() => {}} />).replace(/<[^>]*>/g, '');
+    const render = (limited = false) => textOf(renderToStaticMarkup(<WorkspaceGit projectId="p" result={{ data: { repository: true, branch: 'qa', entries, limited, initial: false }, pending: false }} refresh={() => {}} />));
     expect(render()).toContain('Seguidos con cambios · 4');
     expect(render()).toContain('Sin seguimiento · 996');
     entries[4] = { path: 'new0', index: 'A', worktree: '.' };

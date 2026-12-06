@@ -1,4 +1,5 @@
 import { renderToStaticMarkup } from 'react-dom/server';
+import { parseFragment, type DefaultTreeAdapterTypes } from 'parse5';
 import { afterEach, describe, expect, it } from 'vitest';
 import { useStore } from '../../state/store';
 import { ChangesSummary } from '../chat/Messages';
@@ -11,6 +12,14 @@ import type { TimelineItem } from '../../lib/types';
 import { setLocale } from '../../i18n';
 
 const html = renderToStaticMarkup;
+// Texto visible del marcado, obtenido del árbol DOM de parse5 (sin expresiones regulares sobre HTML).
+const textOf = (markup: string) => {
+  const walk = (nodes: DefaultTreeAdapterTypes.ChildNode[]): string => nodes.map((node) =>
+    node.nodeName === '#text' ? (node as DefaultTreeAdapterTypes.TextNode).value
+      : node.nodeName === 'br' ? '\n'
+        : 'childNodes' in node ? walk(node.childNodes) : '').join('');
+  return walk(parseFragment(markup).childNodes);
+};
 const original = useStore.getState();
 afterEach(() => { useStore.setState(original); setLocale('es'); });
 const patch = '@@ -1 +1 @@\n-a\n+b\n';
@@ -20,7 +29,7 @@ describe('C01–C06 · contratos de representación compartidos', () => {
   it('C01: 4 seguidos y 996 nuevos; preparado+modificado no duplica el total', () => {
     const entries = [...Array.from({ length: 4 }, (_, i) => ({ path: `tracked${i}`, index: i === 0 ? 'M' : '.', worktree: 'M' })), ...Array.from({ length: 996 }, (_, i) => ({ path: `new${i}`, index: '.', worktree: '?' }))];
     const text = html(<WorkspaceGit projectId="p" result={{ data: { repository: true, branch: 'qa', initial: false, limited: false, entries }, pending: false, untrackedPending: false }} refresh={() => {}} />);
-    const plain = text.replace(/<[^>]*>/g, '');
+    const plain = textOf(text);
     expect(plain).toContain('Seguidos con cambios · 4'); expect(plain).toContain('Sin seguimiento · 996');
     expect(text).toContain('1000 rutas afectadas');
     expect((text.match(/class="workspace-row"/g) ?? []).length).toBeLessThan(80);
