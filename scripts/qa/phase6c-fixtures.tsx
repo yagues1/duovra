@@ -20,6 +20,9 @@ let cycle = 0;
 let recoverable = true;
 let reads = 0;
 let remainingFailures = 0;
+type GitRow = { path: string; index: string; worktree: string };
+let gitFixture: { tracked: GitRow[]; untracked: GitRow[] } | null = null;
+let gitDelay = 0;
 installFixtureTransport(async (command, args = {}) => {
   if (command === 'live_preview_state') return { space: 'qa', alive: false };
   if (command === 'claude_quota_refresh') return { status: 'validationRequired' };
@@ -35,7 +38,15 @@ installFixtureTransport(async (command, args = {}) => {
     if (remainingFailures > 0) { remainingFailures--; throw new Error('Lectura QA fallida'); }
     return fixtureQuota ?? { primary: { usedPercent: 62, windowDurationMins: 300 }, secondary: { usedPercent: 28, windowDurationMins: 10080 } };
   }
-  if (command === 'workspace_git_status') return { repository: false, entries: [], limited: false };
+  if (command === 'workspace_git_status') {
+    if (!gitFixture) return { repository: false, entries: [], limited: false };
+    // 1.0.18: misma forma que el backend (seguidos, sin seguimiento o reconciliación por rutas).
+    const pick = args.untracked === true ? gitFixture.untracked : args.untracked === false ? gitFixture.tracked
+      : [...gitFixture.tracked, ...gitFixture.untracked].filter(e => (args.statusPaths as string[] | undefined)?.includes(e.path));
+    if (gitDelay) await new Promise(resolve => setTimeout(resolve, gitDelay));
+    return { repository: true, branch: 'qa', initial: false, limited: false, entries: pick };
+  }
+  if (command === 'workspace_list') return { entries: Array.from({ length: 40 }, (_, i) => ({ path: (args.path ? args.path + '/' : '') + 'item' + i + (i < 8 ? '' : '.ts'), name: 'item' + i + (i < 8 ? '' : '.ts'), directory: i < 8 })), limited: false };
 });
 const conversations = Array.from({ length: 8 }, (_, i) => ({
   id: 'qa-' + i, projectId: 'qa', title: 'Conversacion QA ' + i, started: true, draft: 'Borrador de control',
@@ -104,6 +115,29 @@ export function geometryHistory(agent: 'codex' | 'claude') {
     messages: { 'qa-7': messages.map(m => ({
       ...m, agent, content: m.content + ' · Texto sintético para medir el reflujo.'.repeat(5),
     })) },
+  }));
+}
+/** 1.0.18: reparto equivalente al checkout real (2 seguidos, 1.001 sin seguimiento con anidados). */
+export function setGit(tracked = 2, untracked = 1001, delay = 0) {
+  gitDelay = delay;
+  gitFixture = {
+    tracked: Array.from({ length: tracked }, (_, i) => ({ path: `tracked${i}.ts`, index: '.', worktree: 'M' })),
+    untracked: Array.from({ length: untracked }, (_, i) => ({ path: i < 9 ? `nested${i}/` : `orphan/f${i}.ts`, index: '.', worktree: '?' })),
+  };
+}
+/** 1.0.18: conversación larga (n mensajes con párrafos y código) para medir el reflujo del chat. */
+export function longHistory(agent: 'codex' | 'claude', n = 160) {
+  const text = '## Resultado
+
+Se revisó **el compositor** y la geometría del chat. ' + 'Texto largo con `código en línea` y enlaces. '.repeat(14) + '
+
+```ts
+export const suma = (a: number, b: number) => a + b;
+```
+';
+  useStore.setState(s => ({
+    prefs: { ...s.prefs, 'qa-7': { model: '', agent, effort: null } },
+    messages: { 'qa-7': Array.from({ length: n }, (_, i) => ({ ...messages[0], id: 'long-' + i, agent, role: i % 2 ? 'assistant' : 'user', text: i % 2 ? text : 'Petición ' + i, content: i % 2 ? text : 'Petición ' + i, items: [] })) as Message[] },
   }));
 }
 export { useStore, useQuota, submitted, setLocale };
