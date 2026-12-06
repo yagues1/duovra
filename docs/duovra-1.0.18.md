@@ -29,34 +29,34 @@ Antes de modificar cualquier superficie se verificaron y conservan íntegros los
 | ID | Actuación | Fase | Estado real | Notas técnicas |
 |---|---|---|---|---|
 | 01 | Cuota de Claude | Fase 5 | Completada (limitación declarada) | Sondeo experimental desactivado (`claude_quota.rs`) al no poder validarse con cuenta real; retirado el auto-sondeo al abrir en `useClaudeQuota.ts` manteniendo reloj local y lecturas de turnos |
-| 02 | Selección de elementos en Live Preview | Fase 2 | Completada (pendiente verificación visual) | Retoque visual Liquid Glass en `PreviewNote.tsx` y `live-preview.css` conservando identidad y borrador |
-| 03 | Tarjeta de progreso de Duo | Fase 6 | Completada (pendiente verificación visual) | Reconstruidos los estilos Liquid Glass de `.duo-card` y pasos en `duo.css` e iconos de proveedor (`ProviderMark` + `data-agent`) en cada píldora de fase en `DuoCard.tsx` |
+| 02 | Selección de elementos en Live Preview | Fase 2 | Completada (tests en verde; pendiente revisión visual en WebView2) | Retoque visual Liquid Glass en `PreviewNote.tsx` y `live-preview.css` conservando identidad y borrador (`Phase2.test.tsx`, `livePreview.test.ts`) |
+| 03 | Tarjeta de progreso de Duo | Fase 6 | Completada y verificada visualmente (Chromium/fixtures) | Reconstruidos los estilos Liquid Glass de `.duo-card` y pasos en `duo.css` e iconos de proveedor (`ProviderMark` + `data-agent`) en `DuoCard.tsx`; verificada en `duo-card-1366-es.png` y `duo-card-completed-1366-es.png` |
 | 04 | Rediseño de Datos y privacidad | Fase 1 | Verificada (1.0.17) | `TelemetryPrivacy.tsx`, `telemetry.ts` intactos |
-| 05 | Selector Duo en Chat y Ajustes | Fase 6 | Completada (pendiente verificación visual) | Unificados `DuoComposerControl.tsx`, `DuoConfigPanel.tsx`, `DuoSettings.tsx`, cabecera en `SettingsView.tsx` y traducciones en `en.ts` manteniendo reglas por modo |
+| 05 | Selector Duo en Chat y Ajustes | Fase 6 | Completada y verificada visualmente (Chromium/fixtures) | Unificados `DuoComposerControl.tsx`, `DuoConfigPanel.tsx`, `DuoSettings.tsx`, cabecera en `SettingsView.tsx` y traducciones en `en.ts`; 20 capturas en `duo-shots-1018/` (`0` desbordamiento horizontal, `.duo-menu` con desplazamiento vertical en `760x520`) |
 | 06 | Arranque maximizado y restauración de ventana | Fase 1 | Verificada (1.0.17) | `window_geometry.rs`, `lib.rs` intactos |
-| 07 | Imágenes de herramientas | Fase 2 | Completada (pendiente verificación visual) | Agrupadas dentro de `TurnActivity`, ocultas y sin cargar si contraído, miniaturas compactas en `ToolImages.tsx`/`visual.css`; test en `TurnActivityImages.test.tsx` |
-| 08 | Desglose de operaciones | Fase 2 | Completada (pendiente verificación visual) | Leyenda en una sola línea en `panel.css` (`.ap-composition`/`.ap-legend`) con `@container (max-width: 300px)` |
-| 09 | Contadores de cambios | Fase 4 | Completada (pendiente verificación visual/Rust) | Separados cambios seguidos (`Cambios en Git`) de `Sin seguimiento` plegado por defecto en `WorkspaceViews.tsx`/`WorkbenchTabs.tsx`/`RightPanel.tsx`; prueba de repos anidados y worktrees huérfanos en `workspace.rs` |
-| 10 | Visor de diffs | Fase 4 | Completada (pendiente verificación visual) | `GitDiffView` en `RightPanel.tsx` consulta `api.gitDiff` directamente sin `api.gitStatus` previo; protecciones ReDoS en `changes.ts`/`diff.ts` intactas |
-| 11 | Rendimiento de Workbench | Fase 3 | Completada (pendiente medición comparativa) | Preservación selectiva con `<Keep>` de vistas fijas y hasta 3 pestañas recientes (`keepRecent`), caché de revisión en `FileView`, `content-visibility: auto` en historial |
-| 12 | Enlaces locales | Fase 4 | Completada (pendiente verificación visual) | Soporte para `%` literal, `:linea:col`, `#L`-rango y rutas Windows con `/` inicial en `localLinks.ts` y `Markdown.tsx`; error en `FileView` (`RightPanel.tsx`) con acciones claras (`Reintentar`, `Copiar ruta`, `Archivos`) |
+| 07 | Imágenes de herramientas | Fase 2 | Completada (tests en verde; pendiente captura dedicada) | Agrupadas dentro de `TurnActivity`, ocultas y sin cargar si contraído, miniaturas compactas en `ToolImages.tsx`/`visual.css`; test en `TurnActivityImages.test.tsx` (2/2) y `toolImageReads.test.ts` (7/7) |
+| 08 | Desglose de operaciones | Fase 2 | Completada y verificada visualmente (Chromium/fixtures) | Leyenda en una sola línea en `panel.css` (`.ap-composition`/`.ap-legend`) con `@container (max-width: 300px)`; verificada en `pestanas.png` (`2 comandos · 1 lectura · 1 búsqueda · 1 edición`) |
+| 09 | Contadores de cambios | Fase 4 | Completada y verificada (Chromium/Rust) | Separados cambios seguidos (`Cambios en Git`) de `Sin seguimiento` plegado por defecto en `WorkspaceViews.tsx`/`WorkbenchTabs.tsx`/`RightPanel.tsx`; `contador-git` con insignia `2` y `1001` sin seguimiento plegados; test `duovra_1018_anidados_y_worktree_huerfano` en verde |
+| 10 | Visor de diffs | Fase 4 | Completada (tests en verde; pendiente revisión visual dedicada) | `GitDiffView` en `RightPanel.tsx` consulta `api.gitDiff` directamente sin `api.gitStatus` previo; protecciones ReDoS en `changes.ts`/`diff.ts` intactas |
+| 11 | Rendimiento de Workbench | Fase 3 | Completada y verificada (Chromium/fixtures) | Preservación selectiva con `<Keep>` de vistas fijas y hasta 3 pestañas recientes (`keepRecent`) y caché de revisión en `FileView`; cambio de pestañas `pestanas-git-lento` en `156.5 ms` (mediana de selección) y `Cambios` caliente en `17.7 ms` |
+| 12 | Enlaces locales | Fase 4 | Completada (tests en verde; pendiente revisión visual dedicada) | Soporte para `%` literal, `:linea:col`, `#L`-rango y rutas Windows con `/` inicial en `localLinks.ts` (`21/21`) y `Markdown.tsx`; error en `FileView` (`RightPanel.tsx`) con `Reintentar`, `Copiar ruta` y `Archivos` |
 | 13 | Agrupación de comandos y operaciones fallidas | Fase 1 | Verificada (1.0.17) | `TurnActivity.tsx`, `turnActivity.ts` intactos |
-| 14 | Resumen de archivos modificados | Fase 4 | Completada (pendiente verificación visual) | `ChangesSummary` en `Messages.tsx` activo también durante el turno (`items` en vivo), límite inicial de 5 y totales completos/parciales |
+| 14 | Resumen de archivos modificados | Fase 4 | Completada (tests en verde; visible en capturas) | `ChangesSummary` en `Messages.tsx` activo también durante el turno (`items` en vivo), límite inicial de 5 y totales completos/parciales |
 | 15 | Nuevos iconos de Chat, Estadísticas y Ajustes del Dock | Fase 1 | Verificada (1.0.17) | `Dock.tsx` (`MessageCircle`, `ChartNoAxesCombined`, `Settings`) |
 | 16 | Eliminación de Actividad global del Dock | Fase 1 | Verificada (1.0.17) | `ActivityButton` retirado de `Dock.tsx` |
-| 17 | Porcentaje restante de cuotas | Fase 5 | Completada (pendiente verificación visual) | Coherencia de porcentaje restante y tooltips entre `HaloQuota.tsx` y `QuotaBar.tsx` |
-| 18 | Estructura visual de cuotas | Fase 5 | Completada (pendiente verificación visual) | Cabecera unificada y estable sin saltos (`.halo-panel-head`, `.settings-quota-heading`, `.settings-quota-actions`) en `SettingsView.tsx`, `dock.css` y `settings.css` |
-| 19 | Continuación automática de Codex | Fase 5 | Completada (pendiente verificación con cuenta real) | Corregido soporte para perfil predeterminado (`accountId: null`) en `QuotaNotice.tsx`, `store.ts`, `commands.rs` y `agents/queue.rs` conservando todas las guardas de seguridad |
-| 20 | Cuotas agotadas | Fase 5 | Completada (pendiente verificación visual) | Bloqueo semanal marca todas las ventanas generales como indisponibles en gris neutro (`--quota-exhausted`, `data-blocked`) sin falsear el porcentaje usado |
+| 17 | Porcentaje restante de cuotas | Fase 5 | Completada (tests en verde; pendiente revisión visual en Ajustes) | Coherencia de porcentaje restante y tooltips entre `HaloQuota.tsx` y `QuotaBar.tsx` (`QuotaSystem.test.tsx`, `HaloQuota.test.tsx`, `QuotaBar.test.tsx`) |
+| 18 | Estructura visual de cuotas | Fase 5 | Completada (tests en verde; pendiente revisión visual en Ajustes) | Cabecera unificada y estable sin saltos (`.halo-panel-head`, `.settings-quota-heading`, `.settings-quota-actions`) en `SettingsView.tsx`, `dock.css` y `settings.css` |
+| 19 | Continuación automática de Codex | Fase 5 | Completada (simulación Rust/TS en verde; pendiente cuenta real) | Corregido soporte para perfil predeterminado (`accountId: null`) en `QuotaNotice.tsx`, `store.ts`, `commands.rs` y `agents/queue.rs` conservando guardas de seguridad (`phase6c_continuation`) |
+| 20 | Cuotas agotadas | Fase 5 | Completada (tests en verde; pendiente revisión visual dedicada) | Bloqueo semanal marca todas las ventanas generales como indisponibles en gris neutro (`--quota-exhausted`, `data-blocked`) sin falsear el porcentaje usado |
 | 21 | Cinco conversaciones recientes por carpeta (Mostrar más / menos) | Fase 1 | Verificada (1.0.17) | `ConversationRows` en `Sidebar.tsx` |
-| 22 | Preferencias habituales de esfuerzo y permisos | Fase 7 | Completada | Re-resolución de `resolvePrefs` y aplicación de permisos habituales seguros en conversaciones provisionales reutilizadas (`store.ts`), respaldo `defaults.effort.<agent>` en `ModelPicker.tsx`; tests en `dailyPhase6c.test.ts` (9/9) |
+| 22 | Preferencias habituales de esfuerzo y permisos | Fase 7 | Completada y verificada (Vitest) | Re-resolución de `resolvePrefs` y aplicación de permisos habituales seguros en conversaciones provisionales reutilizadas (`store.ts`), respaldo `defaults.effort.<agent>` en `ModelPicker.tsx`; `dailyPhase6c.test.ts` (9/9) |
 | 23 | Eliminación del fondo resaltado del selector de permisos peligrosos | Fase 1 | Verificada (1.0.17) | `.perm-btn[data-risk='danger']` neutro en `composer.css` |
 | 24 | Fondos neutros en los bloques técnicos del chat | Fase 1 | Verificada (1.0.17) | `--surface-sunken` / `--surface-hover` en `conversation.css` |
 | 25 | Traducción de los estados de las conversaciones | Fase 1 | Verificada (1.0.17) | `permiso`, `espera`, `parando`, `activo` con `tr()` en `Sidebar.tsx` y `en.ts` |
-| 26 | Animación de refresco de cuotas | Fase 5 | Completada (pendiente verificación visual) | Giro centrado y estable con `.quota-refresh-icon` (`transform-box: fill-box; transform-origin: center`) en Dock y Ajustes respetando movimiento reducido |
-| 27 | Transiciones de Workbench | Fase 3 | Completada (pendiente medición comparativa) | Transición solo con `opacity` y `translate` sobre el panel en `graphite.css`/`App.tsx`, eliminando interpolación CSS `@property` del ancho del chat |
-| 28 | Desplazamiento del chat | Fase 3 | Completada (pendiente medición/verificación visual) | Retirados `readingAnchor`, `followingOperation`, listeners de captura y compensación manual de `scrollTop` de 1.0.17 en `ChatView.tsx`; recuperado scroll directo de 1.0.16 conservando `overflow-anchor: none` en CSS |
-| 29 | Aura y Flujo | Fase 3 | Completada (pendiente medición/verificación visual) | Recuperados `MascotHost.tsx` y `mascot.css` de `v1.0.16` (coalescencia `rAF`, transiciones CSS de muelle, colocación binaria escenario/posada sin re-renders por cuadro) |
+| 26 | Animación de refresco de cuotas | Fase 5 | Completada (tests/CSS en verde; pendiente revisión visual en vivo) | Giro centrado y estable con `.quota-refresh-icon` (`transform-box: fill-box; transform-origin: center`) en Dock y Ajustes respetando movimiento reducido |
+| 27 | Transiciones de Workbench | Fase 3 | Completada y verificada (Chromium/fixtures) | Transición solo con `opacity` y `translate` sobre el panel en `graphite.css`/`App.tsx`, sin `@property` sobre el ancho del chat (`mainWidths: 1`, apertura Codex `184.6 ms` vs `450.8 ms` en `1.0.17`) |
+| 28 | Desplazamiento del chat | Fase 3 | Completada y verificada (Chromium/fixtures) | Recuperado scroll directo de `1.0.16` en `ChatView.tsx`; retirada regla `content-visibility: auto` en `conversation.css` al detectarse salto en `ancla-lectura`; verificado `anchorStart: turn-long-81` con `anchorMaxShift: 0` |
+| 29 | Aura y Flujo | Fase 3 | Completada y verificada (Chromium/fixtures) | Recuperados `MascotHost.tsx` y `mascot.css` de `v1.0.16`; verificadas en escenario (`workbench-codex`, `workbench-claude`) y posada sobre compositor (`contador-git.png`) |
 | 30 | Unificación de los colores del Dock y la barra lateral | Fase 1 | Verificada (1.0.17) | `--glass-solid` en `dock.css` y `graphite.css` |
 
 ## Pruebas base verificadas al inicio
@@ -96,3 +96,45 @@ Antes de modificar cualquier superficie se verificaron y conservan íntegros los
 - `npm --prefix Duovra-1.0.18 run typecheck`: OK (código 0)
 - `npm --prefix Duovra-1.0.18 test`: 85 archivos, 555 pruebas en verde (incluye `duo.test.ts` 18/18, `duoStart.test.ts` 2/2 e `i18n.test.ts` 11/11)
 - `npm --prefix Duovra-1.0.18 run build`: OK (`vite build` en 6.68s)
+
+## Pruebas finales tras Bloque 6 (retirada de `content-visibility: auto`, Rust completo y comparativa Chromium)
+
+- `npm --prefix Duovra-1.0.18 run typecheck`: OK (código 0)
+- `npm --prefix Duovra-1.0.18 test`: **85 archivos, 555 pruebas en verde** (Vitest)
+- `npm --prefix Duovra-1.0.18 run build`: OK (`vite build` en 5.22s)
+- `cargo test --manifest-path Duovra-1.0.18/src-tauri/Cargo.toml --lib --locked` (ejecutado fuera de sandbox por enlaces duros y retención de servidor descendiente en pruebas): **341 passed; 0 failed; 4 ignored** (en 107.89s; dentro del sandbox fallaron 4 pruebas por `PermissionDenied` y retención del servidor descendiente).
+
+## Comparativa en Chromium con fixtures (`scripts/qa/experience-1018.mjs`, `--cycles=5`)
+
+> **Alcance:** mediciones reproducibles en Chrome headless (`1366x768`, `dpr=1`) sobre builds `dist` con transporte fixture/mock; no equivalen a pruebas con proveedores reales ni en WebView2 nativo de Windows.
+
+Nota técnica: en la primera medición se detectó que `content-visibility: auto` en `src/styles/conversation.css` rompía `ancla-lectura` (`start: null`, salto posterior de `438.47 px` al expandir turnos fuera de pantalla). Se retiró en `a3952d0` y se repitió la ejecución completa sobre `1.0.18`:
+
+| Escenario / Métrica | `v1.0.16` | `v1.0.17` | `Duovra-1.0.18` |
+|---|---|---|---|
+| `workbench-codex` apertura (mediana settle / interactivo) | 292.3 ms / 106.3 ms | 450.8 ms / 402.7 ms | **184.6 ms / 99.8 ms** |
+| `workbench-codex` anchos de chat (`mainWidths`) | 1 | 7 (reflow continuo) | **1** |
+| `workbench-codex` cierre (mediana settle) | 105.3 ms | 390.4 ms | 219.3 ms |
+| `workbench-codex` `layoutMs` / `styleMs` | 406.8 ms / 209.1 ms | 1051.7 ms / 582.5 ms | **377.6 ms / 155.8 ms** |
+| `workbench-claude` apertura (mediana settle / interactivo) | 284.2 ms / 114.0 ms | 427.3 ms / 394.2 ms | **201.9 ms / 113.7 ms** |
+| `workbench-reducido` apertura (mediana settle) | 184.9 ms | 90.2 ms | **107.8 ms** (`mainWidths: 1`) |
+| `turno-en-ejecucion` apertura (mediana settle / `layoutMs`) | 287.8 ms / 200.8 ms | 449.4 ms / 613.2 ms | **184.4 ms / 249.5 ms** |
+| `ancla-lectura` (`start` / `maxShift`) | `turn-long-81` / `0` | `turn-long-81` / `0` | **`turn-long-81` / `0`** |
+| `breakpoints` (`overlayCompressesChat`) | `false` | `false` | **`false`** |
+| `redimensionado` paso mediano / `commits` / `longs` | 167 ms / 196 / 65 | 202 ms / 78 / 66 | 216.5 ms / 76 / 66 |
+| `pestanas` selección / `Cambios` caliente (mediana) | 396.9 ms / 1251.2 ms | 152.8 ms / 38.1 ms | **181.1 ms / 25.8 ms** |
+| `pestanas-git-lento` selección / `Cambios` caliente | 489.8 ms / 1342.9 ms | 167.7 ms / 35.6 ms | **156.5 ms / 17.7 ms** |
+| `contador-git` insignia / grupos / filas iniciales | `1003` / `["Sin preparar (unstaged) 2","Sin seguimiento 1001"]` / 1003 | `1003` / 29 filas | **`2` / `["Cambios en Git2","Sin seguimiento1001"]` / 2 filas** |
+
+## Capturas visuales generadas e inspeccionadas
+
+- `Duovra-1.0.18/output/qa/duo-shots-1018/` (20 capturas de `duo-shots-1018.mjs` en `1366x768` y `760x520`, `es`/`en`, `0` desbordamiento horizontal, + 2 capturas dedicadas de `DuoCard`):
+  - Inspeccionadas: `chat-cerrado-1366-es.png`, `chat-abierto-1366-es.png`, `chat-avanzado-1366-es.png`, `chat-abierto-760-es.png` (desplazamiento vertical de `.duo-menu` en altura compacta), `ajustes-1366-es.png`, `ajustes-760-es.png`, `duo-card-1366-es.png` y `duo-card-completed-1366-es.png`.
+- `Duovra-1.0.18/output/qa/experience-1018/1.0.18/`:
+  - Inspeccionadas: `workbench-codex.png`, `workbench-claude.png`, `pestanas.png` (leyenda de desglose en una línea) y `contador-git.png` (insignia `2`, `Sin seguimiento 1001` plegado, Flujo posada sobre el compositor).
+
+## Limitaciones declaradas y verificaciones pendientes
+
+- **Proveedores reales (Claude Code / Codex):** no se han ejecutado llamadas contra cuentas ni CLI reales en esta entrega. En particular, el sondeo experimental de cuota de Claude (`claude_quota.rs`) permanece desactivado hasta validarse con una cuenta autorizada (Actuación 01), y la continuación automática de Codex con perfil predeterminado (Actuación 19) queda acreditada mediante pruebas unitarias/simulación (`QuotaSystem.test.tsx` y `phase6c_continuation`), pendiente de validación con cuenta real.
+- **Entorno nativo WebView2 / instalador Tauri:** no se ha empaquetado el instalador NSIS/MSI ni se ha ejecutado el arnés nativo WebView2 completo (en `scripts/qa/native-isolated/` se revirtieron modificaciones incompletas al faltar `experience-1018-native.mjs`).
+- **Revisiones visuales en vivo pendientes:** los retoques específicos de `PreviewNote` (`02`), miniaturas en `TurnActivity` (`07`), `GitDiffView` (`10`), `FileView` error (`12`), cabecera/anillos completos de cuotas en Ajustes (`17`, `18`, `20`, `26`) quedan cubiertos por pruebas automatizadas y compilación, pendientes de inspección interactiva en aplicación nativa.
