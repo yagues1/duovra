@@ -524,7 +524,7 @@ export const AssistantMessage = memo(function AssistantMessage({ m, run }: { m: 
           ))}
         </AnimatePresence>
 
-        {!live && <ChangesSummary key={m.id} items={items} />}
+        <ChangesSummary key={m.id} items={items} />
         {run?.persistencePending && (
           <div className="turn-error selectable" role="alert">
             {tr('Resultado pendiente de guardar. Se conserva en memoria y puedes copiarlo; no cierres Duovra hasta que se guarde.')}

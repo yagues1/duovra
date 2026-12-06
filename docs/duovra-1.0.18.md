@@ -39,9 +39,9 @@ Antes de modificar cualquier superficie se verificaron y conservan íntegros los
 | 09 | Contadores de cambios | Fase 4 | Completada (pendiente verificación visual/Rust) | Separados cambios seguidos (`Cambios en Git`) de `Sin seguimiento` plegado por defecto en `WorkspaceViews.tsx`/`WorkbenchTabs.tsx`/`RightPanel.tsx`; prueba de repos anidados y worktrees huérfanos en `workspace.rs` |
 | 10 | Visor de diffs | Fase 4 | Completada (pendiente verificación visual) | `GitDiffView` en `RightPanel.tsx` consulta `api.gitDiff` directamente sin `api.gitStatus` previo; protecciones ReDoS en `changes.ts`/`diff.ts` intactas |
 | 11 | Rendimiento de Workbench | Fase 3 | Completada (pendiente medición comparativa) | Preservación selectiva con `<Keep>` de vistas fijas y hasta 3 pestañas recientes (`keepRecent`), caché de revisión en `FileView`, `content-visibility: auto` en historial |
-| 12 | Enlaces locales | Fase 4 | Pendiente | — |
+| 12 | Enlaces locales | Fase 4 | Completada (pendiente verificación visual) | Soporte para `%` literal, `:linea:col`, `#L`-rango y rutas Windows con `/` inicial en `localLinks.ts` y `Markdown.tsx`; error en `FileView` (`RightPanel.tsx`) con acciones claras (`Reintentar`, `Copiar ruta`, `Archivos`) |
 | 13 | Agrupación de comandos y operaciones fallidas | Fase 1 | Verificada (1.0.17) | `TurnActivity.tsx`, `turnActivity.ts` intactos |
-| 14 | Resumen de archivos modificados | Fase 4 | Pendiente | — |
+| 14 | Resumen de archivos modificados | Fase 4 | Completada (pendiente verificación visual) | `ChangesSummary` en `Messages.tsx` activo también durante el turno (`items` en vivo), límite inicial de 5 y totales completos/parciales |
 | 15 | Nuevos iconos de Chat, Estadísticas y Ajustes del Dock | Fase 1 | Verificada (1.0.17) | `Dock.tsx` (`MessageCircle`, `ChartNoAxesCombined`, `Settings`) |
 | 16 | Eliminación de Actividad global del Dock | Fase 1 | Verificada (1.0.17) | `ActivityButton` retirado de `Dock.tsx` |
 | 17 | Porcentaje restante de cuotas | Fase 5 | Pendiente | — |
@@ -75,3 +75,9 @@ Antes de modificar cualquier superficie se verificaron y conservan íntegros los
 - `npm --prefix Duovra-1.0.18 run typecheck`: OK (código 0)
 - `npm --prefix Duovra-1.0.18 test`: 84 archivos, 551 pruebas en verde
 - `npm --prefix Duovra-1.0.18 run build`: OK (`vite build` en 4.88s)
+
+## Pruebas tras Bloque 3 (Fase 3B y Fase 4: 09, 10, 11, 12, 14, 27)
+
+- `npm --prefix Duovra-1.0.18 run typecheck`: OK (código 0)
+- `npm --prefix Duovra-1.0.18 test`: 84 archivos, 552 pruebas en verde (incluye `localLinks.test.ts` 21/21 y `i18n.test.ts` 11/11)
+- `npm --prefix Duovra-1.0.18 run build`: OK (`vite build` en 5.44s)

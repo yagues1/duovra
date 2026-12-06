@@ -25,4 +25,13 @@ describe('C04 · clasificación de enlaces, sin conceder acceso', () => {
   it.each(['https://example.test/a.md', 'http://localhost:3000', 'javascript:alert(1)', 'data:text/html,x', 'shell:cmd', '//example.test/a', '#heading', 'file://host:42/a', 'file:///C:/a?x', 'file:///%00'])('no convierte protocolos o URL inválida en lectura local: %s', (href) => {
     expect(localLink(href)).toBeUndefined();
   });
+  it('Actuación 12: resuelve porcentajes literales, línea:columna, rangos #L y rutas Windows con barra inicial', () => {
+    expect(localLink('docs/100%_report.md')).toEqual({ path: 'docs/100%_report.md', line: undefined });
+    expect(localLink('docs/mi%20archivo.md')).toEqual({ path: 'docs/mi archivo.md', line: undefined });
+    expect(localLink('src/App.tsx:42:8')).toEqual({ path: 'src/App.tsx', line: 42 });
+    expect(localLink('file:///C:/repo/src/a.ts#L10-L20')).toEqual({ path: 'C:/repo/src/a.ts', line: 10 });
+    expect(fileTabPath('/C:/repo/src/a.ts', 'C:\\repo')).toBe('src/a.ts');
+    expect(fileTabPath('/src/App.tsx', 'C:\\repo')).toBe('src/App.tsx');
+    expect(localLink('../escape.txt', 'a.md')).toBeUndefined();
+  });
 });

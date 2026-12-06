@@ -21,7 +21,7 @@ export function localLink(href: string, basePath = ''): { path: string; line?: n
   if (mark) value = value.slice(0, mark.index);
   // Un fragmento Markdown no forma parte del nombre de archivo.
   value = value.replace(/#[^/\\]*$/, '');
-  try { value = decodeURIComponent(value); } catch { return undefined; }
+  try { value = decodeURIComponent(value); } catch { /* conserva '%' literal si no es escape válido */ }
   if (/[\u0000-\u001f]/.test(value)) return undefined;
   value = value.replaceAll('\\', '/');
   if (/^[a-z][a-z\d+.-]*:/i.test(value) && !/^[a-z]:\//i.test(value)) return undefined;
@@ -42,8 +42,10 @@ export function localLink(href: string, basePath = ''): { path: string; line?: n
 
 /** Conserva el nombre real; la comparación Windows se limita a la raíz efectiva. */
 export function fileTabPath(path: string, root: string): string {
-  const value = path.replaceAll('\\', '/').split('/').filter((part) => part !== '.').join('/');
+  let value = path.replaceAll('\\', '/').split('/').filter((part) => part !== '.').join('/');
+  if (/^\/[a-z]:\//i.test(value)) value = value.slice(1);
   const base = root.replaceAll('\\', '/').replace(/\/$/, '');
+  if (/^[a-z]:\//i.test(base) && /^\/[^/]/.test(value)) value = value.slice(1);
   const fold = (s: string) => /^[a-z]:\//i.test(base) ? s.toLowerCase() : s;
   return fold(value).startsWith(fold(base) + '/') ? value.slice(base.length + 1) : value;
 }

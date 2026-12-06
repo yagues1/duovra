@@ -20,7 +20,7 @@ import { fileTabPath, localLink } from '../../lib/localLinks';
 
 const InteractiveFence = lazy(() => import('../widgets/InteractiveFence'));
 
-const PATH_RE = /^(?:[A-Za-z]:[\\/]|\.{0,2}[\\/])?(?:[\w.@-]+[\\/])*[\w.@-]+\.[A-Za-z0-9]{1,8}(?::(\d+))?$/;
+const PATH_RE = /^(?:[A-Za-z]:[\\/]|\.{0,2}[\\/])?(?:[\w.%@-]+[\\/])*[\w.%@-]+\.[A-Za-z0-9]{1,8}(?::\d+(?::\d+)?|#L?\d+(?:-L?\d+)?)?$/;
 
 /** Abre un archivo citado en la respuesta en el panel de consulta. */
 export function openFileTab(path: string, line?: number, preview = false) {
@@ -186,10 +186,10 @@ const MarkdownCode: NonNullable<Components['code']> = ({ className, children, no
     )} />;
   }
   const m = PATH_RE.exec(text.trim());
-  if (!insideLink && m && /[\\/.]/.test(text)) {
-    const [path, line] = text.trim().split(/:(?=\d+$)/);
+  const resolved = !insideLink && m && /[\\/.]/.test(text) ? localLink(text.trim(), source.basePath) : undefined;
+  if (resolved) {
     return (
-      <button type="button" className="file-ref" data-tip={tr('Abrir en Workbench')} onClick={() => openFileTab(path, line ? Number(line) : undefined, !line && !!visualFile(path))}>
+      <button type="button" className="file-ref" data-tip={tr('Abrir en Workbench')} onClick={() => openFileTab(resolved.path, resolved.line, !resolved.line && !!visualFile(resolved.path))}>
         <code>{text}<PanelRightOpen size={11} className="ml-1 inline align-[-1px] opacity-70" aria-hidden /></code>
       </button>
     );
