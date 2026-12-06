@@ -551,12 +551,3 @@ button.bubble-file:hover { background: var(--surface-hover); }
   display: grid;
   gap: .25rem;
 }
-
-/* 1.0.18: los turnos fuera de pantalla no se maquetan. Al cambiar el ancho del chat (Workbench,
-   redimensionado) solo refluye lo visible; cada turno recuerda su última altura real (`auto`). El
-   turno en curso queda excluido para seguir creciendo con normalidad. */
-.chat-column > :is(.turn, .msg-user):not([data-status='running']) {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 260px;
-  overflow-clip-margin: 12px;
-}
