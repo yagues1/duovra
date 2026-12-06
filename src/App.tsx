@@ -180,7 +180,7 @@ export default function App() {
                 </main>
                 {view === 'chat' && (
                   <ErrorBoundary area={tr('el panel de detalles')} compact>
-                    <WorkbenchSlot mode={layout.panelMode} open={workbenchOpen} preview={preview} reduced={effective === 'reduced'} activityInline={activityLayout.panelMode === 'inline'} previewInline={previewLayout.panelMode === 'inline'} />
+                    <WorkbenchSlot mode={layout.panelMode} open={workbenchOpen} preview={preview} reduced={effective === 'reduced'} />
                   </ErrorBoundary>
                 )}
               </div>
@@ -213,15 +213,22 @@ function PreferenceEffects() {
   return null;
 }
 
-function WorkbenchSlot({ mode, open, preview, activityInline, previewInline, reduced }: {
-  mode: 'inline' | 'overlay'; open: boolean; preview: boolean; activityInline: boolean; previewInline: boolean; reduced: boolean;
-}) {
+// El hueco cambia de ancho una sola vez (sin interpolar el layout: el chat refluye en un único
+// cuadro) y el panel entra y sale solo con opacidad y desplazamiento, que resuelve el compositor.
+// Al cerrar, el panel se conserva montado mientras se desvanece sobre el chat ya ampliado.
+function WorkbenchSlot({ mode, open, preview, reduced }: { mode: 'inline' | 'overlay'; open: boolean; preview: boolean; reduced: boolean }) {
   const [present, setPresent] = useState(open);
   if (open !== present && (open || reduced || mode === 'overlay')) setPresent(open);
+  useEffect(() => {
+    if (open || !present) return;
+    // Respaldo si no llega `transitionend` (animaciones desactivadas o pestaña oculta).
+    const timer = window.setTimeout(() => setPresent(false), 320);
+    return () => window.clearTimeout(timer);
+  }, [open, present]);
   return (
-    <div className="workbench-slot" data-mode={mode} data-open={open || undefined} data-preview={preview || undefined} data-activity-inline={activityInline || undefined} data-preview-inline={previewInline || undefined}
+    <div className="workbench-slot" data-mode={mode} data-open={open || undefined} data-preview={preview || undefined}
       onTransitionEnd={(event) => {
-        if (event.target === event.currentTarget && event.propertyName === '--workbench-visible' && !open) setPresent(false);
+        if (!open && event.target instanceof HTMLElement && event.target.id === 'workbench' && event.propertyName === 'opacity') setPresent(false);
       }}>
       {(open || present && !reduced && mode === 'inline') && <RightPanel mode={mode} />}
     </div>

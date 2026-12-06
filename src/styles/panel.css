@@ -364,7 +364,19 @@
 .workspace-status { flex: none; color: var(--warning); font: 11px var(--font-mono); min-width: 12px; }
 .workspace-dot { width: 5px; height: 5px; flex: none; border-radius: 50%; background: var(--warning); }
 .workspace-group { margin: 4px 0 10px; }
-.workspace-group h4 { display: flex; justify-content: space-between; padding: 5px; border-bottom: 1px solid var(--hairline); font-size: var(--fs-xs); color: var(--text-secondary); }
+.workspace-group h5 { display: flex; justify-content: space-between; padding: 5px; border-bottom: 1px solid var(--hairline); font-size: var(--fs-xs); color: var(--text-secondary); }
+/* Cambios (1.0.18): Git con su recuento de rutas seguidas y, aparte y plegado, lo sin seguimiento. */
+.git-section { margin: 6px 0 10px; padding-top: 6px; border-top: 1px solid var(--hairline); }
+.git-section-head { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 0 5px; }
+.git-section-head h4 { flex: 1; min-width: 0; margin: 0; color: var(--text-strong); font-size: var(--fs-sm); font-weight: 600; }
+.git-count { flex: none; padding: 0 6px; border-radius: 5px; background: var(--accent-soft); color: var(--accent); font: 11px/18px var(--font-mono); }
+.git-section[data-untracked] .git-count { background: rgb(238 240 236 / .06); color: var(--text-secondary); }
+.git-section-toggle { display: flex; flex: 1; align-items: center; gap: 6px; min-width: 0; min-height: 28px; padding: 0 4px; margin-inline-start: -4px; border-radius: 7px; text-align: start; }
+.git-section-toggle:not(:disabled):hover { background: var(--surface-hover); }
+.git-section-toggle h4 { color: var(--text-secondary); }
+.git-section-toggle .workspace-chevron { transition: transform var(--motion-quick) var(--motion-ease); }
+.workspace-heading h3 small { color: var(--text-tertiary); font-weight: 500; }
+.git-nested { display: flex; flex: 1; align-items: center; gap: 7px; min-width: 0; padding-inline: 8px; color: var(--text-secondary); }
 @media (hover: none) { .workspace-row .btn-icon { opacity: 1; } }
 
 /* 1.0.14: los cuatro datos del turno caben enteros a la anchura mínima de Workbench. */

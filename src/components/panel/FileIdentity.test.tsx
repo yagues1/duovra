@@ -30,7 +30,7 @@ describe('identidad de archivos', () => {
     expect(fileIdentity('src/index.ts', ['src/index.ts', 'src\\index.ts']).label).toBe('index.ts');
   });
   it('aplica la misma identidad visible y accesible a las pestañas abiertas', () => {
-    const html = renderToStaticMarkup(<WorkbenchTabs baseId="test" active="client" changeCount={0}
+    const html = renderToStaticMarkup(<WorkbenchTabs baseId="test" active="client" changeCount={{ count: 0, limited: false }}
       items={['client', 'server'].map((folder) => ({ id: folder, title: 'index.ts', kind: 'file', opened: true, path: `src/${folder}/index.ts` }))}
       icons={{ file: FileCode2 }} listRef={{ current: null }} select={() => {}} close={() => {}} focusActive={() => {}} />);
     expect(html).toContain('aria-label="index.ts · client"');

@@ -77,41 +77,35 @@ html, body, #root {
 .side-foot { border-top-color: var(--hairline); }
 
 /* ── Workbench ── */
-/* El progreso anima la ocupación. Los anchos de ventana se aplican sin retraso. */
-@property --workbench-visible { syntax: '<number>'; inherits: true; initial-value: 0; }
-@property --workbench-preview { syntax: '<number>'; inherits: true; initial-value: 0; }
+/* 1.0.18: el hueco toma su ancho final en un solo cuadro (sin interpolar el layout del chat) y el
+   panel entra y sale solo con opacidad y desplazamiento, propiedades que no provocan reflujo. */
 .workbench-slot {
   position: relative;
   flex: none;
-  --panel-w: calc((1 - var(--workbench-preview)) * var(--activity-panel-width) + var(--workbench-preview) * var(--preview-panel-width));
-  --workbench-activity-inline: 0;
-  --workbench-preview-inline: 0;
-  --activity-slot: calc(var(--workbench-activity-inline) * (var(--activity-panel-width) + var(--pane-gap)));
-  --preview-slot: calc(var(--workbench-preview-inline) * (var(--preview-panel-width) + var(--pane-gap)));
-  width: calc(var(--workbench-visible) * ((1 - var(--workbench-preview)) * var(--activity-slot) + var(--workbench-preview) * var(--preview-slot)));
+  --panel-w: var(--activity-panel-width);
+  width: 0;
   margin-inline-start: calc(-1 * var(--pane-gap));
-  transition: var(--motion-slow) var(--p-ease-in-out);
-  transition-property: --workbench-visible, --workbench-preview;
 }
-.workbench-slot[data-activity-inline] { --workbench-activity-inline: 1; }
-.workbench-slot[data-preview-inline] { --workbench-preview-inline: 1; }
-.workbench-slot[data-open] { --workbench-visible: 1; }
-.workbench-slot[data-preview] { --workbench-preview: 1; }
-.workbench-slot[data-mode='overlay'] { width: 0; }
+.workbench-slot[data-preview] { --panel-w: var(--preview-panel-width); }
+.workbench-slot[data-open][data-mode='inline'] { width: calc(var(--panel-w) + var(--pane-gap)); }
 .workbench-slot .right-panel[data-mode='overlay'] { --panel-w: var(--overlay-panel-width); }
 .workbench-slot .right-panel[data-mode='inline'] {
   position: absolute;
   inset: 0 0 0 auto;
-  width: min(calc(var(--workbench-visible) * var(--panel-w)), max(0px, calc(100% - var(--pane-gap))));
+  width: var(--panel-w);
 }
 .right-panel[data-mode='overlay']:not(:modal) {
   position: fixed;
   inset: var(--titlebar-h) var(--pane-gap) var(--pane-gap) auto;
 }
-.workbench-slot .right-panel[data-closing] { pointer-events: none; box-shadow: none; }
+.workbench-slot .right-panel {
+  transition: opacity var(--motion-quick) var(--p-ease-out), translate var(--motion-base) var(--p-ease-out);
+}
+@starting-style { .workbench-slot .right-panel { opacity: 0; translate: 14px 0; } }
+.workbench-slot .right-panel[data-closing] { opacity: 0; translate: 14px 0; pointer-events: none; box-shadow: none; }
+@media (prefers-reduced-motion: reduce) { .workbench-slot .right-panel { transition: none; } }
+:root:is([data-intensity='reduced'], [data-animations='off']) .workbench-slot .right-panel { transition: none; }
 .right-panel:not(:modal) { border-inline-start: 0; }
-@media (prefers-reduced-motion: reduce) { .workbench-slot { transition: none; } }
-:root:is([data-intensity='reduced'], [data-animations='off']) .workbench-slot { transition: none; }
 .right-panel:modal {
   inset: calc(var(--titlebar-h)) var(--pane-gap) var(--pane-gap) auto;
   height: calc(100dvh - var(--titlebar-h) - var(--pane-gap));

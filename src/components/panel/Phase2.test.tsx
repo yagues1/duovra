@@ -5,7 +5,8 @@ import { useStore } from '../../state/store';
 import { ChangesSummary } from '../chat/Messages';
 import { TurnActivity } from '../chat/TurnActivity';
 import { Markdown } from '../chat/Markdown';
-import { WorkspaceGit } from './WorkspaceViews';
+import { gitBadge, gitGroups, WorkspaceGit } from './WorkspaceViews';
+import { keepRecent } from './RightPanel';
 import { ChangeRows, DiffRows, InlineChanges } from './DiffParts';
 import { parseUnified } from '../../lib/diff';
 import type { TimelineItem } from '../../lib/types';
@@ -26,22 +27,51 @@ const patch = '@@ -1 +1 @@\n-a\n+b\n';
 const changes = (n: number): TimelineItem[] => [{ id: 'files', kind: 'file_change', status: 'completed', changes: Array.from({ length: n }, (_, i) => ({ path: `src/file${i}.ts`, kind: 'update', diff: patch })) }];
 
 describe('C01–C06 · contratos de representación compartidos', () => {
-  it('C01: 4 seguidos y 996 nuevos; preparado+modificado no duplica el total', () => {
+  it('C01 (1.0.18): 4 seguidos y 996 nuevos; el principal cuenta 4 y lo nuevo va aparte y plegado', () => {
     const entries = [...Array.from({ length: 4 }, (_, i) => ({ path: `tracked${i}`, index: i === 0 ? 'M' : '.', worktree: 'M' })), ...Array.from({ length: 996 }, (_, i) => ({ path: `new${i}`, index: '.', worktree: '?' }))];
     const text = html(<WorkspaceGit projectId="p" result={{ data: { repository: true, branch: 'qa', initial: false, limited: false, entries }, pending: false, untrackedPending: false }} refresh={() => {}} />);
     const plain = textOf(text);
-    expect(plain).toContain('Seguidos con cambios · 4'); expect(plain).toContain('Sin seguimiento · 996');
-    expect(text).toContain('1000 rutas afectadas');
-    expect((text.match(/class="workspace-row"/g) ?? []).length).toBeLessThan(80);
+    expect(plain).toContain('Cambios en Git4'); expect(plain).toContain('Sin seguimiento996');
+    expect(plain).not.toContain('1000');
+    // Lo sin seguimiento no construye filas hasta desplegarlo; el preparado+modificado sale en ambos grupos.
+    expect(text).toContain('aria-expanded="false"');
+    expect((text.match(/class="workspace-row"/g) ?? []).length).toBe(5);
   });
-  it('C01: nuevos preparados son seguidos, limpio tiene ceros acreditados y limitado declara mínimo', () => {
+  it('C01 (1.0.18): nuevo preparado cuenta como seguido, limpio, limitado y nuevos aún en consulta', () => {
     const status = { repository: true, branch: 'qa', initial: false, limited: false, entries: [{ path: 'added', index: 'A', worktree: '.' }] };
-    const render = (data = status, untrackedPending = false) => html(<WorkspaceGit projectId="p" result={{ data, pending: false, untrackedPending }} refresh={() => {}} />);
-    expect(render()).toContain('1 rutas afectadas');
-    expect(render({ ...status, entries: [] })).toContain('0 rutas afectadas');
-    expect(render({ ...status, limited: true })).toContain('Al menos 1 rutas afectadas');
-    const pending = render(status, true);
-    expect(pending).toContain('Consultando archivos nuevos'); expect(pending).not.toContain('rutas afectadas');
+    const render = (data = status, extra = {}) => textOf(html(<WorkspaceGit projectId="p" result={{ data, pending: false, untrackedPending: false, ...extra }} refresh={() => {}} />));
+    expect(render()).toContain('Cambios en Git1');
+    expect(render({ ...status, entries: [] })).toContain('Sin cambios en archivos seguidos.');
+    expect(render({ ...status, entries: [] })).not.toContain('Sin seguimiento');
+    expect(render({ ...status, limited: true })).toContain('Al menos 1');
+    // Una enumeración lenta de nuevos no retrasa ni oculta el recuento principal.
+    const pending = render(status, { untrackedPending: true });
+    expect(pending).toContain('Cambios en Git1'); expect(pending).toContain('Sin seguimientoConsultando…');
+    expect(render(status, { untrackedLimited: true, data: { ...status, entries: [...status.entries, { path: 'n', index: '.', worktree: '?' }] } })).toContain('Al menos 1');
+  });
+  it('C01 (1.0.18): recuentos por rutas únicas, nuevos preparados y repositorios anidados', () => {
+    const tracked = (n: number) => Array.from({ length: n }, (_, i) => ({ path: `t${i}`, index: '.', worktree: 'M' }));
+    const fresh = (n: number) => Array.from({ length: n }, (_, i) => ({ path: `n${i}`, index: '.', worktree: '?' }));
+    expect(gitGroups([...tracked(4), ...fresh(996)])).toMatchObject({ tracked: 4, untrackedCount: 996 });
+    // Preparar un archivo nuevo lo mueve de sin seguimiento a Git: 5 y 995.
+    expect(gitGroups([...tracked(4), { path: 'n0', index: 'A', worktree: '.' }, ...fresh(996).slice(1)])).toMatchObject({ tracked: 5, untrackedCount: 995 });
+    const both = gitGroups([{ path: 'mm', index: 'M', worktree: 'M' }, { path: 'del', index: 'D', worktree: '.' }, { path: 'ren', index: 'A', worktree: '.' }, { path: 'bin.png', index: '.', worktree: 'M' }]);
+    expect(both.tracked).toBe(4); expect(both.staged.length).toBe(3); expect(both.unstaged.length).toBe(2);
+    expect(gitGroups([...tracked(500), ...fresh(500)])).toMatchObject({ tracked: 500, untrackedCount: 500 });
+    expect(gitGroups([...fresh(1001), { path: 'Duovra-1.0.14/', index: '.', worktree: '?' }]).untrackedCount).toBe(1002);
+    // Insignia: solo seguidos; no espera a lo nuevo; mínimo si la consulta se limitó; nada mientras consulta.
+    const data = { repository: true, branch: 'qa', initial: false, limited: false, entries: [...tracked(2), ...fresh(1001)] };
+    expect(gitBadge({ data, pending: false })).toEqual({ count: 2, limited: false });
+    expect(gitBadge({ data, pending: false, untrackedPending: true })).toEqual({ count: 2, limited: false });
+    expect(gitBadge({ data: { ...data, limited: true }, pending: false })).toEqual({ count: 2, limited: true });
+    expect(gitBadge({ data, pending: true })).toBeUndefined();
+    expect(gitBadge({ data: { ...data, repository: false, entries: [] }, pending: false })).toBeUndefined();
+  });
+  it('Workbench conserva las vistas fijas y como máximo tres pestañas abiertas recientes', () => {
+    let kept: string[] = [];
+    for (const view of ['activity', 'files', 'tab1', 'git', 'tab2', 'tab3', 'preview', 'tab4']) kept = keepRecent(view, kept);
+    expect(kept).toEqual(['tab4', 'preview', 'tab3', 'tab2', 'git', 'files', 'activity']);
+    expect(keepRecent('git', kept)).toEqual(['git', 'tab4', 'preview', 'tab3', 'tab2', 'files', 'activity']);
   });
   it.each([1, 5, 6, 26, 2000])('C06: %i archivos, máximo cinco iniciales y estadísticas globales', (n) => {
     const text = html(<ChangesSummary items={changes(n)} />);

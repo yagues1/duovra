@@ -36,9 +36,9 @@ Antes de modificar cualquier superficie se verificaron y conservan íntegros los
 | 06 | Arranque maximizado y restauración de ventana | Fase 1 | Verificada (1.0.17) | `window_geometry.rs`, `lib.rs` intactos |
 | 07 | Imágenes de herramientas | Fase 2 | Completada (pendiente verificación visual) | Agrupadas dentro de `TurnActivity`, ocultas y sin cargar si contraído, miniaturas compactas en `ToolImages.tsx`/`visual.css`; test en `TurnActivityImages.test.tsx` |
 | 08 | Desglose de operaciones | Fase 2 | Completada (pendiente verificación visual) | Leyenda en una sola línea en `panel.css` (`.ap-composition`/`.ap-legend`) con `@container (max-width: 300px)` |
-| 09 | Contadores de cambios | Fase 4 | Pendiente | WIP previo en worktree pendiente de revisión en Fase 4 |
-| 10 | Visor de diffs | Fase 4 | Pendiente | — |
-| 11 | Rendimiento de Workbench | Fase 3 | Pendiente | WIP previo en worktree pendiente de revisión en Fase 3 |
+| 09 | Contadores de cambios | Fase 4 | Completada (pendiente verificación visual/Rust) | Separados cambios seguidos (`Cambios en Git`) de `Sin seguimiento` plegado por defecto en `WorkspaceViews.tsx`/`WorkbenchTabs.tsx`/`RightPanel.tsx`; prueba de repos anidados y worktrees huérfanos en `workspace.rs` |
+| 10 | Visor de diffs | Fase 4 | Completada (pendiente verificación visual) | `GitDiffView` en `RightPanel.tsx` consulta `api.gitDiff` directamente sin `api.gitStatus` previo; protecciones ReDoS en `changes.ts`/`diff.ts` intactas |
+| 11 | Rendimiento de Workbench | Fase 3 | Completada (pendiente medición comparativa) | Preservación selectiva con `<Keep>` de vistas fijas y hasta 3 pestañas recientes (`keepRecent`), caché de revisión en `FileView`, `content-visibility: auto` en historial |
 | 12 | Enlaces locales | Fase 4 | Pendiente | — |
 | 13 | Agrupación de comandos y operaciones fallidas | Fase 1 | Verificada (1.0.17) | `TurnActivity.tsx`, `turnActivity.ts` intactos |
 | 14 | Resumen de archivos modificados | Fase 4 | Pendiente | — |
@@ -54,7 +54,7 @@ Antes de modificar cualquier superficie se verificaron y conservan íntegros los
 | 24 | Fondos neutros en los bloques técnicos del chat | Fase 1 | Verificada (1.0.17) | `--surface-sunken` / `--surface-hover` en `conversation.css` |
 | 25 | Traducción de los estados de las conversaciones | Fase 1 | Verificada (1.0.17) | `permiso`, `espera`, `parando`, `activo` con `tr()` en `Sidebar.tsx` y `en.ts` |
 | 26 | Animación de refresco de cuotas | Fase 5 | Pendiente | — |
-| 27 | Transiciones de Workbench | Fase 3 | Pendiente | WIP previo en worktree pendiente de revisión en Fase 3 |
+| 27 | Transiciones de Workbench | Fase 3 | Completada (pendiente medición comparativa) | Transición solo con `opacity` y `translate` sobre el panel en `graphite.css`/`App.tsx`, eliminando interpolación CSS `@property` del ancho del chat |
 | 28 | Desplazamiento del chat | Fase 3 | Completada (pendiente medición/verificación visual) | Retirados `readingAnchor`, `followingOperation`, listeners de captura y compensación manual de `scrollTop` de 1.0.17 en `ChatView.tsx`; recuperado scroll directo de 1.0.16 conservando `overflow-anchor: none` en CSS |
 | 29 | Aura y Flujo | Fase 3 | Completada (pendiente medición/verificación visual) | Recuperados `MascotHost.tsx` y `mascot.css` de `v1.0.16` (coalescencia `rAF`, transiciones CSS de muelle, colocación binaria escenario/posada sin re-renders por cuadro) |
 | 30 | Unificación de los colores del Dock y la barra lateral | Fase 1 | Verificada (1.0.17) | `--glass-solid` en `dock.css` y `graphite.css` |

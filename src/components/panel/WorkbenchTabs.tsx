@@ -21,7 +21,8 @@ interface Props {
   items: WorkbenchTabItem[];
   active: string | null;
   icons: Record<string, LucideIcon>;
-  changeCount?: number;
+  /** Rutas seguidas con cambios; `limited` cuando es un mínimo por límite de consulta. */
+  changeCount?: { count: number; limited: boolean };
   listRef: RefObject<HTMLDivElement | null>;
   select: (id: string | null) => void;
   close: (id: string) => void;
@@ -45,7 +46,7 @@ export function WorkbenchTabs({ baseId, items, active, icons, changeCount, listR
   const activeIndex = items.findIndex((i) => i.id === active);
   const filePaths = items.flatMap((item) => item.path ? [item.path] : []);
   const label = (item: WorkbenchTabItem) => item.path ? fileIdentity(item.path, filePaths).label : item.title;
-  const key = `${items.map((i) => `${i.id}:${label(i)}`).join('|')}#${changeCount}#${getLocale()}`;
+  const key = `${items.map((i) => `${i.id}:${label(i)}`).join('|')}#${changeCount?.count}${changeCount?.limited ? '+' : ''}#${getLocale()}`;
 
   useLayoutEffect(() => {
     const host = bar.current;
@@ -80,8 +81,9 @@ export function WorkbenchTabs({ baseId, items, active, icons, changeCount, listR
     const Icon = icons[item.kind];
     const on = !measuring && item.id === active;
     const compact = !measuring && compactFixed(item);
-    const badge = item.id === 'git' && changeCount != null && changeCount > 0 && <span className="panel-tab-badge"
-      aria-label={tr('Git · {n} archivos', { n: changeCount })}>{changeCount}</span>;
+    const gitLabel = changeCount && (changeCount.limited ? tr('Git · al menos {n} archivos con cambios', { n: changeCount.count }) : tr('Git · {n} archivos con cambios', { n: changeCount.count }));
+    const badge = item.id === 'git' && changeCount && changeCount.count > 0 && <span className="panel-tab-badge"
+      aria-label={gitLabel || undefined}>{changeCount.count}{changeCount.limited ? '+' : ''}</span>;
     if (measuring) {
       return <span key={item.id ?? 'overview'} className="panel-tab" data-opened={item.opened || undefined}>
         <Icon size={13} aria-hidden /><span className="panel-tab-label">{label(item)}</span>{badge}
@@ -95,7 +97,7 @@ export function WorkbenchTabs({ baseId, items, active, icons, changeCount, listR
         role="tab"
         tabIndex={on ? 0 : -1}
         aria-selected={on}
-        aria-label={item.id === 'git' && changeCount != null ? tr('Git · {n} archivos', { n: changeCount }) : label(item)}
+        aria-label={item.id === 'git' && gitLabel ? gitLabel : label(item)}
         aria-description={item.description}
         aria-controls={`${baseId}-view`}
         className="panel-tab"

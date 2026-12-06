@@ -63,13 +63,14 @@ describe('Fase 5 · contratos de presentación', () => {
     const tracked = ['A', 'AM', 'D', 'MM'].map((xy, i) => ({ path: `tracked${i}`, index: xy[0], worktree: xy[1] ?? '.' }));
     const entries = [...tracked, ...Array.from({ length: 996 }, (_, i) => ({ path: `new${i}`, index: '.', worktree: '?' }))];
     const render = (limited = false) => textOf(renderToStaticMarkup(<WorkspaceGit projectId="p" result={{ data: { repository: true, branch: 'qa', entries, limited, initial: false }, pending: false }} refresh={() => {}} />));
-    expect(render()).toContain('Seguidos con cambios · 4');
-    expect(render()).toContain('Sin seguimiento · 996');
+    // 1.0.18: el recuento principal es de rutas seguidas; lo sin seguimiento va aparte, nunca sumado.
+    expect(render()).toContain('Cambios en Git4');
+    expect(render()).toContain('Sin seguimiento996');
     entries[4] = { path: 'new0', index: 'A', worktree: '.' };
-    expect(render()).toContain('Seguidos con cambios · 5');
-    expect(render()).toContain('Sin seguimiento · 995');
-    expect(render()).toContain('1000 rutas afectadas');
-    expect(render(true)).toContain('Al menos 1000 rutas afectadas');
+    expect(render()).toContain('Cambios en Git5');
+    expect(render()).toContain('Sin seguimiento995');
+    expect(render()).not.toContain('1000');
+    expect(render(true)).toContain('Cambios en GitAl menos 5');
     expect(render()).not.toContain('ignored');
   });
 });

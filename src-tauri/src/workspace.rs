@@ -796,6 +796,34 @@ mod tests {
         assert!(limited.limited);
     }
 
+    /// 1.0.18: origen real del «≈1.000» observado. Un repositorio anidado válido es una sola entrada
+    /// «carpeta/»; una carpeta cuyo `.git` apunta a un worktree ya eliminado se enumera archivo a
+    /// archivo. Ninguno de los dos es un límite interno: es el estado real de Git.
+    #[tokio::test]
+    async fn duovra_1018_anidados_y_worktree_huerfano() {
+        let fixture = Fixture::new();
+        let ws = fixture.workspace();
+        fixture.git(&["init", "-b", "qa"]);
+        fs::write(fixture.0.join("base.txt"), "base\n").unwrap();
+        fixture.git(&["add", "."]);
+        fixture.git(&["-c", "user.name=QA", "-c", "user.email=qa@example.test", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=.git/disabled", "commit", "-m", "Fixture"]);
+        fs::create_dir(fixture.0.join("nested")).unwrap();
+        fixture.git(&["-C", "nested", "init", "-b", "qa"]);
+        for i in 0..5 { fs::write(fixture.0.join(format!("nested/n{i}.txt")), "n\n").unwrap(); }
+        fs::create_dir(fixture.0.join("orphan")).unwrap();
+        fs::write(fixture.0.join("orphan/.git"), "gitdir: ../.git/worktrees/eliminado\n").unwrap();
+        for i in 0..7 { fs::write(fixture.0.join(format!("orphan/o{i}.txt")), "o\n").unwrap(); }
+        fs::write(fixture.0.join("base.txt"), "changed\n").unwrap();
+        let tracked = ws.git_status_kind(Some(false)).await.unwrap();
+        let untracked = ws.git_status_kind(Some(true)).await.unwrap();
+        assert_eq!(tracked.entries.iter().map(|e| e.path.as_str()).collect::<Vec<_>>(), ["base.txt"]);
+        let mut paths = untracked.entries.iter().map(|e| e.path.as_str()).collect::<Vec<_>>();
+        paths.sort();
+        assert_eq!(paths.iter().filter(|p| p.starts_with("nested")).collect::<Vec<_>>(), [&"nested/"]);
+        assert_eq!(paths.iter().filter(|p| p.starts_with("orphan/")).count(), 7, "{paths:?}");
+        assert!(!untracked.limited);
+    }
+
     #[tokio::test]
     async fn git_real_estado_y_diffs_por_ambito() {
         let fixture = Fixture::new();
