@@ -295,7 +295,7 @@ function SettingsFrame({ open, intensity }: { open: boolean; intensity: Intensit
                   {section === 'appearance' && <Appearance effectiveIntensity={intensity} onPeek={showPreview} />}
                   {section === 'conversations' && <Conversations />}
                   {section === 'agents' && <Agents />}
-                  {section === 'duo' && <DuoSettings header={<Header title={tr('Duo Mode')} text={tr('Una solicitud, dos agentes: Claude Code planifica y revisa, Codex implementa y corrige. Duovra coordina cada fase en tu conversación.')} />} />}
+                  {section === 'duo' && <DuoSettings header={<Header title={tr('Duo Mode')} text={tr('Una solicitud, dos agentes. Elige quién planifica, construye y revisa; Duovra coordina cada fase en tu conversación.')} />} />}
                   {section === 'context' && <ContextSettings header={<Header title={tr('Contexto y memoria')} text={tr('Cómo comparten Claude Code y Codex lo que ya sabe cada uno. Duovra decide el resto automáticamente.')} />} />}
                   {section === 'accounts' && (
                     <>

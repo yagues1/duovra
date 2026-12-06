@@ -19,113 +19,134 @@
 .duo-btn[data-on] { background: var(--accent-soft); color: var(--accent-strong); }
 .duo-btn[data-on]:is(:hover, [aria-expanded='true']) { background: color-mix(in srgb, var(--accent) 20%, transparent); }
 .duo-btn[data-warn] { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warning) 55%, transparent); }
-.duo-btn-chain {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--text-primary);
-  font: 500 var(--fs-xs)/1 var(--font-mono);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.duo-btn-chain::before { content: '·'; margin-inline: 2px 5px; color: var(--text-tertiary); }
+.duo-btn-mode { color: var(--text-primary); font-size: var(--fs-xs); font-weight: 560; white-space: nowrap; }
+.duo-btn-mode::before { content: '·'; margin-inline: 2px 5px; color: var(--text-tertiary); }
+.duo-btn-team { display: inline-flex; align-items: center; gap: 3px; margin-inline-start: 3px; }
+.duo-btn-warn { flex: none; color: var(--warning); }
 .composer[data-duo] { border-color: color-mix(in srgb, var(--accent) 26%, var(--border)); }
-@container (max-width: 520px) {
-  .duo-btn-chain { max-width: 9.5em; }
-}
-@container (max-width: 380px) {
-  .duo-btn-chain { display: none; }
+@container (max-width: 420px) {
+  .duo-btn-mode { display: none; }
 }
 
-/* ── Panel de configuración unificado (1.0.15) ──
-   Compositor y Ajustes comparten el mismo panel: modalidad, agentes (modelo + esfuerzo), aprobación,
-   permisos de Codex y «Avanzado» plegado. Una sola rejilla de márgenes: todo el contenido arranca en
-   --duo-x desde el borde de su fila, y lo secundario se alinea con el texto de la fila (--duo-indent). */
-.duo-config, .duo-config-head { --duo-x: 8px; --duo-indent: calc(var(--duo-x) + 14px + 9px); }
-.duo-menu { max-height: min(600px, calc(100vh - 150px)); overflow-y: auto; overscroll-behavior: contain; padding: 8px; scrollbar-width: thin; }
-.duo-config-head { display: flex; align-items: center; gap: 9px; min-height: 36px; padding: 0 var(--duo-x) 8px; border-bottom: 1px solid var(--hairline); }
+/* ── Panel Duo (rediseño 1.0.18) ──
+   Compositor y Ajustes comparten el panel: modo de trabajo, equipo por fase y configuración avanzada
+   plegada. Ajustes usa la variante amplia con cada bloque en su tarjeta. */
+.duo-menu { max-height: min(620px, calc(100vh - 150px)); overflow-y: auto; overscroll-behavior: contain; padding: 8px; scrollbar-width: thin; }
+.duo-config-head { display: flex; align-items: center; gap: 9px; min-height: 36px; padding: 0 6px 8px; border-bottom: 1px solid var(--hairline); }
 .duo-config-name { flex: 1; min-width: 0; overflow: hidden; color: var(--text-strong); font-size: 13px; font-weight: 640; letter-spacing: .01em; text-overflow: ellipsis; white-space: nowrap; }
 .duo-config-head .duo-warn { flex: 0 1 auto; min-width: 0; overflow: hidden; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
-.duo-config { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding-top: 10px; }
-.duo-config-sec { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; min-width: 0; }
-.duo-config-title { margin: 0; padding: 0 var(--duo-x); color: var(--text-tertiary); font-size: 10.5px; font-weight: 620; letter-spacing: .07em; text-transform: uppercase; }
-.duo-config-indent { padding-inline: var(--duo-indent) var(--duo-x); }
+.duo-config { container: duo-config / inline-size; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 10px 6px 4px; }
+.duo-block { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; }
+.duo-block-title { margin: 0; color: var(--text-tertiary); font-size: 10.5px; font-weight: 620; letter-spacing: .07em; text-transform: uppercase; }
 .duo-config-hint { margin: 0; color: var(--text-tertiary); font-size: 11.5px; line-height: 1.45; text-wrap: pretty; }
 .duo-config-warn { display: flex; align-items: flex-start; gap: 6px; margin: 0; color: var(--warning); font-size: 11.5px; line-height: 1.45; text-wrap: pretty; }
 .duo-config-warn svg { flex: none; margin-top: 2px; }
 .duo-config-warn strong { color: inherit; font-weight: 640; }
+.duo-provider-mark[data-agent='claude'] { color: var(--agent-claude); }
+.duo-provider-mark[data-agent='codex'] { color: var(--agent-codex); }
 
-/* Modalidad: tres segmentos con icono que ocupan todo el ancho; la explicación, en la ayuda emergente. */
-.duo-modes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 0 var(--duo-x); }
-.duo-modes .segmented-opt { min-width: 0; height: 30px; padding: 0 6px; }
-.duo-modes .segmented-opt > .relative { display: block; min-width: 0; }
-.duo-mode-opt { display: flex; align-items: center; justify-content: center; gap: 6px; min-width: 0; }
-.duo-mode-opt svg { flex: none; }
-.duo-mode-opt > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.duo-modes .segmented-opt[data-on] .duo-mode-opt svg { color: var(--accent-strong); }
-
-/* Agentes: glifo, papel, modelo y esfuerzo en una fila. */
-.duo-agents { display: grid; gap: 2px; }
-.duo-agent {
-  display: grid;
-  grid-template-columns: 22px minmax(0, 76px) minmax(0, 1fr) minmax(0, 92px);
-  align-items: center;
-  column-gap: 9px;
-  row-gap: 6px;
-  padding: 4px var(--duo-x);
-  border-radius: 8px;
-  transition: opacity var(--motion-base) var(--motion-ease), background-color var(--motion-quick) var(--motion-ease);
+/* 1 · Modos: tres opciones con nombre, logotipos de las fases y una línea. */
+.duo-modes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.duo-mode {
+  display: grid; align-content: start; gap: 4px; min-width: 0; padding: 8px 9px; border-radius: 10px; text-align: start;
+  background: var(--surface-control); box-shadow: inset 0 0 0 1px var(--hairline); color: var(--text-secondary);
+  transition: background-color var(--motion-quick) var(--motion-ease), box-shadow var(--motion-quick) var(--motion-ease), color var(--motion-quick) var(--motion-ease);
 }
-.duo-agent:hover { background: var(--surface-hover); }
-.duo-agent[data-idle] { opacity: .5; }
-.duo-agent[data-idle]:is(:hover, :focus-within) { opacity: .85; }
-.duo-agent .agent-glyph { display: inline-grid; place-items: center; background: color-mix(in srgb, currentColor 12%, transparent); }
-.duo-agent .agent-glyph[data-agent='claude'] { color: var(--agent-claude); }
-.duo-agent .agent-glyph[data-agent='codex'] { color: var(--agent-codex); }
-.duo-agent-name { display: grid; min-width: 0; color: var(--text-strong); font-size: 12.5px; font-weight: 600; line-height: 1.25; }
-.duo-agent-name, .duo-agent-name small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.duo-agent-name small { color: var(--text-tertiary); font-size: 10.5px; font-weight: 500; }
+.duo-mode:hover { background: var(--surface-hover); color: var(--text-primary); }
+.duo-mode[data-on] { background: var(--accent-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent); color: var(--text-primary); }
+.duo-mode:focus-visible { outline-offset: 2px; }
+.duo-mode-name { overflow: hidden; color: var(--text-strong); font-size: 12.5px; font-weight: 620; text-overflow: ellipsis; white-space: nowrap; }
+.duo-mode[data-on] .duo-mode-name { color: var(--accent-strong); }
+.duo-mode-flow { display: flex; align-items: center; gap: 4px; min-height: 12px; color: var(--text-tertiary); }
+.duo-mode-text { color: var(--text-tertiary); font-size: 11px; line-height: 1.35; text-wrap: pretty; }
+.duo-mode[data-on] .duo-mode-text { color: var(--text-secondary); }
+
+/* 2 · Equipo: fase, proveedor, modelo y esfuerzo en una fila. */
+.duo-team { display: grid; gap: 4px; }
+.duo-phase {
+  display: grid; grid-template-columns: minmax(0, 92px) auto minmax(0, 1fr) minmax(0, 96px);
+  align-items: center; column-gap: 8px; row-gap: 4px; min-width: 0; padding: 5px 6px 5px 10px; border-radius: 10px;
+  background: var(--surface-control); box-shadow: inset 2px 0 0 var(--phase-tone, var(--hairline));
+  transition: opacity var(--motion-base) var(--motion-ease);
+}
+.duo-phase[data-agent='claude'] { --phase-tone: var(--agent-claude); }
+.duo-phase[data-agent='codex'] { --phase-tone: var(--agent-codex); }
+.duo-phase[data-idle] { opacity: .55; }
+.duo-phase[data-idle]:is(:hover, :focus-within) { opacity: .9; }
+.duo-phase[data-status='unavailable'] { box-shadow: inset 2px 0 0 var(--warning), inset 0 0 0 1px color-mix(in srgb, var(--warning) 35%, transparent); }
+.duo-phase-name { display: grid; min-width: 0; color: var(--text-strong); font-size: 12.5px; font-weight: 600; line-height: 1.25; }
+.duo-phase-name, .duo-phase-name small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.duo-phase-name small { color: var(--text-tertiary); font-size: 10.5px; font-weight: 500; }
+.duo-provider { display: inline-flex; gap: 2px; padding: 2px; border-radius: 8px; background: rgb(0 0 0 / .22); box-shadow: inset 0 0 0 1px var(--hairline); }
+.duo-provider button { display: inline-grid; place-items: center; width: 26px; height: 24px; border-radius: 6px; color: var(--text-faint); transition: background-color var(--motion-quick) var(--motion-ease), color var(--motion-quick) var(--motion-ease); }
+.duo-provider button:hover { color: var(--text-secondary); }
+.duo-provider button .duo-provider-mark { color: inherit; }
+.duo-provider button[data-on] { background: rgb(238 240 236 / .09); box-shadow: inset 0 1px 0 rgb(255 255 255 / .06); }
+.duo-provider button[data-on][data-agent='claude'] { color: var(--agent-claude); }
+.duo-provider button[data-on][data-agent='codex'] { color: var(--agent-codex); }
+.duo-provider button:focus-visible { outline-offset: -1px; }
 .duo-config .gselect { width: 100%; max-width: none; height: 28px; padding: 0 8px 0 10px; font-size: 12px; }
 .duo-config .gselect-value { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .duo-config .gselect-chevron { flex: none; }
-.duo-agent-note, .duo-agent-fallback { grid-column: 2 / -1; margin: 0; }
-.duo-agent-note { color: var(--text-tertiary); font-size: 11px; line-height: 1.4; }
-.duo-agent-fallback { display: grid; gap: 6px; }
+.duo-phase-none { color: var(--text-faint); font-size: 11px; text-align: center; }
+.duo-phase-note { grid-column: 1 / -1; margin: 0; color: var(--text-tertiary); font-size: 11px; line-height: 1.4; }
 
-/* Filas con icono: interruptor, permisos y «Avanzado». */
-.duo-config-rows { gap: 2px; padding-top: 8px; border-top: 1px solid var(--hairline); }
-.duo-config-row { display: flex; align-items: center; gap: 9px; min-width: 0; min-height: 34px; padding: 3px var(--duo-x); border-radius: 8px; }
-.duo-config-ic { flex: none; color: var(--text-tertiary); }
+/* 3 · Configuración avanzada, plegada. */
+.duo-advanced { gap: 0; border-top: 1px solid var(--hairline); padding-top: 6px; }
+.duo-advanced-toggle {
+  display: flex; align-items: baseline; gap: 8px; width: 100%; min-height: 32px; padding: 6px; border-radius: 8px;
+  color: var(--text-secondary); font-size: 12.5px; font-weight: 560; text-align: start;
+  transition: background-color var(--motion-quick) var(--motion-ease), color var(--motion-quick) var(--motion-ease);
+}
+.duo-advanced-toggle:hover { background: var(--surface-hover); color: var(--text-strong); }
+.duo-advanced-toggle small { flex: 1; min-width: 0; overflow: hidden; color: var(--text-faint); font-size: 11px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.duo-advanced-chev { flex: none; align-self: center; margin-inline-start: auto; transform: rotate(-90deg); transition: transform 200ms var(--motion-ease); }
+.duo-advanced-toggle[aria-expanded='true'] .duo-advanced-chev { transform: rotate(0deg); }
+.duo-advanced-body { display: grid; gap: 14px; padding: 8px 6px 4px; }
+.duo-adv-group { display: grid; gap: 6px; min-width: 0; }
+.duo-adv-title { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--text-secondary); font-size: 12px; font-weight: 600; }
+.duo-adv-title svg { color: var(--text-tertiary); }
+.duo-config-row { display: flex; align-items: center; gap: 9px; min-width: 0; min-height: 30px; }
 .duo-config-label { flex: 1 1 auto; min-width: 0; overflow: hidden; color: var(--text-primary); font-size: 12.5px; font-weight: 520; text-overflow: ellipsis; white-space: nowrap; }
-.duo-config-value { flex: 0 0 auto; color: var(--text-tertiary); font-size: 11.5px; white-space: nowrap; }
 .duo-config-row .switch { flex: none; }
-.duo-config-rows > .duo-config-warn, .duo-config-rows > .duo-config-hint { padding-bottom: 4px; }
-
-.duo-perms { display: grid; gap: 4px; padding-bottom: 4px; }
 .duo-perms-grid { display: grid; gap: 6px; }
 .duo-limits { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-.duo-field-row { grid-template-columns: minmax(0, 84px) minmax(0, 1fr); align-items: center; gap: 8px; }
+.duo-field-row { grid-template-columns: minmax(0, 92px) minmax(0, 1fr); align-items: center; gap: 8px; }
 .duo-field { display: grid; gap: 4px; min-width: 0; }
 .duo-field > span { overflow: hidden; color: var(--text-tertiary); font-size: 11px; font-weight: 520; text-overflow: ellipsis; white-space: nowrap; }
 .duo-perm-confirm { overflow: hidden; }
 .duo-perm-confirm-body { display: grid; gap: 8px; padding-top: 6px; padding-bottom: 2px; }
 .duo-perm-actions { display: flex; justify-content: flex-end; gap: 6px; }
 .duo-perm-actions .btn { height: 28px; padding: 0 12px; font-size: 12px; }
-
-.duo-config-disclosure { width: 100%; border: 0; background: transparent; color: inherit; font: inherit; text-align: start; cursor: pointer; transition: background-color var(--motion-quick) var(--motion-ease); }
-.duo-config-disclosure:hover { background: var(--surface-hover); }
-.duo-config-disclosure .duo-config-label { color: var(--text-secondary); }
-.duo-config-disclosure:hover .duo-config-label { color: var(--text-strong); }
-.duo-config-chev { transform: rotate(-90deg); transition: transform 200ms var(--motion-ease); }
-.duo-config-disclosure[aria-expanded='true'] .duo-config-chev { transform: rotate(0deg); }
-.duo-config-adv { overflow: hidden; }
-.duo-adv-body { display: grid; gap: 8px; padding-top: 4px; padding-bottom: 4px; }
 .duo-config-reset { justify-self: end; height: 26px; padding: 0 10px; font-size: 11.5px; }
 
-/* En Ajustes, el panel vive en una tarjeta: mismo orden y márgenes, algo más de aire. */
-.settings-content .duo-config { --duo-x: 4px; gap: 16px; padding: 14px 0; }
-.settings-content .duo-agent { grid-template-columns: 22px minmax(0, 110px) minmax(0, 1fr) minmax(0, 130px); }
-
-/* ── Mensajes de las fases ── */
+/* Ajustes: cada bloque en su tarjeta, con más aire y columnas más anchas. */
+.duo-config[data-variant='settings'] { gap: 14px; padding: 4px 0 0; }
+.duo-config[data-variant='settings'] > .duo-block { padding: 14px 16px; border-radius: var(--p-radius-md); border: 1px solid var(--hairline); background: var(--surface-control); }
+.duo-config[data-variant='settings'] > .duo-advanced { padding-block: 8px; }
+.duo-config[data-variant='settings'] .duo-mode { padding: 10px 12px; background: rgb(0 0 0 / .14); }
+.duo-config[data-variant='settings'] .duo-mode[data-on] { background: var(--accent-soft); }
+.duo-config[data-variant='settings'] .duo-phase { grid-template-columns: minmax(0, 130px) auto minmax(0, 1fr) minmax(0, 130px); padding-block: 7px; background: rgb(0 0 0 / .14); }
+.duo-config[data-variant='settings'] .duo-limits { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+/* Espacio del propio panel (no de la ventana): primero se estrechan las columnas; después modelo y
+   esfuerzo bajan a una segunda línea antes de recortar nada. */
+@container duo-config (max-width: 640px) {
+  .duo-config[data-variant='settings'] .duo-limits { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .duo-config[data-variant='settings'] .duo-phase { grid-template-columns: minmax(0, 104px) auto minmax(0, 1fr) minmax(0, 104px); }
+}
+@container duo-config (max-width: 480px) {
+  .duo-config[data-variant='settings'] .duo-phase { grid-template-columns: minmax(0, 1fr) minmax(0, 120px); }
+  .duo-config[data-variant='settings'] .duo-provider { justify-self: end; }
+}
+@container duo-config (max-width: 400px) {
+  .duo-phase, .duo-config[data-variant='settings'] .duo-phase { grid-template-columns: minmax(0, 1fr) minmax(0, 112px); }
+  .duo-provider { justify-self: end; }
+  .duo-config[data-variant='settings'] .duo-mode { padding: 9px 10px; }
+}
+@container duo-config (max-width: 360px) {
+  .duo-modes { grid-template-columns: minmax(0, 1fr); }
+}
+/* ── Mensajes y transferencias de fases ── */
 .duo-note-chip { color: var(--accent-strong); }
 .duo-transfer {
   display: flex;
@@ -171,75 +192,111 @@
 .duo-link:hover { color: var(--text-strong); text-decoration-color: var(--accent-line); }
 .duo-role-chip { display: inline-flex; align-items: center; gap: 5px; color: var(--text-secondary); }
 
-/* ── Tarjeta de la ejecución ── */
+/* ── Tarjeta de progreso Duo (rediseño 1.0.18) ── */
 .duo-card {
-  display: flex;
-  flex-direction: column;
-  align-self: stretch;
+  display: grid;
   gap: 10px;
-  margin-inline-start: 48px;
+  align-self: stretch;
+  margin: 10px 0 4px 48px;
   padding: 12px 14px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--surface-panel) 84%, transparent);
   border: 1px solid var(--border);
-  border-inline-start: 2px solid var(--accent-line);
-  border-radius: var(--p-radius-md);
-  background: color-mix(in srgb, var(--accent) 3%, var(--surface-panel));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .05), 0 10px 24px -18px rgb(0 0 0 / .6);
   container-type: inline-size;
 }
-.duo-card[data-tone='wait'] { border-inline-start-color: var(--accent); }
-.duo-card[data-tone='warn'] { border-inline-start-color: color-mix(in srgb, var(--warning) 70%, transparent); }
-.duo-card[data-tone='error'] { border-inline-start-color: color-mix(in srgb, var(--danger) 70%, transparent); }
-.duo-card[data-tone='muted'] { border-inline-start-color: var(--border-strong); background: var(--surface-panel); }
+.duo-card[data-tone='active'], .duo-card[data-tone='wait'] { border-color: color-mix(in srgb, var(--accent) 32%, var(--border)); }
+.duo-card[data-tone='ok'] { border-color: color-mix(in srgb, var(--success) 28%, var(--border)); }
+.duo-card[data-tone='warn'] { border-color: color-mix(in srgb, var(--warning) 36%, var(--border)); }
+.duo-card[data-tone='error'] { border-color: color-mix(in srgb, var(--danger) 36%, var(--border)); }
 
-.duo-head { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 24px; }
-.duo-title { min-width: 0; overflow: hidden; color: var(--text-strong); font-size: var(--fs-md); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.duo-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; min-height: 22px; }
+.duo-title { min-width: 0; color: var(--text-strong); font-size: var(--fs-md); font-weight: 620; letter-spacing: -.005em; }
 .duo-modality { color: var(--text-secondary); font-weight: 500; }
-.duo-state { flex: none; margin-inline-start: auto; padding: 1px 8px; border-radius: var(--p-radius-pill); background: var(--surface-control); color: var(--text-secondary); font-size: var(--fs-xs); font-weight: 550; }
-.duo-state[data-tone='active'] { color: var(--accent-strong); }
-.duo-state[data-tone='wait'] { background: var(--accent-soft); color: var(--accent-strong); }
-.duo-state[data-tone='ok'] { color: var(--success); }
-.duo-state[data-tone='warn'] { color: var(--warning); }
-.duo-state[data-tone='error'] { color: var(--danger); }
-.duo-time { flex: none; color: var(--text-tertiary); font: 500 var(--fs-xs)/1 var(--font-mono); font-variant-numeric: tabular-nums; }
-
-/* Pista de fases: etapas reales, nunca un porcentaje. */
-.duo-track { display: flex; flex-wrap: wrap; gap: 6px 0; margin: 0; padding: 0; list-style: none; }
-.duo-stage { position: relative; display: flex; align-items: flex-start; gap: 7px; flex: 1 1 0; min-width: 104px; padding-inline-end: 10px; }
-.duo-stage:not(:last-child)::after {
-  content: '';
-  position: absolute;
-  top: 6px;
-  inset-inline: 18px 4px;
-  height: 1px;
-  background: var(--border-strong);
-  z-index: 0;
-}
-.duo-stage-text { position: relative; z-index: 1; display: flex; flex-direction: column; gap: 1px; min-width: 0; padding-inline-end: 4px; background: inherit; }
-.duo-stage-label { color: var(--text-secondary); font-size: var(--fs-xs); font-weight: 600; white-space: nowrap; }
-.duo-stage-model { overflow: hidden; color: var(--text-tertiary); font: 11px/1.35 var(--font-mono); text-overflow: ellipsis; white-space: nowrap; }
-.duo-dot {
-  position: relative;
-  z-index: 1;
+.duo-head-status {
   flex: none;
-  width: 12px;
-  height: 12px;
-  margin-top: 1px;
-  border: 1.5px solid var(--border-strong);
-  border-radius: 50%;
-  background: var(--surface-panel);
+  padding: 1px 8px;
+  border-radius: var(--p-radius-pill);
+  background: var(--surface-control);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 560;
 }
-.duo-stage[data-status='done'] .duo-dot { border-color: var(--accent); background: var(--accent); }
-.duo-stage[data-status='done'] .duo-stage-label { color: var(--text-strong); }
-.duo-stage[data-status='active'] .duo-dot { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); animation: duo-pulse 1.8s var(--p-ease-in-out) infinite; }
-.duo-stage[data-status='active'] .duo-stage-label { color: var(--accent-strong); }
-.duo-stage[data-status='failed'] .duo-dot { border-color: var(--danger); background: color-mix(in srgb, var(--danger) 25%, transparent); }
-.duo-stage[data-status='skipped'] .duo-dot { border-style: dashed; }
-.duo-stage[data-status='skipped'] .duo-stage-label { color: var(--text-tertiary); text-decoration: line-through; text-decoration-color: var(--border-strong); }
-.duo-stage[data-kind='result'] { flex: 0 1 auto; }
-@keyframes duo-pulse { 50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 6%, transparent); } }
+.duo-execution[data-tone='active'], .duo-execution[data-tone='wait'] { background: var(--accent-soft); color: var(--accent-strong); }
+.duo-execution[data-tone='ok'] { background: rgb(148 214 173 / .12); color: var(--success); }
+.duo-execution[data-tone='warn'] { background: rgb(232 191 127 / .12); color: var(--warning); }
+.duo-execution[data-tone='error'] { background: rgb(243 156 167 / .12); color: var(--danger); }
+.duo-time { flex: none; margin-inline-start: auto; color: var(--text-tertiary); font: 500 var(--fs-xs)/1 var(--font-mono); font-variant-numeric: tabular-nums; }
+
+.duo-objective { margin: 0; overflow-wrap: anywhere; }
+.duo-decision-context { display: grid; gap: 3px; margin: 0; color: var(--text-secondary); font-size: var(--fs-xs); line-height: 1.45; overflow-wrap: anywhere; }
+.duo-decision-context strong {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  color: var(--text-primary);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+}
+.duo-decision-context strong.duo-full-objective { display: block; max-height: min(36vh, 280px); overflow: auto; white-space: pre-wrap; }
+.duo-objective-toggle { justify-self: start; }
+
+/* Barra visual de planificación, construcción y revisión */
+.duo-steps {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.duo-step {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 6px 9px;
+  border-radius: 9px;
+  background: rgb(0 0 0 / .16);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+  font-weight: 560;
+}
+.duo-step[data-agent='claude'] { --step-tone: var(--agent-claude); }
+.duo-step[data-agent='codex'] { --step-tone: var(--agent-codex); }
+.duo-step-ic { flex: none; }
+.duo-step-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.duo-step[data-status='done'] { color: var(--text-secondary); background: rgb(148 214 173 / .06); box-shadow: inset 0 0 0 1px rgb(148 214 173 / .2); }
+.duo-step[data-status='done'] .duo-step-ic { color: var(--success); }
+.duo-step[data-status='active'] {
+  color: var(--text-strong);
+  background: color-mix(in srgb, var(--step-tone, var(--accent)) 12%, rgb(0 0 0 / .2));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--step-tone, var(--accent)) 45%, transparent);
+}
+.duo-step[data-status='active'] .duo-step-ic { color: var(--step-tone, var(--accent-strong)); animation: duo-pulse 1.8s var(--p-ease-in-out) infinite; }
+.duo-step[data-status='failed'] { color: var(--danger); background: rgb(243 156 167 / .08); box-shadow: inset 0 0 0 1px rgb(243 156 167 / .3); }
+@keyframes duo-pulse { 50% { opacity: .55; transform: scale(.92); } }
 
 .duo-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0; color: var(--text-tertiary); font-size: var(--fs-xs); }
-.duo-detail { display: flex; align-items: flex-start; gap: 7px; margin: 0; color: var(--text-primary); font-size: var(--fs-sm); line-height: 1.5; }
-.duo-detail svg { flex: none; margin-top: 3px; color: var(--text-tertiary); }
+.duo-now {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 9px;
+  background: rgb(0 0 0 / .18);
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.duo-now > span { min-width: 0; overflow-wrap: anywhere; }
+.duo-now .agent-glyph { flex: none; }
+.duo-now .duo-link { margin-inline-start: auto; flex: none; }
+
+.duo-detail { display: flex; align-items: flex-start; gap: 7px; margin: 0; color: var(--text-secondary); font-size: var(--fs-xs); line-height: 1.45; }
+.duo-detail svg { flex: none; margin-top: 2px; color: var(--text-tertiary); }
 .duo-detail[data-tone='wait'] svg { color: var(--accent-strong); }
 .duo-detail[data-tone='warn'] svg { color: var(--warning); }
 .duo-detail[data-tone='error'] svg { color: var(--danger); }
@@ -253,10 +310,10 @@
 .duo-instructions li > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-primary); }
 .duo-instructions em { flex: none; color: var(--text-tertiary); font-style: normal; }
 
-.duo-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.duo-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 2px; }
 .duo-actions .btn { min-height: 28px; padding: 3px 10px; font-size: var(--fs-xs); }
-.duo-stop { color: var(--text-secondary); }
-.duo-stop:hover { color: var(--danger); }
+.duo-actions .duo-end-action { color: var(--text-secondary); }
+.duo-actions .duo-stop { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 40%, var(--border)); }
 .duo-expand {
   display: inline-flex;
   align-items: center;
@@ -271,13 +328,12 @@
   font-size: var(--fs-xs);
   cursor: pointer;
 }
+.duo-expand + .duo-expand { margin-inline-start: 0; }
 .duo-expand:hover { background: var(--surface-hover); color: var(--text-strong); }
-.duo-expand svg { transition: rotate var(--motion-base) var(--motion-ease); }
-.duo-expand[aria-expanded='true'] svg { rotate: 180deg; }
+
 .duo-confirm { display: flex; align-items: flex-start; gap: 8px; color: var(--text-secondary); font-size: var(--fs-xs); line-height: 1.45; }
 .duo-confirm input { margin-top: 2px; accent-color: var(--accent); }
-
-.duo-changes { display: grid; gap: 8px; overflow: hidden; }
+.duo-changes { display: grid; gap: 8px; overflow: hidden; padding-top: 8px; border-top: 1px solid var(--hairline); }
 .duo-textarea {
   width: 100%;
   min-height: 72px;
@@ -292,40 +348,40 @@
 }
 .duo-textarea:focus { outline: none; border-color: var(--accent-line); box-shadow: 0 0 0 3px var(--accent-soft); }
 
-/* Plan y resultado */
+/* Detalles colapsados bajo demanda */
+.duo-details { display: grid; gap: 10px; overflow: hidden; padding-top: 8px; border-top: 1px solid var(--hairline); }
 .duo-plan, .duo-result { display: grid; gap: 8px; }
-.duo-objective { margin: 0; color: var(--text-primary); font-size: var(--fs-sm); line-height: 1.5; }
-.duo-objective strong { margin-inline-end: 6px; color: var(--text-strong); }
-.duo-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px 14px; }
-.duo-block { min-width: 0; }
-.duo-block h4 { margin: 0 0 4px; color: var(--text-secondary); font-size: var(--fs-xs); font-weight: 600; letter-spacing: .02em; }
-.duo-block :is(ul, ol) { display: grid; gap: 3px; margin: 0; padding-inline-start: 16px; color: var(--text-primary); font-size: var(--fs-xs); line-height: 1.5; }
-.duo-block code { color: var(--text-secondary); font: 11px/1.4 var(--font-mono); overflow-wrap: anywhere; }
+.duo-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 8px 14px; }
+.duo-details .duo-block { min-width: 0; }
+.duo-details .duo-block h4 { margin: 0 0 4px; color: var(--text-secondary); font-size: var(--fs-xs); font-weight: 600; letter-spacing: .02em; }
+.duo-details .duo-block :is(ul, ol) { display: grid; gap: 3px; margin: 0; padding-inline-start: 16px; color: var(--text-primary); font-size: var(--fs-xs); line-height: 1.5; }
+.duo-details .duo-block code { color: var(--text-secondary); font: 11px/1.4 var(--font-mono); overflow-wrap: anywhere; }
 .duo-files { padding-inline-start: 0 !important; list-style: none; }
-
-.duo-verification { display: flex; align-items: center; gap: 7px; margin: 0; color: var(--text-strong); font-size: var(--fs-sm); font-weight: 600; }
-.duo-verification svg { color: var(--success); }
-.duo-verification[data-level='reviewedWithIssues'] svg,
-.duo-verification[data-level='declared'] svg,
-.duo-verification[data-level='unverified'] svg { color: var(--warning); }
-.duo-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 6px 14px; margin: 0; }
-.duo-facts div { min-width: 0; }
-.duo-facts dt { color: var(--text-tertiary); font-size: 11px; }
-.duo-facts dd { margin: 0; color: var(--text-primary); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
-
+.duo-goal { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0; color: var(--text-strong); font-size: var(--fs-sm); }
+.duo-goal > svg { flex: none; color: var(--warning); }
+.duo-goal[data-goal='met'] > svg { color: var(--success); }
+.duo-goal[data-goal='blocked'] > svg { color: var(--danger); }
+.duo-goal-counts { color: var(--text-secondary); font-size: var(--fs-xs); }
+.duo-pending, .duo-reqs { display: grid; gap: 3px; margin: 0; padding-inline-start: 16px; color: var(--text-primary); font-size: var(--fs-xs); line-height: 1.5; }
+.duo-pending code, .duo-reqs code { color: var(--text-secondary); font: 11px/1.4 var(--font-mono); }
+.duo-req-status { color: var(--warning); font-weight: 560; }
+.duo-reqs li[data-status='met'] .duo-req-status { color: var(--success); }
+.duo-pending li[data-status='unmet'] .duo-req-status, .duo-reqs li[data-status='unmet'] .duo-req-status { color: var(--danger); }
+.duo-label { color: var(--text-secondary); font-size: var(--fs-xs); }
 .duo-sev { display: inline-block; margin-inline-end: 4px; padding: 0 6px; border-radius: var(--p-radius-pill); background: var(--surface-control); color: var(--text-secondary); font-size: 10.5px; font-weight: 600; }
 .duo-sev[data-sev='blocking'] { background: color-mix(in srgb, var(--danger) 16%, transparent); color: var(--danger); }
 .duo-sev[data-sev='major'] { background: color-mix(in srgb, var(--warning) 16%, transparent); color: var(--warning); }
 
-.duo-details { display: grid; gap: 10px; overflow: hidden; padding-top: 2px; border-top: 1px solid var(--hairline); }
-.duo-phase-list { list-style: none; padding-inline-start: 0 !important; gap: 6px !important; }
-.duo-phase-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1px 10px; padding: 6px 8px; border-radius: 6px; background: var(--surface-sunken); }
-.duo-phase-name { color: var(--text-strong); font-weight: 600; }
-.duo-phase-status { grid-column: 2; grid-row: 1; color: var(--text-tertiary); }
+.duo-phase-list { list-style: none; padding-inline-start: 0 !important; gap: 0 !important; }
+.duo-phase-list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; padding: 4px 2px; border-bottom: 1px solid var(--hairline); }
+.duo-phase-list li:last-child { border-bottom: 0; }
+.duo-phase-name { flex: none; color: var(--text-strong); font-weight: 600; }
+.duo-phase-list .faint { flex: 1 1 140px; min-width: 0; }
+.duo-phase-status { flex: none; color: var(--text-tertiary); }
 .duo-phase-list li[data-status='failed'] .duo-phase-status,
 .duo-phase-list li[data-status='interrupted'] .duo-phase-status { color: var(--warning); }
-.duo-phase-links { display: flex; gap: 10px; grid-column: 1 / -1; }
-.duo-phase-list .duo-note { grid-column: 1 / -1; }
+.duo-phase-links { display: flex; flex: none; gap: 8px; }
+.duo-phase-list .duo-note { flex-basis: 100%; }
 .duo-evidence { list-style: none; padding-inline-start: 0 !important; }
 .duo-evidence li { display: flex; justify-content: space-between; gap: 10px; min-width: 0; }
 .duo-evidence li span { flex: none; color: var(--text-tertiary); }
@@ -333,96 +389,9 @@
 .duo-evidence li[data-level='contradicted'] span { color: var(--danger); }
 .duo-evidence li[data-level='pending'] span { color: var(--warning); }
 
-@container (max-width: 460px) {
-  .duo-stage { min-width: 46%; }
-  .duo-stage::after { display: none; }
-  .duo-expand { margin-inline-start: 0; }
-}
-
-/* ── Activity Center ── */
 .ac-duo { display: inline-flex; align-items: center; gap: 5px; min-width: 0; overflow: hidden; color: var(--accent-strong); font-size: 11.5px; text-overflow: ellipsis; white-space: nowrap; }
-
-/* ── Ajustes ── */
 .settings-content .duo-note { margin-top: 8px; }
 
-@media (prefers-reduced-motion: reduce) {
-  .duo-stage[data-status='active'] .duo-dot { animation: none; }
-  .duo-expand svg { transition: none; }
-}
-
-/* ---------- 1.0.14 · Duo simplificado ---------- */
-
-/* 1.0.16: cada fase contiene su indicador discreto; no hay una segunda barra ni contador. */
-.duo-steps { display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px 12px; margin: 0; padding: 0; list-style: none; }
-.duo-step { position: relative; display: flex; align-items: center; gap: 5px; flex: 1 1 max-content; min-width: 0; padding-bottom: 7px; color: var(--text-tertiary); font-size: var(--fs-xs); font-weight: 560; }
-.duo-step::after { content: ''; position: absolute; inset: auto 0 0; height: 2px; border-radius: 2px; background: var(--hairline); }
-.duo-step-ic { flex: none; }
-.duo-step-label { overflow-wrap: anywhere; }
-.duo-step[data-status='done'] { color: var(--text-secondary); }
-.duo-step[data-status='done'] .duo-step-ic { color: var(--accent); }
-.duo-step[data-status='done']::after { background: var(--accent-line); }
-.duo-step[data-status='active'] { color: var(--text-strong); }
-.duo-step[data-status='active'] .duo-step-ic { color: var(--accent-strong); }
-.duo-step[data-status='active']::after { background: var(--accent); }
-.duo-step[data-status='failed'] { color: var(--danger); }
-.duo-step[data-status='failed']::after { background: var(--danger); }
-.duo-now { gap: 6px; color: var(--text-secondary); }
-.duo-now > span { min-width: 0; overflow-wrap: anywhere; }
-.duo-now .agent-glyph { flex: none; }
-.duo-status-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 6px; margin: 0; color: var(--text-secondary); font-size: var(--fs-xs); line-height: 1.5; }
-.duo-check-state[data-tone='ok'] { color: var(--success); }
-.duo-check-state[data-tone='warn'] { color: var(--warning); }
-.duo-execution[data-tone='error'] { color: var(--danger); }
-.duo-execution[data-tone='warn'], .duo-execution[data-tone='wait'] { color: var(--warning); }
-.duo-decision-context { display: grid; gap: 3px; margin: 0; padding-block: 5px; color: var(--text-secondary); font-size: var(--fs-xs); line-height: 1.5; overflow-wrap: anywhere; }
-.duo-decision-context strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; color: var(--text-primary); font-size: var(--fs-sm); font-weight: 560; }
-.duo-actions .duo-end-action { margin-inline-start: 6px; }
-.duo-actions .duo-end-action + .duo-stop { margin-inline-start: 14px; }
-.duo-actions .duo-stop { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 40%, var(--border)); }
-.duo-decision-context strong.duo-full-objective { display: block; max-height: min(36vh, 280px); overflow: auto; white-space: pre-wrap; }
-.duo-objective-toggle { justify-self: start; }
-.duo-changes { padding-top: 8px; border-top: 1px solid var(--hairline); }
-.duo-objective { overflow-wrap: anywhere; }
-.duo-head { flex-wrap: wrap; }
-.duo-title { flex: 1 1 150px; overflow: visible; text-overflow: clip; white-space: normal; }
-.duo-time { margin-inline-start: auto; }
-.duo-card .duo-columns { grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); }
-@container (max-width: 340px) {
-  .duo-head { gap: 5px; }
-  .duo-modality { font-size: var(--fs-xs); }
-  .duo-actions .btn { max-width: 100%; white-space: normal; height: auto; text-align: start; }
-  .duo-instructions li { flex-wrap: wrap; }
-  .duo-instructions li > span { white-space: normal; overflow-wrap: anywhere; }
-}
-
-/* Resultado: el estado del objetivo manda; la verificación y la duración van en una línea secundaria. */
-.duo-goal { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0; color: var(--text-strong); font-size: var(--fs-sm); }
-.duo-goal > svg { flex: none; color: var(--warning); }
-.duo-goal[data-goal='met'] > svg { color: var(--success); }
-.duo-goal[data-goal='blocked'] > svg { color: var(--danger); }
-.duo-goal strong { font-weight: 620; }
-.duo-goal-counts { color: var(--text-secondary); font-size: var(--fs-xs); }
-.duo-pending, .duo-reqs { display: grid; gap: 3px; margin: 0; padding-inline-start: 16px; color: var(--text-primary); font-size: var(--fs-xs); line-height: 1.5; }
-.duo-pending code, .duo-reqs code { color: var(--text-secondary); font: 11px/1.4 var(--font-mono); }
-.duo-req-status { color: var(--warning); font-weight: 560; }
-.duo-reqs li[data-status='met'] .duo-req-status { color: var(--success); }
-.duo-pending li[data-status='unmet'] .duo-req-status, .duo-reqs li[data-status='unmet'] .duo-req-status { color: var(--danger); }
-.duo-result .duo-verification { color: var(--text-tertiary); font-size: var(--fs-xs); font-weight: 500; }
-.duo-label { color: var(--text-secondary); font-size: var(--fs-xs); }
-.duo-toggle { display: flex; align-items: flex-start; gap: 7px; color: var(--text-secondary); font-size: var(--fs-xs); line-height: 1.4; cursor: pointer; }
-.duo-toggle input { margin-top: 2px; accent-color: var(--accent); }
-
-/* Fase Duo terminada en la conversación: una línea con su resumen. */
-.duo-phase-summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; color: var(--text-secondary); font-size: var(--fs-sm); line-height: 1.55; }
-.duo-phase-excerpt { min-width: 0; flex: 1 1 260px; }
-.duo-phase-collapse { margin-bottom: 4px; }
-
-@media (prefers-reduced-motion: reduce) {
-  .duo-step[data-status='active'] .duo-step-ic { animation: none; }
-}
-[data-intensity='reduced'] .duo-step[data-status='active'] .duo-step-ic { animation: none; }
-
-/* Ajustes → Duo Mode (1.0.14): opciones avanzadas plegadas. Clase genérica, reutilizable en Ajustes. */
 .settings-advanced { display: grid; gap: 12px; }
 .settings-advanced > summary {
   display: flex; align-items: center; gap: 6px; width: fit-content; padding: 4px 2px;
@@ -434,54 +403,16 @@
 .settings-advanced > summary:hover { color: var(--text-strong); }
 .settings-advanced > summary:focus-visible { outline: 2px solid rgb(var(--hue) / 0.8); outline-offset: 2px; border-radius: 4px; }
 
-/* Detalles (1.0.14): cada fase en una fila ligera, sin cajas apiladas. */
-.duo-phase-list { gap: 0 !important; }
-.duo-phase-list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; padding: 4px 2px; border-radius: 0; background: transparent; border-bottom: 1px solid var(--hairline); }
-.duo-phase-list li:last-child { border-bottom: 0; }
-.duo-phase-list .duo-phase-name { flex: none; }
-.duo-phase-list .faint { flex: 1 1 140px; min-width: 0; }
-.duo-phase-list .duo-phase-status { flex: none; }
-.duo-phase-list .duo-phase-links { flex: none; gap: 8px; }
-.duo-phase-list .duo-note { flex-basis: 100%; }
-
-/* Ventanas bajas (1.0.15): el panel se compacta para caber sin desplazamiento con «Avanzado» plegado. */
-@media (max-height: 700px) {
-  .duo-menu { padding: 6px; }
-  .duo-config-head { min-height: 30px; padding-bottom: 6px; }
-  .duo-config { gap: 8px; padding-top: 8px; }
-  .duo-config-sec { gap: 4px; }
-  .duo-modes .segmented-opt { height: 26px; }
-  .duo-agents { gap: 0; }
-  .duo-agent { padding-block: 2px; }
-  .duo-config .gselect { height: 26px; }
-  .duo-config-rows { padding-top: 5px; }
-  .duo-config-row { min-height: 30px; padding-block: 1px; }
-  .duo-perms { gap: 3px; padding-bottom: 2px; }
-  .duo-perms-grid { gap: 4px; }
+@container (max-width: 360px) {
+  .duo-card { margin-inline-start: 0; padding: 10px 12px; }
+  .duo-steps { grid-template-columns: minmax(0, 1fr); }
+  .duo-expand { margin-inline-start: 0; }
+  .duo-actions .btn { max-width: 100%; white-space: normal; height: auto; text-align: start; }
+  .duo-instructions li { flex-wrap: wrap; }
+  .duo-instructions li > span { white-space: normal; overflow-wrap: anywhere; }
 }
 
-/* Daily Experience: la pista resume estados; las respuestas siguen completas. */
-.duo-card { padding: 12px 16px; }
-.duo-head { gap: 8px; flex-wrap: wrap; }
-.duo-head-status { margin-left: auto; font-size: 12px; }
-.duo-objective { margin-block: 6px; }
-.duo-steps { margin-block: 8px; }
-.duo-detail, .duo-now { margin-block: 6px; }
-.duo-actions { margin-top: 8px; }
-
-.duo-basic-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
-.duo-basic-head .gselect { min-width: 130px; }
-.duo-role-capsule { display: flex; border: 1px solid var(--hairline); border-radius: 12px; margin-top: 10px; padding: 7px; }
-.duo-role-slot { flex: 1; min-width: 0; position: relative; }
-.duo-role-slot button { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 6px; border-radius: 8px; font-size: 11px; color: var(--text-tertiary); }
-.duo-role-slot button:hover { background: var(--surface-hover); }
-.duo-role-arrow { position: absolute; left: -5px; top: 16px; color: var(--text-tertiary); }
-.duo-config-expanded { max-height: min(390px, 42vh); overflow-y: auto; overscroll-behavior: contain; margin-top: 8px; }
-
-.duo-objective .duo-decision-context { padding: 0; border: 0; background: transparent; gap: 4px; }
-.duo-objective .duo-decision-context strong { font-weight: 400; }
-
-.duo-card { gap: 6px; padding: 10px 14px; }
-.duo-card > .duo-objective, .duo-card > .duo-steps, .duo-card > .duo-detail, .duo-card > .duo-now, .duo-card > .duo-actions { margin-block: 0; }
-.duo-card .duo-step { padding-bottom: 4px; }
-.duo-card > .duo-objective .duo-decision-context strong { -webkit-line-clamp: 2; }
+@media (prefers-reduced-motion: reduce) {
+  .duo-step[data-status='active'] .duo-step-ic { animation: none; }
+}
+:root:is([data-intensity='reduced'], [data-animations='off']) .duo-step[data-status='active'] .duo-step-ic { animation: none; }

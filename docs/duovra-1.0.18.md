@@ -30,9 +30,9 @@ Antes de modificar cualquier superficie se verificaron y conservan íntegros los
 |---|---|---|---|---|
 | 01 | Cuota de Claude | Fase 5 | Completada (limitación declarada) | Sondeo experimental desactivado (`claude_quota.rs`) al no poder validarse con cuenta real; retirado el auto-sondeo al abrir en `useClaudeQuota.ts` manteniendo reloj local y lecturas de turnos |
 | 02 | Selección de elementos en Live Preview | Fase 2 | Completada (pendiente verificación visual) | Retoque visual Liquid Glass en `PreviewNote.tsx` y `live-preview.css` conservando identidad y borrador |
-| 03 | Tarjeta de progreso de Duo | Fase 6 | Pendiente | — |
+| 03 | Tarjeta de progreso de Duo | Fase 6 | Completada (pendiente verificación visual) | Reconstruidos los estilos Liquid Glass de `.duo-card` y pasos en `duo.css` e iconos de proveedor (`ProviderMark` + `data-agent`) en cada píldora de fase en `DuoCard.tsx` |
 | 04 | Rediseño de Datos y privacidad | Fase 1 | Verificada (1.0.17) | `TelemetryPrivacy.tsx`, `telemetry.ts` intactos |
-| 05 | Selector Duo en Chat y Ajustes | Fase 6 | Pendiente | — |
+| 05 | Selector Duo en Chat y Ajustes | Fase 6 | Completada (pendiente verificación visual) | Unificados `DuoComposerControl.tsx`, `DuoConfigPanel.tsx`, `DuoSettings.tsx`, cabecera en `SettingsView.tsx` y traducciones en `en.ts` manteniendo reglas por modo |
 | 06 | Arranque maximizado y restauración de ventana | Fase 1 | Verificada (1.0.17) | `window_geometry.rs`, `lib.rs` intactos |
 | 07 | Imágenes de herramientas | Fase 2 | Completada (pendiente verificación visual) | Agrupadas dentro de `TurnActivity`, ocultas y sin cargar si contraído, miniaturas compactas en `ToolImages.tsx`/`visual.css`; test en `TurnActivityImages.test.tsx` |
 | 08 | Desglose de operaciones | Fase 2 | Completada (pendiente verificación visual) | Leyenda en una sola línea en `panel.css` (`.ap-composition`/`.ap-legend`) con `@container (max-width: 300px)` |
@@ -90,3 +90,9 @@ Antes de modificar cualquier superficie se verificaron y conservan íntegros los
 - `npm --prefix Duovra-1.0.18 run build`: OK (`vite build` en 17.12s)
 - `cargo test --manifest-path Duovra-1.0.18/src-tauri/Cargo.toml --lib --locked duovra_1018`: OK (1 passed)
 - `cargo test --manifest-path Duovra-1.0.18/src-tauri/Cargo.toml --lib --locked phase6c_continuation`: OK (1 passed)
+
+## Pruebas tras Bloque 5 (Fase 6: 03, 05)
+
+- `npm --prefix Duovra-1.0.18 run typecheck`: OK (código 0)
+- `npm --prefix Duovra-1.0.18 test`: 85 archivos, 555 pruebas en verde (incluye `duo.test.ts` 18/18, `duoStart.test.ts` 2/2 e `i18n.test.ts` 11/11)
+- `npm --prefix Duovra-1.0.18 run build`: OK (`vite build` en 6.68s)

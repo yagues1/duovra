@@ -1,27 +1,30 @@
 /**
- * Configuración compartida por el compositor y Ajustes. La vista básica elige modalidad y responsables;
- * Avanzado conserva modelos, esfuerzos, aprobación, permisos del constructor y límites.
+ * Configuración Duo compartida por el compositor y Ajustes (rediseño 1.0.18). Tres bloques:
  *
- * - En la conversación (`conv`), la modalidad y los permisos son los de esa conversación.
- * - En Ajustes (sin `conv`), la modalidad es la predeterminada y los permisos no se muestran: son de
- *   cada conversación.
+ * 1. Modo de trabajo: los modos reales con una línea sobre cómo funcionan.
+ * 2. Equipo: una fila por fase presente (planificación, construcción, revisión) con proveedor,
+ *    modelo y esfuerzo visibles a la vez, sin menús anidados.
+ * 3. Configuración avanzada, plegada: modelos alternativos, aprobación del plan, permisos del
+ *    constructor y límites de ciclos.
  *
- * Los modelos salen de los catálogos reales de cada CLI. Si el elegido no existe en la cuenta se indica
- * y solo se usa un alternativo que el usuario autorice aquí (nunca una sustitución silenciosa). Los
- * permisos que reducen protecciones piden confirmación en el propio panel, como en el compositor.
+ * Ámbitos (sin cambios): en la conversación (`conv`) la modalidad y los permisos son de esa
+ * conversación; en Ajustes la modalidad es la predeterminada y los permisos no se muestran. Los
+ * papeles (proveedor, modelo, esfuerzo, alternativo) son preferencias globales que recuerdan la
+ * elección de cada proveedor. Los modelos salen de los catálogos reales; nunca se sustituye en
+ * silencio un modelo no disponible.
  */
-import { useId, useMemo, useState, type ComponentProps } from 'react';
+import { useId, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { ChevronDown, ClipboardCheck, RotateCcw, ShieldCheck, TriangleAlert, } from 'lucide-react';
+import { ChevronDown, RotateCcw, ShieldCheck, TriangleAlert } from 'lucide-react';
 import { Select as BaseSelect, Switch } from '../ui/Controls';
 import { PROVIDER_LOGO_PATH } from '../ui/ProviderLogo';
-import { AgentGlyph } from '../ui/AgentGlyph';
 import { tr, useTr } from '../../i18n';
 import { catalogModels, useStore } from '../../state/store';
 import { useDuo } from '../../state/duo';
 import { useAgentCatalog } from '../../hooks/useAgentCatalog';
 import { normalizeCatalog } from '../../lib/catalog';
 import { effortLabel } from '../../lib/format';
+import { segmentedTarget } from '../ui/Controls';
 import { claudeModes, codexApprovals, codexSandboxes, permissionsFor, type PermissionOption, type Permissions } from '../../lib/permissions';
 import {
   DUO_KEYS, DUO_MODALITIES, FAMILY_LABEL, ROLE_AGENT, roleAgent, duoLimits, duoModality, modalityLabel, resolveRole, switchRoleProvider, editRolePreference, roleFallback,
@@ -31,15 +34,33 @@ import type { Conversation } from '../../lib/types';
 
 const ROLES: DuoRole[] = ['architect', 'builder', 'reviewer'];
 const SPRING = { type: 'spring', bounce: 0, duration: 0.3 } as const;
+type Agent = 'claude' | 'codex';
+const AGENT_NAME: Record<Agent, string> = { claude: 'Claude Code', codex: 'Codex' };
 
 /** Desplegable compacto: menú de altura limitada que no tapa el panel. */
 const Select = (props: ComponentProps<typeof BaseSelect>) => <BaseSelect menuClassName="gselect-content-compact" align="start" {...props} />;
 
-function roleName(role: DuoRole): string {
-  return role === 'architect' ? tr('Planifica') : role === 'builder' ? tr('Construye') : tr('Revisa');
+export function phaseName(role: DuoRole): string {
+  return role === 'architect' ? tr('Planificación') : role === 'builder' ? tr('Construcción') : tr('Revisión');
 }
 
-export function DuoConfigPanel({ conv }: { conv?: Conversation }) {
+/** Fases que intervienen en cada modo: Rápido no tiene revisión. */
+export function modalityRoles(modality: DuoModality): DuoRole[] {
+  return modality === 'quick' ? ['architect', 'builder'] : ROLES;
+}
+
+/** Cómo funciona cada modo, en una línea y sin nombrar proveedores (las fases son configurables). */
+export function modalitySummary(m: DuoModality): string {
+  return m === 'quick' ? tr('Planifica y construye, sin revisión.')
+    : m === 'verified' ? tr('Planifica, construye y revisa. Tú decides las correcciones.')
+      : tr('Revisa y corrige solo hasta cumplir el objetivo.');
+}
+
+export function ProviderMark({ agent, size = 14 }: { agent: Agent; size?: number }) {
+  return <svg className="duo-provider-mark" data-agent={agent} viewBox="0 0 24 24" width={size} height={size} aria-hidden><path d={PROVIDER_LOGO_PATH[agent]} fill="currentColor" /></svg>;
+}
+
+export function DuoConfigPanel({ conv, variant = 'chat' }: { conv?: Conversation; variant?: 'chat' | 'settings' }) {
   useTr();
   const id = useId();
   const settings = useStore((s) => s.settings);
@@ -47,109 +68,162 @@ export function DuoConfigPanel({ conv }: { conv?: Conversation }) {
   const chosen = useDuo((s) => (conv ? s.modality[conv.id] : undefined));
   const setModality = useDuo((s) => s.setModality);
   const modality = chosen ?? duoModality(settings);
-  const limits = duoLimits(settings);
   const [advanced, setAdvanced] = useState(false);
   const pickModality = (m: DuoModality) => (conv ? setModality(conv.id, m) : void setSetting(DUO_KEYS.modality, m));
+  const roles = modalityRoles(modality);
+  // En Ajustes se configuran las tres fases (otros modos y conversaciones las usan); en el chat
+  // solo las que intervienen en el modo elegido.
+  const shown = variant === 'settings' ? ROLES : roles;
+  const settingsView = variant === 'settings';
 
   return (
-    <div className="duo-config">
-      <div className="duo-basic-head">
-        <Select label={tr('Modalidad')} value={modality} onChange={(v) => pickModality(v as DuoModality)} options={DUO_MODALITIES.map((m) => ({ value: m, label: modalityLabel(m) }))} />
-        <button type="button" className="duo-link" aria-expanded={advanced} aria-controls={`${id}-adv`} onClick={() => setAdvanced(!advanced)}>{tr('Avanzado')} <ChevronDown size={12} aria-hidden /></button>
-      </div>
-      <div className="duo-role-capsule" role="group" aria-label={tr('Responsables de las fases')}>
-        {ROLES.filter((role) => role !== 'reviewer' || modality !== 'quick').map((role, index) => {
-          const agent = roleAgent(role, settings);
-          const next = agent === 'claude' ? 'codex' : 'claude';
-          return <div key={role} className="duo-role-slot">{index > 0 && <span className="duo-role-arrow" aria-hidden>→</span>}
-            <button type="button" aria-label={tr('{agent}: {role}. Cambiar a {next}', { agent: agent === 'claude' ? 'Claude' : 'Codex', role: roleName(role), next: next === 'claude' ? 'Claude' : 'Codex' })} onClick={() => {
-              void setSetting(DUO_KEYS[role], switchRoleProvider(role, useStore.getState().settings));
-              setAdvanced(true);
-            }}><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden><path d={PROVIDER_LOGO_PATH[agent]} fill="currentColor" /></svg><span>{roleName(role)}</span></button>
-          </div>;
-        })}
-      </div>
-      {advanced && <div id={`${id}-adv`} className="duo-config-expanded">
-      <section className="duo-config-sec" aria-labelledby={`${id}-agents`}>
-        <h3 id={`${id}-agents`} className="duo-config-title">{tr('Agentes y modelos')}</h3>
-        <div className="duo-agents">
-          {ROLES.map((role) => <RoleRow key={role} role={role} idle={role === 'reviewer' && modality === 'quick'} />)}
+    <div className="duo-config" data-variant={variant}>
+      <section className="duo-block" aria-labelledby={`${id}-mode`}>
+        <h3 id={`${id}-mode`} className="duo-block-title">{tr('Modo de trabajo')}</h3>
+        <ModePicker value={modality} onChange={pickModality} labelledBy={`${id}-mode`} />
+      </section>
+      <section className="duo-block" aria-labelledby={`${id}-team`}>
+        <h3 id={`${id}-team`} className="duo-block-title">{tr('Equipo')}</h3>
+        <div className="duo-team" role="list">
+          {shown.map((role) => <PhaseRow key={role} role={role} idle={!roles.includes(role)} />)}
         </div>
       </section>
-
-      <section className="duo-config-sec duo-config-rows">
-        <div className="duo-config-row">
-          <ClipboardCheck size={14} strokeWidth={1.8} aria-hidden className="duo-config-ic" />
-          <span className="duo-config-label">{tr('Revisar el plan antes de construir')}</span>
-          <Switch checked={limits.approval === 'manual'} label={tr('Revisar el plan antes de construir')}
-            onChange={(on) => void setSetting(DUO_KEYS.approval, on ? 'manual' : 'auto')} />
-        </div>
-        {limits.approval === 'auto' && (
-          <p className="duo-config-warn duo-config-indent" role="note"><TriangleAlert size={12} aria-hidden />
-            <span>{tr('{agent} empieza en cuanto el plan es válido. Se detiene si hay decisiones pendientes u operaciones que no pediste.', { agent: roleAgent('builder', settings) === 'claude' ? 'Claude Code' : 'Codex' })}</span></p>
-        )}
-        {conv ? <BuilderPermissions key={roleAgent('builder', settings)} conv={conv} />
-          : <p className="duo-config-hint duo-config-indent">{tr('Los permisos del constructor son de cada conversación: se cambian desde el botón Duo del compositor.')}</p>}
+      <section className="duo-block duo-advanced">
+        <button type="button" className="duo-advanced-toggle" aria-expanded={advanced} aria-controls={`${id}-adv`} onClick={() => setAdvanced(!advanced)}>
+          <span>{tr('Configuración avanzada')}</span>
+          {!advanced && <small>{tr('Alternativos, aprobación, permisos y límites')}</small>}
+          <ChevronDown size={13} aria-hidden className="duo-advanced-chev" />
+        </button>
+        {advanced && <div id={`${id}-adv`} className="duo-advanced-body">
+          <Fallbacks roles={shown} />
+          <PlanApproval />
+          {conv ? <BuilderPermissions key={roleAgent('builder', settings)} conv={conv} />
+            : <p className="duo-config-hint">{tr('Los permisos del constructor son de cada conversación: se cambian desde el botón Duo del compositor.')}</p>}
+          <Limits />
+          {settingsView && <p className="duo-config-hint">{tr('Los turnos que ya empezaron conservan la configuración con la que se iniciaron.')}</p>}
+        </div>}
       </section>
-
-      <section className="duo-config-sec"><Limits /></section>
-      </div>}
-
     </div>
   );
 }
 
-/** Un papel: agente, modelo y esfuerzo en una fila; el alternativo autorizado solo si hace falta. */
-function RoleRow({ role, idle }: { role: DuoRole; idle: boolean }) {
+/** Modos como grupo de radio: nombre, fases y una línea; flechas para moverse entre ellos. */
+function ModePicker({ value, onChange, labelledBy }: { value: DuoModality; onChange: (m: DuoModality) => void; labelledBy: string }) {
+  const refs = useRef<(HTMLButtonElement | null)[]>([]);
   const settings = useStore((s) => s.settings);
-  const agent = roleAgent(role, settings);
+  const keyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    const next = segmentedTarget(event.key, index, DUO_MODALITIES.length);
+    if (next < 0 || event.altKey || event.ctrlKey || event.metaKey) return;
+    event.preventDefault();
+    refs.current[next]?.focus();
+    onChange(DUO_MODALITIES[next]);
+  };
+  return <div className="duo-modes" role="radiogroup" aria-labelledby={labelledBy}>
+    {DUO_MODALITIES.map((m, index) => <button key={m} ref={(el) => { refs.current[index] = el; }} type="button" role="radio" aria-checked={m === value}
+      tabIndex={m === value ? 0 : -1} className="duo-mode" data-on={m === value || undefined} onClick={() => onChange(m)} onKeyDown={(event) => keyDown(event, index)}>
+      <span className="duo-mode-name">{modalityLabel(m)}</span>
+      <span className="duo-mode-flow" aria-hidden>{modalityRoles(m).map((role) => <ProviderMark key={role} agent={roleAgent(role, settings)} size={11} />)}{m === 'autonomous' && <RotateCcw size={10} />}</span>
+      <span className="duo-mode-text">{modalitySummary(m)}</span>
+    </button>)}
+  </div>;
+}
+
+function useRoleModels(agent: Agent) {
   const catalog = useAgentCatalog(agent);
+  return useMemo(() => (catalog && catalog !== 'loading' ? catalogModels(normalizeCatalog(catalog)) : null), [catalog]);
+}
+
+/** Una fase: proveedor, modelo y esfuerzo visibles en una fila. */
+function PhaseRow({ role, idle }: { role: DuoRole; idle: boolean }) {
+  const settings = useStore((s) => s.settings);
   const setSetting = useStore((s) => s.setSetting);
-  const models = useMemo(() => (catalog && catalog !== 'loading' ? catalogModels(normalizeCatalog(catalog)) : null), [catalog]);
+  const agent = roleAgent(role, settings);
+  const models = useRoleModels(agent);
   const chosen = settings[DUO_KEYS[role]] as RoleConfig | null | undefined;
-  const fallback = roleFallback(role, settings);
   const resolved = resolveRole(role, models, settings);
   const current = resolved.status === 'ok' ? resolved.model : null;
-  const options = models ?? [];
-  const name = roleName(role);
-  const agentName = agent === 'claude' ? 'Claude Code' : 'Codex';
-  const setRole = (patch: Partial<RoleConfig>) => {
-    const next = editRolePreference(role, useStore.getState().settings, patch);
-    void setSetting(DUO_KEYS[role], next);
-  };
-  const setFallback = (model: string) => {
-    void setSetting(DUO_KEYS[role], editRolePreference(role, useStore.getState().settings, { fallback: model ? { model, effort: null } : null }));
-  };
+  const name = phaseName(role);
+  const setRole = (patch: Partial<RoleConfig>) => void setSetting(DUO_KEYS[role], editRolePreference(role, useStore.getState().settings, patch));
+  const pickAgent = (next: Agent) => { if (next !== agent) void setSetting(DUO_KEYS[role], switchRoleProvider(role, useStore.getState().settings)); };
+  const refs = useRef<(HTMLButtonElement | null)[]>([]);
+  const agents: Agent[] = ['claude', 'codex'];
   return (
-    <div className="duo-agent" data-idle={idle || undefined} data-status={resolved.status}
-      data-tip={idle ? tr('La modalidad Rápido no usa revisión') : undefined}>
-      <AgentGlyph agent={agent} size={22} />
-      <span className="duo-agent-name">{name}<small>{agentName}</small></span>
-      <Select className="duo-agent-model" label={tr('Modelo: {role} · {agent}', { role: name, agent: agentName })} value={chosen?.model ?? ''}
+    <div className="duo-phase" role="listitem" data-agent={agent} data-idle={idle || undefined} data-status={resolved.status}>
+      <span className="duo-phase-name">{name}{idle && <small>{tr('No interviene en Rápido')}</small>}</span>
+      <div className="duo-provider" role="radiogroup" aria-label={tr('Proveedor: {phase}', { phase: name })}>
+        {agents.map((a, index) => <button key={a} ref={(el) => { refs.current[index] = el; }} type="button" role="radio" aria-checked={a === agent}
+          tabIndex={a === agent ? 0 : -1} data-on={a === agent || undefined} data-agent={a} aria-label={AGENT_NAME[a]} data-tip={AGENT_NAME[a]}
+          onClick={() => pickAgent(a)} onKeyDown={(event) => {
+            const next = segmentedTarget(event.key, index, agents.length);
+            if (next < 0) return;
+            event.preventDefault();
+            refs.current[next]?.focus();
+            pickAgent(agents[next]);
+          }}><ProviderMark agent={a} /></button>)}
+      </div>
+      <Select className="duo-phase-model" label={tr('Modelo: {role} · {agent}', { role: name, agent: AGENT_NAME[agent] })} value={chosen?.model ?? ''}
         onChange={(v) => setRole({ model: v, effort: null })} invalid={resolved.status === 'unavailable'}
         options={[{
           value: '',
           label: resolved.status === 'ok' && resolved.source === 'preferred'
             ? resolved.model.label || resolved.model.id
-            : agent === ROLE_AGENT[role] ? tr('Preferido ({family})', { family: FAMILY_LABEL[role] }) : tr('Elegir modelo'),
-        }, ...options.map((m) => ({ value: m.id, label: m.label || m.id }))]} />
+            : resolved.status === 'loading' ? tr('Cargando modelos…')
+              : agent === ROLE_AGENT[role] ? tr('Preferido ({family})', { family: FAMILY_LABEL[role] }) : tr('Elegir modelo'),
+        }, ...(models ?? []).map((m) => ({ value: m.id, label: m.label || m.id }))]} />
       {current && current.efforts.length > 0 ? (
-        <Select className="duo-agent-effort" label={tr('Esfuerzo: {role} · {agent}', { role: name, agent: agentName })}
+        <Select className="duo-phase-effort" label={tr('Esfuerzo: {role} · {agent}', { role: name, agent: AGENT_NAME[agent] })}
           value={chosen?.effort ?? (resolved.status === 'ok' ? resolved.effort ?? '' : '')}
           onChange={(v) => setRole({ model: chosen?.model || current.id, effort: v || null })}
           options={[{ value: '', label: tr('Predeterminado') }, ...current.efforts.map((e) => ({ value: e, label: effortLabel(e) }))]} />
-      ) : <span className="duo-agent-effort" aria-hidden />}
-      {resolved.status === 'ok' && resolved.note && <p className="duo-agent-note">{resolved.note}</p>}
-      {(resolved.status === 'unavailable' || fallback) && (
-        <div className="duo-agent-fallback">
-          {resolved.status === 'unavailable' && <p className="duo-config-warn"><TriangleAlert size={12} aria-hidden /> <span>{resolved.reason}</span></p>}
-          <Select label={tr('Modelo alternativo autorizado para el {role}', { role: name })} value={fallback?.model ?? ''} onChange={setFallback}
-            invalid={resolved.status === 'unavailable' && !fallback}
-            options={[{ value: '', label: tr('Sin alternativo (no sustituir)') }, ...options.map((m) => ({ value: m.id, label: tr('Alternativo: {model}', { model: m.label || m.id }) }))]} />
-        </div>
-      )}
+      ) : <span className="duo-phase-effort duo-phase-none">{resolved.status === 'ok' ? tr('Sin esfuerzo') : ''}</span>}
+      {resolved.status === 'ok' && resolved.note && <p className="duo-phase-note">{resolved.note}</p>}
+      {resolved.status === 'unavailable' && <p className="duo-phase-note duo-config-warn" role="status"><TriangleAlert size={12} aria-hidden />
+        <span>{resolved.reason} {tr('Elige otro modelo o autoriza un alternativo en Configuración avanzada.')}</span></p>}
     </div>
   );
+}
+
+/** Modelos alternativos autorizados: solo se usan si el elegido no está disponible. */
+function Fallbacks({ roles }: { roles: DuoRole[] }) {
+  return <div className="duo-adv-group">
+    <h4 className="duo-adv-title">{tr('Modelos alternativos')}</h4>
+    <p className="duo-config-hint">{tr('Solo se usan si el modelo elegido no está disponible. Sin alternativo, la fase se detiene y te avisa.')}</p>
+    {roles.map((role) => <FallbackRow key={role} role={role} />)}
+  </div>;
+}
+
+function FallbackRow({ role }: { role: DuoRole }) {
+  const settings = useStore((s) => s.settings);
+  const setSetting = useStore((s) => s.setSetting);
+  const agent = roleAgent(role, settings);
+  const models = useRoleModels(agent);
+  const fallback = roleFallback(role, settings);
+  const resolved = resolveRole(role, models, settings);
+  const name = phaseName(role);
+  return <label className="duo-field duo-field-row">
+    <span>{name}</span>
+    <Select label={tr('Modelo alternativo autorizado para el {role}', { role: name })} value={fallback?.model ?? ''}
+      onChange={(model) => void setSetting(DUO_KEYS[role], editRolePreference(role, useStore.getState().settings, { fallback: model ? { model, effort: null } : null }))}
+      invalid={resolved.status === 'unavailable' && !fallback}
+      options={[{ value: '', label: tr('Sin alternativo (no sustituir)') }, ...(models ?? []).map((m) => ({ value: m.id, label: tr('Alternativo: {model}', { model: m.label || m.id }) }))]} />
+  </label>;
+}
+
+function PlanApproval() {
+  const settings = useStore((s) => s.settings);
+  const setSetting = useStore((s) => s.setSetting);
+  const limits = duoLimits(settings);
+  return <div className="duo-adv-group">
+    <div className="duo-config-row">
+      <span className="duo-config-label">{tr('Revisar el plan antes de construir')}</span>
+      <Switch checked={limits.approval === 'manual'} label={tr('Revisar el plan antes de construir')}
+        onChange={(on) => void setSetting(DUO_KEYS.approval, on ? 'manual' : 'auto')} />
+    </div>
+    {limits.approval === 'auto' && (
+      <p className="duo-config-warn" role="note"><TriangleAlert size={12} aria-hidden />
+        <span>{tr('{agent} empieza en cuanto el plan es válido. Se detiene si hay decisiones pendientes u operaciones que no pediste.', { agent: AGENT_NAME[roleAgent('builder', settings)] })}</span></p>
+    )}
+  </div>;
 }
 
 interface Pending { key: keyof Permissions; option: PermissionOption }
@@ -177,12 +251,9 @@ function BuilderPermissions({ conv }: { conv: Conversation }) {
   const approvals = codexApprovals();
   const fullAuto = agent === 'codex' && pending && ((pending.key === 'approval' && value.sandbox === 'danger-full-access') || (pending.key === 'sandbox' && value.approval === 'never'));
   return (
-    <div className="duo-perms">
-      <div className="duo-config-row">
-        <ShieldCheck size={14} strokeWidth={1.8} aria-hidden className="duo-config-ic" />
-        <span className="duo-config-label">{agent === 'claude' ? tr('Permisos de Claude Code') : tr('Permisos de Codex')}</span>
-      </div>
-      <div className="duo-perms-grid duo-config-indent">
+    <div className="duo-perms duo-adv-group">
+      <h4 className="duo-adv-title"><ShieldCheck size={13} strokeWidth={1.8} aria-hidden /> {agent === 'claude' ? tr('Permisos de Claude Code') : tr('Permisos de Codex')}</h4>
+      <div className="duo-perms-grid">
         {agent === 'claude' ? <label className="duo-field duo-field-row">
           <span>{tr('Permisos')}</span>
           <Select label={tr('Permisos de Claude Code')} value={value.mode ?? ''} onChange={choose('mode', claudeModes())}
@@ -204,7 +275,7 @@ function BuilderPermissions({ conv }: { conv: Conversation }) {
         {pending && (
           <motion.div className="duo-perm-confirm" role="alertdialog" aria-label={tr('Confirmar permisos')} data-risk={pending.option.risk}
             initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }} transition={SPRING}>
-            <div className="duo-perm-confirm-body duo-config-indent">
+            <div className="duo-perm-confirm-body">
               <p className="duo-config-warn"><TriangleAlert size={12} aria-hidden />
                 <span><strong>{tr('¿Reducir las protecciones?')}</strong> {pending.option.label}: {pending.option.description}{' '}
                   {fullAuto ? tr('Combinado con la otra opción, Codex actuará sin sandbox y sin pedir aprobación.')
@@ -232,7 +303,8 @@ function Limits() {
     for (const key of Object.values(DUO_KEYS)) if (key !== DUO_KEYS.modality) void setSetting(key, null);
   };
   return (
-    <div className="duo-config-indent duo-adv-body">
+    <div className="duo-adv-group">
+      <h4 className="duo-adv-title">{tr('Límites')}</h4>
       <div className="duo-limits">
         <label className="duo-field" data-tip={tr('Los ciclos solo se usan en Automático. Si una fase pasa 20 minutos sin actividad, Duo se detiene y te pregunta; los avances se conservan.')}>
           <span>{tr('Ciclos de corrección')}</span>

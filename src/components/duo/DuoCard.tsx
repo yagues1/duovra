@@ -8,6 +8,7 @@ import { memo, useEffect, useId, useLayoutEffect, useRef, useState } from 'react
 import { AnimatePresence, motion } from 'motion/react';
 import { Check, CircleAlert, CircleDashed, CircleDot, CirclePause, CirclePlay, CircleX, Flag, PenLine, RotateCcw, Square, X } from 'lucide-react';
 import { DuoGlyph } from './DuoGlyph';
+import { ProviderMark } from './DuoConfigPanel';
 import { AgentGlyph } from '../ui/AgentGlyph';
 import { tr, useTr } from '../../i18n';
 import { trBackend } from '../../i18n/backend';
@@ -117,10 +118,11 @@ export const DuoCard = memo(function DuoCard({ view }: { view: DuoView }) {
       <div className="duo-objective" ref={objectiveRef}><DecisionContext objective={objective} status="" /></div>
       <ol className="duo-steps" aria-label={tr('Fases')}>
         {track.map((st) => (
-          <li key={st.key} className="duo-step" data-status={st.status}
+          <li key={st.key} className="duo-step" data-status={st.status} data-agent={st.phase?.agent}
             aria-current={st.phase && st.phase.id === run.currentPhase ? 'step' : undefined}
             data-tip={st.phase ? `${st.phase.agent === 'claude' ? 'Claude Code' : 'Codex'} · ${st.phase.model}` : undefined}>
             <StepIcon status={st.status} />
+            {st.phase && <ProviderMark agent={st.phase.agent} size={11} />}
             <span className="duo-step-label">{st.label}</span>
             <span className="sr-only">{st.status === 'done' ? tr('terminada') : st.status === 'active' ? tr('en curso') : st.status === 'failed' ? tr('detenida') : st.status === 'notRun' ? tr('no ejecutada') : tr('pendiente')}</span>
           </li>

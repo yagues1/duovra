@@ -1,10 +1,9 @@
 /**
- * Ajustes → Duo Mode (1.0.13; unificado en 1.0.15). Muestra el mismo panel que el botón Duo del
- * compositor, con la modalidad predeterminada en lugar de la de una conversación. Los permisos de
- * Codex son de cada conversación y se cambian desde ese panel.
+ * Ajustes → Duo Mode (1.0.13; rediseño 1.0.18). Mismo panel que el botón Duo del compositor, en su
+ * variante amplia: modo predeterminado, equipo con las tres fases y configuración avanzada. Los
+ * permisos del constructor son de cada conversación y se cambian desde el compositor.
  */
 import type { ReactNode } from 'react';
-import { Card } from '../ui/Controls';
 import { useTr } from '../../i18n';
 import { DuoConfigPanel } from '../duo/DuoConfigPanel';
 
@@ -13,9 +12,7 @@ export function DuoSettings({ header }: { header: ReactNode }) {
   return (
     <>
       {header}
-      <Card>
-        <DuoConfigPanel />
-      </Card>
+      <DuoConfigPanel variant="settings" />
     </>
   );
 }
