@@ -21,7 +21,7 @@
   min-height: 0;
   padding: 7px 0;
   border-radius: calc(var(--dock-w) / 2);
-  background: var(--glass-sheen), rgb(13 15 18 / .74);
+  background: var(--glass-solid);
   -webkit-backdrop-filter: var(--blur-pane);
   backdrop-filter: var(--blur-pane);
   box-shadow: var(--rim-inner), var(--shadow-glass);
@@ -41,7 +41,7 @@
 :root:is([data-field-quality='3'], [data-field-quality='4'], [data-intensity='reduced']) .dock {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
-  background: #111316;
+  background: var(--glass-solid);
 }
 
 /* La parte superior cede espacio (con desplazamiento sin barra) para que cuotas, Ayuda y Ajustes
@@ -96,6 +96,7 @@
 }
 
 /* ── Orbes Halo ── */
+:root { --quota-exhausted: #9c9fa3; }
 .dock-quota { display: flex; flex-direction: column; align-items: center; gap: 6px; }
 .halo-orb {
   position: relative;
@@ -156,6 +157,7 @@
 .halo-row-pct { color: var(--text-strong); font-weight: 560; white-space: nowrap; }
 .halo-row-pct[data-tone='ok'] { color: var(--success); }
 .halo-row-pct[data-tone='warn'] { color: var(--warning); }
+.halo-row-pct[data-tone='exhausted'] { color: var(--quota-exhausted); }
 .halo-row-pct[data-tone='low'] { color: var(--danger); }
 .halo-bar { height: 4px; margin-top: 6px; border-radius: 999px; background: rgb(238 240 236 / .08); overflow: hidden; }
 .halo-bar > span { display: block; height: 100%; border-radius: inherit; background: rgb(238 240 236 / .34); transform-origin: left; }
@@ -169,3 +171,13 @@
 
 /* El cajón de conversaciones (ventanas estrechas) se abre junto al Dock, no encima. */
 .nav-drawer { left: calc(var(--pane-gap) * 2 + var(--dock-w)); }
+
+.halo-orb[data-blocked] :is(.halo-ring, .halo-track),
+.halo-orb .halo-track[data-exhausted] { stroke: var(--quota-exhausted); }
+.halo-bar[data-blocked], .quota-track[data-blocked] { box-shadow: inset 0 0 0 1px var(--quota-exhausted); }
+.halo-refresh > svg { display: block; flex: none; transform-origin: center; }
+.quota-refresh-icon { animation: quota-refresh-spin 900ms linear infinite paused; }
+[aria-busy='true'] > .quota-refresh-icon { animation-play-state: running; }
+@keyframes quota-refresh-spin { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) { .quota-refresh-icon { animation: none; } }
+:root:is([data-intensity='reduced'], [data-animations='off']) .quota-refresh-icon { animation: none; }

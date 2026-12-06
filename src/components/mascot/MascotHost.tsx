@@ -22,15 +22,14 @@ const FEET = .905;
  * - Con mensajes: vive en un escenario a la derecha del compositor, de pie sobre un suelo de luz del
  *   color del estado, y cuenta lo que hace en un bocadillo. Si no hay sitio (ventana estrecha o
  *   Workbench abierto), se posa en el borde del compositor.
- * La posición se escribe en el DOM (sin renders de React por movimiento) y viaja con un muelle CSS.
+ * La posición se escribe en el DOM (sin renders de React por movimiento).
  * Todo lo que dice sale de la actividad real; la escritura del usuario y la selección de agente son
  * señales locales del compositor.
  */
-export function MascotHost({ view, agent, empty, stage, input }: {
+export function MascotHost({ view, agent, empty, input }: {
   view: ActivityView;
   agent: AgentId;
   empty: boolean;
-  stage: RefObject<HTMLElement | null>;
   input: RefObject<HTMLTextAreaElement | null>;
 }) {
   const tr = useTr();
@@ -78,11 +77,9 @@ export function MascotHost({ view, agent, empty, stage, input }: {
   // Colocación
   const sizeRef = useRef(size);
   useLayoutEffect(() => {
-    const root = stage.current;
+    const root = layer.current?.closest<HTMLElement>('.chat-stage');
     if (!root) return;
-    let frame = 0;
     const place = () => {
-      frame = 0;
       if (!usableViewport()) return;
       const el = actor.current, fl = floor.current, bb = bubble.current;
       const composer = root.querySelector<HTMLElement>('.composer');
@@ -98,21 +95,20 @@ export function MascotHost({ view, agent, empty, stage, input }: {
         y = ar.top - sr.top + (ar.height - s) / 2;
       } else {
         const room = sr.right - cr.right;
-        if (room >= STAGE_MIN + 28) {
-          s = Math.min(STAGE_MAX, room - 28);
-          x = cr.right - sr.left + (room - s) / 2;
-          y = cr.bottom - sr.top - s * FEET;
-        } else {
-          // Posada: sobre lo más alto de la pila del compositor (cola o avisos incluidos), nunca
-          // encima de ellos (1.0.9).
-          const top = [...root.querySelectorAll<HTMLElement>('.composer-wrap > .execution-queue, .composer-wrap > .composer-notice')]
-            .reduce((min, item) => Math.min(min, item.getBoundingClientRect().top), cr.top);
-          s = PERCH;
-          x = cr.right - sr.left - s - 18;
-          y = top - sr.top - s * FEET;
-          ground = false;
-        }
+        // Posada: sobre lo más alto de la pila del compositor (cola o avisos incluidos), nunca
+        // encima de ellos (1.0.9).
+        const top = [...root.querySelectorAll<HTMLElement>('.composer-wrap > .execution-queue, .composer-wrap > .composer-notice')]
+          .reduce((min, item) => Math.min(min, item.getBoundingClientRect().top), cr.top);
+        const stageSize = Math.max(STAGE_MIN, Math.min(STAGE_MAX, room - 28));
+        const roomShare = Math.max(0, Math.min(1, (room - STAGE_MIN) / 44));
+        const perchX = cr.right - sr.left - PERCH - 18;
+        const stageX = cr.right - sr.left + (room - stageSize) / 2;
+        s = PERCH + (stageSize - PERCH) * roomShare;
+        x = perchX + (stageX - perchX) * roomShare;
+        y = top + (cr.bottom - top) * roomShare - sr.top - s * FEET;
+        ground = roomShare === 1;
       }
+      el.style.setProperty('--mascot-host-size', `${s}px`);
       el.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
       if (s !== sizeRef.current) { sizeRef.current = s; setSize(s); }
       fl.hidden = !ground;
@@ -121,32 +117,25 @@ export function MascotHost({ view, agent, empty, stage, input }: {
       bb.style.right = `${Math.round(sr.width - (x + s * .3))}px`;
       bb.style.top = `${Math.round(y + s * .12)}px`;
     };
-    const schedule = () => { if (!frame) frame = requestAnimationFrame(place); };
-    // Primera colocación sin viaje: la mascota aparece en su sitio, no cruza desde la esquina.
-    const els = [actor.current, floor.current, bubble.current];
-    for (const e of els) if (e) e.style.transition = 'none';
     place();
-    let restore = requestAnimationFrame(() => {
-      restore = requestAnimationFrame(() => { for (const e of els) if (e) e.style.transition = ''; });
-    });
-    const ro = new ResizeObserver(schedule);
+    const ro = new ResizeObserver(place);
     ro.observe(root);
-    window.addEventListener('resize', schedule);
+    window.addEventListener('resize', place);
     const composer = root.querySelector('.composer');
     if (composer) ro.observe(composer);
     // La pila completa (cola, avisos) cambia de alto sin que cambie el compositor.
     const wrap = root.querySelector('.composer-wrap');
     if (wrap) ro.observe(wrap);
     const scroller = empty ? root.querySelector('.chat-scroll') : null;
-    scroller?.addEventListener('scroll', schedule, { passive: true });
-    return () => { ro.disconnect(); window.removeEventListener('resize', schedule); scroller?.removeEventListener('scroll', schedule); cancelAnimationFrame(frame); cancelAnimationFrame(restore); };
-  }, [stage, empty]);
+    scroller?.addEventListener('scroll', place, { passive: true });
+    return () => { ro.disconnect(); window.removeEventListener('resize', place); scroller?.removeEventListener('scroll', place); };
+  }, [empty]);
 
   return (
     <div ref={layer} className="mascot-host" data-agent={who} data-tone={tone} data-empty={empty || undefined} aria-hidden>
       <div ref={floor} className="mascot-floor" style={{ opacity: active ? 1 : state === 'idle' ? .55 : .7 }} />
       <div ref={actor} className="mascot-actor">
-        <Mascot key={who} agent={who} state="idle" override={state} size={size} brainRef={brain} />
+        <Mascot key={who} agent={who} state="idle" override={state} size={size} brainRef={brain} style={{ width: 'var(--mascot-host-size)', height: 'var(--mascot-host-size)' }} />
       </div>
       <div ref={bubble} className="mascot-bubble" data-empty={speech ? undefined : ''}>
         {speech && <strong>{speech.label}</strong>}

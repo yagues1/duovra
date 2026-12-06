@@ -30,6 +30,12 @@ const [oldSetup, newSetup, outArg = `output/qa/upgrade-${TO}`] = process.argv.sl
 assert(oldSetup && newSetup, `Uso: upgrade-1014.mjs <setup-${FROM}.exe> <setup-${TO}.exe | --public> [carpeta]`);
 // --public: en lugar de instalar 1.0.15 encima, 1.0.14 se actualiza sola por el canal público publicado.
 const publicChannel = newSetup === '--public';
+const phase7 = process.argv.includes('--phase7');
+if (phase7) {
+  assert(process.env.GITHUB_ACTIONS === 'true' && process.env.RUNNER_ENVIRONMENT === 'github-hosted'
+    && process.env.GITHUB_REPOSITORY === 'yagues1/duovra-review-1.0.17' && FROM === '1.0.16' && TO === '1.0.17' && !publicChannel,
+    'Fase 7 requiere el runner privado desechable y los dos instaladores');
+}
 assert(process.env.GITHUB_ACTIONS === 'true' || process.env.DUOVRA_UPGRADE_QA_SANDBOX === '1',
   'Esta prueba instala Duovra y escribe en el perfil real del usuario: solo en un runner o una máquina desechable.');
 const out = resolve(outArg);
@@ -44,6 +50,28 @@ assert(!existsSync(profile), 'El runner ya tiene un perfil de Duovra: la prueba 
 const report = { startedAt: new Date().toISOString(), steps: [], problems: [] };
 const log = (name, data = {}) => { report.steps.push({ name, ...data }); console.log('·', name, Object.keys(data).length ? JSON.stringify(data) : ''); };
 const save = () => writeFileSync(join(out, 'upgrade-report.json'), JSON.stringify(report, null, 2));
+const b64 = (list) => Buffer.from(JSON.stringify(list)).toString('base64');
+const ps = (script, args, ms) => JSON.parse(execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(here, script), ...args], { encoding: 'utf8', timeout: ms }).trim());
+const diagnose = (pid, label) => spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(here, 'dump.ps1'),
+  '-TargetPid', String(pid), '-OutPrefix', join(out, label)], { stdio: 'ignore', timeout: 15_000 });
+const sha = path => createHash('sha256').update(readFileSync(path)).digest('hex');
+function click(pid, ...names) {
+  const button = ps('invoke.ps1', ['-TargetPid', String(pid), '-PrefixesJson', b64(names), '-TimeoutSeconds', '25'], 60_000);
+  assert(button.invoked, 'Control no disponible: ' + names.join(', '));
+}
+function backupDialog(pid, path) {
+  execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(here, 'file-dialog.ps1'),
+    '-TargetPid', String(pid), '-Path', path], { timeout: 45_000 });
+}
+function privacy() {
+  const path = join(profile, 'telemetry-v1.sqlite3');
+  if (!existsSync(path)) return { store: false };
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    const consent = db.prepare('SELECT enabled FROM consent WHERE singleton=1').get()?.enabled ?? null;
+    return { store: true, consent };
+  } finally { db.close(); }
+}
 
 function install(setup, label) {
   const r = spawnSync(setup, ['/S'], { stdio: 'inherit', timeout: 300_000 });
@@ -71,6 +99,15 @@ async function launch(label, ready) {
 }
 
 async function close(child, label) {
+  if (phase7) {
+    execFileSync('powershell.exe', ['-NoProfile', '-Command',
+      '$p=Get-Process -Id $env:DUOVRA_TARGET_PID; if (!$p.CloseMainWindow() -or !$p.WaitForExit(20000)) { exit 1 }',
+    ], { env: { ...process.env, DUOVRA_TARGET_PID: String(child.pid) }, stdio: 'ignore', timeout: 25_000 });
+    for (let i = 0; i < 20 && child.exitCode === null; i++) await wait(100);
+    assert.equal(child.exitCode, 0, 'El proceso debe terminar mediante cierre normal');
+    log(`cierre normal ${label}`, { exitCode: child.exitCode });
+    return;
+  }
   spawnSync('taskkill.exe', ['/PID', String(child.pid)], { stdio: 'ignore' });
   for (let i = 0; i < 20 && child.exitCode === null; i++) await wait(500);
   // La ventana puede quedarse abierta (bandeja, confirmaciones): se termina el árbol del proceso.
@@ -82,6 +119,16 @@ async function close(child, label) {
 }
 
 const open = (readOnly) => new DatabaseSync(dbFile, { readOnly });
+function checkDatabase() {
+  const db = open(true);
+  try {
+    const integrity = db.prepare('PRAGMA integrity_check').all().map(row => row.integrity_check);
+    const foreignKeys = db.prepare('PRAGMA foreign_key_check').all();
+    assert.deepEqual(integrity, ['ok']);
+    assert.deepEqual(foreignKeys, []);
+    return { integrity, foreignKeys, schema: db.prepare("SELECT name, sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY name").all() };
+  } finally { db.close(); }
+}
 function tables(db) {
   return db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all().map((r) => r.name);
 }
@@ -93,7 +140,11 @@ function snapshot() {
       const cols = db.prepare(`PRAGMA table_info("${t}")`).all();
       const pk = cols.filter((c) => c.pk).sort((a, b) => a.pk - b.pk).map((c) => c.name);
       const rows = db.prepare(`SELECT * FROM "${t}"`).all();
-      data[t] = Object.fromEntries(rows.map((r) => [pk.length ? pk.map((k) => String(r[k])).join('|') : JSON.stringify(r), r]));
+      if (phase7 && !pk.length) {
+        data[t] = Object.fromEntries(rows.map(row => JSON.stringify(row)).sort().map((row, i) => [i, JSON.parse(row)]));
+      } else {
+        data[t] = Object.fromEntries(rows.map((r) => [pk.length ? pk.map((k) => String(r[k])).join('|') : JSON.stringify(r), r]));
+      }
     }
     return { userVersion: db.prepare('PRAGMA user_version').get().user_version, data };
   } finally { db.close(); }
@@ -126,6 +177,12 @@ try {
     try { return tables(db).includes('conversations') && db.prepare('PRAGMA user_version').get().user_version > 0 ? true : null; } finally { db.close(); }
   });
   await wait(4000);
+  if (phase7) {
+    const firstWindow = ps('find-text.ps1', ['-TargetPid', String(first.child.pid), '-TextsJson', b64(['Añadir carpeta', 'Add folder']), '-Any', '-TimeoutSeconds', '30',
+      '-DismissJson', b64(['Continuar sin estadísticas', 'Continue without statistics'])], 60_000);
+    if (!Object.keys(firstWindow.found).length) diagnose(first.child.pid, 'primer-arranque-1016');
+    report.oldFirstWindow = firstWindow;
+  }
   await close(first.child, `${FROM}`);
 
   // ---------- Datos de usuario con el esquema de 1.0.14 ----------
@@ -168,6 +225,33 @@ try {
       'duo.modality': 'verified', 'duo.approval': 'manual', 'duo.maxCycles': 2, 'duo.architect': { model: 'haiku', effort: 'medium' },
       'quota.claude': { 'qa-up-account': { accountId: 'qa-up-account', accountLabel: 'Trabajo (QA)', receivedAt: now - 600_000, status: 'allowed', windows: { five_hour: { usedPercent: 41, resetsAt: Math.floor(now / 1000) + 7200, status: 'allowed' } } } },
     })) setting.run(k, JSON.stringify(v));
+    if (phase7) {
+      setting.run('quota.claude', JSON.stringify({ 'qa-up-account': {
+        accountId: 'qa-up-account', accountLabel: 'Trabajo (QA)', receivedAt: now, status: 'rejected',
+        windows: {
+          five_hour: { usedPercent: 41, resetsAt: Math.floor(now / 1000) + 3600, status: 'allowed' },
+          seven_day: { usedPercent: 100, resetsAt: Math.floor(now / 1000) + 7200, status: 'rejected' },
+        },
+      } }));
+      const worktree = join(workspace, 'workspace-secundario');
+      mkdirSync(worktree);
+      writeFileSync(join(worktree, 'notas.md'), '# Espacio secundario\n');
+      db.prepare('INSERT INTO worktrees (id,project_id,path,branch,label,created_at) VALUES (?,?,?,?,?,?)')
+        .run('qa-up-worktree', seed.project.id, worktree, 'qa-migracion', 'Espacio secundario', now);
+      db.prepare('UPDATE conversations SET worktree_id=? WHERE id=?').run('qa-up-worktree', seed.convB);
+      db.prepare('INSERT INTO instructions (id,scope,project_id,content,created_at,updated_at) VALUES (?,?,?,?,?,?)')
+        .run('qa-up-instruction', 'project', seed.project.id, 'Instrucción histórica sintética', now, now);
+      db.prepare('INSERT INTO memories (id,conversation_id,category,content,author,origin,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)')
+        .run('qa-up-memory', seed.convA, 'decision', 'Memoria sintética de migración', 'user', 'manual', now, now);
+      db.prepare('INSERT INTO duo_runs (id,conversation_id,project_id,root,modality,state,active,request,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)')
+        .run('qa-up-duo', seed.convA, seed.project.id, workspace, 'verified', 'completed', 0, 'Operación Duo sintética', now, now);
+      db.prepare('INSERT INTO duo_phases (id,duo_id,seq,kind,cycle,attempt,agent,model,effort,status,started_at,finished_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
+        .run('qa-up-phase', 'qa-up-duo', 1, 'plan', 1, 1, 'claude', 'haiku', 'medium', 'done', now, now);
+      setting.run('startup.restoreConversation', 'true');
+      setting.run('startup.view', '"last"');
+      setting.run('defaults.model.codex', '"gpt-6-luna"');
+      setting.run('defaults.effort.codex', '"high"');
+    }
     db.close();
   }
   log(`datos sembrados con el esquema de ${FROM}`);
@@ -178,12 +262,33 @@ try {
   first = await launch(`${FROM} con datos`, async () => true);
   await wait(6000);
   assert.equal(first.child.exitCode, null, `${FROM} se cerró con los datos sembrados`);
+  const backupPath = join(out, 'copia-creada-en-1.0.16.duovra');
+  if (phase7) try {
+    click(first.child.pid, 'Ajustes');
+    click(first.child.pid, 'Datos');
+    click(first.child.pid, 'Crear copia de seguridad');
+    backupDialog(first.child.pid, backupPath);
+    for (let i = 0; i < 40 && !existsSync(backupPath); i++) await wait(250);
+    assert(existsSync(backupPath), '1.0.16 no generó la copia solicitada');
+    const backup = new DatabaseSync(backupPath, { readOnly: true });
+    try {
+      assert.equal(backup.prepare('SELECT content FROM messages WHERE id=?').get('qa-up-m2')?.content, seed.message);
+      assert.equal(backup.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');
+    } finally { backup.close(); }
+    report.backup = { sha256: sha(backupPath), createdIn: FROM };
+  } catch (error) {
+    report.problems.push({ copiaAnterior: String(error.message) });
+    diagnose(first.child.pid, 'copia-1016');
+  }
   await close(first.child, `${FROM} con datos`);
   const preAfterOld = snapshot();
+  if (phase7) {
+    report.before = checkDatabase();
+    report.privacyBefore = privacy();
+    writeFileSync(join(out, 'reference-1.0.16.json'), JSON.stringify(preAfterOld, null, 2));
+  }
 
-  const texts = [seed.titleA, seed.titleB, seed.message, seed.project.name];
-  const ps = (script, args, ms) => JSON.parse(execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(here, script), ...args], { encoding: 'utf8', timeout: ms }).trim());
-  const b64 = (list) => Buffer.from(JSON.stringify(list)).toString('base64');
+  const texts = phase7 ? [seed.titleA, seed.message, seed.project.name] : [seed.titleA, seed.titleB, seed.message, seed.project.name];
   let second;
   if (publicChannel) {
     // ---------- Actualización por el canal público, desde la interfaz de 1.0.14 ----------
@@ -225,7 +330,7 @@ try {
   assert(existsSync(dbFile), 'La instalación eliminó la base de datos');
   second = await launch(`${TO}`, async (child) => {
     const r = JSON.parse(execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(here, 'find-text.ps1'), '-TargetPid', String(child.pid), '-TextsJson', Buffer.from(JSON.stringify(texts)).toString('base64'), '-TimeoutSeconds', '20', '-DismissJson', Buffer.from(JSON.stringify(['Continuar sin estadísticas', 'Continue without statistics'])).toString('base64')], { encoding: 'utf8', timeout: 60_000 }).trim());
-    return r.title ? r : null;
+    return r.title || phase7 ? r : null;
   });
   }
   report.ui = second.value;
@@ -234,6 +339,12 @@ try {
     report.ui = JSON.parse(execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(here, 'find-text.ps1'), '-TargetPid', String(second.child.pid), '-TextsJson', Buffer.from(JSON.stringify(texts)).toString('base64'), '-TimeoutSeconds', '40'], { encoding: 'utf8', timeout: 90_000 }).trim());
   }
   log(`interfaz de ${TO}`, report.ui);
+  if (phase7) {
+    if (report.ui.missing.length) diagnose(second.child.pid, 'interfaz-1017');
+    const quota = ps('find-text.ps1', ['-TargetPid', String(second.child.pid), '-TextsJson', b64(['Límite alcanzado']), '-TimeoutSeconds', '25'], 60_000);
+    if (quota.missing.length) report.problems.push({ cuota: quota.missing });
+    report.quota = quota;
+  }
   spawnSync('powershell.exe', ['-NoProfile', '-Command', `Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $i=New-Object Drawing.Bitmap $b.Width,$b.Height; $g=[Drawing.Graphics]::FromImage($i); $g.CopyFromScreen($b.Location,[Drawing.Point]::Empty,$b.Size); $i.Save('${join(out, 'duovra-${TO}-tras-actualizar.png')}')`], { stdio: 'ignore' });
   await wait(3000);
   await close(second.child, `${TO}`);
@@ -256,6 +367,93 @@ try {
     }
   }
   const userChanges = changes.filter((c) => !(c.table === 'settings' && appMaintained.test(c.key)));
+  if (phase7) {
+    const extra = [];
+    for (const [table, rows] of Object.entries(post.data)) {
+      if (table === 'settings') continue;
+      for (const key of Object.keys(rows)) {
+        if (!Object.hasOwn(preAfterOld.data[table] ?? {}, key)) extra.push({ table, key });
+      }
+    }
+    report.newRows = extra;
+    if (extra.length) report.problems.push({ filasNuevas: extra });
+    report.after = checkDatabase();
+    report.privacyAfter = privacy();
+    if (report.privacyBefore.store && report.privacyBefore.consent !== null) {
+      assert.deepEqual(report.privacyAfter, report.privacyBefore, 'Cambió el consentimiento guardado');
+    }
+    const reopened = await launch(`${TO} (reapertura)`, async (child) => {
+      const r = ps('find-text.ps1', ['-TargetPid', String(child.pid), '-TextsJson', b64([seed.project.name, seed.message]), '-TimeoutSeconds', '35'], 70_000);
+      return r;
+    });
+    report.reopen = reopened.value;
+    if (reopened.value.missing.length) {
+      report.problems.push({ reaperturaInterfaz: reopened.value.missing });
+      diagnose(reopened.child.pid, 'reapertura-1017');
+    }
+    await close(reopened.child, `${TO} (reapertura)`);
+    const reopenedDb = checkDatabase();
+    const stable = ({ data, userVersion }) => ({ userVersion, data: { ...data,
+      settings: Object.fromEntries(Object.entries(data.settings).filter(([key]) => !appMaintained.test(key))) } });
+    assert.deepEqual(stable(snapshot()), stable(post), 'La reapertura cambió los datos lógicos');
+    assert.deepEqual(reopenedDb, report.after, 'La reapertura cambió el esquema');
+    report.idempotent = true;
+    if (report.backup?.createdIn) try {
+      const restoreApp = await launch(`${TO} (copia anterior)`, async (child) => {
+        const r = ps('find-text.ps1', ['-TargetPid', String(child.pid), '-TextsJson', b64([seed.project.name]), '-TimeoutSeconds', '35'], 70_000);
+        return r.missing.length ? null : r;
+      });
+      click(restoreApp.child.pid, 'Ajustes');
+      click(restoreApp.child.pid, 'Datos');
+      click(restoreApp.child.pid, 'Gestionar');
+      click(restoreApp.child.pid, 'Restaurar copia…');
+      backupDialog(restoreApp.child.pid, backupPath);
+      const restore = ps('find-text.ps1', ['-TargetPid', String(restoreApp.child.pid), '-TextsJson',
+        b64(['¿Restaurar esta copia de seguridad?','Restaurar y reiniciar']), '-TimeoutSeconds', '35'], 70_000);
+      assert.deepEqual(restore.missing, [], '1.0.17 no logró validar la copia anterior');
+      report.backup = { ...report.backup, validatedIn: TO, confirmation: restore };
+      const oldPid = restoreApp.child.pid;
+      click(oldPid, 'Restaurar y reiniciar');
+      const deadline = Date.now() + 60_000;
+      let restarted = null;
+      while (Date.now() < deadline) {
+        const currentPid = execFileSync('powershell.exe', ['-NoProfile', '-Command',
+          '(Get-Process duovra -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1).Id'],
+          { encoding: 'utf8' }).trim();
+        if (currentPid && Number(currentPid) !== oldPid) {
+          restarted = Number(currentPid);
+          break;
+        }
+        await wait(500);
+      }
+      assert(restarted, 'La restauración no reabrió Duovra');
+      const restored = ps('find-text.ps1', ['-TargetPid', String(restarted), '-TextsJson', b64([seed.project.name, seed.message]), '-TimeoutSeconds', '35'], 70_000);
+      assert.deepEqual(restored.missing, [], 'Los datos restaurados no reaparecieron');
+      execFileSync('powershell.exe', ['-NoProfile', '-Command',
+        '$p=Get-Process -Id $env:DUOVRA_TARGET_PID; if (!$p.CloseMainWindow() -or !$p.WaitForExit(20000)) { exit 1 }',
+      ], { env: { ...process.env, DUOVRA_TARGET_PID: String(restarted) }, timeout: 25_000 });
+      report.backup.restoredIn = TO;
+      report.backup.reopened = restored;
+      assert.deepEqual(stable(snapshot()), stable(post), 'La restauración cambió los datos lógicos');
+    } catch (error) {
+      report.problems.push({ restauracion: String(error.message) });
+    }
+    if (!report.problems.some(problem => problem.restauracion)) {
+      const historical = await launch(`${TO} (conversación de worktree)`, async (child) => {
+        const r = ps('find-text.ps1', ['-TargetPid', String(child.pid), '-TextsJson', b64(['Espacio secundario']), '-TimeoutSeconds', '35'], 70_000);
+        return r.missing.length ? null : r;
+      });
+      try {
+        click(historical.child.pid, 'Espacio secundario');
+        const secondary = ps('find-text.ps1', ['-TargetPid', String(historical.child.pid), '-TextsJson',
+          b64([seed.titleB]), '-TimeoutSeconds', '25'], 60_000);
+        if (secondary.missing.length) report.problems.push({ conversacionSecundaria: secondary.missing });
+        else report.secondary = secondary;
+      } finally {
+        await close(historical.child, `${TO} (conversación de worktree)`);
+      }
+    }
+  }
   report.dataChanges = changes;
   report.userVersion = { before: preAfterOld.userVersion, after: post.userVersion };
   const seededTables = ['projects', 'conversations', 'messages', 'provider_sessions', 'accounts', 'usage_log', 'settings'];

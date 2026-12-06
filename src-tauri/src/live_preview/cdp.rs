@@ -30,6 +30,57 @@ mod imp {
         HistoryChangedEventHandler, Microsoft::Web::WebView2::Win32::*, PermissionRequestedEventHandler,
     };
     use windows::core::{BOOL, HSTRING, PWSTR};
+    use windows::Win32::Foundation::RECT;
+
+    /// Una WebView2 oculta puede dejar pendientes las peticiones de captura. Se activa fuera del
+    /// área cliente manteniendo el tamaño del documento; nunca tapa el compositor ni un diálogo.
+    pub struct CaptureView {
+        webview: Webview,
+        bounds: Option<RECT>,
+        current: std::sync::Arc<dyn Fn()->bool+Send+Sync>,
+    }
+    impl Drop for CaptureView {
+        fn drop(&mut self) {
+            let Some(bounds)=self.bounds.take() else{return};
+            if !(self.current)(){return;}
+            let current=self.current.clone();
+            let _=self.webview.with_webview(move |platform| unsafe {
+                // Una orden de bounds puede adelantarse mientras se despacha a UI.
+                if !current(){return;}
+                let controller=platform.controller();
+                let _=controller.SetIsVisible(false);
+                let _=controller.SetBounds(bounds);
+            });
+        }
+    }
+    pub async fn prepare_capture(webview:&Webview,current:std::sync::Arc<dyn Fn()->bool+Send+Sync>)->Result<CaptureView> {
+        let (tx,rx)=tokio::sync::oneshot::channel();
+        let owned=webview.clone();
+        webview.with_webview(move |platform| unsafe {
+            let controller=platform.controller();
+            let mut guard=CaptureView{webview:owned,bounds:None,current};
+            if !(guard.current)() {let _=tx.send(Err("La vista cambió antes de capturar.".to_string()));return;}
+            let result=(||->windows::core::Result<()> {
+                let mut visible=BOOL::default();controller.IsVisible(&mut visible)?;
+                if !visible.as_bool() {
+                    let mut bounds=RECT::default();controller.Bounds(&mut bounds)?;
+                    let width=(bounds.right-bounds.left).max(1);let height=(bounds.bottom-bounds.top).max(1);
+                    controller.SetBounds(RECT{left:-width-32,top:-height-32,right:-32,bottom:-32})?;
+                    guard.bounds=Some(bounds);
+                    if let Err(e)=controller.SetIsVisible(true) {
+                        let _=controller.SetBounds(bounds);guard.bounds=None;return Err(e);
+                    }
+                }
+                Ok(())
+            })();
+            // Si el receptor se cancela, el propio token devuelto se destruye y restaura la vista.
+            let _=tx.send(result.map(|_|guard).map_err(|e|e.to_string()));
+        })?;
+        tokio::time::timeout(std::time::Duration::from_secs(5),rx).await
+            .map_err(|_|anyhow!("No se pudo preparar la vista para capturar."))?
+            .map_err(|_|anyhow!("Preparación de captura interrumpida."))?
+            .map_err(|e|anyhow!(e))
+    }
 
     /// Llama a un método CDP y devuelve su resultado JSON.
     pub async fn call(webview: &Webview, method: &str, params: Value) -> Result<Value> {
@@ -178,6 +229,8 @@ mod imp {
 #[cfg(not(windows))]
 mod imp {
     use super::*;
+    pub struct CaptureView;
+    pub async fn prepare_capture(_: &Webview,_:std::sync::Arc<dyn Fn()->bool+Send+Sync>)->Result<CaptureView>{Err(anyhow!("Live Preview solo está disponible en Windows."))}
     pub type Sink = std::sync::Arc<dyn Fn(&str, Value) + Send + Sync>;
     pub async fn call(_: &Webview, method: &str, _: Value) -> Result<Value> {
         Err(anyhow!("{method}: Live Preview solo está disponible en Windows."))

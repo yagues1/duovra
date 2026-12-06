@@ -6,7 +6,7 @@
  */
 import { memo, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Check, ChevronDown, CircleAlert, CircleDashed, CircleDot, CirclePause, CirclePlay, CircleX, Flag, PenLine, RotateCcw, Square, X } from 'lucide-react';
+import { Check, CircleAlert, CircleDashed, CircleDot, CirclePause, CirclePlay, CircleX, Flag, PenLine, RotateCcw, Square, X } from 'lucide-react';
 import { DuoGlyph } from './DuoGlyph';
 import { AgentGlyph } from '../ui/AgentGlyph';
 import { tr, useTr } from '../../i18n';
@@ -14,8 +14,8 @@ import { trBackend } from '../../i18n/backend';
 import { effortLabel, fmtDuration, fmtTokens } from '../../lib/format';
 import { useDuo } from '../../state/duo';
 import {
-  canContinue, duoVerification, goalCounts, goalLabel, goalOf, isRunning, isTerminal, levelLabel, modalityLabel, phaseLabel, severityLabel, stages, stateLabel, stateTone,
-  testResultLabel, verificationLabel,
+  canContinue, hasReviewer, duoReviewStatus, duoVerification, goalCounts, goalLabel, goalOf, isRunning, isTerminal, levelLabel, modalityLabel, phaseLabel, severityLabel, stages, stateLabel, stateTone,
+  testResultLabel,
   type DuoPhase, type DuoReview, type DuoView,
 } from '../../lib/duo';
 
@@ -36,19 +36,31 @@ function jumpTo(messageId: string | null | undefined) {
   if (el instanceof HTMLElement && el.tabIndex >= -1) el.focus({ preventScroll: true });
 }
 
+function jumpToContext(duoId: string, messageId: string) {
+  const state = useDuo.getState();
+  if (!state.showTransfers[duoId]) state.toggleTransfers(duoId);
+  requestAnimationFrame(() => {
+    const root = document.querySelector<HTMLElement>(`[data-transfer-id="${CSS.escape(messageId)}"]`);
+    root?.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')?.click();
+    requestAnimationFrame(() => {
+      const content = document.getElementById(`duo-sent-${messageId}`);
+      content?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+      content?.focus({ preventScroll: true });
+    });
+  });
+}
+
 export const DuoCard = memo(function DuoCard({ view }: { view: DuoView }) {
   useTr();
   const { run, phases } = view;
   const act = useDuo((s) => s.act);
   const [busy, setBusy] = useState(false);
-  const [details, setDetails] = useState(false);
+  const [details, setDetails] = useState<'plan' | 'result' | null>(null);
   const [changes, setChanges] = useState<string | null>(null);
   const [follow, setFollow] = useState<string | null>(null);
-  const transfers = useDuo((s) => !!s.showTransfers[run.id]);
-  const toggleTransfers = useDuo((s) => s.toggleTransfers);
   const [confirmed, setConfirmed] = useState(false);
   const detailsId = useId();
-  const objectiveRef = useRef<HTMLParagraphElement>(null);
+  const objectiveRef = useRef<HTMLDivElement>(null);
   const [objectiveVisible, setObjectiveVisible] = useState(true);
   const continueButton = useRef<HTMLButtonElement>(null);
   const changesButton = useRef<HTMLButtonElement>(null);
@@ -72,12 +84,12 @@ export const DuoCard = memo(function DuoCard({ view }: { view: DuoView }) {
     }
   };
   const built = phases.some((p) => (p.kind === 'build' || p.kind === 'fix') && p.status === 'done');
-  const canRereview = (run.state === 'incomplete' || run.state === 'completedWithNotes' || run.state === 'awaitingIntervention' || run.state === 'paused') && built;
+  const canRereview = hasReviewer(run) && (run.state === 'incomplete' || run.state === 'completedWithNotes' || run.state === 'awaitingIntervention' || run.state === 'paused') && built;
   const continuable = built && canContinue(run.summary, run.state);
   const objective = run.plan?.objective || run.summary?.objective || run.request;
-  const verification = duoVerification(view);
-  const execution = built && (run.state === 'completed' || run.state === 'completedWithNotes')
-    ? tr('Construcción terminada') : stateLabel(run.state);
+  const verification = duoReviewStatus(view);
+  const goal = run.summary ? (goalOf(run.summary) === 'met' && duoVerification(view).tone !== 'ok' ? 'pending' : goalOf(run.summary)) : null;
+  const execution = goal ? goalLabel(goal) : stateLabel(run.state);
   const decision = run.state === 'awaitingApproval' || run.state === 'awaitingIntervention' || run.state === 'paused' || continuable;
   useEffect(() => {
     const el = objectiveRef.current;
@@ -87,7 +99,7 @@ export const DuoCard = memo(function DuoCard({ view }: { view: DuoView }) {
     return () => observer.disconnect();
   }, [decision, objective]);
   const context = decision && !objectiveVisible
-    ? <DecisionContext objective={objective} status={`${execution}${built ? ` · ${verification.label}` : ''}`} />
+    ? <DecisionContext objective={objective} status="" />
     : null;
   const cancelFollow = () => { setFollow(null); requestAnimationFrame(() => continueButton.current?.focus({ preventScroll: true })); };
   const cancelChanges = () => { setChanges(null); requestAnimationFrame(() => changesButton.current?.focus({ preventScroll: true })); };
@@ -98,14 +110,11 @@ export const DuoCard = memo(function DuoCard({ view }: { view: DuoView }) {
       <header className="duo-head">
         <DuoGlyph size={16} active={active} />
         <span className="duo-title">{tr('Modo Duo')} <span className="duo-modality">· {modalityLabel(run.modality)}</span></span>
+        <span className="duo-execution duo-head-status" data-tone={tone} role="status">{execution}</span>
         <span className="duo-time" aria-label={tr('Tiempo transcurrido')}>{fmtDuration(Math.max(0, elapsed))}</span>
       </header>
 
-      <p className="duo-objective" ref={objectiveRef}>{objective}</p>
-      <p className="duo-status-line" role="status" aria-live="polite">
-        <span className="duo-execution" data-tone={tone}>{execution}{run.pauseRequested && active ? ` · ${tr('pausa al terminar la fase')}` : ''}</span>
-        {built && <span className="duo-check-state" data-tone={verification.tone}>· {verification.label}</span>}
-      </p>
+      <div className="duo-objective" ref={objectiveRef}><DecisionContext objective={objective} status="" /></div>
       <ol className="duo-steps" aria-label={tr('Fases')}>
         {track.map((st) => (
           <li key={st.key} className="duo-step" data-status={st.status}
@@ -120,12 +129,13 @@ export const DuoCard = memo(function DuoCard({ view }: { view: DuoView }) {
       {current && isRunning(run.state) && (
         <p className="duo-meta duo-now" data-agent={current.agent}>
           <AgentGlyph agent={current.agent} size={20} />
-          <span>{phaseAction(current)}</span>
+          <span role="status">{run.pauseRequested ? tr('Se pausará al terminar esta fase') : phaseAction(current)}</span>
           {run.modality === 'autonomous' && run.cycles > 0 && <span className="faint">· {tr('ciclo {n}', { n: run.cycles })}</span>}
           {current.messageId && <button type="button" className="duo-link" onClick={() => jumpTo(current.messageId)}>{tr('Ver en la conversación')}</button>}
         </p>
       )}
-      {run.detail && !isRunning(run.state) && (
+      {built && <p className="duo-detail" data-tone={verification.tone}>{verification.label}</p>}
+      {run.detail && !built && !isRunning(run.state) && (
         <p className="duo-detail" data-tone={tone}>{tone === 'warn' || tone === 'error' || tone === 'wait' ? <CircleAlert size={13} aria-hidden /> : <Check size={13} aria-hidden />}{trBackend(run.detail)}</p>
       )}
       {pending.length > 0 && active && (
@@ -148,7 +158,7 @@ export const DuoCard = memo(function DuoCard({ view }: { view: DuoView }) {
             </button>
           </>
         )}
-        {(run.state === 'awaitingIntervention' || run.state === 'paused') && run.resume && (
+        {(run.state === 'awaitingIntervention' || run.state === 'paused') && run.resume && (run.resume !== 'review' || hasReviewer(run)) && (
           <button type="button" className="btn approval-primary" disabled={busy || (needsConfirm && !confirmed)}
             onClick={() => void run_({ kind: 'resume', confirmEffects: needsConfirm && confirmed })}>
             <CirclePlay size={14} aria-hidden /> {resumeLabel(run.resume)}
@@ -160,7 +170,7 @@ export const DuoCard = memo(function DuoCard({ view }: { view: DuoView }) {
             <CirclePlay size={14} aria-hidden /> {tr('Continuar y resolver lo pendiente')}
           </button>
         )}
-        {canRereview && run.resume !== 'review' && (
+        {details === 'result' && canRereview && run.resume !== 'review' && (
           <button type="button" className="btn" disabled={busy} onClick={() => void run_({ kind: 'rerunReview' })}>
             <RotateCcw size={13} aria-hidden /> {tr('Repetir la revisión')}
           </button>
@@ -182,9 +192,9 @@ export const DuoCard = memo(function DuoCard({ view }: { view: DuoView }) {
             <Square size={11} fill="currentColor" strokeWidth={0} aria-hidden /> {tr('Detener Duo')}
           </button>
         )}
-        <button type="button" className="duo-expand" aria-expanded={details} aria-controls={detailsId} onClick={() => setDetails(!details)}>
-          {details ? tr('Ocultar detalles') : tr('Detalles')} <ChevronDown size={12} aria-hidden />
-        </button>
+        {run.plan && run.state !== 'awaitingApproval' && <button type="button" className="duo-expand" aria-expanded={details === 'plan'} aria-controls={detailsId} onClick={() => setDetails(details === 'plan' ? null : 'plan')}>{tr('Revisar plan')}</button>}
+        {(run.summary || phases.length > 0) && <button type="button" className="duo-expand" aria-expanded={details === 'result'} aria-controls={detailsId} onClick={() => setDetails(details === 'result' ? null : 'result')}>{tr('Ver resultado')}</button>}
+
       </div>
 
       <AnimatePresence initial={false}>
@@ -226,17 +236,18 @@ export const DuoCard = memo(function DuoCard({ view }: { view: DuoView }) {
         )}
       </AnimatePresence>
 
-      {isTerminal(run.state) && run.summary && <ResultSummary view={view} />}
+
 
       <AnimatePresence initial={false}>
         {details && (
           <motion.div id={detailsId} className="duo-details" initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }}
             transition={{ type: 'spring', bounce: 0, duration: 0.32 }}>
-            <Details view={view} />
-            <label className="duo-toggle">
-              <input type="checkbox" checked={transfers} onChange={() => toggleTransfers(run.id)} />
-              {tr('Mostrar en la conversación las transferencias entre Claude y Codex y sus respuestas completas')}
-            </label>
+            {details === 'plan' && run.plan ? <PlanReview view={view} /> : <>
+              {run.summary && <ResultSummary view={view} />}
+              {run.detail && <p className="duo-note">{trBackend(run.detail)}</p>}
+              <Details view={view} />
+            </>}
+
           </motion.div>
         )}
       </AnimatePresence>
@@ -275,7 +286,7 @@ function DecisionContext({ objective, status }: { objective: string; status: str
         if (full) collapse();
         else { setFull(true); requestAnimationFrame(() => text.current?.focus({ preventScroll: true })); }
       }}>{full ? tr('Contraer objetivo') : tr('Leer objetivo completo')}</button>}
-    <span>{status}</span>
+    {status && <span>{status}</span>}
   </div>;
 }
 
@@ -373,7 +384,7 @@ function ResultSummary({ view }: { view: DuoView }) {
     <div className="duo-result">
       <p className="duo-goal" data-goal={goal} role="status">
         {goal === 'met' ? <Check size={14} aria-hidden /> : goal === 'blocked' ? <CircleX size={14} aria-hidden /> : <CircleAlert size={14} aria-hidden />}
-        <strong>{goalLabel(goal)}</strong>
+
         {parts.length > 0 && <span className="duo-goal-counts">{tr('Requisitos: {list}', { list: parts.join(' · ') })}</span>}
       </p>
       {(unmetReqs.length > 0 || s.pending.length > 0) && (
@@ -384,9 +395,7 @@ function ResultSummary({ view }: { view: DuoView }) {
           {s.pending.slice(0, 6).map((f) => <li key={f.id}><span className="duo-sev" data-sev={f.severity}>{severityLabel(f.severity as never)}</span> {f.description}{f.file ? <code> {f.file}{f.line ? `:${f.line}` : ''}</code> : null}</li>)}
         </ul>
       )}
-      <p className="duo-verification" data-level={s.verification}>
-        {verificationLabel(s.verification)}{s.cycles ? ` · ${tr('{n} ciclos', { n: s.cycles })}` : ''}
-      </p>
+
     </div>
   );
 }
@@ -427,7 +436,7 @@ function Details({ view }: { view: DuoView }) {
               <span className="faint">{p.agent === 'claude' ? 'Claude Code' : 'Codex'} · {p.model}{p.effort ? ` · ${effortLabel(p.effort).toLowerCase()}` : ''}</span>
               <span className="duo-phase-status">{phaseStatus(p.status)}{p.finishedAt ? ` · ${fmtDuration(p.finishedAt - p.startedAt)}` : ''}</span>
               <span className="duo-phase-links">
-                {p.userMessageId && <button type="button" className="duo-link" onClick={() => jumpTo(p.userMessageId)}>{tr('Contexto transferido')}</button>}
+                {p.userMessageId && <button type="button" className="duo-link" onClick={() => jumpToContext(run.id, p.userMessageId!)}>{tr('Contexto transferido')}</button>}
                 {p.messageId && <button type="button" className="duo-link" onClick={() => jumpTo(p.messageId)}>{tr('Respuesta')}</button>}
               </span>
               {!!p.problems?.length && <span className="duo-note">{tr('No cumplió el contrato: {list}', { list: p.problems.map((x) => x.message).join('; ') })}</span>}

@@ -46,6 +46,14 @@ describe('cuotas de los orbes Halo', () => {
     expect(quotaTone(10)).toBe('low');
   });
 
+  it('C6-03 · muestra el bloqueo semanal también en la ventana corta sin inventar su medición', () => {
+    const windows = codexWindows({ secondary: { usedPercent: 100, windowDurationMins: 10080, resetsAt: inSec(3600) } });
+    const summary = summarize(windows, { now: NOW });
+    expect(summary).toMatchObject({ remaining: 0, weeklyBlocked: true, reasons: { 'unmeasured-five-hour': 'missing' } });
+    expect(summary.windows[0]).toMatchObject({ windowDurationMins: 300, remaining: 0, usedPercent: null });
+    expect(windows).toHaveLength(1);
+  });
+
   it('distingue sin datos, consultando, error, desactualizado y vigente', () => {
     expect(summarize([], { now: NOW }).state).toBe('empty');
     expect(summarize([], { now: NOW, loading: true }).state).toBe('loading');

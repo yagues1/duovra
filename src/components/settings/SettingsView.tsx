@@ -28,7 +28,7 @@ import { accountSelectionPending, catalogModels, useStore, type SettingsSection 
 import { RequestEpoch } from '../../lib/requestEpoch';
 import { api, errorText } from '../../lib/ipc';
 import { useQuota } from '../../state/quota';
-import { claudeWindows, codexPlan, codexWindows, summarize, type ClaudeSnapshot } from '../../lib/quota';
+import { codexPlan, summarize, quotaReadingLabel, windowLabel } from '../../lib/quota';
 import type { AgentId, Intensity } from '../../lib/types';
 import { DEFAULT_BACKGROUND } from '../../lib/background';
 import { saveBackgroundPreferences } from '../../state/backgroundPreferences';
@@ -42,7 +42,7 @@ import { promptDialog, confirmDialog } from '../ui/Dialog';
 import { ErrorBoundary } from '../ui/ErrorBoundary';
 import { normalizeCatalog } from '../../lib/catalog';
 import { DEFAULT_HUE, HUE_IDS, HUES, hueLabel, type HueId } from '../../lib/hues';
-import { asLanguagePref, fmt, LANGUAGE_KEY, tr, type LanguagePref } from '../../i18n';
+import { asLanguagePref, LANGUAGE_KEY, tr, type LanguagePref } from '../../i18n';
 import { UpdateSettings, useDistribution } from '../distribution/Distribution';
 import { SPRING } from '../../lib/motion';
 import { UsageDashboard } from './UsageDashboard';
@@ -52,6 +52,8 @@ import { readingOptions, type MascotMotion, type ReadingSize } from '../../lib/a
 import { BackgroundSettings } from './BackgroundSettings';
 import { QuotaBar } from './QuotaBar';
 import { restoreConfirmBody } from '../../lib/backups';
+import { useClaudeQuota } from '../../hooks/useClaudeQuota';
+import { useTelemetryStatus, telemetryStateLabel } from '../../lib/telemetry';
 import { TelemetryPrivacyCard } from './TelemetryPrivacy';
 import { DuoSettings } from './DuoSettings';
 import { DuoGlyph } from '../duo/DuoGlyph';
@@ -831,7 +833,7 @@ function CodexQuota() {
   }, [active, switching, refresh]);
   // Durante un cambio de cuenta no se reutiliza una lectura perteneciente a otra identidad.
   const data = quota.accountId === active && !switching ? quota.data : null;
-  const windows = codexWindows(data);
+  const windows = quota.accountId === active && !switching ? quota.windows.map(w => ({ ...w, label: windowLabel(w.windowDurationMins) })) : [];
   const plan = codexPlan(data);
   const summary = summarize(windows, { now: Date.now(), loading: switching || quota.loading, error: quota.accountId === active && !!quota.error });
   return (
@@ -840,47 +842,39 @@ function CodexQuota() {
         <h4>{tr('Cuota de Codex')}</h4>
         <button type="button" className="btn-icon" aria-label={tr('Actualizar cuota')} data-tip={tr('Actualizar cuota')} disabled={quota.loading || switching} onClick={() => void refresh(active)}><RefreshCw size={13} aria-hidden className={quota.loading ? 'animate-spin' : undefined} /></button>
       </div>
-      <QuotaStateBadge state={summary.state} refreshing={quota.loading} />
-      {windows.map((w) => <QuotaBar key={w.key} w={w} stale={summary.state === 'stale'} />)}
+      <QuotaStateBadge state={summary.state} exhausted={summary.remaining === 0} refreshing={quota.loading} />
+      {summary.windows.map((w) => <QuotaBar key={w.key} w={w} stale={!!summary.reasons?.[w.key]} readingNote={quotaReadingLabel(summary, w.key)} blocked={summary.weeklyBlocked && w.windowDurationMins === 300} />)}
       {summary.state === 'loading' && <p className="text-[13px] muted">{tr('Consultando a Codex App Server…')}</p>}
       {quota.error && quota.accountId === active && <p className="selectable text-[13px]" role="alert" style={{ color: 'var(--danger)' }}>{quota.error}</p>}
       {!windows.length && data && <p className="text-[13px] muted">{tr('Codex no informa ventanas de uso para esta cuenta.')}</p>}
-      {(plan.planType || plan.credits) && <p className="mb-1 mt-1 text-[12px] faint">
-        {[plan.planType ? tr('plan {plan}', { plan: plan.planType }) : null,
-          plan.credits ? tr('créditos {value}', { value: plan.credits.hasCredits ? (plan.credits.balance ?? tr('sí')) : tr('no') }) : null].filter(Boolean).join(' · ')}
+      {plan.credits && <p className="mb-1 mt-1 text-[12px] faint">
+        {tr('créditos {value}', { value: plan.credits.hasCredits ? (plan.credits.balance ?? tr('sí')) : tr('no') })}
       </p>}
     </div>
   );
 }
 
-function QuotaStateBadge({ state, refreshing = false }: { state: ReturnType<typeof summarize>['state']; refreshing?: boolean }) {
-  return <Badge tone={state === 'stale' ? 'warn' : state === 'error' ? 'error' : state === 'fresh' ? 'ok' : 'neutral'}>
-    {refreshing || state === 'loading' ? tr('Consultando…') : state === 'stale' ? tr('Desactualizado') : state === 'error' ? tr('No se pudo consultar') : state === 'fresh' ? tr('Dato oficial') : tr('Sin datos todavía')}
+function QuotaStateBadge({ state, exhausted, refreshing = false }: { state: ReturnType<typeof summarize>['state']; exhausted: boolean; refreshing?: boolean }) {
+  return <Badge tone={state === 'stale' ? 'warn' : state === 'error' ? 'error' : state === 'fresh' && !exhausted ? 'ok' : 'neutral'}>
+    {refreshing || state === 'loading' ? tr('Consultando…') : state === 'stale' ? tr('Desactualizado') : state === 'error' ? tr('No se pudo consultar') : state === 'fresh' ? tr(exhausted ? 'Límite alcanzado' : 'Dato oficial') : tr('Sin datos todavía')}
   </Badge>;
 }
 
 /** Última instantánea oficial de la cuenta activa; no hace consultas ni estimaciones. */
 function ClaudeQuota() {
-  const stored = useStore((s) => s.settings['quota.claude']) as Record<string, ClaudeSnapshot> | undefined;
-  const activeId = useStore((s) => s.settings['accounts.active.claude']) as string | null | undefined;
-  const snapshot = stored?.[activeId ?? 'default'];
+  const { snapshot, stored, active: activeId, windows, summary, refresh, loading, note } = useClaudeQuota();
   const others = Object.entries(stored ?? {}).filter(([key]) => key !== (activeId ?? 'default'));
-  const windows = claudeWindows(snapshot);
-  const summary = summarize(windows, { now: Date.now() });
   return (
     <div className="settings-provider-quota">
-      <div className="settings-quota-heading"><h4>{tr('Cuota de Claude Code')}</h4><QuotaStateBadge state={summary.state} /></div>
+      <div className="settings-quota-heading"><h4>{tr('Cuota de Claude Code')}</h4>{summary.remaining == null && windows.length ? <Badge tone="neutral">{tr('Cuota global desconocida')}</Badge> : <QuotaStateBadge state={summary.state} exhausted={summary.remaining === 0} />}<button type="button" className="btn-icon" aria-label={tr('Actualizar cuota')} disabled={loading} onClick={() => void refresh()}><RefreshCw size={13} aria-hidden /></button></div>
+      {note && <p className="text-[12px] faint" role="status">{note}</p>}
       {!snapshot ? (
         <p className="text-[13px] leading-relaxed muted">
           {tr('Claude Code comunica el uso de la suscripción al terminar cada respuesta. Aparecerá aquí después del primer turno con esta cuenta. Con una API key o un proveedor en la nube puede no comunicarse.')}
         </p>
       ) : <>
-        {windows.map((w) => <QuotaBar key={w.key} w={w} stale={summary.state === 'stale'} />)}
+        {summary.windows.map((w) => <QuotaBar key={w.key} w={w} stale={!!summary.reasons?.[w.key]} readingNote={quotaReadingLabel(summary, w.key)} blocked={summary.weeklyBlocked && w.windowDurationMins === 300} />)}
         {!windows.length && <p className="text-[13px] muted">{tr('El último evento no incluía porcentajes de uso (estado: {status}).', { status: snapshot.status ?? tr('desconocido') })}</p>}
-        <p className="mb-1 mt-1 text-[12px] faint">
-          {snapshot.accountLabel ?? tr('Configuración predeterminada de Claude Code')} · {tr('recibido {date}', { date: fmt.dateTime(snapshot.receivedAt, { dateStyle: 'short', timeStyle: 'short' }) })}
-          {summary.state === 'stale' && ' · ' + tr('la ventana se renovó desde entonces; se actualizará con el próximo turno')}
-        </p>
       </>}
       {others.length > 0 && <p className="mb-1 text-[12px] faint">{others.length === 1 ? tr('También hay datos de otra cuenta; se muestran al activarla.') : tr('También hay datos de {n} otras cuentas; se muestran al activarlas.', { n: others.length })}</p>}
     </div>
@@ -1111,8 +1105,18 @@ function Updates() {
 
 // ---------- Datos y diagnóstico ----------
 
+function DataFeature({ icon, title, status, action, children }: { icon: ReactNode; title: string; status: string; action: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  return <section className="data-feature">
+    <div className="data-feature-row">{icon}<div><strong>{title}</strong><p>{status}</p></div><button type="button" className="btn" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>{action}</button></div>
+    {open && <div id={id} className="data-feature-content">{children}</div>}
+  </section>;
+}
+
 function DataSection() {
-  const { info } = useDistribution();
+  const { info, open } = useDistribution();
+  const telemetry = useTelemetryStatus();
   const detection = useStore((s) => s.detection);
   const toast = useStore((s) => s.toast);
   const [dataDir, setDataDir] = useState<string>();
@@ -1145,8 +1149,11 @@ function DataSection() {
   return (
     <>
       <Header title={tr('Datos y diagnóstico')} text={tr('Dónde guarda Duovra tus datos y la información técnica útil para resolver problemas. El diagnóstico de esta pantalla no se envía automáticamente.')} />
-      <TelemetryPrivacyCard />
-      <Card title={tr('Datos')}>
+      <Card title={tr('Datos y privacidad')}>
+        <DataFeature icon={<Activity size={17} aria-hidden />} title={tr('Estadísticas de uso')} status={telemetryStateLabel(telemetry)} action={tr('Configurar')}><TelemetryPrivacyCard /></DataFeature>
+        <DataFeature icon={<Database size={17} aria-hidden />} title={tr('Copias de seguridad')} status={tr('Almacenamiento local')} action={tr('Gestionar')}><BackupCard /></DataFeature>
+        <DataFeature icon={<FolderOpen size={17} aria-hidden />} title={tr('Datos')} status={tr('Almacenamiento local')} action={tr('Ver ubicación')}>
+      <Card>
         <Field label={tr('Ubicación de los datos')} hint={tr('Proyectos, conversaciones, borradores y ajustes (studio.sqlite3). Se conservan al actualizar o desinstalar, salvo que lo elijas en el desinstalador.')}>
           <span className="mono-path selectable" data-tip={dataDir} data-tip-truncated>{dataDir ?? '…'}</span>
           <button className="btn-icon" aria-label={tr('Mostrar en el Explorador')} data-tip={tr('Mostrar en el Explorador')} disabled={!dataDir} onClick={() => dataDir && void revealItemInDir(dataDir).catch((e) => toast(errorText(e), 'error'))}>
@@ -1154,8 +1161,11 @@ function DataSection() {
           </button>
         </Field>
       </Card>
-      <BackupCard />
-      <Card title={tr('Diagnóstico')} actions={<button className="btn" onClick={() => void copy()}><Copy size={13} /> {tr('Copiar diagnóstico')}</button>}>
+      </DataFeature>
+      </Card>
+      <Card title={tr('Diagnóstico y soporte')}>
+      <DataFeature icon={<Activity size={17} aria-hidden />} title={tr('Diagnóstico')} status={tr('Registro técnico')} action={tr('Ver registro')}>
+      <Card actions={<button className="btn" onClick={() => void copy()}><Copy size={13} /> {tr('Copiar diagnóstico')}</button>}>
         <Field label={tr('Versión instalada')}><span className="tabular-nums text-[13.5px]" style={{ color: 'var(--text-strong)' }}>{info?.version ?? '…'}</span></Field>
         <Field label={tr('Sistema')}><span className="text-[13px] muted">{info?.platform ?? '…'}</span></Field>
         <Field label="WebView2"><span className="tabular-nums text-[13px] muted">{webview ?? tr('Desconocido')}</span></Field>
@@ -1169,6 +1179,9 @@ function DataSection() {
         ))}
       </Card>
       <PerformanceCard />
+      </DataFeature>
+      <div className="data-feature-row"><MessagesSquare size={17} aria-hidden /><div><strong>{tr('Reportar un problema')}</strong><p>{tr('Envío con autorización')}</p></div><button type="button" className="btn" onClick={() => open('report')}>{tr('Crear reporte')}</button></div>
+      <DataFeature icon={<BookMarked size={17} aria-hidden />} title={tr('Documentación y licencia')} status="MIT" action={tr('Consultar')}>
       <Card title={tr('Documentación y licencia')}>
         <p className="settings-card-sub mt-2 text-[12.5px] faint">{tr('Duovra es software libre con licencia MIT. Claude Code y Codex son productos de sus respectivos proveedores y tienen sus propias condiciones.')}</p>
         <div className="link-row">
@@ -1177,6 +1190,8 @@ function DataSection() {
           <button className="btn" onClick={() => void openUrl(`${REPO}/blob/main/LICENSE`)}><ExternalLink size={13} /> {tr('Licencia MIT')}</button>
           <button className="btn" onClick={() => void openUrl(REPO)}><ExternalLink size={13} /> {tr('Código fuente')}</button>
         </div>
+      </Card>
+      </DataFeature>
       </Card>
     </>
   );

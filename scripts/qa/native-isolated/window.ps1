@@ -8,9 +8,11 @@
 # Solo actúa sobre la ventana del PID indicado. Salida: una línea JSON.
 param(
   [Parameter(Mandatory)][int]$TargetPid,
-  [ValidateSet('Info','Size','Capture','Locate')][string]$Action = 'Info',
+  [ValidateSet('Info','Size','SizeStream','Capture','Locate','Maximize','Restore','Click','Close')][string]$Action = 'Info',
   [int]$Width = 0,
   [int]$Height = 0,
+  [int]$X = 0,
+  [int]$Y = 0,
   [string]$Out = '',
   [string]$Color = 'FF00AA'
 )
@@ -54,6 +56,9 @@ public static class DuovraWindow {
   [DllImport("user32.dll")] public static extern IntPtr MonitorFromWindow(IntPtr h, uint f);
   [DllImport("shcore.dll")] public static extern int GetDpiForMonitor(IntPtr m, int t, out uint x, out uint y);
   [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint f);
+  [DllImport("user32.dll")] public static extern IntPtr ChildWindowFromPointEx(IntPtr h, POINT p, uint f);
+  [DllImport("user32.dll")] public static extern bool ScreenToClient(IntPtr h, ref POINT p);
+  [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint msg, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
   [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr h);
@@ -89,9 +94,7 @@ function Info {
   }
 }
 Add-Type -AssemblyName System.Windows.Forms
-switch ($Action) {
-  'Info' { Info | ConvertTo-Json -Compress }
-  'Size' {
+function Resize-QaClient([int]$Width,[int]$Height) {
     if ([DuovraWindow]::IsZoomed($h)) { [void][DuovraWindow]::ShowWindow($h, 9) }
     $dpi = [DuovraWindow]::GetDpiForWindow($h)
     $w = [int][Math]::Round($Width * $dpi / 96); $hh = [int][Math]::Round($Height * $dpi / 96)
@@ -110,6 +113,37 @@ switch ($Action) {
       Start-Sleep -Milliseconds 400
     }
     $i = Info; $i.requested = @{ width = $Width; height = $Height; physicalWidth = $w; physicalHeight = $hh }; $i.ok = $ok; $i | ConvertTo-Json -Compress
+}
+switch ($Action) {
+  'Close' { @{posted=[DuovraWindow]::PostMessageW($h,0x10,[IntPtr]::Zero,[IntPtr]::Zero)} | ConvertTo-Json -Compress }
+  'Info' { Info | ConvertTo-Json -Compress }
+  'Maximize' { [void][DuovraWindow]::ShowWindow($h, 3); Start-Sleep -Milliseconds 200; Info | ConvertTo-Json -Compress }
+  'Restore' { [void][DuovraWindow]::ShowWindow($h, 9); Start-Sleep -Milliseconds 200; Info | ConvertTo-Json -Compress }
+  'Click' {
+    $i = Info
+    if ($X -lt 0 -or $Y -lt 0 -or $X -ge $i.clientWidth -or $Y -ge $i.clientHeight) { throw 'Punto fuera de la ventana propia' }
+    $screenPoint = New-Object DuovraWindow+POINT; $screenPoint.X=$i.clientX+$X; $screenPoint.Y=$i.clientY+$Y
+    $child=$h
+    for($depth=0;$depth -lt 16;$depth++) {
+      $local=$screenPoint; [void][DuovraWindow]::ScreenToClient($child,[ref]$local)
+      $next=[DuovraWindow]::ChildWindowFromPointEx($child,$local,7)
+      if($next -eq [IntPtr]::Zero -or $next -eq $child){break}; $child=$next
+    }
+    $local=$screenPoint; [void][DuovraWindow]::ScreenToClient($child,[ref]$local)
+    $point=[IntPtr](($local.Y -shl 16) -bor ($local.X -band 0xffff))
+    [void][DuovraWindow]::PostMessageW($child,0x200,[IntPtr]::Zero,$point)
+    Start-Sleep -Milliseconds 150
+    [void][DuovraWindow]::PostMessageW($child,0x201,[IntPtr]1,$point)
+    [void][DuovraWindow]::PostMessageW($child,0x202,[IntPtr]::Zero,$point)
+    @{posted=$true;child=$child.ToInt64()} | ConvertTo-Json -Compress
+  }
+  'Size' { Resize-QaClient $Width $Height }
+  'SizeStream' {
+    while ($null -ne ($line = [Console]::ReadLine())) {
+      $request = $line | ConvertFrom-Json
+      if ($request.width -notin (760..1600) -or $request.height -notin (520..900)) { throw 'Dimensiones QA invalidas' }
+      Resize-QaClient $request.width $request.height
+    }
   }
   { $_ -in 'Capture','Locate' } {
     [void][DuovraWindow]::SetForegroundWindow($h); Start-Sleep -Milliseconds 300

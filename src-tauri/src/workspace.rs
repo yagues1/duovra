@@ -42,6 +42,7 @@ pub struct Document {
     truncated: bool,
     binary: bool,
     content: String,
+    image: Option<String>,
 }
 
 fn linked(meta: &Metadata) -> bool {
@@ -193,9 +194,17 @@ impl Workspace {
         if previous.is_some() && revision.as_deref() == previous {
             return Ok(None);
         }
-        let binary = bytes.iter().take(8192).any(|&b| b == 0);
+        // Mismo lector autorizado, límite de archivo y validador PNG/JPEG que los artefactos.
+        let image = if matches!(image::guess_format(&bytes), Ok(image::ImageFormat::Png | image::ImageFormat::Jpeg)) && size <= MAX_FILE as u64 {
+            use base64::{engine::general_purpose::STANDARD, Engine};
+            let mime = if bytes.starts_with(b"\x89PNG") { "image/png" } else { "image/jpeg" };
+            let encoded = STANDARD.encode(&bytes);
+            crate::db::artifacts::validate(mime, &encoded)?;
+            Some(format!("data:{mime};base64,{encoded}"))
+        } else { None };
+        let binary = image.is_some() || bytes.iter().take(8192).any(|&b| b == 0);
         let content = if binary { String::new() } else { String::from_utf8_lossy(&bytes).into_owned() };
-        Ok(Some(Document { path, relative: slash(&relative), revision, size, truncated: size > MAX_FILE as u64, binary, content }))
+        Ok(Some(Document { path, relative: slash(&relative), revision, size, truncated: size > MAX_FILE as u64, binary, content, image }))
     }
 
     #[cfg(windows)]
@@ -304,7 +313,7 @@ impl Workspace {
         let exe = which::which("git.exe").context("No se encontró Git en PATH")?;
         #[cfg(not(windows))]
         let exe = which::which("git").context("No se encontró Git en PATH")?;
-        let mut command = crate::util::hidden_command(&exe);
+        let mut command = if let Some(session)=crate::qa_isolation::current() {session.workspace_git(&exe)?} else {crate::util::hidden_command(&exe)};
         for (key, _) in std::env::vars_os() {
             if key.to_string_lossy().to_ascii_uppercase().starts_with("GIT_") {
                 command.env_remove(key);
@@ -363,6 +372,16 @@ impl Workspace {
     }
 
     pub async fn git_status(&self) -> Result<GitStatus> {
+        self.git_status_kind(None).await
+    }
+
+    pub async fn git_status_kind(&self, untracked: Option<bool>) -> Result<GitStatus> {
+        self.git_status_paths(untracked, &[]).await
+    }
+
+    pub async fn git_status_paths(&self, untracked: Option<bool>, paths: &[String]) -> Result<GitStatus> {
+        if paths.len() > MAX_ENTRIES { bail!("Demasiadas rutas para comprobar su estado Git."); }
+        for path in paths { self.relative(path, false)?; }
         let prefix = self.command(&[], &["rev-parse", "--show-prefix"], 8192).await?;
         if prefix.error.contains("not a git repository") {
             return Ok(GitStatus { repository: false, branch: String::new(), entries: Vec::new(), limited: false, initial: false });
@@ -370,11 +389,26 @@ impl Workspace {
         let prefix = prefix.checked()?;
         let prefix = std::str::from_utf8(&prefix.data)?.trim_end_matches(['\r', '\n']);
         let filters = self.filters().await?;
-        let output = self.command(&filters, &["status", "--porcelain=v2", "-z", "--branch", "--no-renames",
-            "--ignore-submodules=all", "--untracked-files=all", "--", "."], MAX_DIFF).await?.checked()?;
+        if untracked == Some(true) {
+            // Consulta independiente, con las exclusiones efectivas de Git y los mismos límites.
+            let output = self.command(&filters, &["ls-files", "--others", "--exclude-standard", "-z", "--", "."], MAX_DIFF).await?.checked()?;
+            let mut result = GitStatus { repository: true, branch: String::new(), entries: Vec::new(), limited: output.limited, initial: false };
+            for row in output.data.split_inclusive(|&c| c == 0) {
+                let Some(row) = row.strip_suffix(&[0]) else { result.limited = true; break };
+                let Ok(path) = std::str::from_utf8(row) else { result.limited = true; continue };
+                if self.relative(path, false).is_err() { result.limited = true; continue; }
+                if result.entries.len() == MAX_ENTRIES { result.limited = true; break; }
+                result.entries.push(GitEntry { path: path.into(), index: ".".into(), worktree: "?".into() });
+            }
+            return Ok(result);
+        }
+        let mut args = vec!["status", "--porcelain=v2", "-z", "--branch", "--no-renames",
+            "--ignore-submodules=all", if untracked == Some(false) { "--untracked-files=no" } else { "--untracked-files=all" }, "--"];
+        if paths.is_empty() { args.push("."); } else { args.extend(paths.iter().map(String::as_str)); }
+        let output = self.command(&filters, &args, MAX_DIFF).await?.checked()?;
         let mut result = GitStatus { repository: true, branch: "HEAD separado".into(), entries: Vec::new(), limited: output.limited, initial: false };
         for row in output.data.split_inclusive(|&c| c == 0) {
-            let Some(row) = row.strip_suffix(&[0]) else { break };
+            let Some(row) = row.strip_suffix(&[0]) else { result.limited = true; break };
             let Ok(row) = std::str::from_utf8(row) else {
                 result.limited = true;
                 continue;
@@ -385,6 +419,7 @@ impl Workspace {
                 result.initial = true;
             } else if let Some((xy, path)) = status_row(row) {
                 let Some(path) = path.strip_prefix(prefix) else { continue };
+                if !paths.is_empty() && !paths.iter().any(|requested| requested == path) { continue; }
                 if self.relative(path, false).is_err() {
                     result.limited = true;
                     continue;
@@ -719,6 +754,46 @@ mod tests {
         assert!(ws.read_if_changed("node_modules/left-pad/index.js", None).is_err(), "tampoco a través de la junction");
         assert_eq!(fs::read_to_string(&stored).unwrap(), "module.exports = pad;\n", "el almacén no se modifica");
         let _ = fs::remove_dir(&junction);
+    }
+
+    #[tokio::test]
+    async fn phase2_git_categorias_exclusiones_y_limites() {
+        let fixture = Fixture::new();
+        let ws = fixture.workspace();
+        fixture.git(&["init", "-b", "qa"]);
+        fs::write(fixture.0.join(".gitignore"), "ignored*\n").unwrap();
+        for i in 0..4 { fs::write(fixture.0.join(format!("tracked{i}.txt")), "before\n").unwrap(); }
+        fixture.git(&["add", "."]);
+        fixture.git(&["-c", "user.name=QA", "-c", "user.email=qa@example.test", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=.git/disabled", "commit", "-m", "Fixture"]);
+        assert!(ws.git_status_kind(Some(false)).await.unwrap().entries.is_empty());
+        assert!(ws.git_status_kind(Some(true)).await.unwrap().entries.is_empty());
+        for i in 0..4 { fs::write(fixture.0.join(format!("tracked{i}.txt")), "after\n").unwrap(); }
+        fixture.git(&["add", "tracked0.txt"]);
+        fs::write(fixture.0.join("tracked0.txt"), "after staging\n").unwrap();
+        for i in 0..996 { fs::write(fixture.0.join(format!("new{i}.txt")), "new\n").unwrap(); }
+        fs::write(fixture.0.join("ignored.txt"), "ignored\n").unwrap();
+        let tracked = ws.git_status_kind(Some(false)).await.unwrap();
+        let untracked = ws.git_status_kind(Some(true)).await.unwrap();
+        assert_eq!(tracked.entries.len(), 4);
+        assert_eq!(untracked.entries.len(), 996);
+        assert!(!tracked.limited && !untracked.limited);
+        let both = tracked.entries.iter().find(|e| e.path == "tracked0.txt").unwrap();
+        assert_eq!((&*both.index, &*both.worktree), ("M", "M"));
+        fixture.git(&["add", "new0.txt"]);
+        let tracked = ws.git_status_kind(Some(false)).await.unwrap();
+        assert_eq!(tracked.entries.len(), 5);
+        assert!(tracked.entries.iter().any(|e| e.path == "new0.txt" && e.index == "A"));
+        assert_eq!(ws.git_status_kind(Some(true)).await.unwrap().entries.len(), 995);
+        let reconciled = ws.git_status_paths(None, &["new0.txt".into(), "new1.txt".into()]).await.unwrap();
+        assert_eq!(reconciled.entries.iter().map(|e| (e.path.as_str(), e.index.as_str(), e.worktree.as_str())).collect::<Vec<_>>(),
+            [("new0.txt", "A", "."), ("new1.txt", ".", "?")]);
+        assert!(ws.git_status_paths(None, &["../outside.txt".into()]).await.is_err());
+        fixture.git(&["add", "tracked1.txt"]);
+        assert!(ws.git_diff("tracked1.txt", DiffScope::Unstaged).await.unwrap().diff.is_empty());
+        for i in 996..=2001 { fs::write(fixture.0.join(format!("new{i}.txt")), "new\n").unwrap(); }
+        let limited = ws.git_status_kind(Some(true)).await.unwrap();
+        assert_eq!(limited.entries.len(), MAX_ENTRIES);
+        assert!(limited.limited);
     }
 
     #[tokio::test]

@@ -39,7 +39,7 @@ createServer({
       version: channel === 'older' ? '0.1.0' : channel === 'version' ? '9.9.9' : version,
       notes: 'Canal local de QA. Instalador de prueba firmado con una clave efímera.',
       platforms: { [channel === 'architecture' ? 'windows-aarch64' : 'windows-x86_64']: { url: origin + (channel === 'installer-failure' ? '/invalid-setup.exe' : '/qa-setup.exe?fixture=' + channel),
-        signature: channel === 'installer-failure' ? invalidSignature : signature } },
+        signature: ['installer-failure', 'wrong-signature'].includes(channel) ? invalidSignature : signature } },
     });
   }
   if (url.pathname === '/invalid-setup.exe') {

@@ -1,5 +1,5 @@
 import {
-  ArrowLeft, ArrowRight, Camera, ExternalLink, Globe, Images, Laptop, Maximize2, Minimize2, Monitor,
+  Activity, ArrowLeft, ArrowRight, Camera, ExternalLink, Globe, Images, Laptop, Maximize2, Minimize2, Monitor,
   MousePointerClick, Network, PictureInPicture2, Play, RotateCcw, RotateCw, ScrollText, Server, ShieldCheck,
   Smartphone, Tablet, TriangleAlert, X,
 } from 'lucide-react';
@@ -105,8 +105,8 @@ function PreviewSurface({ space, expanded }: { space: string; expanded: boolean 
     lpApi.state(space).then((summary) => {
       // Si mientras tanto empezó una apertura, su resultado manda.
       if (!alive || attempt.current) return;
-      useLivePreview.getState().setLive(summary);
-      useLivePreview.getState().setOpen(space, summary.alive);
+      const lp = useLivePreview.getState();
+      if (lp.setLive(summary) && summary.alive) lp.setOpen(space, true);
     }, () => undefined);
     return () => { alive = false; };
   }, [space]);
@@ -128,7 +128,7 @@ function PreviewSurface({ space, expanded }: { space: string; expanded: boolean 
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || document.querySelector('dialog[open]:not(#workbench)')) return;
       const s = useLivePreview.getState();
-      if (s.live[space]?.inspecting) void lpApi.inspect(space, false);
+      if (s.live[space]?.inspecting) { s.cancelNote(); s.setElement(space, null); void lpApi.inspect(space, false); }
       else if (s.expanded) s.setExpanded(false);
       else return;
       event.preventDefault();
@@ -154,11 +154,17 @@ function PreviewSurface({ space, expanded }: { space: string; expanded: boolean 
     const b = bounds();
     if (!b) return false;
     const mine = ++attempt.current;
+    if (lp.selection?.space === space) lp.cancelNote();
+    lp.setElement(space, null);
     setBusy(true);
     setFailure(null);
     try {
       const summary = await lpApi.open(space, url, external, b);
-      lp.setLive(summary);
+      if (mine !== attempt.current) return false;
+      const current = useLivePreview.getState();
+      current.setLive(summary);
+      const latest = useLivePreview.getState().live[space];
+      if (!latest?.alive || latest.instance !== summary.instance) return false;
       lp.setOpen(space, true);
       lp.remember(space, url);
       return true;
@@ -183,8 +189,11 @@ function PreviewSurface({ space, expanded }: { space: string; expanded: boolean 
   };
 
   const close = async () => {
-    attempt.current++;
-    await lpApi.close(space).catch(() => undefined);
+    const mine = ++attempt.current;
+    const instance = useLivePreview.getState().live[space]?.instance;
+    await lpApi.close(space, instance).catch(() => undefined);
+    const latest = useLivePreview.getState().live[space];
+    if (mine !== attempt.current || (instance && latest?.instance !== instance)) return;
     lp.setOpen(space, false);
     lp.setElement(space, null);
     lp.setExpanded(false);
@@ -250,8 +259,6 @@ function useNativeView(space: string, frame: RefObject<HTMLDivElement | null>, a
     }
     let raf = 0;
     let last = '';
-    let watch = 0;
-    const timers = new Set<number>();
     // Una WebView nativa siempre se pinta encima del HTML: se oculta mientras un diálogo modal de
     // Duovra está abierto o mientras un menú se superpone a su hueco (no por menús lejanos).
     const covered = (r: DOMRect) => {
@@ -261,56 +268,48 @@ function useNativeView(space: string, frame: RefObject<HTMLDivElement | null>, a
         return m.right > r.left && m.left < r.right && m.bottom > r.top && m.top < r.bottom;
       });
     };
+    const place = () => {
+      const el = frame.current;
+      const r = el?.getBoundingClientRect();
+      const visible = !!el && !!r && r.width > 2 && r.height > 2 && el.checkVisibility() && !covered(r);
+      const { device: simulated, zoom: scale } = view.current;
+      const b: Bounds | null = visible ? { x: r.left, y: r.top, width: r.width, height: r.height, cssWidth: window.innerWidth, zoom: scale, device: simulated } : null;
+      const key = JSON.stringify(b);
+      if (key === last) return;
+      last = key;
+      placeToasts(b);
+      void lpApi.bounds(space, b).catch(() => undefined);
+    };
     const sync = () => {
-      cancelAnimationFrame(raf);
-      raf = requestAnimationFrame(() => {
-        const el = frame.current;
-        const r = el?.getBoundingClientRect();
-        const visible = !!el && !!r && r.width > 2 && r.height > 2 && el.checkVisibility() && !covered(r);
-        // Un diálogo puede desaparecer sin mutación observable: React lo desmonta dentro de #root
-        // tras su animación de salida, después de que `open` ya se midiera. Mientras esté abierto se
-        // vuelve a medir, o la vista nativa seguiría oculta al cerrarlo (Ajustes, Escape).
-        if (!visible && !watch && document.querySelector('dialog[open]:not(#workbench)')) {
-          watch = window.setTimeout(() => { watch = 0; sync(); }, 250);
-        }
-        const { device: simulated, zoom: scale } = view.current;
-        const b: Bounds | null = visible ? { x: r.left, y: r.top, width: r.width, height: r.height, cssWidth: window.innerWidth, zoom: scale, device: simulated } : null;
-        placeToasts(b);
-        const key = JSON.stringify(b);
-        if (key === last) return;
-        last = key;
-        void lpApi.bounds(space, b).catch(() => undefined);
-      });
+      if (raf) return;
+      raf = requestAnimationFrame(() => { raf = 0; place(); });
     };
-    // Tras una animación (entrada de Workbench, vista ampliada) se vuelve a medir al terminar.
-    const settle = () => {
-      sync();
-      for (const delay of [280, 620]) {
-        const t = window.setTimeout(() => { timers.delete(t); sync(); }, delay);
-        timers.add(t);
-      }
-    };
-    resync.current = settle;
-    settle();
-    const ro = new ResizeObserver(sync);
+    resync.current = sync;
+    sync();
+    const ro = new ResizeObserver(place);
     if (frame.current) ro.observe(frame.current);
-    const mo = new MutationObserver(sync);
-    mo.observe(document.body, { subtree: true, attributes: true, attributeFilter: ['open', 'data-state'] });
-    mo.observe(document.body, { childList: true });
-    // Los menús abiertos desde Workbench se montan dentro de su diálogo, no en `body`.
     const workbench = document.getElementById('workbench');
-    if (workbench) mo.observe(workbench, { childList: true });
+    if (workbench) ro.observe(workbench);
+    const overlay = 'dialog, .popover';
+    const mo = new MutationObserver((records) => {
+      const affected = records.some((record) => record.type === 'attributes'
+        ? record.target instanceof Element && record.target.matches(overlay)
+        : [...record.addedNodes, ...record.removedNodes].some((node) =>
+          node instanceof Element && (node.matches(overlay) || node.querySelector(overlay))));
+      if (affected) sync();
+    });
+    mo.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['open', 'data-state'] });
     window.addEventListener('resize', sync);
     window.addEventListener('animationend', sync, true);
+    window.addEventListener('transitionend', sync, true);
     return () => {
       resync.current = () => undefined;
       cancelAnimationFrame(raf);
-      window.clearTimeout(watch);
-      timers.forEach((t) => window.clearTimeout(t));
       ro.disconnect();
       mo.disconnect();
       window.removeEventListener('resize', sync);
       window.removeEventListener('animationend', sync, true);
+      window.removeEventListener('transitionend', sync, true);
       placeToasts(null);
       void lpApi.bounds(space, null).catch(() => undefined);
     };
@@ -399,6 +398,9 @@ function ToolStrip({ space, drawer, toggleDrawer, responsive, setResponsive }: {
   space: string; drawer: Drawer; toggleDrawer: (d: Drawer) => void; responsive: boolean; setResponsive: (on: boolean) => void;
 }) {
   const live = useLivePreview((s) => s.live[space]);
+  const selected = useLivePreview((s) => s.selection);
+  const element = useLivePreview((s) => s.element[space]);
+  const conversationId = useStore((s) => s.activeConversationId);
   const captures = useLivePreview((s) => s.captures[space]?.length ?? 0);
   const addCapture = useLivePreview((s) => s.addCapture);
   const setDrawer = useLivePreview((s) => s.setDrawer);
@@ -406,6 +408,7 @@ function ToolStrip({ space, drawer, toggleDrawer, responsive, setResponsive }: {
   const inspecting = !!live?.inspecting;
   const counts = live?.counts;
   const server = live?.server;
+  const [diagnostics, setDiagnostics] = useState(false);
   const shoot = async () => {
     try {
       addCapture(space, await lpApi.capture(space, 'viewport'));
@@ -418,19 +421,21 @@ function ToolStrip({ space, drawer, toggleDrawer, responsive, setResponsive }: {
     <div className="lp-tools" role="toolbar" aria-label={tr('Herramientas de Live Preview')}>
       <div className="lp-tool-group" role="group" aria-label={tr('Inspección')}>
       <ToolButton on={inspecting} label={inspecting ? tr('Salir de la selección (Esc)') : tr('Seleccionar un elemento de la página')}
-        onClick={() => void lpApi.inspect(space, !inspecting).catch((e) => toast(errorText(e), 'error'))}>
-        <MousePointerClick size={13} /><span>{inspecting ? tr('Seleccionando…') : tr('Inspeccionar')}</span>
+        onClick={() => { const state = useLivePreview.getState(); state.cancelNote(); state.setElement(space, null); void lpApi.inspect(space, !inspecting).catch((e) => toast(errorText(e), 'error')); }}>
+        <MousePointerClick size={13} /><span>{inspecting ? tr('Seleccionando…') : tr('Señalar')}</span>
       </ToolButton>
       <ToolButton label={tr('Capturar el área visible')} onClick={() => void shoot()}><Camera size={13} /></ToolButton>
       <ToolButton on={responsive} label={tr('Tamaños de pantalla')} onClick={() => setResponsive(!responsive)}><Smartphone size={13} /></ToolButton>
       <ToolButton on={drawer === 'captures'} label={tr('Capturas')} onClick={() => toggleDrawer('captures')}>
         <Images size={13} />{!!captures && <Badge>{captures}</Badge>}
       </ToolButton>
-      {drawer !== 'element' && useLivePreview.getState().element[space] && (
-        <ToolButton label={tr('Elemento seleccionado')} onClick={() => toggleDrawer('element')}><MousePointerClick size={13} /><span>{tr('Elemento')}</span></ToolButton>
+      {drawer !== 'element' && selected?.space === space && selected.conversationId === conversationId && element && (
+        <ToolButton label={tr('Elemento seleccionado')} onClick={() => { const state = useLivePreview.getState(); const selected = state.selection; if (selected && selected.conversationId === useStore.getState().activeConversationId && selected.instance === live?.instance && selected.document === live.document) { state.setExpanded(false); useStore.getState().closePanel(); } }}><MousePointerClick size={13} /><span>{tr('Elemento')}</span></ToolButton>
       )}
       </div>
-      <div className="lp-tool-group" role="group" aria-label={tr('Diagnóstico')}>
+      <div className="lp-tool-group lp-diagnostics" role="group" aria-label={tr('Diagnóstico')}>
+        <ToolButton on={diagnostics} label={tr('Diagnóstico')} onClick={() => setDiagnostics(!diagnostics)}><Activity size={13} /><span>{tr('Diagnóstico')}</span>{!!((counts?.errors ?? 0) + (counts?.failed ?? 0) + (counts?.warnings ?? 0)) && <Badge tone="warn">{(counts?.errors ?? 0) + (counts?.failed ?? 0) + (counts?.warnings ?? 0)}</Badge>}</ToolButton>
+        {diagnostics && <div className="lp-diagnostic-actions">
       <ToolButton on={drawer === 'console'} label={tr('Consola')} onClick={() => toggleDrawer('console')}>
         <ScrollText size={13} />{!!counts?.errors && <Badge tone="error">{counts.errors}</Badge>}
         {!counts?.errors && !!counts?.warnings && <Badge tone="warn">{counts.warnings}</Badge>}
@@ -441,6 +446,7 @@ function ToolStrip({ space, drawer, toggleDrawer, responsive, setResponsive }: {
       <ToolButton on={drawer === 'server'} label={server?.running ? tr('Servidor iniciado por Duovra') : tr('Servidor de desarrollo')} onClick={() => toggleDrawer('server')}>
         <Server size={13} />{server?.running && <span className="lp-dot" aria-label={tr('En marcha')} />}
       </ToolButton>
+</div>}
 
       </div>
     </div>

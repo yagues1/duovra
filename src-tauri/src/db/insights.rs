@@ -74,6 +74,8 @@ pub struct TimelineScope {
 
 impl Db {
     pub fn append_plan(&self, id: &str, snapshot: &Value) -> Result<bool> {
+        let mut snapshot = snapshot.clone();
+        super::artifacts::scrub(&mut snapshot);
         Ok(self.conn.lock().execute(
             "UPDATE run_insights
              SET details=json_set(details,'$.plans',json_insert(coalesce(details->'$.plans','[]'),'$[#]',json_set(?2,'$.receivedAt',?3)))
@@ -84,6 +86,8 @@ impl Db {
     }
 
     pub fn patch_insights(&self, id: &str, patch: &Value) -> Result<bool> {
+        let mut patch = patch.clone();
+        super::artifacts::scrub(&mut patch);
         Ok(self.conn.lock().execute(
             "UPDATE run_insights SET details=json_patch(details,?2)
              WHERE message_id=?1 AND details<>json_patch(details,?2)
@@ -235,6 +239,8 @@ mod tests {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(crate::db::SCHEMA).unwrap();
         conn.execute_batch(crate::db::queue::SCHEMA).unwrap();
+        // El fixture construye Db manualmente: incluye las tablas que init_schema crea al abrir.
+        conn.execute_batch(crate::db::artifacts::SCHEMA).unwrap();
         conn.execute_batch(
             "INSERT INTO projects VALUES('p','Proyecto','C:/qa',1,1);
              INSERT INTO conversations(id,project_id,title,created_at,updated_at) VALUES('c','p','Conversación',1,1);

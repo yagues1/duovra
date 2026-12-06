@@ -1,14 +1,19 @@
 import { AnimatePresence, motion } from 'motion/react';
-import { BookMarked, Check, CircleAlert, Copy, FileText, Image as ImageIcon, Layers, ShieldAlert, Square, Files } from 'lucide-react';
+import { BookMarked, Check, ChevronDown, CircleAlert, Copy, FileText, Image as ImageIcon, Layers, ShieldAlert, Square, Files } from 'lucide-react';
 import { memo, useEffect, useMemo, useState } from 'react';
-import type { Approval, FileChange, Message, RunView, TimelineItem } from '../../lib/types';
+import type { Approval, Message, RunView, TimelineItem } from '../../lib/types';
 import { AGENT_NAME, basename, displayCommand, effortLabel, fmtDuration, fmtTime, fmtTokens, relativeTo } from '../../lib/format';
-import { diffStats, parseUnified, TURN_DIFF_PATH } from '../../lib/diff';
+import { TURN_DIFF_PATH } from '../../lib/diff';
+import { changeInfo, resolveTurnChanges } from '../../lib/changes';
+import { ChangeStats, hasCompleteDiff, turnDiffTitle } from '../panel/ChangeStats';
+import { WindowedList } from '../panel/WindowedList';
 import { restingPose, turnPhase, TURN_LABEL } from '../../lib/activity';
 import { activeRoot, useStore } from '../../state/store';
 import { Mascot } from '../mascot/Mascot';
 import { Markdown, openFileTab } from './Markdown';
-import { changeLines, openDiffTab } from './TimelineItems';
+import { openDiffTab } from './TimelineItems';
+import { ToolImages } from './ToolImages';
+import { Fragment } from 'react';
 import { TurnActivity } from './TurnActivity';
 import { layoutTurn } from '../../lib/turnActivity';
 import { findId } from '../../lib/conversationFind';
@@ -21,7 +26,7 @@ import { normalizeError, type ErrorAction } from '../../lib/agentErrors';
 import { trBackend } from '../../i18n/backend';
 import { openSessionDialog } from '../sessions/SessionDialogHost';
 import { DuoGlyph } from '../duo/DuoGlyph';
-import { duoExcerpt, duoProse, phaseLabel, roleLabel } from '../../lib/duo';
+import { phaseLabel, roleLabel } from '../../lib/duo';
 import { useDuo } from '../../state/duo';
 
 /**
@@ -107,8 +112,8 @@ function DuoTransfer({ m, root }: { m: Message; root: string }) {
   const shown = useDuo((s) => !!s.showTransfers[duo.duoId]);
   const id = `duo-sent-${m.id}`;
   const original = duo.kind === 'plan' && duo.display && !duo.display.startsWith('Duovra ');
-  // 1.0.14: las transferencias internas entre agentes se ocultan; «Mostrar transferencias» en la
-  // tarjeta de Duo las recupera. La solicitud del usuario siempre se ve.
+  // Las transferencias internas se consultan desde «Contexto transferido» en Ver resultado.
+  // La solicitud y las respuestas de los agentes permanecen visibles.
   if (!original && !shown) return null;
   const to = m.agent === 'codex' ? 'Codex' : 'Claude Code';
   const sent = (
@@ -121,7 +126,7 @@ function DuoTransfer({ m, root }: { m: Message; root: string }) {
   );
   if (original) {
     return (
-      <motion.div className="msg-user" {...enter} onContextMenu={(event) => openMessageMenu(event, m)}>
+      <motion.div className="msg-user" data-transfer-id={m.id} {...enter} onContextMenu={(event) => openMessageMenu(event, m)}>
         <div className="bubble selectable">
           <div className="bubble-byline"><strong>{tr('Tú')}</strong> <time dateTime={new Date(m.createdAt).toISOString()}>{fmtTime(m.createdAt)}</time></div>
           <div className="whitespace-pre-wrap">{duo.display}</div>
@@ -135,7 +140,7 @@ function DuoTransfer({ m, root }: { m: Message; root: string }) {
   }
   void root;
   return (
-    <motion.div className="duo-transfer" {...enter} data-agent={m.agent ?? undefined}>
+    <motion.div className="duo-transfer" data-transfer-id={m.id} {...enter} data-agent={m.agent ?? undefined}>
       <div className="duo-transfer-row">
         <DuoGlyph size={13} active />
         <span className="duo-transfer-text">{duoDisplay(duo.display)}</span>
@@ -148,9 +153,17 @@ function DuoTransfer({ m, root }: { m: Message; root: string }) {
 
 /** Los textos de las transferencias se generan en el backend en español. */
 function duoDisplay(text: string): string {
+  const roleCycle = /^Duovra transfiere al constructor los hallazgos de la revisión \(ciclo (\d+)\)$/.exec(text);
+  if (roleCycle) return tr('Duovra transfiere al constructor los hallazgos de la revisión (ciclo {n})', { n: roleCycle[1] });
   const cycle = /^Duovra transfiere a Codex los hallazgos de la revisión \(ciclo (\d+)\)$/.exec(text);
   if (cycle) return tr('Duovra transfiere a Codex los hallazgos de la revisión (ciclo {n})', { n: cycle[1] });
   switch (text) {
+    case 'Duovra transfiere el plan al constructor': return tr('Duovra transfiere el plan al constructor');
+    case 'Duovra pide al constructor completar lo pendiente': return tr('Duovra pide al constructor completar lo pendiente');
+    case 'Duovra transfiere los cambios al revisor': return tr('Duovra transfiere los cambios al revisor');
+    case 'Duovra transfiere al arquitecto los cambios pedidos al plan': return tr('Duovra transfiere al arquitecto los cambios pedidos al plan');
+    case 'Duovra pide al arquitecto que corrija el formato del plan': return tr('Duovra pide al arquitecto que corrija el formato del plan');
+    case 'Duovra pide al revisor que corrija el formato de la revisión': return tr('Duovra pide al revisor que corrija el formato de la revisión');
     case 'Duovra transfiere el plan a Codex': return tr('Duovra transfiere el plan a Codex');
     case 'Duovra pide a Codex completar lo pendiente': return tr('Duovra pide a Codex completar lo pendiente');
     case 'Duovra transfiere los cambios a Claude para revisarlos': return tr('Duovra transfiere los cambios a Claude para revisarlos');
@@ -176,63 +189,36 @@ function useDuoPhase(m: Message) {
 
 // ---------- Agente ----------
 
-export function collectChanges(items: TimelineItem[]): FileChange[] {
-  const byPath = new Map<string, FileChange[]>();
-  for (const it of items) {
-    if (it.kind !== 'file_change' || it.status === 'declined' || it.status === 'failed' || it.status === 'running') continue;
-    for (const ch of it.changes ?? []) {
-      const list = byPath.get(ch.path) ?? [];
-      list.push(ch);
-      byPath.set(ch.path, list);
-    }
-  }
-  return [...byPath.entries()].map(([path, list]) =>
-    list.length === 1
-      ? list[0]
-      : { path, kind: list[0].kind, diff: list.map((c) => c.diff ?? '').join('\n'), oldText: list[0].oldText, newText: list[list.length - 1].newText },
-  );
-}
+export { collectChanges } from '../../lib/changes';
 
 export function ChangesSummary({ items }: { items: TimelineItem[] }) {
   const root = useStore(activeRoot);
-  const changes = useMemo(() => collectChanges(items), [items]);
-  const diffItem = items.slice().reverse().find((i) => i.kind === 'diff' && i.diff);
-  const turnDiff = diffItem?.diff;
-  if (!changes.length && !turnDiff) return null;
-  const stats = changes.map((c) => ({ c, s: diffStats(changeLines(c)) }));
-  const total = turnDiff ? diffStats(parseUnified(turnDiff)) : stats.reduce((a, x) => ({ added: a.added + x.s.added, removed: a.removed + x.s.removed }), { added: 0, removed: 0 });
-  return (
-    <div className="changes">
-      <div className="changes-head">
-        <Files size={13} className="changes-ic" />
-        <span className="changes-title">
-          {changes.length ? (changes.length === 1 ? tr('1 archivo modificado') : tr('{n} archivos modificados', { n: changes.length })) : tr('Cambios del turno')}
-        </span>
-        <span className="add">+{total.added}</span>
-        <span className="del">−{total.removed}</span>
-        {turnDiff && (
-          <button
-            className="changes-all"
-            onClick={() => useStore.getState().openTab({ id: `turndiff:${turnDiff.length}`, kind: 'diff', title: tr('Diff del turno'), payload: { change: { path: TURN_DIFF_PATH, kind: 'update', diff: turnDiff } } })}
-          >
-            {tr('Ver diff completo')}
-          </button>
-        )}
-      </div>
-      <div className="changes-list">
-        {stats.map(({ c, s }) => (
-          <button key={c.path} className="file-line" onClick={() => openDiffTab(c)}>
-            <FileText size={12} className="faint" />
-            <span className="min-w-0 flex-1 truncate text-left font-mono text-[12px]" data-tip={c.path}>
-              {relativeTo(c.path, root)}
-            </span>
-            <span className="add">+{s.added}</span>
-            <span className="del">−{s.removed}</span>
-          </button>
-        ))}
-      </div>
+  const [expanded, setExpanded] = useState(false);
+  const { changes, total, full } = useMemo(() => resolveTurnChanges(items, root), [items, root]);
+  if (!changes.length) return null;
+  const fileCount = changes.filter((change) => change.path !== TURN_DIFF_PATH).length;
+  const visible = expanded ? changes : changes.slice(0, 5);
+  return <div className="changes">
+    <div className="changes-head">
+      <Files size={13} className="changes-ic" aria-hidden />
+      <span className="changes-title">{fileCount ? fileCount === 1 ? tr('1 archivo modificado') : tr('{n} archivos modificados', { n: fileCount }) : tr('Cambios del turno')}</span>
+      <ChangeStats info={total} />
+      <button type="button" className="changes-all" onClick={() => openDiffTab(full)}>{hasCompleteDiff(total) ? tr('Ver diff completo') : tr('Ver diff disponible')}</button>
     </div>
-  );
+    <div className="changes-list">
+      <WindowedList items={visible} rowHeight={30} label={tr('Archivos del turno')} render={(c) => (
+        <button key={c.path} className="file-line" onClick={() => openDiffTab(c)}>
+          <FileText size={12} className="faint" aria-hidden />
+          <span className="min-w-0 flex-1 truncate text-left font-mono text-[12px]" data-tip={c.path === TURN_DIFF_PATH ? undefined : c.path}>{c.path === TURN_DIFF_PATH ? turnDiffTitle(changeInfo(c)) : relativeTo(c.path, root)}</span>
+          <ChangeStats info={changeInfo(c)} />
+        </button>
+      )} />
+    </div>
+    {changes.length > 5 && <button type="button" className="changes-all changes-toggle" aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}>
+      {expanded ? tr('Mostrar menos') : tr('Mostrar los {n} archivos restantes', { n: changes.length - 5 })}
+      <ChevronDown size={12} aria-hidden style={{ transform: expanded ? 'rotate(180deg)' : undefined }} />
+    </button>}
+  </div>;
 }
 
 const approvalLabel = (o: string) => ({ accept: tr('Aprobar'), acceptForSession: tr('Aprobar en esta sesión'), decline: tr('Rechazar'), cancel: tr('Cancelar') } as Record<string, string>)[o];
@@ -472,11 +458,6 @@ export const AssistantMessage = memo(function AssistantMessage({ m, run }: { m: 
   const enter = useEnter(m.createdAt);
   const phase = run ? turnPhase(run) : null;
   const duoPhase = useDuoPhase(m);
-  const transfersShown = useDuo((s) => !!duoPhase && !!s.showTransfers[duoPhase.duoId]);
-  const [expanded, setExpanded] = useState(false);
-  // 1.0.14: una fase Duo terminada se lee como un resumen de una línea; la respuesta completa (sin los
-  // bloques de contrato, que resume la tarjeta) se despliega bajo demanda. Errores y cortes, siempre visibles.
-  const compact = !!duoPhase && !live && m.status === 'done' && !expanded && !transfersShown;
   return (
     <motion.article id={'turn-' + m.id} tabIndex={-1} aria-label={tr('Turno de {agent}', { agent: AGENT_NAME[agent] })}
       className="turn" data-agent={agent} data-status={status} {...enter} onContextMenu={(event) => openMessageMenu(event, m)}>
@@ -511,24 +492,13 @@ export const AssistantMessage = memo(function AssistantMessage({ m, run }: { m: 
         </span>
       </header>
 
-      {compact ? (
-        <div className="turn-body">
-          <div className="duo-phase-summary">
-            <span className="duo-phase-excerpt">{duoExcerpt(m.content) || tr('Fase terminada.')}</span>
-            <button type="button" className="duo-link" onClick={() => setExpanded(true)} aria-expanded={false}>{tr('Ver respuesta completa')}</button>
-          </div>
-        </div>
-      ) : (
       <div className="turn-body">
-        {duoPhase && !live && expanded && (
-          <button type="button" className="duo-link duo-phase-collapse" onClick={() => setExpanded(false)} aria-expanded>{tr('Contraer respuesta')}</button>
-        )}
         {live && !turn.segments.length && (
           <TurnActivity items={[]} run={run} messageId={m.id} />
         )}
         {turn.segments.map((segment, index) => segment.kind === 'group' ? (
-          <TurnActivity key={segment.key} items={segment.items} messageId={m.id} turnLive={live}
-            run={live && index === turn.segments.length - 1 ? run : undefined} />
+          <Fragment key={segment.key}><TurnActivity items={segment.items} messageId={m.id} turnLive={live}
+            run={live && index === turn.segments.length - 1 ? run : undefined} /><ToolImages items={segment.items} message={m} /></Fragment>
         ) : segment.kind === 'decision' ? (
           <DecisionSegment key={segment.key} item={segment.item} message={m} live={live} />
         ) : segment.item.questions?.length ? (
@@ -539,7 +509,7 @@ export const AssistantMessage = memo(function AssistantMessage({ m, run }: { m: 
           // Notas de progreso y respuesta comparten componente: si un texto que se estaba escribiendo
           // pasa a ser nota porque llega otra operación, conserva su nodo y no parpadea.
           <div key={segment.key} data-find-id={findId(m.id, segment.item.id)} className="turn-prose" data-role={segment.kind}>
-            <Markdown text={duoPhase ? duoProse(segment.item.text ?? '') : segment.item.text ?? ''} streaming={live && segment.item.status === 'running'} />
+            <Markdown text={segment.item.text ?? ''} streaming={live && segment.item.status === 'running'} />
           </div>
         ))}
 
@@ -556,7 +526,7 @@ export const AssistantMessage = memo(function AssistantMessage({ m, run }: { m: 
           ))}
         </AnimatePresence>
 
-        {!live && <ChangesSummary items={items} />}
+        {!live && <ChangesSummary key={m.id} items={items} />}
         {run?.persistencePending && (
           <div className="turn-error selectable" role="alert">
             {tr('Resultado pendiente de guardar. Se conserva en memoria y puedes copiarlo; no cierres Duovra hasta que se guarde.')}
@@ -586,7 +556,6 @@ export const AssistantMessage = memo(function AssistantMessage({ m, run }: { m: 
           </footer>
         )}
       </div>
-      )}
     </motion.article>
   );
 });

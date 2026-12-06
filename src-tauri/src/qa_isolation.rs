@@ -14,8 +14,10 @@ pub struct Session {
     pub webview: PathBuf,
     nonce: String,
     node: PathBuf,
+    git: PathBuf,
     activation_token: String,
     activated: AtomicBool,
+    resume: bool,
     /// Argumentos WebView2 acreditados; se aplican mediante la API del entorno (DUO-AUD-0047).
     pub browser_args: String,
     /// Puerto loopback del puente CDP de QA (DUO-AUD-0047).
@@ -100,17 +102,32 @@ pub fn prepare(config: &tauri::utils::config::Config) -> Result<()> {
         }
         let node = clean_path(Path::new(&std::env::var_os("DUOVRA_ISOLATED_QA_NODE").ok_or_else(|| anyhow!("QA: falta Node"))?))?;
         ensure!(node.is_file() && node.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.eq_ignore_ascii_case("node.exe")), "QA: ejecutable de fixture inválido");
-        // create_dir, nunca create_dir_all: una raíz existente no se reutiliza.
-        fs::create_dir(&root)?;
+        let git=clean_path(Path::new(&std::env::var_os("DUOVRA_ISOLATED_QA_GIT").ok_or_else(||anyhow!("QA: falta Git acreditado"))?))?;
+        ensure!(git.is_file()&&git.file_name().and_then(|n|n.to_str()).is_some_and(|n|n.eq_ignore_ascii_case("git.exe")),"QA: Git inválido");
+        // Reapertura explícita del MISMO recinto QA: token anterior, identidad y rutas verificadas.
+        // Nunca afecta a la instalación normal ni admite seleccionar otra raíz.
+        let resume_token = std::env::var("DUOVRA_ISOLATED_QA_RESUME").ok();
+        let resume = resume_token.is_some();
+        if resume {
+            exact(&root, &root)?;
+            let marker = root.join("qa-owner.json"); exact(&marker, &marker)?;
+            validate_resume_files(&root)?;
+            let owner: Value = serde_json::from_slice(&fs::read(marker)?)?;
+            ensure!(owner["nonce"] == nonce && owner["token"].as_str() == resume_token.as_deref(), "QA: reapertura no autorizada");
+            let exe = clean_path(&std::env::current_exe()?)?;
+            ensure!(owner["executable"] == json!(exe) && owner["node"] == json!(node) && owner["git"] == json!(git), "QA: identidad de reapertura incorrecta");
+            exact(&root.join("data").join("studio.sqlite3"), &root.join("data").join("studio.sqlite3"))?;
+        } else { fs::create_dir(&root)?; }
         exact(&root, &root)?;
         for name in ["data", "project", "webview", "profiles", "tmp"] {
-            fs::create_dir(root.join(name))?;
+            if resume { exact(&root.join(name), &root.join(name))?; } else { fs::create_dir(root.join(name))?; }
         }
         std::env::set_var("TEMP", root.join("tmp"));
         std::env::set_var("TMP", root.join("tmp"));
         for agent in ["claude", "codex"] {
             for suffix in ["a", "b", "default"] {
-                fs::create_dir(root.join("profiles").join(format!("{agent}-{suffix}")))?;
+                let path = root.join("profiles").join(format!("{agent}-{suffix}"));
+                if resume { exact(&path, &path)?; } else { fs::create_dir(path)?; }
             }
         }
         for (name, source) in [
@@ -118,11 +135,23 @@ pub fn prepare(config: &tauri::utils::config::Config) -> Result<()> {
             ("codex-fixture.mjs", include_str!("../../scripts/qa/execution-queue-agent.mjs")),
             ("visual-previews-content.mjs", include_str!("../../scripts/qa/visual-previews-content.mjs")),
             ("interactive-views-content.mjs", include_str!("../../scripts/qa/interactive-views-content.mjs")),
+            ("daily-images.json", include_str!("../../scripts/qa/daily-images.json")),
         ] {
-            fs::write(root.join(name), source.as_bytes())?;
+            if !resume { fs::write(root.join(name), source.as_bytes())?; }
         }
-        fs::write(root.join("project").join("README.md"), "# Proyecto sintético de QA\n")?;
-        SESSION.set(Session { root, webview, nonce, node, activation_token, activated: AtomicBool::new(false), browser_args, bridge_port: port }).map_err(|_| anyhow!("QA: sesión duplicada"))?;
+        if !resume { fs::write(root.join("project").join("README.md"), "# Proyecto sintético de QA\n")?; }
+        fs::write(root.join("qa-owner.json"), serde_json::to_vec(&json!({"nonce":nonce,"token":activation_token,"executable":clean_path(&std::env::current_exe()?)?,"node":node,"git":git}))?)?;
+        SESSION.set(Session { root, webview, nonce, node, git, activation_token, activated: AtomicBool::new(false), resume, browser_args, bridge_port: port }).map_err(|_| anyhow!("QA: sesión duplicada"))?;
+    }
+    Ok(())
+}
+
+/// Reutiliza la autorización por descriptor de Workspace, incluidos hardlinks NTFS exteriores.
+fn validate_resume_files(root: &Path) -> Result<()> {
+    for relative in ["qa-owner.json","data/studio.sqlite3","data/studio.sqlite3-wal","data/studio.sqlite3-shm"] {
+        if root.join(relative).try_exists()? {
+            crate::workspace::Workspace::references(&root.to_string_lossy(), &format!("@\"{relative}\""))?;
+        }
     }
     Ok(())
 }
@@ -151,6 +180,7 @@ impl Session {
             for (name, source) in [
                 ("visual-previews-content.mjs", include_str!("../../scripts/qa/visual-previews-content.mjs")),
                 ("interactive-views-content.mjs", include_str!("../../scripts/qa/interactive-views-content.mjs")),
+            ("daily-images.json", include_str!("../../scripts/qa/daily-images.json")),
             ] {
                 let path = self.root.join(name);
                 exact(&path, &path).ok()?;
@@ -176,6 +206,7 @@ impl Session {
 
     pub fn open(&self) -> Result<Db> {
         let path = self.data().join("studio.sqlite3");
+        if self.resume { let db = Db::open(&path)?; self.verify(&db)?; return Ok(db); }
         ensure!(!path.exists(), "QA: SQLite existente");
         let db = Db::open(&path)?;
         db.create_project(PROJECT_ID, "QA · Proyecto aislado", &self.project().to_string_lossy())?;
@@ -220,6 +251,7 @@ impl Session {
             ("codex-fixture.mjs", include_str!("../../scripts/qa/execution-queue-agent.mjs")),
             ("visual-previews-content.mjs", include_str!("../../scripts/qa/visual-previews-content.mjs")),
             ("interactive-views-content.mjs", include_str!("../../scripts/qa/interactive-views-content.mjs")),
+            ("daily-images.json", include_str!("../../scripts/qa/daily-images.json")),
         ] {
             let path = self.root.join(name);
             exact(&path, &path)?;
@@ -258,6 +290,20 @@ impl Session {
         cmd
     }
 
+    /// Solo Workspace usa esta excepción de lectura; el lanzador genérico sigue denegando Git.
+    pub fn workspace_git(&self, program:&Path)->Result<tokio::process::Command> {
+        ensure!(clean_path(program)?==self.git,"QA: Git no acreditado");
+        let mut cmd=tokio::process::Command::new(&self.git);
+        cmd.env_clear();
+        for key in ["SystemRoot","WINDIR"] { if let Some(value)=std::env::var_os(key) {cmd.env(key,value);} }
+        cmd.env("HOME",&self.root).env("USERPROFILE",&self.root)
+            .env("GIT_CONFIG_NOSYSTEM","1").env("GIT_CONFIG_GLOBAL",self.root.join("empty.gitconfig"))
+            .env("GIT_CEILING_DIRECTORIES",&self.root)
+            .env("TEMP",self.root.join("tmp")).env("TMP",self.root.join("tmp"));
+        #[cfg(windows)] cmd.creation_flags(0x08000000);
+        Ok(cmd)
+    }
+
     fn safe_attachments(&self, paths: &Value) -> Result<()> {
         if paths.is_null() { return Ok(()); }
         for path in paths.as_array().ok_or_else(|| anyhow!("QA: adjuntos inválidos"))? {
@@ -282,6 +328,12 @@ impl Session {
             ensure!(loopback_preview(args["url"].as_str().unwrap_or_default()), "QA: Live Preview solo en loopback");
             ensure!(!args["external"].as_bool().unwrap_or(false), "QA: Live Preview externo no autorizado");
         }
+        if command == "live_preview_capture" {
+            ensure!(args["space"] == PROJECT_ID, "QA: captura fuera del proyecto sintético");
+        }
+        if command.starts_with("workspace_") {
+            ensure!(args["projectId"] == PROJECT_ID, "QA: consulta fuera del proyecto sintético");
+        }
         self.safe_attachments(&args["attachments"])?;
         self.safe_attachments(&args["paths"])?;
         self.safe_attachments(&args["request"]["attachments"])?;
@@ -301,7 +353,7 @@ impl Session {
             "root": self.root, "database": clean_path(&db.database_path()?)?, "webview": self.webview,
             "executable": clean_path(&std::env::current_exe()?)?, "node": self.node,
             "project": self.project(), "accounts": db.list_accounts()?,
-            "executables": { "claude": self.root.join("claude-fixture.mjs"), "codex": self.root.join("codex-fixture.mjs") },
+            "executables": { "claude": self.root.join("claude-fixture.mjs"), "codex": self.root.join("codex-fixture.mjs"), "git": self.git },
             "defaultProfiles": { "claude": self.profile("claude", "default"), "codex": self.profile("codex", "default") },
             "providerTransport": "local-stdio-fixtures", "reportingEnabled": false, "updaterEnabled": false,
             "personalFallback": false, "webviewDirectoryConfigured": true
@@ -354,17 +406,24 @@ fn lp_space(value: &Value) -> bool {
     }))
 }
 
-/// Papel de Duo: `{ model, effort }` con texto corto, sin más campos.
+/// Papel de Duo: proveedor conocido y modelo/esfuerzo cortos, sin rutas ni permisos.
 fn duo_role(value: &Value) -> bool {
+    duo_role_fields(value, true)
+}
+fn duo_role_fields(value: &Value, providers: bool) -> bool {
     let short = |v: &Value| v.as_str().is_some_and(|s| !s.is_empty() && s.len() <= 80);
-    value.as_object().is_some_and(|o| o.keys().all(|k| k == "model" || k == "effort")
-        && o.get("model").is_some_and(short) && o.get("effort").is_none_or(|e| e.is_null() || short(e)))
+    value.as_object().is_some_and(|o| o.keys().all(|k| matches!(k.as_str(), "model" | "effort" | "agent" | "fallback") || providers && k == "providers")
+        && o.get("model").is_some_and(|m| m.as_str().is_some_and(|s| s.len() <= 80))
+        && o.get("agent").is_none_or(|a| a.is_null() || matches!(a.as_str(),Some("claude" | "codex")))
+        && o.get("effort").is_none_or(|e| e.is_null() || short(e))
+        && o.get("fallback").is_none_or(|f| f.is_null() || f.as_object().is_some_and(|fields| !fields.contains_key("fallback") && !fields.contains_key("providers")) && duo_role_fields(f, false))
+        && o.get("providers").is_none_or(|p| providers && p.as_object().is_some_and(|profiles| profiles.iter().all(|(agent,cfg)| matches!(agent.as_str(),"claude" | "codex") && duo_role_fields(cfg, false)))))
 }
 
 fn allowed(command: &str) -> bool {
     matches!(command,
         "qa_attestation" | "qa_ready" | "qa_activate" | "bootstrap" | "distribution_info" | "detect_agents" |
-        "agent_models" | "agent_capabilities" | "agent_account" | "codex_rate_limits" |
+        "agent_models" | "agent_capabilities" | "agent_account" | "codex_rate_limits" | "claude_quota_refresh" | "tool_artifact_read" |
         "create_conversation" | "rename_conversation" | "delete_conversation" |
         "list_messages" | "search_conversations" | "set_draft" | "set_draft_attachments" |
         "set_conversation_prefs" | "set_conversation_permissions" | "set_conversation_work_mode" |
@@ -380,7 +439,8 @@ fn allowed(command: &str) -> bool {
         "live_preview_server" | "live_preview_console" | "live_preview_network" |
         "live_preview_open" | "live_preview_bounds" | "live_preview_action" | "live_preview_close" |
         "live_preview_clear" | "live_preview_inspect" | "live_preview_select_relative" |
-        "live_preview_port_open" | "live_preview_focus_main" |
+        "live_preview_port_open" | "live_preview_focus_main" | "live_preview_capture" |
+        "workspace_list" | "workspace_catalog" | "workspace_read" | "workspace_git_status" | "workspace_git_diff" |
         "duo_start" | "duo_action" | "duo_list" | "duo_recent" | "set_conversation_duo")
 }
 
@@ -549,6 +609,21 @@ pub fn start_bridge(window: tauri::WebviewWindow) -> Result<()> {
 mod tests {
     use super::*;
     #[test]
+    #[cfg(windows)]
+    fn reapertura_qa_rechaza_hardlink_exterior_sin_leer_su_contenido() {
+        let parent=std::env::temp_dir().join(format!("duovra-qa-reopen-{}",crate::util::new_id()));
+        let root=parent.join("qa"); std::fs::create_dir_all(root.join("data")).unwrap();
+        std::fs::write(root.join("qa-owner.json"),"{}").unwrap();
+        std::fs::write(root.join("data/studio.sqlite3"),"fixture propia").unwrap();
+        validate_resume_files(&root).unwrap();
+        let outside=parent.join("outside.sqlite3");std::fs::write(&outside,"fixture exterior").unwrap();
+        std::fs::remove_file(root.join("data/studio.sqlite3")).unwrap();
+        std::fs::hard_link(&outside,root.join("data/studio.sqlite3")).unwrap();
+        assert!(validate_resume_files(&root).is_err());
+        assert_eq!(std::fs::read_to_string(outside).unwrap(),"fixture exterior");
+        std::fs::remove_dir_all(parent).unwrap();
+    }
+    #[test]
     fn el_puente_cdp_solo_admite_la_lista_cerrada() {
         let allowed = ["Runtime.evaluate"];
         assert!(bridge_request(r#"{"id":1,"method":"Runtime.evaluate","params":{"expression":"1"}}"#, &allowed).is_ok());
@@ -692,7 +767,7 @@ mod tests {
     fn contrato_qa_impide_mutar_las_fronteras_de_aislamiento() {
         for cmd in ["create_project", "worktree_import", "import_sessions", "add_account", "remove_account", "start_login",
             "backup_confirm_restore", "submit_report", "install_update", "live_preview_open_external", "live_preview_server_start",
-            "live_preview_detach", "live_preview_capture", "live_preview_save_capture", "live_preview_emulate"] {
+            "live_preview_detach", "live_preview_save_capture", "live_preview_emulate"] {
             assert!(!allowed(cmd), "{cmd}");
         }
         for cmd in ["bootstrap", "submit_message", "enqueue_message", "respond_approval", "qa_attestation"] { assert!(allowed(cmd)); }

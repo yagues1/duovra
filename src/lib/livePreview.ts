@@ -17,12 +17,20 @@ export interface LpServerBrief { running: boolean; urls: string[]; exitCode: num
 export interface LpSummary {
   space: string;
   alive: boolean;
+  instance?: string;
+  instanceEpoch?: number;
+  summaryRevision?: number;
+  serverOnly?: boolean;
+  error?: string;
+  document?: number;
+  generation?: number;
   nav?: LpNav;
   counts?: { errors: number; warnings: number; failed: number };
   seq?: number;
   notices?: LpNotice[];
   detached?: boolean;
   inspecting?: boolean;
+  selecting?: boolean;
   mobile?: boolean;
   server?: LpServerBrief | null;
 }
@@ -58,7 +66,7 @@ export const lpApi = {
   bounds: (space: string, bounds: Bounds | null) => invoke<void>('live_preview_bounds', { space, bounds, seq: ++boundsSeq }),
   action: (space: string, action: 'back' | 'forward' | 'reload' | 'stop') => invoke<void>('live_preview_action', { space, action }),
   allow: (space: string, url: string) => invoke<void>('live_preview_allow', { space, url }),
-  close: (space: string) => invoke<void>('live_preview_close', { space }),
+  close: (space: string, instance?: string) => invoke<void>('live_preview_close', { space, instance }),
   state: (space: string) => invoke<LpSummary>('live_preview_state', { space }),
   console: (space: string) => invoke<ConsoleEntry[]>('live_preview_console', { space }),
   network: (space: string) => invoke<NetEntry[]>('live_preview_network', { space }),
@@ -217,7 +225,7 @@ export function fitViewport(v: Viewport, room: { width: number; height: number }
 // ── Contexto para el agente ─────────────────────────────────────────────────────────────────
 
 export type PreviewRef =
-  | { id: string; space: string; kind: 'element'; info: ElementInfo; capture: Capture | null }
+  | { id: string; space: string; kind: 'element'; info: ElementInfo; capture: Capture | null; note?: string; instance?: string; document?: number; generation?: number; selectionId?: number }
   | { id: string; space: string; kind: 'console'; entry: ConsoleEntry; page: string }
   | { id: string; space: string; kind: 'network'; entry: NetEntry; page: string }
   | { id: string; space: string; kind: 'capture'; capture: Capture; page: string };
@@ -265,6 +273,7 @@ export function contextText(refs: PreviewRef[], place: { label: string; root: st
     lines.push('');
     if (ref.kind === 'element') {
       const i = sanitizeElementInfo(ref.info);
+      if (ref.note) lines.push(`${tr('Nota para el agente')}: ${ref.note}`);
       lines.push(`### ${tr('Elemento')}: \`${i.selector}\``);
       lines.push(`- URL: ${i.url}`);
       lines.push(`- ${tr('Etiqueta')}: <${i.tag}>${i.id ? ` · id="${i.id}"` : ''}${i.classes.length ? ` · class="${i.classes.join(' ')}"` : ''}`);

@@ -5,6 +5,11 @@ import { homedir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { windowsCargoPackages } from '../release/dependency-notices.mjs';
 
+const phase7 = process.argv.includes('--phase7');
+if (phase7) {
+  assert(process.env.GITHUB_ACTIONS === 'true' && process.env.RUNNER_ENVIRONMENT === 'github-hosted'
+    && process.env.GITHUB_REPOSITORY === 'yagues1/duovra-review-1.0.17', 'Actualizador de prueba: runner privado');
+}
 const base = JSON.parse(readFileSync('src-tauri/tauri.conf.json', 'utf8'));
 const directory = resolve('output/qa/distribution');
 const current = base.version;
@@ -81,7 +86,7 @@ for (const version of [next, current]) {
     app: { windows: [{
       ...base.app.windows[0],
       title: productName,
-      additionalBrowserArgs: '--remote-debugging-address=127.0.0.1 --remote-debugging-port=19333',
+      ...(!phase7 && { additionalBrowserArgs: '--remote-debugging-address=127.0.0.1 --remote-debugging-port=19333' }),
     }] },
     bundle: {
       createUpdaterArtifacts: !testingCurrent,

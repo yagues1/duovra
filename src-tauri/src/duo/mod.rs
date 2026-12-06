@@ -59,6 +59,8 @@ pub struct Binding {
 pub struct RoleConfig {
     pub model: String,
     #[serde(default)]
+    pub agent: Option<String>,
+    #[serde(default)]
     pub effort: Option<String>,
 }
 
@@ -91,6 +93,8 @@ pub struct DuoConfig {
     /// Permisos de Codex para construir y corregir (los del compositor si no se indican).
     #[serde(default)]
     pub builder_permissions: Option<Permissions>,
+    #[serde(default)]
+    pub claude_permissions: Option<Permissions>,
     /// Cuentas congeladas al empezar (las rellena Duovra).
     #[serde(default)]
     pub claude_account: Option<String>,
@@ -99,7 +103,9 @@ pub struct DuoConfig {
 }
 
 impl DuoConfig {
-    pub fn validate(&self) -> Result<()> {
+    pub fn validate(&self) -> Result<()> { self.validate_for(false) }
+
+    fn validate_for(&self, quick: bool) -> Result<()> {
         if !["manual", "auto"].contains(&self.approval.as_str()) {
             bail!("Modo de aprobación del plan no admitido.");
         }
@@ -116,10 +122,13 @@ impl DuoConfig {
             bail!("El presupuesto de tokens debe ser de al menos 10 000.");
         }
         for (role, cfg) in [("arquitecto", &self.architect), ("constructor", &self.builder), ("revisor", &self.reviewer)] {
+            if quick && role == "revisor" { continue; }
+            if cfg.agent.as_deref().is_some_and(|a| !["claude", "codex"].contains(&a)) { bail!("Agente de Duo no admitido."); }
             if cfg.model.trim().is_empty() {
                 bail!("Elige un modelo para el {role}.");
             }
         }
+        if let Some(p) = &self.claude_permissions { p.validate("claude")?; }
         if let Some(p) = &self.builder_permissions {
             p.validate("codex")?;
         }
@@ -187,8 +196,21 @@ fn step_of(kind: &str) -> &'static str {
     }
 }
 
-fn agent_of(kind: &str) -> &'static str {
-    if kind == state::PHASE_BUILD || kind == state::PHASE_FIX { "codex" } else { "claude" }
+fn agent_of<'a>(cfg: &'a DuoConfig, kind: &str) -> &'a str {
+    match kind {
+        state::PHASE_PLAN => cfg.architect.agent.as_deref().unwrap_or("claude"),
+        state::PHASE_REVIEW => cfg.reviewer.agent.as_deref().unwrap_or("claude"),
+        _ => cfg.builder.agent.as_deref().unwrap_or("codex"),
+    }
+}
+
+/// Nunca reutiliza el hilo de solo lectura como hilo de construcción del mismo proveedor.
+fn fresh_phase_session(cfg: &DuoConfig, kind: &str, attempt: i64) -> bool {
+    let agent=agent_of(cfg,kind);
+    let default=if matches!(kind,state::PHASE_BUILD|state::PHASE_FIX) {"codex"} else {"claude"};
+    (attempt==0 && (kind==state::PHASE_REVIEW || agent!=default))
+        || (kind==state::PHASE_BUILD && agent==agent_of(cfg,state::PHASE_PLAN))
+        || (kind==state::PHASE_FIX && agent==agent_of(cfg,state::PHASE_REVIEW))
 }
 
 /// Plazo de la ejecución a partir de la duración máxima opcional.
@@ -202,31 +224,34 @@ fn config_of(run: &DuoRun) -> Result<DuoConfig> {
 
 // ---------- Inicio ----------
 
+fn check_model(catalog: &Value, agent: &str, role: &str, cfg: &RoleConfig) -> Result<()> {
+    let models = catalog["models"].as_array().cloned().unwrap_or_default();
+    let Some(model) = models.iter().find(|m| m["id"] == cfg.model.as_str()) else {
+        let names: Vec<String> = models.iter().take(6).filter_map(|m| m["label"].as_str().or(m["id"].as_str()).map(str::to_owned)).collect();
+        bail!("El modelo «{}» del {role} no figura en el catálogo de {agent} de esta cuenta. Disponibles: {}.", cfg.model, names.join(", "));
+    };
+    if let Some(effort) = &cfg.effort {
+        let efforts: Vec<&str> = model["efforts"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        if !efforts.is_empty() && !efforts.contains(&effort.as_str()) {
+            bail!("El esfuerzo «{effort}» no está disponible para «{}» ({role}).", cfg.model);
+        }
+    }
+    Ok(())
+}
+
 /// Comprueba la configuración frente a los catálogos reales (sin coste: `initialize` / `model/list`).
-async fn check_models(studio: &Arc<Studio>, cfg: &DuoConfig) -> Result<()> {
+async fn check_models(studio: &Arc<Studio>, cfg: &DuoConfig, quick: bool) -> Result<()> {
     let claude_target = studio.provider_target("claude", cfg.claude_account.as_deref())?;
     let codex_target = studio.provider_target("codex", cfg.codex_account.as_deref())?;
     let claude = crate::agents::capabilities::catalog(studio, "claude", false, claude_target).await
         .map_err(|e| anyhow!("Claude Code no está disponible para Duo Mode: {e:#}"))?;
     let codex = crate::agents::capabilities::catalog(studio, "codex", false, codex_target).await
         .map_err(|e| anyhow!("Codex no está disponible para Duo Mode: {e:#}"))?;
-    let check = |catalog: &Value, agent: &str, role: &str, cfg: &RoleConfig| -> Result<()> {
-        let models = catalog["models"].as_array().cloned().unwrap_or_default();
-        let Some(model) = models.iter().find(|m| m["id"] == cfg.model.as_str()) else {
-            let names: Vec<String> = models.iter().take(6).filter_map(|m| m["label"].as_str().or(m["id"].as_str()).map(str::to_owned)).collect();
-            bail!("El modelo «{}» del {role} no figura en el catálogo de {agent} de esta cuenta. Disponibles: {}.", cfg.model, names.join(", "));
-        };
-        if let Some(effort) = &cfg.effort {
-            let efforts: Vec<&str> = model["efforts"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-            if !efforts.is_empty() && !efforts.contains(&effort.as_str()) {
-                bail!("El esfuerzo «{effort}» no está disponible para «{}» ({role}).", cfg.model);
-            }
-        }
-        Ok(())
-    };
-    check(&claude, "Claude Code", "arquitecto", &cfg.architect)?;
-    check(&claude, "Claude Code", "revisor", &cfg.reviewer)?;
-    check(&codex, "Codex", "constructor", &cfg.builder)?;
+    for (kind, role, config) in [(state::PHASE_PLAN, "arquitecto", &cfg.architect), (state::PHASE_REVIEW, "revisor", &cfg.reviewer), (state::PHASE_BUILD, "constructor", &cfg.builder)] {
+        if quick && kind == state::PHASE_REVIEW { continue; }
+        let agent = agent_of(cfg, kind);
+        check_model(if agent == "claude" { &claude } else { &codex }, agent, role, config)?;
+    }
     Ok(())
 }
 
@@ -241,7 +266,7 @@ pub async fn start(studio: &Arc<Studio>, req: StartRequest) -> Result<Value> {
         bail!("Duo Mode no admite adjuntos en esta versión. Envía el mensaje sin adjuntos o usa un agente individual.");
     }
     let mut cfg = req.config.clone();
-    cfg.validate()?;
+    cfg.validate_for(req.modality == "quick")?;
     let conv = studio.db.get_conversation(&req.conversation_id)?;
     let root = studio.db.conversation_root(&conv.id)?;
     if !PathBuf::from(&root).is_dir() {
@@ -258,7 +283,7 @@ pub async fn start(studio: &Arc<Studio>, req: StartRequest) -> Result<Value> {
             ..Default::default()
         });
     }
-    check_models(studio, &cfg).await?;
+    check_models(studio, &cfg, req.modality == "quick").await?;
     let baseline = evidence::git_state(&PathBuf::from(&root)).await.unwrap_or(Value::Null);
     let id = new_id();
     let config = serde_json::to_value(&cfg)?;
@@ -295,8 +320,15 @@ pub fn without_run(history: &[crate::db::Message], duo_id: &str) -> Vec<crate::d
 
 /// Construye y lanza una fase. Debe llamarse con el cerrojo de la ejecución.
 async fn start_phase(studio: &Arc<Studio>, run: DuoRun, kind: &str, attempt: i64, extra: Option<&str>) -> Result<DuoRun> {
+    start_phase_inner(studio, run, kind, attempt, extra, None).await
+}
+
+#[derive(Clone, Copy)]
+enum ReviewRestart { Resume, Repeat }
+
+async fn start_phase_inner(studio: &Arc<Studio>, run: DuoRun, kind: &str, attempt: i64, extra: Option<&str>, restart: Option<ReviewRestart>) -> Result<DuoRun> {
     let cfg = config_of(&run)?;
-    let agent = agent_of(kind);
+    let agent = agent_of(&cfg, kind);
     let role = match kind {
         state::PHASE_PLAN => &cfg.architect,
         state::PHASE_REVIEW => &cfg.reviewer,
@@ -306,10 +338,12 @@ async fn start_phase(studio: &Arc<Studio>, run: DuoRun, kind: &str, attempt: i64
     let conv = studio.db.get_conversation(&run.conversation_id)?;
     let root = studio.db.conversation_root(&conv.id)?;
     if conv.project_id != run.project_id || conv.worktree_id != run.worktree_id || !crate::worktrees::same_path(&root, &run.root) {
+        if kind == state::PHASE_REVIEW { bail!("El proyecto o el worktree de la revisión cambió."); }
         return intervene(studio, run, step_of(kind), "El proyecto o el worktree de la conversación cambió. Duo no continúa en otro espacio.").await;
     }
+    if kind == state::PHASE_REVIEW { validate_review(studio, &run, &cfg).await?; }
     let root_path = PathBuf::from(&root);
-    let git = evidence::git_state(&root_path).await;
+    let git = if kind == state::PHASE_REVIEW { None } else { evidence::git_state(&root_path).await };
     let phases = studio.db.duo_phases(&run.id)?;
     let pending: Vec<Value> = run.instructions.as_array().into_iter().flatten()
         .filter(|i| i["deliveredTo"].is_null()).cloned().collect();
@@ -317,7 +351,7 @@ async fn start_phase(studio: &Arc<Studio>, run: DuoRun, kind: &str, attempt: i64
     let cycle = if kind == state::PHASE_FIX { run.cycles + 1 } else { run.cycles };
     let prompt = match kind {
         state::PHASE_PLAN if attempt > 0 => handoff::repair("plan", &extra.map(|e| serde_json::from_str(e).unwrap_or(Value::Null)).unwrap_or(Value::Null)),
-        state::PHASE_PLAN => handoff::architect(&run, git.as_ref(), extra, &pending),
+        state::PHASE_PLAN => handoff::architect(&run, git.as_ref(), extra, &pending,agent),
         state::PHASE_REVIEW if attempt > 0 => handoff::repair("review", &extra.map(|e| serde_json::from_str(e).unwrap_or(Value::Null)).unwrap_or(Value::Null)),
         state::PHASE_BUILD => {
             let plan = plan.as_ref().ok_or_else(|| anyhow!("No hay un plan validado para construir."))?;
@@ -329,7 +363,7 @@ async fn start_phase(studio: &Arc<Studio>, run: DuoRun, kind: &str, attempt: i64
                 .ok_or_else(|| anyhow!("No hay una construcción terminada que revisar."))?;
             let report: Option<contract::Report> = serde_json::from_value(built.contract.clone()).ok();
             let raw = built.message_id.as_deref().and_then(|m| studio.db.get_message(m).ok()).map(|m| m.content).unwrap_or_default();
-            handoff::reviewer(&run, plan, report.as_ref(), &raw, &built.evidence, run.cycles)
+            handoff::reviewer(&run, plan, report.as_ref(), &raw, &built.evidence, run.cycles,agent)
         }
         _ => {
             let plan = plan.as_ref().ok_or_else(|| anyhow!("No hay un plan validado."))?;
@@ -354,6 +388,11 @@ async fn start_phase(studio: &Arc<Studio>, run: DuoRun, kind: &str, attempt: i64
     studio.db.duo_update_phase(&phase_id, |p| { p.evidence = json!({ "before": before }); })?;
     let run = studio.db.duo_update(&run.id, run.revision, |r| {
         r.set_state(state::phase_state(kind))?;
+        if let Some(restart) = restart {
+            if matches!(restart, ReviewRestart::Repeat) { r.retries = 0; }
+            r.deadline = deadline_from(cfg.max_minutes);
+            r.limit_reached = None;
+        }
         r.current_phase = Some(phase_id.clone());
         r.resume = None;
         r.detail = None;
@@ -366,11 +405,15 @@ async fn start_phase(studio: &Arc<Studio>, run: DuoRun, kind: &str, attempt: i64
         Ok(())
     })?;
     let display = if kind == state::PHASE_FIX && extra == Some(CONTINUE) {
-        "Duovra pide a Codex completar lo pendiente".to_owned()
+        "Duovra pide al constructor completar lo pendiente".to_owned()
     } else {
         handoff::display(kind, &run, cycle, attempt)
     };
-    let permissions = if agent == "claude" {
+    let permissions = if agent == "codex" && read_only {
+        Permissions { sandbox: Some("read-only".into()), approval: Some("never".into()), ..Default::default() }
+    } else if agent == "claude" && !read_only {
+        cfg.claude_permissions.clone().unwrap_or(Permissions { mode: Some("manual".into()), ..Default::default() })
+    } else if agent == "claude" {
         Permissions { mode: Some("manual".into()), ..Default::default() }
     } else {
         cfg.builder_permissions.clone().unwrap_or_default()
@@ -384,7 +427,7 @@ async fn start_phase(studio: &Arc<Studio>, run: DuoRun, kind: &str, attempt: i64
         ahead_of_queue: true,
         duo: Some(Binding {
             duo_id: run.id.clone(), phase_id: phase_id.clone(), kind: kind.into(), read_only, display,
-            fresh_session: kind == state::PHASE_REVIEW && attempt == 0,
+            fresh_session: fresh_phase_session(&cfg, kind, attempt),
         }),
     };
     let account = if agent == "claude" { cfg.claude_account.as_deref() } else { cfg.codex_account.as_deref() };
@@ -416,7 +459,10 @@ async fn start_phase(studio: &Arc<Studio>, run: DuoRun, kind: &str, attempt: i64
                 }
                 Ok(())
             })?;
-            intervene(studio, run, step_of(kind), &format!("No se pudo iniciar la fase: {text}")).await
+            let detail = format!("No se pudo iniciar la fase: {text}");
+            let run = intervene(studio, run, step_of(kind), &detail).await?;
+            if restart.is_some() { bail!("{detail}"); }
+            Ok(run)
         }
     }
 }
@@ -436,6 +482,36 @@ async fn intervene(studio: &Arc<Studio>, run: DuoRun, resume: &str, detail: &str
 }
 
 /// Comprueba límites y pausa antes de dar el siguiente paso; después lo ejecuta.
+async fn validate_review(studio: &Arc<Studio>, run: &DuoRun, cfg: &DuoConfig) -> Result<()> {
+    if run.modality == state::QUICK { bail!("La modalidad Rápido no dispone de revisión."); }
+    let _: contract::Plan = serde_json::from_value(run.plan.clone())
+        .map_err(|_| anyhow!("No hay un plan validado para revisar."))?;
+    let role = &cfg.reviewer;
+    let agent = agent_of(cfg, state::PHASE_REVIEW);
+    let account = match agent {
+        "claude" => cfg.claude_account.as_deref(),
+        "codex" => cfg.codex_account.as_deref(),
+        _ => bail!("Agente de revisión de Duo no admitido."),
+    };
+    if role.model.trim().is_empty() { bail!("Elige un modelo para el revisor."); }
+    let target = studio.provider_target(agent, account)?;
+    let catalog = crate::agents::capabilities::catalog(studio, agent, false, target).await
+        .map_err(|e| anyhow!("No se pudo consultar el catálogo del revisor de Duo: {e:#}"))?;
+    check_model(&catalog, agent, "revisor", role)
+}
+
+async fn restart_review(studio: &Arc<Studio>, run: DuoRun, restart: ReviewRestart) -> Result<DuoRun> {
+    if run.pause_requested { bail!("Hay una pausa solicitada para esta ejecución de Duo."); }
+    let cfg = config_of(&run)?;
+    if cfg.token_budget.is_some_and(|budget| tokens_used(studio, &run).is_some_and(|used| used >= budget)) {
+        bail!("Se alcanzó el presupuesto de tokens configurado. Se conserva el resultado anterior.");
+    }
+    if run.is_terminal() {
+        studio.duo_conversation_ready(&run.conversation_id)?;
+    }
+    start_phase_inner(studio, run, state::PHASE_REVIEW, 0, None, Some(restart)).await
+}
+
 async fn advance(studio: &Arc<Studio>, run: DuoRun, step: &str, extra: Option<&str>) -> Result<DuoRun> {
     let cfg = config_of(&run)?;
     if run.pause_requested {
@@ -471,11 +547,7 @@ async fn advance(studio: &Arc<Studio>, run: DuoRun, step: &str, extra: Option<&s
             let run = to_preparing(studio, run, state::STEP_FIX)?;
             Box::pin(start_phase(studio, run, state::PHASE_FIX, 0, extra)).await
         }
-        state::STEP_REVIEW => {
-            // Desde la validación, una espera o una ejecución reabierta se pasa directamente a revisar.
-            let run = if state::allowed(&run.state, state::REVIEWING) || run.state == state::REVIEWING { run } else { to_preparing(studio, run, state::STEP_REVIEW)? };
-            Box::pin(start_phase(studio, run, state::PHASE_REVIEW, 0, None)).await
-        }
+        state::STEP_REVIEW => Box::pin(start_phase(studio, run, state::PHASE_REVIEW, 0, None)).await,
         state::STEP_VALIDATE => {
             let built = studio.db.duo_phases(&run.id)?.into_iter().rev()
                 .find(|p| (p.kind == state::PHASE_BUILD || p.kind == state::PHASE_FIX) && p.status == "done")
@@ -942,7 +1014,11 @@ pub async fn act(studio: &Arc<Studio>, duo_id: &str, action: Action) -> Result<V
         Action::Resume { confirm_effects } => {
             if run.state != state::PAUSED && run.state != state::AWAITING_INTERVENTION { bail!("La ejecución no está pausada ni esperando tu decisión."); }
             let step = run.resume.clone().ok_or_else(|| anyhow!("No hay un paso desde el que continuar."))?;
-            if step == "finish" {
+            if step == state::STEP_REVIEW {
+                let run = restart_review(studio, run, ReviewRestart::Resume).await?;
+                watchdog(studio, &run);
+                run
+            } else if step == "finish" {
                 let built = studio.db.duo_phases(&run.id)?.into_iter().rev().find(|p| (p.kind == state::PHASE_BUILD || p.kind == state::PHASE_FIX) && p.status == "done")
                     .ok_or_else(|| anyhow!("No hay una construcción terminada."))?;
                 let run = studio.db.duo_update(&run.id, run.revision, |r| r.set_state(state::VALIDATING))?;
@@ -979,20 +1055,7 @@ pub async fn act(studio: &Arc<Studio>, duo_id: &str, action: Action) -> Result<V
         Action::RerunReview => {
             let allowed = [state::AWAITING_INTERVENTION, state::PAUSED, state::INCOMPLETE, state::COMPLETED_WITH_NOTES];
             if !allowed.contains(&run.state.as_str()) { bail!("La revisión no se puede repetir en este estado."); }
-            if !studio.db.duo_phases(&run.id)?.iter().any(|p| (p.kind == state::PHASE_BUILD || p.kind == state::PHASE_FIX) && p.status == "done") {
-                bail!("No hay una construcción terminada que revisar.");
-            }
-            if run.is_terminal() {
-                studio.duo_conversation_ready(&run.conversation_id)?;
-            }
-            let run = studio.db.duo_update(&run.id, run.revision, |r| {
-                r.retries = 0;
-                r.deadline = deadline_from(config_of(r).ok().and_then(|c| c.max_minutes));
-                r.limit_reached = None;
-                r.summary = Value::Null;
-                Ok(())
-            })?;
-            let run = advance(studio, run, state::STEP_REVIEW, None).await?;
+            let run = restart_review(studio, run, ReviewRestart::Repeat).await?;
             watchdog(studio, &run);
             run
         }
@@ -1108,6 +1171,21 @@ mod tests {
             "builder": { "model": "gpt-6.2-sol" },
             "reviewer": { "model": "opus", "effort": "high" },
         })).unwrap()
+    }
+
+    #[test]
+    fn responsables_compartidos_aislan_los_hilos_de_lectura_y_escritura() {
+        let mut c=cfg();
+        assert!(!fresh_phase_session(&c,state::PHASE_BUILD,0));
+        assert!(!fresh_phase_session(&c,state::PHASE_FIX,1));
+        assert!(fresh_phase_session(&c,state::PHASE_REVIEW,0));
+        c.architect.agent=Some("codex".into());
+        assert!(fresh_phase_session(&c,state::PHASE_BUILD,0));
+        c.reviewer.agent=Some("codex".into());
+        assert!(fresh_phase_session(&c,state::PHASE_FIX,1));
+        c.builder.agent=Some("claude".into());c.reviewer.agent=Some("claude".into());
+        assert!(fresh_phase_session(&c,state::PHASE_FIX,2));
+        c.reviewer.model.clear();assert!(c.validate_for(true).is_ok());assert!(c.validate().is_err());
     }
 
     #[test]

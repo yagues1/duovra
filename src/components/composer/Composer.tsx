@@ -1,3 +1,4 @@
+import { habitualPermission } from '../../lib/habitualPreferences';
 import { AnimatePresence, motion } from 'motion/react';
 import { ArrowUp, ChevronDown, ChevronUp, CircleSlash, ClipboardList, FileText, Folder, Hammer, Image as ImageIcon, Info, ListPlus, Paperclip, Send, Square, StepForward, Terminal, TriangleAlert, X, Zap } from 'lucide-react';
 import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
@@ -29,6 +30,7 @@ import { permissionsFor, permissionSummary, samePermissions } from '../../lib/pe
 import { rootOf, spaceOf } from '../../lib/worktrees';
 import { useLivePreview } from '../../state/livePreview';
 import { contextText, refAttachments, type PreviewRef } from '../../lib/livePreview';
+import { PreviewNote } from '../livepreview/PreviewNote';
 import { PreviewRefChips } from '../livepreview/PreviewRefChips';
 import { CANCEL_ARM_MS, primaryAction } from './primaryAction';
 import { tr, useTr } from '../../i18n';
@@ -36,13 +38,15 @@ import { ContextIndicator } from '../context/ContextIndicator';
 import { PlanReplyChip } from '../chat/Interactions';
 import type { WorkMode } from '../../lib/interactions';
 import { DuoComposerControl, useDuoEnabled } from '../duo/DuoComposerControl';
+import { duoModality } from '../../lib/duo';
 import { activeDuo, duoRoles, useDuo } from '../../state/duo';
 
-export const Composer = memo(function Composer({ conv, attachments, setAttachments, activity, inputRef: ta }: {
+export const Composer = memo(function Composer({ conv, attachments, setAttachments, activity, inputRef: ta, notice }: {
   conv: Conversation;
   attachments: string[];
   activity: ActivityView;
   setAttachments: (f: (a: string[]) => string[]) => void;
+  notice?: React.ReactNode;
   inputRef: RefObject<HTMLTextAreaElement | null>;
 }) {
   useTr();
@@ -142,8 +146,11 @@ export const Composer = memo(function Composer({ conv, attachments, setAttachmen
   const duoOn = useDuoEnabled(conv);
   const duoActive = useDuo((s) => activeDuo(s.byConversation[conv.id]));
   const duoStarting = useDuo((s) => !!s.busy[conv.id]);
-  const duoReady = duoOn && (Object.values(duoRoles(settings)) as { status: string }[]).every((r) => r.status === 'ok');
+  const selectedDuoMode = useDuo((s) => s.modality[conv.id]);
+  const duoReady = duoOn && Object.entries(duoRoles(settings)).every(([role, r]) => (role === 'reviewer' && (selectedDuoMode ?? duoModality(settings)) === 'quick') || r.status === 'ok');
   useStore((s) => (duoOn ? s.catalogs : null));
+  const habitual = conv.started === false && !conv.permissionPrefs?.[agent] ? habitualPermission(settings, agent) : undefined;
+  const suggested = habitual && (habitual.mode === 'bypassPermissions' || habitual.sandbox === 'danger-full-access' || habitual.approval === 'never') ? habitual : undefined;
   const shield = shieldFor(agent, permissions);
   const models = catalogModels(catalog);
   const model = models.find((m) => m.id === prefs?.model);
@@ -432,6 +439,7 @@ export const Composer = memo(function Composer({ conv, attachments, setAttachmen
 
   return (
     <div className="composer-wrap">
+      {notice}
       <AnimatePresence>
         {claudeLoggedOut && (
           <Notice key="logout" tone="warn">
@@ -489,6 +497,7 @@ export const Composer = memo(function Composer({ conv, attachments, setAttachmen
           menuId={reviewId} role="dialog" ariaLabel={tr('Revisión de código')} className="composer-popup goal-pop">
           {reviewOpen && <ReviewForm agent={agent} onCancel={() => { setReviewOpen(false); focusInput(); }} onStart={(t) => void startReview(t)} />}
         </Popover>
+        <PreviewNote conv={conv} />
         {hasRefs && <PreviewRefChips conversationId={conv.id} refs={previewRefs} />}
         <AnimatePresence initial={false}>
           {attachments.length > 0 && (
@@ -654,10 +663,12 @@ export const Composer = memo(function Composer({ conv, attachments, setAttachmen
               type="button"
               className="perm-btn composer-picker composer-icon-picker"
               data-risk={shield.risk}
+              data-habitual={suggested ? shieldFor(agent, suggested).risk : undefined}
               data-restricted={shield.restricted || undefined}
               onClick={() => setPicker(picker === 'perm' ? null : 'perm')}
               aria-label={tr('Permisos: {summary}', { summary: permissionSummary(agent, permissions) })}
-              data-tip={tr('Permisos: {summary}', { summary: permissionSummary(agent, permissions) })}
+              data-tip={[tr('Permisos: {summary}', { summary: permissionSummary(agent, permissions) }),
+                suggested && tr('Permiso habitual: {summary}', { summary: permissionSummary(agent, suggested) })].filter(Boolean).join(' · ')}
               aria-haspopup="menu"
               aria-expanded={picker === 'perm'}
               aria-controls={picker === 'perm' ? permMenuId : undefined}
@@ -666,7 +677,7 @@ export const Composer = memo(function Composer({ conv, attachments, setAttachmen
             </button>
             <Popover composerMotion open={picker === 'perm'} onClose={() => setPicker(null)} anchor={permBtn.current}
               placement="top-end" width={318} menuId={permMenuId} role="menu" ariaLabel={tr('Permisos')} className="composer-popup">
-              <PermissionMenu key={agent} open={picker === 'perm'} agent={agent} value={permissions} busy={busy} onChange={(next) => {
+              <PermissionMenu key={agent} open={picker === 'perm'} agent={agent} value={permissions} suggested={suggested} busy={busy} onChange={(next) => {
                 if (!samePermissions(next, permissions)) setPermissions(conv.id, agent, next);
                 setPicker(null);
                 permBtn.current?.focus({ preventScroll: true });

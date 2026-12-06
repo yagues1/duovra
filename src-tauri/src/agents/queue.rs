@@ -77,6 +77,7 @@ impl Studio {
             _ => bail!("La selección de cuenta no es válida."),
         };
         self.provider_target(agent, id)?;
+        if agent == "claude" { self.claude_quota.invalidate(); }
         self.db.set_setting(&format!("accounts.active.{agent}"), value)
     }
 
@@ -200,6 +201,47 @@ impl Studio {
         }
         let queue = self.enqueue(id, req, account_id, false).await?;
         Ok(json!({ "mode": "queued", "queue": queue }))
+    }
+
+    /// Continuación explícita de un único turno, fuera de la cola y del arranque de hilos.
+    pub async fn continue_after_quota(
+        self: &Arc<Self>, mut req: SendRequest, account_id: &str, message_id: &str, blocked_until: i64, provider_account_id: &str,
+    ) -> Result<Value> {
+        let unavailable = || anyhow!("Ya no se puede continuar automáticamente este turno.");
+        if req.agent != "codex" || req.text != "Contin\u{00fa}a" || !req.attachments.is_empty() || blocked_until <= 0 {
+            return Err(unavailable());
+        }
+        req.direct_only()?;
+        req.validate()?;
+        let target = self.active_provider_target("codex")?;
+        if target.account_id.as_deref() != Some(account_id) { return Err(unavailable()); }
+        let quota = super::codex::rate_limits(self, target.config_dir.clone()).await?;
+        if !quota_recovered(&quota, blocked_until, crate::util::now_ms() / 1000, provider_account_id) { return Err(unavailable()); }
+        let _gate = self.lifecycle.lock();
+        let current = self.active_provider_target("codex")?;
+        if current.account_id != target.account_id || current.config_dir != target.config_dir { return Err(unavailable()); }
+        let cid = &req.conversation_id;
+        let queue = self.db.queue(cid)?;
+        if queue.pause_reason.is_some() || !self.conversation_free(cid)? { return Err(unavailable()); }
+        let last = self.db.list_messages(cid)?.pop().ok_or_else(unavailable)?;
+        let session = self.db.get_provider_session(cid, "codex")?.ok_or_else(unavailable)?;
+        let insights = self.db.run_insights(message_id)?.ok_or_else(unavailable)?;
+        let turn = &insights["details"];
+        self.freeze_permissions(&mut req)?;
+        if last.id != message_id || last.status != "failed" || last.agent.as_deref() != Some("codex")
+            || session.account_id != target.account_id || session.uncertain_seq.is_some()
+            || turn["sessionId"].as_str() != Some(session.session_id.as_str())
+            || turn["accountId"].as_str() != Some(account_id) || turn["usageLimitExceeded"] != true
+            || turn["quotaIdentity"] != super::codex::quota_identity(provider_account_id)
+            || turn["requestedModel"] != json!(req.model) || turn["requestedEffort"] != json!(req.effort)
+            || turn["requestedSpeed"] != json!(req.speed) || turn["requestedPermissions"] != json!(req.permissions)
+            || turn["workMode"] != if req.plans() { "plan" } else { "build" }
+            || !turn["duo"].is_null() || !turn["reroutedTo"].is_null()
+        {
+            return Err(unavailable());
+        }
+        let started = self.start_run_with_resume_policy(req, None, None, target, true)?.ok_or_else(unavailable)?;
+        Ok(json!({ "mode": "started", "started": started }))
     }
 
     /// Interrumpir y continuar (fase 5). Reserva la conversación (nada de la cola arranca mientras),
@@ -528,5 +570,44 @@ mod target_tests {
         remove_inactive_account(&db, "a").unwrap();
         assert!(resolve_provider_target(&db, "codex", Some("a")).is_err());
         assert_eq!(db.get_setting_str("accounts.active.codex").as_deref(), Some("b"));
+    }
+}
+
+fn quota_recovered(value: &Value, blocked_until: i64, now: i64, provider_account_id: &str) -> bool {
+    if provider_account_id.is_empty() || value["ordinaryUsageAllowed"] != true
+        || value["accountId"].as_str() != Some(provider_account_id) { return false; }
+    let limits = value.get("rateLimits").unwrap_or(value);
+    let mut windows = ["primary", "secondary"].into_iter().map(|key| &limits[key]);
+    let available = |w: &Value| {
+        w["usedPercent"].as_f64().is_some_and(|p| (0.0..100.0).contains(&p))
+            && w["resetsAt"].as_i64().is_some_and(|t| t > now)
+    };
+    let daily = windows.clone().find(|w| w["windowDurationMins"] == 300);
+    let weekly = windows.find(|w| w["windowDurationMins"] == 10080);
+    daily.is_some_and(|w| available(w) && w["resetsAt"].as_i64().is_some_and(|t| t > blocked_until))
+        && weekly.is_some_and(available)
+}
+
+#[cfg(test)]
+mod quota_tests {
+    use super::*;
+
+    #[test]
+    fn continuation_requires_a_new_five_hour_cycle_and_an_available_weekly_window() {
+        let mut data = json!({ "ordinaryUsageAllowed": true, "accountId": "fixture", "rateLimits": {
+            "primary": { "windowDurationMins": 300, "usedPercent": 1, "resetsAt": 140 },
+            "secondary": { "windowDurationMins": 10080, "usedPercent": 20, "resetsAt": 300 }
+        } });
+        assert!(quota_recovered(&data, 100, 110, "fixture"));
+        assert!(!quota_recovered(&data, 100, 110, "other"));
+        data["ordinaryUsageAllowed"] = Value::Null;
+        assert!(!quota_recovered(&data, 100, 110, "fixture"));
+        data["ordinaryUsageAllowed"] = json!(true);
+        assert!(!quota_recovered(&data, 140, 110, "fixture"));
+        assert!(!quota_recovered(&data, 100, 150, "fixture"));
+        data["rateLimits"]["secondary"]["usedPercent"] = json!(100);
+        assert!(!quota_recovered(&data, 100, 110, "fixture"));
+        data["rateLimits"]["secondary"] = Value::Null;
+        assert!(!quota_recovered(&data, 100, 110, "fixture"));
     }
 }

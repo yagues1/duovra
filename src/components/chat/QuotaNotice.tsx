@@ -1,0 +1,132 @@
+import { useEffect, useState } from 'react';
+import { useQuota } from '../../state/quota';
+import { permissionsFor } from '../../lib/permissions';
+import { canDispatch, speedFor, useStore, workModeFor } from '../../state/store';
+import { codexRecoveryConfirmed, codexWindows, completeCodexReading } from '../../lib/quota';
+import { api } from '../../lib/ipc';
+import { useClaudeQuota } from '../../hooks/useClaudeQuota';
+import { tr } from '../../i18n';
+import type { Conversation, Message } from '../../lib/types';
+
+// Misma cadencia inicial y crecimiento exponencial que el control de cuotas existente.
+const quotaRetryDelays = [5 * 60_000, 10 * 60_000];
+const consumedTurns = new Set<string>();
+type Authorization = { key: string; until: number; after: number; providerAccountId: string };
+type FollowUp = 'waiting' | 'unavailable' | 'unconfirmed' | 'sendUnconfirmed';
+
+function recoveryAvailable(codex: ReturnType<typeof useQuota.getState>['codex'], armed: Authorization, account: string) {
+  const official = codex.official;
+  if (codex.accountId !== account || codex.providerAccountId !== armed.providerAccountId || codex.error
+    || !official || official.observation <= armed.after
+    || !codexRecoveryConfirmed(official.data, armed.until, Date.now(), armed.providerAccountId)) return false;
+  const windows = codexWindows(official.data);
+  return [300, 10080].every(mins => codex.windows.some(w => w.windowDurationMins === mins && w.remaining > 0
+    && windows.some(report => report.windowDurationMins === mins && report.resetsAt === w.resetsAt)));
+}
+
+export function QuotaNotice({ conversation, last }: { conversation: Conversation; last?: Message }) {
+  const prefs = useStore((s) => s.prefs[conversation.id]);
+  const agent = prefs?.agent ?? conversation.lastAgent;
+  const codex = useQuota((s) => s.codex);
+  const claude = useClaudeQuota();
+  const account = useStore((s) => (s.settings['accounts.active.codex'] as string | null) || null);
+  const switching = useStore((s) => !!s.accountChanges.codex);
+  const active = useStore((s) => s.activeConversationId === conversation.id);
+  const running = useStore((s) => !!s.runs[conversation.id]);
+  const signature = useStore((s) => {
+    const current = s.prefs[conversation.id];
+    if (!current || current.agent !== 'codex' || !canDispatch(current, s.catalogs.codex)) return '';
+    return JSON.stringify([current, permissionsFor(conversation, 'codex', s.settings),
+      speedFor(current, s.catalogs.codex, s.settings), workModeFor(conversation, 'codex'), conversation.worktreeId]);
+  });
+  const window = (agent === 'claude' ? claude.windows : codex.accountId === account && !switching ? codex.windows : [])
+    .find((w) => w.windowDurationMins === 300 && w.remaining === 0);
+  const official = codex.accountId === account && !switching ? codex.official : null;
+  const providerAccountId = official?.data.accountId as string | undefined;
+  const report = codexWindows(official?.data).find(w => w.windowDurationMins === 300);
+  const blockedUntil = window?.exhausted?.official && window.exhausted.resetsAt === report?.resetsAt ? report?.resetsAt : null;
+  const eligible = active && agent === 'codex' && account && !switching && signature && last?.agent === 'codex' && last.status === 'failed';
+  const [verified, setVerified] = useState('');
+  const key = eligible ? JSON.stringify([conversation.id, account, last.id, signature]) : '';
+  const turn = JSON.stringify([conversation.id, last?.id]);
+  const [armed, setArmed] = useState<Authorization | null>(null);
+  const [followUp, setFollowUp] = useState<{ turn: string; state: FollowUp } | null>(null);
+  useEffect(() => {
+    if (!key || !last || !blockedUntil || verified === key) return;
+    let live = true;
+    void api.runInsights(last.id).then((value) => {
+      const turn = value?.details as Record<string, unknown> | undefined;
+      if (live && turn?.usageLimitExceeded === true && turn.accountId === account && typeof turn.sessionId === 'string' && typeof turn.quotaIdentity === 'string') setVerified(key);
+    }, () => undefined);
+    return () => { live = false; };
+  }, [key, last, account, verified, blockedUntil]);
+
+  const invalid = !!armed && (key !== armed.key || running || !account
+    || codex.accountId !== account || codex.providerAccountId !== armed.providerAccountId);
+
+  useEffect(() => {
+    if (!armed || !invalid) return;
+    setArmed(null);
+    setFollowUp({ turn, state: 'unavailable' });
+  }, [armed, invalid, turn]);
+
+  useEffect(() => {
+    if (!armed || invalid || !account || !last || consumedTurns.has(turn) || !recoveryAvailable(codex, armed, account)) return;
+    consumedTurns.add(turn);
+    setArmed(null);
+    setFollowUp(null);
+    void useStore.getState().send(conversation.id, 'Continúa', [], {
+      continuation: { accountId: account, messageId: last.id, blockedUntil: armed.until, providerAccountId: armed.providerAccountId },
+    }).then(sent => {
+      if (!sent) setFollowUp({ turn, state: 'sendUnconfirmed' });
+    }, () => setFollowUp({ turn, state: 'sendUnconfirmed' }));
+  }, [armed, invalid, account, codex, last, turn, conversation.id]);
+
+  useEffect(() => {
+    if (!armed || invalid || !account) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout>;
+    let attempts = 0;
+    const schedule = (delay: number) => { timer = setTimeout(read, Math.min(2147483647, Math.max(0, delay))); };
+    const read = async () => {
+      if (Date.now() < armed.until * 1000) {
+        schedule(armed.until * 1000 - Date.now());
+        return;
+      }
+      setFollowUp({ turn, state: 'waiting' });
+      await useQuota.getState().refreshCodex(account);
+      if (cancelled || consumedTurns.has(turn) || recoveryAvailable(useQuota.getState().codex, armed, account)) return;
+      const delay = quotaRetryDelays[attempts++];
+      if (delay !== undefined) schedule(delay);
+      else {
+        setArmed(null);
+        setFollowUp({ turn, state: 'unconfirmed' });
+      }
+    };
+    schedule(armed.until * 1000 - Date.now());
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [armed, invalid, account, turn]);
+
+  const status = followUp?.turn === turn ? followUp.state : null;
+  if (!window && !armed && !status) return null;
+  const selectable = !!official && !!providerAccountId && official.data.ordinaryUsageAllowed === false
+    && !!window && !!blockedUntil && completeCodexReading(official.data, Date.now())
+    && !!key && verified === key && !running && !consumedTurns.has(turn);
+  const statusText = status === 'waiting' ? tr('Esperando confirmación oficial de la cuota…')
+    : status === 'unconfirmed' ? tr('No se confirmó la recuperación tras reintentar la consulta.')
+      : status === 'sendUnconfirmed' ? tr('El envío de «Continúa» no se confirmó. Revisa el último turno.')
+        : status === 'unavailable' ? tr('La solicitud de continuación ya no está disponible.') : null;
+  return <div className="composer-notice chat-quota-notice">
+    {window && <strong>{tr('Cuota de cinco horas agotada')}</strong>}
+    {(selectable || armed && !invalid) ? (
+      <label>
+        <input type="checkbox" checked={!!armed && !invalid} onChange={(event) => {
+          setFollowUp(null);
+          setArmed(event.currentTarget.checked && blockedUntil && providerAccountId && official
+            ? { key, until: blockedUntil, after: official.observation, providerAccountId } : null);
+        }} /> {tr('Enviar «Continúa» una vez al confirmarse la recuperación')}
+      </label>
+    ) : !statusText && <span>{tr('Continuación automática no disponible para este turno.')}</span>}
+    {statusText && <span role="status">{statusText}</span>}
+  </div>;
+}

@@ -10,12 +10,16 @@ import { fmt, tr } from '../i18n';
 export interface QuotaWindowView {
   key: string;
   label: string;
-  usedPercent: number;
+  usedPercent: number | null;
   /** Porcentaje restante, 0–100. */
   remaining: number;
   /** Segundos Unix de la renovación, si el proveedor la informa. */
   resetsAt: number | null;
   windowDurationMins: number | null;
+  receivedAt?: number;
+  exhausted?: { resetsAt: number | null; observed: number; official: boolean };
+  incomplete?: boolean;
+  scope?: 'specific';
 }
 
 export type QuotaTone = 'ok' | 'warn' | 'low';
@@ -28,6 +32,14 @@ export interface QuotaSummary {
   /** Restante de la ventana más restrictiva; `null` sin ventanas. */
   remaining: number | null;
   tone: QuotaTone | null;
+  weeklyBlocked?: boolean;
+  reasons?: Record<string, 'aged' | 'reset' | 'error' | 'missing'>;
+}
+
+export function quotaReadingLabel(summary: QuotaSummary, key?: string): string {
+  const reasons = new Set(key ? [summary.reasons?.[key]] : Object.values(summary.reasons ?? {}));
+  return [reasons.has('missing') && tr('Datos no disponibles'), reasons.has('error') && tr('Consulta fallida'), reasons.has('reset') && tr('Fecha de renovación alcanzada'), reasons.has('aged') && tr('Lectura desactualizada')].filter(Boolean).join(' · ')
+    || (!key && summary.state === 'error' ? tr('Consulta fallida') : !key && summary.state === 'empty' ? tr('Datos no disponibles') : '');
 }
 
 const clamp = (n: number) => Math.max(0, Math.min(100, n));
@@ -74,7 +86,7 @@ export interface ClaudeSnapshot {
   accountLabel: string | null;
   receivedAt: number;
   status?: string | null;
-  windows: Record<string, { usedPercent: number; resetsAt: number | null; status?: string | null }>;
+  windows: Record<string, { receivedAt?: number; usedPercent: number; resetsAt: number | null; status?: string | null }>;
 }
 
 /** Ventanas de la instantánea de Claude Code, en el orden en que llegan (5 h antes que 7 días). */
@@ -85,7 +97,7 @@ export function claudeWindows(snapshot: ClaudeSnapshot | null | undefined): Quot
     const used = num(w?.usedPercent);
     if (used == null) continue;
     const known = CLAUDE_WINDOW[key];
-    out.push(view(key, known ? known.label() : key, used, w.resetsAt, known?.mins ?? null));
+    out.push({ ...view(key, known ? known.label() : key, used, w.resetsAt, known?.mins ?? null), receivedAt: w.receivedAt ?? snapshot.receivedAt, ...(key !== 'five_hour' && key !== 'seven_day' ? { scope: 'specific' as const } : {}) });
   }
   return out;
 }
@@ -93,7 +105,7 @@ export function claudeWindows(snapshot: ClaudeSnapshot | null | undefined): Quot
 interface CodexWindow { usedPercent?: unknown; windowDurationMins?: unknown; resetsAt?: unknown }
 
 /** Acepta la respuesta de `account/rateLimits/read` y la notificación `updated` (ambas `{ rateLimits }`). */
-export function codexWindows(data: unknown): QuotaWindowView[] {
+export function codexWindows(data: unknown, strict = false): QuotaWindowView[] {
   if (!data || typeof data !== 'object') return [];
   const raw = data as Record<string, unknown>;
   const snap = (raw.rateLimits && typeof raw.rateLimits === 'object' ? raw.rateLimits : raw) as { primary?: CodexWindow | null; secondary?: CodexWindow | null };
@@ -101,7 +113,7 @@ export function codexWindows(data: unknown): QuotaWindowView[] {
   for (const key of ['primary', 'secondary'] as const) {
     const w = snap[key];
     const used = num(w?.usedPercent);
-    if (!w || used == null) continue;
+    if (!w || used == null || strict && (used < 0 || used > 100 || !Number.isSafeInteger(w.resetsAt))) continue;
     const mins = num(w.windowDurationMins);
     out.push(view(key, windowLabel(mins), used, w.resetsAt, mins));
   }
@@ -119,11 +131,93 @@ export function codexPlan(data: unknown): { planType?: string; credits?: { hasCr
 }
 
 export function summarize(windows: QuotaWindowView[], opts: { loading?: boolean; error?: boolean; now: number }): QuotaSummary {
-  if (!windows.length) {
-    const state: QuotaState = opts.loading ? 'loading' : opts.error ? 'error' : 'empty';
-    return { state, windows, remaining: null, tone: null };
+  const reasons: NonNullable<QuotaSummary['reasons']> = {};
+  for (const w of windows) {
+    const reset = w.exhausted?.resetsAt ?? w.resetsAt;
+    const reason = opts.error ? 'error' : w.incomplete ? 'missing' : reset != null && reset * 1000 <= opts.now ? 'reset' : w.receivedAt != null && opts.now - w.receivedAt > 10 * 60_000 ? 'aged' : null;
+    if (reason) reasons[w.key] = reason;
   }
-  const remaining = Math.min(...windows.map((w) => w.remaining));
-  const stale = windows.some((w) => w.resetsAt != null && w.resetsAt * 1000 < opts.now);
-  return { state: stale ? 'stale' : 'fresh', windows, remaining, tone: quotaTone(remaining) };
+  const general = windows.filter((w) => w.scope !== 'specific');
+  if (!general.length) {
+    const state: QuotaState = opts.loading ? 'loading' : opts.error ? 'error' : 'empty';
+    return { state, windows, remaining: null, tone: null, ...(Object.keys(reasons).length ? { reasons } : {}) };
+  }
+  const remaining = Math.min(...general.map((w) => w.remaining));
+  const weeklyBlocked = general.some((w) => w.windowDurationMins === 10080 && w.remaining === 0);
+  if (weeklyBlocked && !general.some(w => w.windowDurationMins === 300)) {
+    const key = 'unmeasured-five-hour';
+    windows = [{ key, label: windowLabel(300), windowDurationMins: 300, resetsAt: null, usedPercent: null, remaining: 0, incomplete: true }, ...windows];
+    reasons[key] = 'missing';
+  }
+  return { state: Object.keys(reasons).length ? 'stale' : 'fresh', windows, remaining, tone: quotaTone(remaining), weeklyBlocked, reasons };
+}
+
+/** Eventos de cuentas o ventanas distintas no se pisan aunque lleguen fuera de orden. */
+export function mergeClaudeSnapshots(current: unknown, incoming: unknown): Record<string, ClaudeSnapshot> {
+  const out = { ...(current && typeof current === 'object' ? current as Record<string, ClaudeSnapshot> : {}) };
+  if (!incoming || typeof incoming !== 'object') return out;
+  for (const [account, next] of Object.entries(incoming as Record<string, ClaudeSnapshot>)) {
+    if (!next?.windows || typeof next.receivedAt !== 'number') continue;
+    const old = out[account];
+    const windows = { ...old?.windows };
+    for (const [key, w] of Object.entries(next.windows)) if (w && num(w.usedPercent) != null && (!windows[key] || (
+      (w.receivedAt ?? next.receivedAt) >= (windows[key].receivedAt ?? old?.receivedAt ?? 0)
+      && (windows[key].resetsAt == null || w.resetsAt != null && w.resetsAt >= windows[key].resetsAt)
+      && !(windows[key].usedPercent >= 100 && w.usedPercent < 100 && (w.receivedAt ?? next.receivedAt) <= (windows[key].receivedAt ?? old?.receivedAt ?? 0))
+    ))) windows[key] = w;
+    out[account] = { ...(!old || next.receivedAt >= old.receivedAt ? next : old), windows };
+  }
+  return out;
+}
+
+
+/** Conserva la evidencia de agotamiento separada del último porcentaje medido. */
+export function mergeCodexWindows(
+  previous: QuotaWindowView[], data: unknown, now: number,
+  source: { official: boolean; observed: number; partial?: boolean } = { official: true, observed: now },
+): QuotaWindowView[] {
+  const ordinaryAllowed = source.official && (data as Record<string, unknown> | null)?.ordinaryUsageAllowed === true;
+  const next = new Map(previous.map((w) => [w.windowDurationMins ?? w.key, { ...w, incomplete: source.partial ? w.incomplete : true }]));
+  for (const w of codexWindows(data)) {
+    const key = w.windowDurationMins ?? w.key;
+    const old = next.get(key);
+    const exhausted = old?.exhausted;
+    if (old?.resetsAt != null && (w.resetsAt == null || w.resetsAt < old.resetsAt)) continue;
+    const canRecover = exhausted && ordinaryAllowed && w.remaining > 0 && w.resetsAt != null && w.resetsAt * 1000 > now
+      && (exhausted.resetsAt == null || w.resetsAt > exhausted.resetsAt
+        || w.resetsAt === exhausted.resetsAt && source.observed > exhausted.observed);
+    // Repetir una notificación del mismo agotamiento no cambia la vigencia de su evidencia.
+    const evidence = canRecover ? undefined : w.remaining === 0 && (!exhausted || exhausted.resetsAt !== w.resetsAt || source.official && !exhausted.official)
+      ? { resetsAt: w.resetsAt, observed: source.observed, official: source.official } : exhausted;
+    if (source.partial && old && old.usedPercent === w.usedPercent && old.resetsAt === w.resetsAt && old.exhausted === evidence) continue;
+    next.set(key, {
+      ...w, key: w.windowDurationMins == null ? w.key : String(w.windowDurationMins),
+      remaining: evidence ? 0 : w.remaining, receivedAt: now, incomplete: false, exhausted: evidence,
+    });
+  }
+  return [...next.values()]
+    .sort((a, b) => (a.windowDurationMins ?? Infinity) - (b.windowDurationMins ?? Infinity));
+}
+
+export function quotaBarLabel(w: QuotaWindowView, stale?: string, blocked = false): string {
+  const remaining = blocked ? 0 : w.remaining;
+  return [w.label, tr('{pct} restante', { pct: formatQuotaPercent(remaining) }), stale, blocked && tr('Límite alcanzado')].filter(Boolean).join(' · ');
+}
+
+export function completeCodexReading(data: Record<string, unknown>, now: number): boolean {
+  if (typeof data.accountId !== 'string' || !data.accountId || typeof data.ordinaryUsageAllowed !== 'boolean') return false;
+  const windows = codexWindows(data, true);
+  return [300, 10080].every(mins => windows.some(w => w.windowDurationMins === mins && w.resetsAt != null && w.resetsAt * 1000 > now));
+}
+
+export function olderCodexCycle(data: Record<string, unknown>, previous: QuotaWindowView[]): boolean {
+  return codexWindows(data).some(w => previous.some(old => old.windowDurationMins === w.windowDurationMins
+    && old.resetsAt != null && w.resetsAt != null && w.resetsAt < old.resetsAt));
+}
+
+export function codexRecoveryConfirmed(data: Record<string, unknown> | null, blockedUntil: number, now: number, providerAccountId: string): boolean {
+  if (data?.ordinaryUsageAllowed !== true || data.accountId !== providerAccountId) return false;
+  const valid = codexWindows(data, true).filter((w) => w.remaining > 0 && w.resetsAt != null && w.resetsAt * 1000 > now);
+  return valid.some((w) => w.windowDurationMins === 300 && w.resetsAt! > blockedUntil)
+    && valid.some((w) => w.windowDurationMins === 10080);
 }

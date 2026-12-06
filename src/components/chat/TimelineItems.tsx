@@ -1,4 +1,4 @@
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   Check,
   ChevronRight,
@@ -26,22 +26,20 @@ import { openVisualTab } from '../../lib/visual/tabs';
 import { toolVisuals } from '../../lib/visual/tool';
 import { VISUAL_LABEL } from '../../lib/visual/types';
 import { asText, basename, displayCommand, fmtDuration, relativeTo } from '../../lib/format';
-import { diffLines, diffStats, parseUnified, type DiffLine } from '../../lib/diff';
+import { TURN_DIFF_PATH, type DiffLine } from '../../lib/diff';
+import { changeInfo, changeLines, resolveTurnChanges } from '../../lib/changes';
+import { ChangeStats, turnDiffTitle } from '../panel/ChangeStats';
 import { activeRoot, useStore } from '../../state/store';
 import { RevealStep } from '../../lib/conversationFind';
 import { openFileTab, Markdown } from './Markdown';
 import { tr, useTr } from '../../i18n';
 
-export function changeLines(ch: FileChange) {
-  if (ch.diff) return parseUnified(ch.diff);
-  if (ch.newText != null) return diffLines(ch.oldText ?? '', ch.newText ?? '');
-  return [];
-}
+export { changeLines } from '../../lib/changes';
 
 export function openDiffTab(ch: FileChange) {
   const s = useStore.getState();
   const root = activeRoot(s);
-  s.openTab({ id: `diff:${ch.path}:${(ch.diff ?? ch.newText ?? '').length}`, kind: 'diff', title: basename(ch.path), payload: { change: ch, root } });
+  s.openTab({ id: `diff:${ch.path}:${(ch.diff ?? ch.newText ?? '').length}`, kind: 'diff', title: ch.path === TURN_DIFF_PATH ? turnDiffTitle(changeInfo(ch)) : basename(ch.path), payload: { change: ch, root } });
 }
 
 export function openTerminalTab(item: TimelineItem) {
@@ -85,6 +83,9 @@ export function Step({
   defaultOpen?: boolean;
 }) {
   const [open, setOpen] = useState(defaultOpen);
+  const systemReduced = useReducedMotion();
+  const reduced = systemReduced || typeof document !== 'undefined' &&
+    (document.documentElement.dataset.intensity === 'reduced' || document.documentElement.dataset.animations === 'off');
   const reveal = useContext(RevealStep);
   const expanded = open || reveal;
   const expandable = !!children;
@@ -117,7 +118,7 @@ export function Step({
             initial={reveal ? false : { height: 0, opacity: 0 }}
             animate={{ height: 'auto', opacity: 1 }}
             exit={{ height: 0, opacity: 0 }}
-            transition={reveal ? { duration: 0 } : { type: 'spring', bounce: 0, duration: 0.32 }}
+            transition={reveal || reduced ? { duration: 0 } : { type: 'spring', bounce: 0, duration: 0.32 }}
             className="overflow-hidden"
           >
             <div className="step-detail">{children}</div>
@@ -184,7 +185,7 @@ function toolSummary(item: TimelineItem): { title: ReactNode; path?: string; ico
 /** Vista previa de un diff dentro de la conversación (las primeras líneas; el resto, en el panel). */
 function DiffPreview({ ch, root, max = 14 }: { ch: FileChange; root?: string; max?: number }) {
   const lines = useMemo(() => changeLines(ch), [ch]);
-  const s = diffStats(lines);
+  const info = changeInfo(ch);
   const shown = lines.filter((l) => l.type !== 'meta').slice(0, max);
   const rest = lines.filter((l) => l.type !== 'meta').length - shown.length;
   return (
@@ -193,8 +194,7 @@ function DiffPreview({ ch, root, max = 14 }: { ch: FileChange; root?: string; ma
         <span className="diffp-path">{relativeTo(ch.path, root)}</span>
         {ch.kind === 'add' && <span className="diffp-tag" data-tone="new">{tr('nuevo')}</span>}
         {ch.kind === 'delete' && <span className="diffp-tag" data-tone="del">{tr('eliminado')}</span>}
-        <span className="add">+{s.added}</span>
-        <span className="del">−{s.removed}</span>
+        <ChangeStats info={info} />
         <PanelRightOpen size={12} className="diffp-open" />
       </button>
       {shown.length > 0 && (
@@ -271,7 +271,7 @@ export const TimelineEntry = memo(function TimelineEntry({ item, live = false }:
       const st = useStore.getState();
       const root = activeRoot(st);
       const verb = (k: string) => (k === 'add' ? tr('Creó') : k === 'delete' ? tr('Eliminó') : k === 'write' ? tr('Escribió') : tr('Editó'));
-      const total = changes.reduce((a, c) => { const s = diffStats(changeLines(c)); return { added: a.added + s.added, removed: a.removed + s.removed }; }, { added: 0, removed: 0 });
+      const { total } = resolveTurnChanges([{ ...item, status: 'completed' }], root);
       const running = item.status === 'running';
       const title =
         changes.length === 1 ? <>{running ? tr('Editando') : verb(changes[0].kind)} <b>{basename(changes[0].path)}</b></> : <>{running ? tr('Editando {n} archivos', { n: changes.length }) : tr('Editó {n} archivos', { n: changes.length })}</>;
@@ -279,7 +279,7 @@ export const TimelineEntry = memo(function TimelineEntry({ item, live = false }:
         <Step
           icon={verbIcon(changes.length === 1 ? changes[0].kind : 'update')}
           title={<span className={running ? 'live-text' : undefined}>{title}</span>}
-          extra={<span className="step-stats"><span className="add">+{total.added}</span><span className="del">−{total.removed}</span></span>}
+          extra={<span className="step-stats"><ChangeStats info={total} /></span>}
           status={item.status}
         >
           <div className="flex flex-col gap-1.5">

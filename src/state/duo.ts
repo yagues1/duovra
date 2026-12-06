@@ -10,7 +10,7 @@ import { trBackend } from '../i18n/backend';
 import { catalogModels, useStore } from './store';
 import { permissionsFor } from '../lib/permissions';
 import {
-  duoLimits, duoModality, isTerminal, resolveRole,
+  duoLimits, duoModality, isTerminal, resolveRole, roleAgent,
   type DuoAction, type DuoConfig, type DuoModality, type DuoRole, type DuoView, type RoleResolution,
 } from '../lib/duo';
 
@@ -94,7 +94,8 @@ export const useDuo = create<DuoStore>((set, get) => ({
       return false;
     }
     const roles = duoRoles(state.settings);
-    const missing = (Object.entries(roles) as [DuoRole, RoleResolution][]).find(([, r]) => r.status !== 'ok');
+    const modality = get().modality[conversationId] ?? duoModality(state.settings);
+    const missing = (Object.entries(roles) as [DuoRole, RoleResolution][]).find(([role, r]) => (role !== 'reviewer' || modality !== 'quick') && r.status !== 'ok');
     if (missing) {
       const [, r] = missing;
       state.toast(r.status === 'loading' ? tr('Consultando los modelos de Claude Code y Codex…') : r.status === 'unavailable' ? r.reason : '', 'error');
@@ -103,11 +104,11 @@ export const useDuo = create<DuoStore>((set, get) => ({
     const pick = (r: RoleResolution) => (r.status === 'ok' ? { model: r.model.id, effort: r.effort } : { model: '', effort: null });
     const limits = duoLimits(state.settings);
     const config: DuoConfig = {
-      architect: pick(roles.architect), builder: pick(roles.builder), reviewer: pick(roles.reviewer),
+      architect: { ...pick(roles.architect), agent: roleAgent('architect', state.settings) }, builder: { ...pick(roles.builder), agent: roleAgent('builder', state.settings) }, reviewer: { ...pick(roles.reviewer), agent: roleAgent('reviewer', state.settings) },
       ...limits,
       builderPermissions: permissionsFor(conv, 'codex', state.settings),
+      claudePermissions: permissionsFor(conv, 'claude', state.settings),
     };
-    const modality = get().modality[conversationId] ?? duoModality(state.settings);
     set((s) => ({ busy: { ...s.busy, [conversationId]: true } }));
     try {
       const view = await api.duoStart({ conversationId, text, modality, config });
@@ -148,12 +149,11 @@ export function activeDuo(views: DuoView[] | undefined): DuoView | undefined {
 export function duoRoles(settings: Record<string, unknown>): Record<DuoRole, RoleResolution> {
   const s = useStore.getState();
   const claude = s.catalogs.claude;
-  const codex = s.catalogs.codex;
   const models = (c: typeof claude) => (!c || c === 'loading' ? null : 'error' in c ? [] : catalogModels(c));
   return {
-    architect: resolveRole('architect', models(claude), settings),
-    builder: resolveRole('builder', models(codex), settings),
-    reviewer: resolveRole('reviewer', models(claude), settings),
+    architect: resolveRole('architect', models(s.catalogs[roleAgent('architect', settings)]), settings),
+    builder: resolveRole('builder', models(s.catalogs[roleAgent('builder', settings)]), settings),
+    reviewer: resolveRole('reviewer', models(s.catalogs[roleAgent('reviewer', settings)]), settings),
   };
 }
 

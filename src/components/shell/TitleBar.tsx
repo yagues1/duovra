@@ -1,10 +1,9 @@
 import { ChevronDown, ChevronRight, Folder, FolderPlus, GitBranch, MessageSquare, PanelRight, Check, Settings2 } from 'lucide-react';
-import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { isListed, useStore } from '../../state/store';
 import { Popover, MenuItem, MenuSeparator, MenuLabel } from '../ui/Popover';
 import { WindowControls } from './WindowControls';
 import { basename, displayTitle } from '../../lib/format';
-import { useLayout } from '../../hooks/useLayout';
 import duovraMark from '../../assets/duovra-mark.svg';
 import { tr } from '../../i18n';
 
@@ -30,7 +29,6 @@ export function TitleBar() {
   const selectProject = useStore((s) => s.selectProject);
   const selectConversation = useStore((s) => s.selectConversation);
   const addProject = useStore((s) => s.addProject);
-  const layout = useLayout();
   const panel = useStore((s) => s.panel);
   const togglePanel = useStore((s) => s.togglePanel);
   const [open, setOpen] = useState(false);
@@ -52,8 +50,7 @@ export function TitleBar() {
   const header = useRef<HTMLElement>(null);
   const leading = useRef<HTMLDivElement>(null);
   const trailing = useRef<HTMLDivElement>(null);
-  const inlinePanel = view === 'chat' && panel.open && layout.panelMode === 'inline';
-  const place = useCenteredCapsule(header, leading, trailing, layout.sidebarW, inlinePanel ? layout.panelW : 0, `${project?.name}${worktree?.label}${location}`);
+  useCenteredCapsule(header, leading, trailing, capsule, view, !!project);
   const projectName = project ? project.name : tr('Sin proyecto');
   // En el directorio principal no se repite nada: la cápsula solo nombra el worktree cuando hay uno activo.
   const spaceName = worktree && view === 'chat' ? worktree.label : null;
@@ -75,7 +72,7 @@ export function TitleBar() {
       </div>
 
       {/* Cápsula central: proyecto › worktree › conversación. Cada tramo es un `.capsule-seg`. */}
-      <div className="titlebar-center" style={place} data-placed={place ? '' : undefined}>
+      <div className="titlebar-center" >
         <button
           ref={capsule}
           className="title-capsule"
@@ -208,29 +205,29 @@ const GAP = 12;
 const MIN_CENTERED = 220;
 function useCenteredCapsule(
   header: React.RefObject<HTMLElement | null>, left: React.RefObject<HTMLElement | null>, right: React.RefObject<HTMLElement | null>,
-  sidebarW: number, panelW: number, content: string,
-): CSSProperties | undefined {
-  const [style, setStyle] = useState<CSSProperties>();
+  capsule: React.RefObject<HTMLElement | null>, view: string, hasProject: boolean,
+) {
   useLayoutEffect(() => {
     const bar = header.current;
-    if (!bar) return;
+    const target = capsule.current?.parentElement;
+    if (!bar || !target) return;
+    const main = document.getElementById('workspace-main');
     const measure = () => {
       const box = bar.getBoundingClientRect();
       const start = (left.current?.getBoundingClientRect().right ?? box.left) - box.left + GAP;
       const end = (right.current?.getBoundingClientRect().left ?? box.right) - box.left - GAP;
-      const center = (sidebarW + box.width - panelW) / 2;
-      const half = Math.min(center - start, end - center);
-      const next = half * 2 >= MIN_CENTERED
-        ? { left: center, maxWidth: half * 2 }
-        : { left: (start + end) / 2, maxWidth: Math.max(0, end - start) };
-      setStyle((prev) => prev && prev.left === next.left && prev.maxWidth === next.maxWidth ? prev : next);
+      const bounds = main?.getBoundingClientRect() ?? box;
+      const center = bounds.left + bounds.width / 2 - box.left;
+      const available = Math.max(0, end - start);
+      const halfMin = Math.min(available, MIN_CENTERED) / 2;
+      const clamped = Math.max(start + halfMin, Math.min(end - halfMin, center));
+      target.dataset.placed = '';
+      target.style.left = `${clamped}px`;
+      target.style.maxWidth = `${Math.max(0, 2 * Math.min(clamped - start, end - clamped))}px`;
     };
     measure();
     const observer = new ResizeObserver(measure);
-    observer.observe(bar);
-    if (left.current) observer.observe(left.current);
-    if (right.current) observer.observe(right.current);
+    for (const element of [bar, left.current, right.current, main]) if (element) observer.observe(element);
     return () => observer.disconnect();
-  }, [header, left, right, sidebarW, panelW, content]);
-  return style;
+  }, [header, left, right, capsule, view, hasProject]);
 }

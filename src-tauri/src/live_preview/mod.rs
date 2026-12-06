@@ -41,6 +41,7 @@ const INTERNAL_HOSTS: [&str; 3] = ["tauri.localhost", "ipc.localhost", "asset.lo
 
 /// Eventos CDP suscritos. Sin `Network` no habría tiempos ni estados; no se leen cuerpos ni cabeceras.
 const EVENTS: &[&str] = &[
+    "DOM.documentUpdated",
     "Runtime.consoleAPICalled",
     "Runtime.exceptionThrown",
     "Log.entryAdded",
@@ -175,17 +176,23 @@ impl Data {
 }
 
 pub struct Preview {
+    instance_epoch: u64,
+    summary_revision: AtomicU64,
     label: String,
     security: AtomicU8,
     allowed_hosts: Mutex<HashSet<String>>,
     data: Mutex<Data>,
     detached: AtomicBool,
     inspecting: AtomicBool,
+    selecting: AtomicBool,
     mobile: AtomicBool,
     selected: Mutex<Option<i64>>,
+    document: AtomicU64,
+    generation: AtomicU64,
     /// Último aviso de posición aplicado: las órdenes llegan por hilos distintos y una antigua
     /// (p. ej. «ocultar» de una vista ya sustituida) no debe pisar a una posterior.
     bounds_seq: AtomicU64,
+    capture_gate: tokio::sync::Mutex<()>,
 }
 
 #[derive(Default)]
@@ -193,7 +200,7 @@ pub struct LivePreview {
     previews: Mutex<HashMap<String, Arc<Preview>>>,
     /// Orden de uso (el último es el más reciente), para no mantener demasiadas WebViews vivas.
     order: Mutex<Vec<String>>,
-    pending: Mutex<HashSet<String>>,
+    pending: Mutex<HashMap<(String, Option<u64>), Value>>,
     /// Serializa la creación y el cierre de vistas: dos aperturas seguidas, o un cierre mientras
     /// se crea, no pueden dejar WebViews duplicadas ni huérfanas.
     lifecycle: tokio::sync::Mutex<()>,
@@ -317,41 +324,57 @@ impl LivePreview {
         order.push(space.to_string());
     }
 
-    /// Avisa a la interfaz de un cambio (coalescido: como mucho uno cada 150 ms por espacio).
-    fn changed(app: &AppHandle, space: &str) {
+    fn emit_summary(app: &AppHandle, space: &str, summary: &Value) {
+        let _ = app.emit_to("main", "live-preview://changed", summary);
+        let _ = app.emit_to(format!("lpbar-{space}").as_str(), "live-preview://changed", summary);
+    }
+
+    /// Coalescencia por instancia. La tarea retrasada solo entrega una instantánea ya capturada.
+    fn changed(app: &AppHandle, space: &str, preview: Option<&Preview>) {
         let lp = app.state::<LivePreview>();
-        if !lp.pending.lock().insert(space.to_string()) {
-            return;
-        }
+        if preview.is_some_and(|p| p.security.load(Ordering::SeqCst) != SECURITY_READY) { return; }
+        let key = (space.to_string(), preview.map(|p| p.instance_epoch));
+        let mut pending = lp.pending.lock();
+        let summary = lp.snapshot(space, preview);
+        if pending.insert(key.clone(), summary).is_some() { return; }
+        drop(pending);
         let app = app.clone();
-        let space = space.to_string();
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_millis(150)).await;
-            let lp = app.state::<LivePreview>();
-            lp.pending.lock().remove(&space);
-            let summary = lp.summary(&space);
-            let _ = app.emit_to("main", "live-preview://changed", &summary);
-            let _ = app.emit_to(format!("lpbar-{space}").as_str(), "live-preview://changed", &summary);
+            let summary = app.state::<LivePreview>().pending.lock().remove(&key);
+            if let Some(summary) = summary { Self::emit_summary(&app, &key.0, &summary); }
         });
     }
 
+    fn selection_changed(app: &AppHandle, space: &str, preview: &Preview) {
+        let summary = app.state::<LivePreview>().snapshot(space, Some(preview));
+        Self::emit_summary(app, space, &summary);
+    }
+
     fn summary(&self, space: &str) -> Value {
+        self.snapshot(space, self.get(space).filter(|p| p.security.load(Ordering::SeqCst) == SECURITY_READY).as_deref())
+    }
+
+    fn snapshot(&self, space: &str, preview: Option<&Preview>) -> Value {
         let server = self.servers.view(space).map(|s| json!({
             "running": s.running, "urls": s.urls, "exitCode": s.exit_code, "command": s.command, "lineCount": s.lines.len(), "revision": s.revision,
         }));
-        let Some(p) = self.get(space).filter(|p| p.security.load(Ordering::SeqCst) == SECURITY_READY) else {
-            return json!({ "space": space, "alive": false, "server": server });
-        };
+        let Some(p) = preview else { return json!({ "space": space, "alive": false, "serverOnly": true, "server": server }); };
         let d = p.data.lock();
         json!({
             "space": space,
             "alive": true,
+            "instance": p.label, "instanceEpoch": p.instance_epoch,
+            "summaryRevision": p.summary_revision.fetch_add(1, Ordering::SeqCst) + 1,
+            "document": p.document.load(Ordering::SeqCst),
+            "generation": p.generation.load(Ordering::SeqCst),
             "nav": d.nav,
             "counts": { "errors": d.errors, "warnings": d.warnings, "failed": d.failed },
             "seq": d.seq,
             "notices": d.notices,
             "detached": p.detached.load(Ordering::SeqCst),
             "inspecting": p.inspecting.load(Ordering::SeqCst),
+            "selecting": p.selecting.load(Ordering::SeqCst),
             "mobile": p.mobile.load(Ordering::SeqCst),
             "server": server,
         })
@@ -415,11 +438,7 @@ fn on_event(app: &AppHandle, space: &str, preview: &Arc<Preview>, name: &str, pa
             let _guard = lp.lifecycle.lock().await;
             // Un evento atrasado de una vista cerrada jamás debe destruir su sustituta.
             if lp.get(&space).is_some_and(|p| Arc::ptr_eq(&p, &preview)) {
-                destroy(&app, &space);
-                let _ = app.emit_to("main", "live-preview://element", json!({
-                    "space": space, "error": "No se pudo denegar un permiso. Se cerró Live Preview."
-                }));
-                LivePreview::changed(&app, &space);
+                destroy_with_error(&app, &space, Some("No se pudo denegar un permiso. Se cerró Live Preview."));
             }
         });
         return;
@@ -427,9 +446,11 @@ fn on_event(app: &AppHandle, space: &str, preview: &Arc<Preview>, name: &str, pa
     if preview.security.load(Ordering::SeqCst) == SECURITY_FAILED {
         return;
     }
+    let mut document_changed=false;
     {
         let mut d = preview.data.lock();
         match name {
+            "DOM.documentUpdated" => { invalidate_document(&preview); document_changed=true; }
             "Runtime.consoleAPICalled" => {
                 let kind = params.get("type").and_then(Value::as_str).unwrap_or("log");
                 let level = match kind { "error" | "assert" => "error", "warning" => "warn", "info" => "info", "debug" => "debug", _ => "log" };
@@ -470,6 +491,7 @@ fn on_event(app: &AppHandle, space: &str, preview: &Arc<Preview>, name: &str, pa
                     && str_of(&params, "loaderId").as_deref() == Some(id.as_str())
                     && d.main_frame.is_some() && str_of(&params, "frameId") == d.main_frame;
                 if navigation {
+                    invalidate_document(&preview); document_changed=true;
                     d.main_request = Some(id.clone());
                     d.nav.error = None;
                 }
@@ -541,23 +563,32 @@ fn on_event(app: &AppHandle, space: &str, preview: &Arc<Preview>, name: &str, pa
             "Overlay.inspectNodeRequested" => {
                 drop(d);
                 if let Some(node) = params.get("backendNodeId").and_then(Value::as_i64) {
-                    preview.inspecting.store(false, Ordering::SeqCst);
+                    let identity = (preview.label.clone(), preview.document.load(Ordering::SeqCst), preview.generation.load(Ordering::SeqCst));
+                    if !preview.inspecting.swap(false, Ordering::SeqCst) { return; }
                     let app = app.clone();
                     let space = space.to_string();
                     tauri::async_runtime::spawn(async move {
-                        let result = select_node(&app, &space, node).await;
+                        let result = select_node(&app, &space, node, identity.clone()).await;
                         if let Err(e) = result {
-                            let _ = app.emit_to("main", "live-preview://element", json!({ "space": space, "error": e.to_string() }));
+                            let _ = app.emit_to("main", "live-preview://element", json!({ "space": space, "instance": identity.0, "document": identity.1, "generation": identity.2, "error": e.to_string() }));
                         }
                     });
                 }
-                LivePreview::changed(app, space);
+                LivePreview::changed(app, space, Some(&preview));
                 return;
             }
             _ => return,
         }
     }
-    LivePreview::changed(app, space);
+    if document_changed { LivePreview::selection_changed(app, space, preview); } else { LivePreview::changed(app, space, Some(&preview)); }
+}
+
+fn invalidate_document(preview: &Preview) {
+    preview.document.fetch_add(1,Ordering::SeqCst);
+    preview.generation.fetch_add(1,Ordering::SeqCst);
+    preview.inspecting.store(false,Ordering::SeqCst);
+    preview.selecting.store(false,Ordering::SeqCst);
+    *preview.selected.lock()=None;
 }
 
 fn push_console(d: &mut Data, level: &str, origin: &'static str, text: &str, frame: Option<&Value>, stack: Option<String>) {
@@ -652,24 +683,24 @@ async fn create(app: &AppHandle, space: &str, bounds: &Bounds) -> Result<Arc<Pre
     };
     for old in evict {
         destroy(app, &old);
-        // Sin este aviso, la interfaz de ese espacio seguiría creyendo que su página existe y
-        // mostraría un hueco vacío al volver a él.
-        LivePreview::changed(app, &old);
     }
 
     // Etiqueta única por creación: cerrar y volver a abrir enseguida no choca con la WebView
     // anterior, cuyo cierre nativo puede no haber terminado todavía.
     let generation = lp.generation.fetch_add(1, Ordering::SeqCst) + 1;
     let preview = Arc::new(Preview {
+        instance_epoch: generation, summary_revision: AtomicU64::new(0),
         label: format!("lp-{space}-{generation}"),
         security: AtomicU8::new(SECURITY_PENDING),
         allowed_hosts: Mutex::new(HashSet::new()),
         data: Mutex::new(Data::default()),
         detached: AtomicBool::new(false),
         inspecting: AtomicBool::new(false),
+        selecting: AtomicBool::new(false),
         mobile: AtomicBool::new(false),
-        selected: Mutex::new(None),
+        selected: Mutex::new(None), document: AtomicU64::new(0), generation: AtomicU64::new(0),
         bounds_seq: AtomicU64::new(0),
+        capture_gate: tokio::sync::Mutex::new(()),
     });
     let (position, size) = logical_bounds(app, bounds)?;
     let window = app.get_window("main").ok_or_else(|| anyhow!("Ventana principal no disponible."))?;
@@ -708,7 +739,7 @@ async fn create(app: &AppHandle, space: &str, bounds: &Bounds) -> Result<Arc<Pre
             };
             if !allowed {
                 nav_preview.data.lock().notice("navigation", cut(url.as_str(), 600));
-                LivePreview::changed(&nav_app, &nav_space);
+                LivePreview::changed(&nav_app, &nav_space, Some(&nav_preview));
             }
             allowed
         })
@@ -716,13 +747,13 @@ async fn create(app: &AppHandle, space: &str, bounds: &Bounds) -> Result<Arc<Pre
             // Nunca se crean ventanas ni se navega por iniciativa de la página: se avisa y el
             // usuario decide (abrir aquí o en el navegador).
             win_preview.data.lock().notice("popup", cut(url.as_str(), 600));
-            LivePreview::changed(&win_app, &win_space);
+            LivePreview::changed(&win_app, &win_space, Some(&win_preview));
             NewWindowResponse::Deny
         })
         .on_download(move |webview, event| {
             if let DownloadEvent::Requested { url, .. } = event {
                 dl_preview.data.lock().notice("download", redact_url(url.as_str()));
-                LivePreview::changed(webview.app_handle(), &dl_space);
+                LivePreview::changed(webview.app_handle(), &dl_space, Some(&dl_preview));
             }
             false
         })
@@ -747,12 +778,12 @@ async fn create(app: &AppHandle, space: &str, bounds: &Bounds) -> Result<Arc<Pre
                         return;
                     }
                 }
-                LivePreview::changed(&app, &space);
+                LivePreview::changed(&app, &space, Some(&preview));
             });
         })
         .on_document_title_changed(move |webview, title| {
             title_preview.data.lock().nav.title = cut(&title, 200);
-            LivePreview::changed(webview.app_handle(), &title_space);
+            LivePreview::changed(webview.app_handle(), &title_space, Some(&title_preview));
         });
 
     let webview = window.add_child(builder, position, size)?;
@@ -802,13 +833,19 @@ async fn attach_devtools(app: &AppHandle, space: &str, preview: &Arc<Preview>, w
     Ok(())
 }
 
-fn destroy(app: &AppHandle, space: &str) {
+fn destroy(app: &AppHandle, space: &str) { destroy_with_error(app, space, None); }
+
+fn destroy_with_error(app: &AppHandle, space: &str, error: Option<&str>) {
     let lp = app.state::<LivePreview>();
     let Some(preview) = lp.previews.lock().remove(space) else { return };
     forget_bar(&format!("lpbar-{space}"));
     // Incluso si el cierre nativo tarda o falla, la vista retirada no admite
     // navegación nueva ni eventos que puedan confundirse con su sustituta.
     preview.security.store(SECURITY_FAILED, Ordering::SeqCst);
+    let mut summary = lp.snapshot(space, Some(&preview));
+    summary["alive"] = json!(false);
+    if let Some(error) = error { summary["error"] = json!(error); }
+    LivePreview::emit_summary(app, space, &summary);
     lp.order.lock().retain(|s| s != space);
     if let Some(webview) = app.get_webview(&preview.label) {
         let _ = webview.close();
@@ -872,6 +909,8 @@ pub async fn live_preview_open(app: AppHandle, space: String, url: String, exter
         preview.allowed_hosts.lock().insert(host);
     }
     let webview = webview_of(&app, &preview).map_err(err)?;
+    invalidate_document(&preview);
+    LivePreview::selection_changed(&app, &space, &preview);
     webview.navigate(url).map_err(err)?;
     Ok(app.state::<LivePreview>().summary(&space))
 }
@@ -905,7 +944,8 @@ pub async fn live_preview_bounds(app: AppHandle, space: String, bounds: Option<B
 
 #[tauri::command]
 pub async fn live_preview_action(app: AppHandle, space: String, action: String) -> Res<()> {
-    let (_, webview) = preview_of(&app, &space).map_err(err)?;
+    let (preview, webview) = preview_of(&app, &space).map_err(err)?;
+    if matches!(action.as_str(),"reload" | "back" | "forward") { invalidate_document(&preview); LivePreview::selection_changed(&app, &space, &preview); }
     match action.as_str() {
         "reload" => webview.reload().map_err(err),
         "back" | "forward" | "stop" => cdp::history(&webview, &action).map_err(err),
@@ -921,17 +961,23 @@ pub async fn live_preview_allow(app: AppHandle, space: String, url: String) -> R
     if let Some(host) = url.host_str() {
         preview.allowed_hosts.lock().insert(host.to_string());
     }
+    invalidate_document(&preview);
+    LivePreview::selection_changed(&app, &space, &preview);
     webview.navigate(url).map_err(err)
 }
 
 #[tauri::command]
-pub async fn live_preview_close(app: AppHandle, space: String) -> Res<()> {
+pub async fn live_preview_close(app: AppHandle, space: String, instance: Option<String>) -> Res<()> {
     valid_space(&space).map_err(err)?;
     let lp = app.state::<LivePreview>();
+    let expected = instance.or_else(|| lp.get(&space).map(|preview| preview.label.clone()));
     let _guard = lp.lifecycle.lock().await;
+    if let Some(expected) = expected {
+        if lp.get(&space).is_some_and(|preview| preview.label != expected) { return Ok(()); }
+    }
     destroy(&app, &space);
     app.state::<LivePreview>().servers.forget(&space);
-    LivePreview::changed(&app, &space);
+    LivePreview::changed(&app, &space, None);
     Ok(())
 }
 
@@ -963,8 +1009,9 @@ pub fn live_preview_clear(app: AppHandle, space: String, what: String) -> Res<()
             "notices" => d.notices.clear(),
             _ => {}
         }
+        drop(d);
+        LivePreview::changed(&app, &space, Some(&p));
     }
-    LivePreview::changed(&app, &space);
     Ok(())
 }
 
@@ -978,18 +1025,32 @@ fn highlight() -> Value {
 #[tauri::command]
 pub async fn live_preview_inspect(app: AppHandle, space: String, on: bool) -> Res<()> {
     let (preview, webview) = preview_of(&app, &space).map_err(err)?;
-    if on {
-        cdp::call(&webview, "DOM.enable", json!({})).await.map_err(err)?;
-        cdp::call(&webview, "Overlay.enable", json!({})).await.map_err(err)?;
-        cdp::call(&webview, "Overlay.setInspectMode", json!({ "mode": "searchForNode", "highlightConfig": highlight() })).await.map_err(err)?;
+    let generation = preview.generation.fetch_add(1, Ordering::SeqCst) + 1;
+    preview.inspecting.store(on, Ordering::SeqCst);
+    preview.selecting.store(false, Ordering::SeqCst);
+    *preview.selected.lock() = None;
+    LivePreview::selection_changed(&app, &space, &preview);
+    let result: Result<()> = async { if on {
+        cdp::call(&webview, "DOM.enable", json!({})).await?;
+        cdp::call(&webview, "Overlay.enable", json!({})).await?;
+        cdp::call(&webview, "Overlay.setInspectMode", json!({ "mode": "searchForNode", "highlightConfig": highlight() })).await?;
         let _ = webview.set_focus();
     } else {
         let _ = cdp::call(&webview, "Overlay.setInspectMode", json!({ "mode": "none", "highlightConfig": highlight() })).await;
         let _ = cdp::call(&webview, "Overlay.hideHighlight", json!({})).await;
         *preview.selected.lock() = None;
+    } Ok(()) }.await;
+    if let Err(error)=result {
+        if generation==preview.generation.load(Ordering::SeqCst) {
+            preview.generation.fetch_add(1, Ordering::SeqCst);
+            preview.inspecting.store(false,Ordering::SeqCst);
+            LivePreview::selection_changed(&app, &space, &preview);
+        }
+        return Err(err(error));
     }
+    if generation != preview.generation.load(Ordering::SeqCst) { return Ok(()); }
     preview.inspecting.store(on, Ordering::SeqCst);
-    LivePreview::changed(&app, &space);
+    LivePreview::changed(&app, &space, Some(&preview));
     Ok(())
 }
 
@@ -1012,14 +1073,19 @@ async fn describe(webview: &Webview, node: i64) -> Result<Value> {
     Ok(value)
 }
 
-async fn select_node(app: &AppHandle, space: &str, node: i64) -> Result<()> {
+async fn select_node(app: &AppHandle, space: &str, node: i64, identity: (String, u64, u64)) -> Result<()> {
     let (preview, webview) = preview_of(app, space)?;
+    let valid = || preview.label == identity.0 && preview.document.load(Ordering::SeqCst) == identity.1 && preview.generation.load(Ordering::SeqCst) == identity.2
+        && app.state::<LivePreview>().get(space).is_some_and(|p| Arc::ptr_eq(&p, &preview));
+    if !valid() { return Ok(()); }
     let _ = cdp::call(&webview, "Overlay.setInspectMode", json!({ "mode": "none", "highlightConfig": highlight() })).await;
     let info = describe(&webview, node).await?;
+    if !valid() { return Ok(()); }
     let _ = cdp::call(&webview, "Overlay.highlightNode", json!({ "highlightConfig": highlight(), "backendNodeId": node })).await;
+    if !valid() { return Ok(()); }
     *preview.selected.lock() = Some(node);
-    let _ = app.emit_to("main", "live-preview://element", json!({ "space": space, "node": node, "info": info }));
-    LivePreview::changed(app, space);
+    let _ = app.emit_to("main", "live-preview://element", json!({ "space": space, "instance": identity.0, "document": identity.1, "generation": identity.2, "node": node, "info": info }));
+    LivePreview::changed(app, space, Some(&preview));
     Ok(())
 }
 
@@ -1027,9 +1093,17 @@ async fn select_node(app: &AppHandle, space: &str, node: i64) -> Result<()> {
 #[tauri::command]
 pub async fn live_preview_select_relative(app: AppHandle, space: String, direction: String) -> Res<()> {
     let (preview, webview) = preview_of(&app, &space).map_err(err)?;
+    let document=preview.document.load(Ordering::SeqCst);
     let node = preview.selected.lock().ok_or("No hay ningún elemento seleccionado.")?;
+    let generation=preview.generation.fetch_add(1,Ordering::SeqCst)+1;
+    *preview.selected.lock()=None;
+    preview.selecting.store(true,Ordering::SeqCst);
+    LivePreview::selection_changed(&app, &space, &preview);
+    let identity = (preview.label.clone(), document, generation);
     let backend = relative_backend(&webview_call(&webview), node, &direction).await;
-    select_node(&app, &space, backend.map_err(err)?).await.map_err(err)
+    let result=match backend { Ok(node)=>select_node(&app, &space, node, identity).await, Err(error)=>Err(error) };
+    if generation==preview.generation.load(Ordering::SeqCst) { preview.selecting.store(false,Ordering::SeqCst); LivePreview::selection_changed(&app, &space, &preview); }
+    result.map_err(err)
 }
 
 type CdpFuture<'a> = std::pin::Pin<Box<dyn std::future::Future<Output = Result<Value>> + Send + 'a>>;
@@ -1067,8 +1141,15 @@ async fn relative_node<'a>(call: &(dyn Fn(&'static str, Value) -> CdpFuture<'a> 
         .ok_or_else(|| anyhow!("No se pudo seleccionar el elemento."))
 }
 
+fn captures_root(app: &AppHandle) -> Result<std::path::PathBuf> {
+    // Known Folders de Windows no usa APPDATA/LOCALAPPDATA redirigidos por el lanzador QA.
+    // La caché sintética pertenece al recinto de la sesión, igual que SQLite y WebView2.
+    if let Some(session)=crate::qa_isolation::current() { return Ok(session.root.join("cache/live-preview")); }
+    Ok(app.path().app_cache_dir()?.join("live-preview"))
+}
+
 fn captures_dir(app: &AppHandle, space: &str) -> Result<std::path::PathBuf> {
-    let dir = app.path().app_cache_dir()?.join("live-preview").join(space);
+    let dir = captures_root(app)?.join(space);
     std::fs::create_dir_all(&dir)?;
     Ok(dir)
 }
@@ -1122,7 +1203,7 @@ fn prune(dir: &std::path::Path) {
 
 /// Retira las capturas antiguas de todos los espacios (al iniciar).
 pub fn prune_all(app: &AppHandle) {
-    if let Ok(root) = app.path().app_cache_dir().map(|d| d.join("live-preview")) {
+    if let Ok(root) = captures_root(app) {
         if let Ok(entries) = std::fs::read_dir(root) {
             for e in entries.flatten() {
                 prune(&e.path());
@@ -1134,6 +1215,10 @@ pub fn prune_all(app: &AppHandle) {
 #[tauri::command]
 pub async fn live_preview_capture(app: AppHandle, space: String, kind: String) -> Res<Value> {
     let (preview, webview) = preview_of(&app, &space).map_err(err)?;
+    let _capture=preview.capture_gate.lock().await;
+    let seq=preview.bounds_seq.load(Ordering::SeqCst);
+    let owner=preview.clone();
+    let _view=cdp::prepare_capture(&webview,std::sync::Arc::new(move||owner.bounds_seq.load(Ordering::SeqCst)==seq)).await.map_err(err)?;
     let _ = cdp::call(&webview, "Overlay.hideHighlight", json!({})).await;
     let params = match kind.as_str() {
         "viewport" => json!({ "format": "png" }),
@@ -1183,7 +1268,7 @@ pub fn live_preview_store_region(app: AppHandle, space: String, data: String) ->
 /// Copia una captura de Live Preview al destino que el usuario eligió en el diálogo de guardado.
 #[tauri::command]
 pub fn live_preview_save_capture(app: AppHandle, path: String, destination: String) -> Res<()> {
-    let root = app.path().app_cache_dir().map_err(err)?.join("live-preview");
+    let root = captures_root(&app).map_err(err)?;
     let source = std::fs::canonicalize(&path).map_err(err)?;
     let root = std::fs::canonicalize(&root).map_err(err)?;
     if !source.starts_with(&root) {
@@ -1203,7 +1288,7 @@ pub async fn live_preview_emulate(app: AppHandle, space: String, mobile: bool) -
     cdp::call(&webview, "Emulation.setUserAgentOverride", json!({ "userAgent": if mobile { UA } else { "" } })).await.map_err(err)?;
     preview.mobile.store(mobile, Ordering::SeqCst);
     webview.reload().map_err(err)?;
-    LivePreview::changed(&app, &space);
+    LivePreview::changed(&app, &space, Some(&preview));
     Ok(())
 }
 
@@ -1295,7 +1380,7 @@ pub async fn live_preview_detach(app: AppHandle, space: String, lang: String) ->
         }
         _ => {}
     });
-    LivePreview::changed(&app, &space);
+    LivePreview::changed(&app, &space, Some(&preview));
     Ok(())
 }
 
@@ -1312,7 +1397,7 @@ fn attach(app: &AppHandle, space: &str) -> Result<()> {
     if let Some(window) = app.get_window(&format!("lpw-{space}")) {
         window.destroy()?;
     }
-    LivePreview::changed(app, space);
+    LivePreview::changed(app, space, Some(&preview));
     Ok(())
 }
 
@@ -1344,8 +1429,8 @@ pub async fn live_preview_server_start(app: AppHandle, space: String, command: S
     let notify_app = app.clone();
     let notify_space = space.clone();
     let lp: State<LivePreview> = app.state();
-    let view = lp.servers.start(&space, &root, &command, Arc::new(move || LivePreview::changed(&notify_app, &notify_space))).map_err(err)?;
-    LivePreview::changed(&app, &space);
+    let view = lp.servers.start(&space, &root, &command, Arc::new(move || LivePreview::changed(&notify_app, &notify_space, None))).map_err(err)?;
+    LivePreview::changed(&app, &space, None);
     Ok(view)
 }
 

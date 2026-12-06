@@ -810,3 +810,17 @@
 .settings-quota-heading strong { font-weight: 550; }
 .settings-quota-row { padding: 9px 0; }
 .account-option > button > span { overflow-wrap: anywhere; }
+
+.data-feature + .data-feature, .data-feature-row + .data-feature { border-top: 1px solid var(--hairline); }
+.data-feature-row { display: flex; align-items: center; gap: 12px; padding: 16px; flex-wrap: wrap; }
+.data-feature-row > div { flex: 1; min-width: 140px; overflow-wrap: anywhere; }
+.data-feature-row strong { color: var(--text-strong); font-size: 13px; font-weight: 500; }
+.data-feature-row p { margin: 3px 0 0; color: var(--text-tertiary); font-size: 12px; }
+.data-feature-content { padding: 0 16px 16px; min-width: 0; }
+.settings-dialog .data-feature-content .settings-card { background: transparent; border: 0; box-shadow: none; }
+.data-feature-content .settings-card-body { padding: 0; }
+.data-feature-content .settings-group { margin: 0; }
+.data-feature-content .settings-group-head { padding: 8px 0; }
+.data-feature-content .setting-row { flex-wrap: wrap; gap: 10px; }
+
+.data-feature + .data-feature-row { border-top: 1px solid var(--hairline); }

@@ -367,7 +367,14 @@ pub fn send_message(studio: S<'_>, request: SendRequest) -> Res<Value> {
 }
 
 #[tauri::command]
-pub async fn submit_message(studio: S<'_>, id: String, request: SendRequest, account_id: Option<String>) -> Res<Value> {
+pub async fn submit_message(
+    studio: S<'_>, id: String, request: SendRequest, account_id: Option<String>,
+    continuation: Option<(String, i64, String)>,
+) -> Res<Value> {
+    if let Some((message_id, blocked_until, provider_account_id)) = continuation {
+        let account = account_id.as_deref().ok_or_else(|| "No hay una cuenta autorizada.".to_string())?;
+        return studio.inner().continue_after_quota(request, account, &message_id, blocked_until, &provider_account_id).await.map_err(e);
+    }
     studio.inner().submit(&id, request, account_id.as_deref()).await.map_err(e)
 }
 
@@ -480,9 +487,9 @@ pub async fn workspace_read(studio: S<'_>, project_id: String, path: String, rev
 }
 
 #[tauri::command]
-pub async fn workspace_git_status(studio: S<'_>, project_id: String) -> Res<GitStatus> {
+pub async fn workspace_git_status(studio: S<'_>, project_id: String, untracked: Option<bool>, status_paths: Option<Vec<String>>) -> Res<GitStatus> {
     let root = project_path(&studio, &project_id)?;
-    Workspace::open(&root).map_err(e)?.git_status().await.map_err(e)
+    Workspace::open(&root).map_err(e)?.git_status_paths(untracked, status_paths.as_deref().unwrap_or_default()).await.map_err(e)
 }
 
 #[tauri::command]
@@ -1032,4 +1039,18 @@ pub fn duo_recent(studio: S<'_>) -> Res<Vec<Value>> {
 #[tauri::command]
 pub fn set_conversation_duo(studio: S<'_>, conversation_id: String, enabled: bool) -> Res<()> {
     studio.db.set_conversation_duo(&conversation_id, enabled).map_err(e)
+}
+
+#[tauri::command]
+pub async fn tool_artifact_read(studio: S<'_>, id: String, conversation_id: String, message_id: String, space: String, thumbnail: Option<bool>) -> Res<Value> {
+    static READS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+    let permit = READS.acquire().await.map_err(e)?;
+    let db = studio.db.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || { let _permit = permit; db.read_tool_artifact_kind(&id, &conversation_id, &message_id, &space, thumbnail.unwrap_or(false)) }).await.map_err(e)?.map_err(e);
+    result
+}
+
+#[tauri::command]
+pub async fn claude_quota_refresh(studio: S<'_>) -> Res<Value> {
+    crate::agents::claude_quota::refresh(studio.inner().clone()).await.map_err(e)
 }

@@ -73,6 +73,8 @@ pub fn request_outcome(error: &anyhow::Error) -> RequestOutcome {
 type PendingRpc = oneshot::Sender<Result<Value, RpcError>>;
 
 pub struct CodexServer {
+    config_dir: Option<String>,
+    quota_identity: Mutex<Option<String>>,
     stdin: tokio::sync::Mutex<ChildStdin>,
     next_id: AtomicI64,
     pending: Mutex<HashMap<i64, PendingRpc>>,
@@ -111,6 +113,8 @@ impl CodexServer {
         let stderr = child.stderr.take().ok_or_else(|| anyhow!("Sin stderr"))?;
 
         let server = Arc::new(CodexServer {
+            config_dir: config_dir.clone(),
+            quota_identity: Mutex::new(None),
             stdin: tokio::sync::Mutex::new(stdin),
             next_id: AtomicI64::new(1),
             pending: Mutex::new(HashMap::new()),
@@ -148,19 +152,25 @@ impl CodexServer {
             let server: Weak<CodexServer> = Arc::downgrade(&server);
             let studio = Arc::downgrade(&studio);
             tauri::async_runtime::spawn(async move {
-                let mut lines = BufReader::new(stdout).lines();
-                while let Ok(Some(line)) = lines.next_line().await {
+                let mut lines = super::protocol::Lines::new(stdout);
+                let stream_error = loop {
+                    let line = match lines.next_line().await {
+                        Ok(Some(line)) => line,
+                        Ok(None) => break None,
+                        Err(error) => break Some(error.to_string()),
+                    };
                     if line.trim().is_empty() {
                         continue;
                     }
-                    let (Some(studio), Some(server)) = (studio.upgrade(), server.upgrade()) else { break };
+                    let (Some(studio), Some(server)) = (studio.upgrade(), server.upgrade()) else { break None };
                     match serde_json::from_str::<Value>(&line) {
                         Ok(msg) => handle_message(&studio, &server, msg).await,
                         Err(_) => continue,
                     }
-                }
+                };
                 if let (Some(studio), Some(server)) = (studio.upgrade(), server.upgrade()) {
-                    let tail = last_err.lock().join("\n");
+                    if let Some(child) = server._child.lock().as_mut() { let _ = child.start_kill(); }
+                    let tail = [stream_error.unwrap_or_default(), last_err.lock().join("\n")].join("\n");
                     server.on_exit(&studio, &tail).await;
                 }
             });
@@ -385,6 +395,9 @@ pub async fn execute(studio: Arc<Studio>, job: RunJob) -> Result<()> {
                 .await
             {
                 Ok(response) => {
+                    if job.resume_only && response["thread"]["id"].as_str() != Some(sid.as_str()) {
+                        return Err(anyhow!("Codex no confirmó la identidad del hilo autorizado."));
+                    }
                     established_model = response["model"].as_str().map(str::to_owned);
                     server.loaded.lock().insert(sid.clone());
                     server.applied.lock().insert(sid.clone(), (approval_policy.clone(), sandbox.clone()));
@@ -392,6 +405,7 @@ pub async fn execute(studio: Arc<Studio>, job: RunJob) -> Result<()> {
                     use_resume = true;
                 }
                 Err(e) => {
+                    if job.resume_only { return Err(e); }
                     let safe_error = crate::agents::redact_secrets(&format!("{e:#}"));
                     studio.item(
                         &run,
@@ -405,11 +419,15 @@ pub async fn execute(studio: Arc<Studio>, job: RunJob) -> Result<()> {
         }
     }
     if thread_id.is_none() {
-        let resp = server
-            .request(
-                "thread/start",
-                json!({ "model": run.model, "cwd": cwd, "approvalPolicy": approval_policy, "sandbox": sandbox }),
-            )
+        if job.resume_only {
+            return Err(anyhow!("No se pudo reanudar el hilo autorizado de Codex."));
+        }
+        let mut start = json!({ "model": run.model, "cwd": cwd, "approvalPolicy": approval_policy, "sandbox": sandbox });
+        if run.duo.as_ref().is_some_and(|d| d.read_only) {
+            let effective = server.request("config/read", json!({"includeLayers":false,"cwd":cwd})).await?;
+            start["config"] = read_only_config(&effective)?;
+        }
+        let resp = server.request("thread/start", start)
             .await?;
         let id = resp["thread"]["id"].as_str().ok_or_else(|| anyhow!("thread/start sin id"))?.to_string();
         established_model = resp["model"].as_str().map(str::to_owned);
@@ -652,6 +670,7 @@ fn record_turn(studio: &Studio, server: &CodexServer, run: &Run, thread_id: &str
             // Codex aceptó el turno: la entrada (con el contexto compartido) forma parte del hilo.
             studio.context_confirmed(run);
             studio.record_provider_turn(run, thread_id, id);
+            let _ = studio.db.bind_artifact_turn(&run.message_id, server.config_dir.as_deref().unwrap_or(""), thread_id, id);
             studio.update_insights(run, json!({ "contextSent": true }));
             studio.run_ready(run, server.supports_steer());
         }
@@ -675,6 +694,19 @@ fn prepare_turn_policy(
     params["approvalPolicy"] = json!(&wanted.0);
     params["sandboxPolicy"] = sandbox_policy(&wanted.1);
     Ok(Some(wanted))
+}
+
+/// Overrides por hilo; no escribe la configuración MCP del usuario.
+fn read_only_config(effective: &Value) -> Result<Value> {
+    let config = effective["config"].as_object().ok_or_else(|| anyhow!("Codex no informó la configuración para aislar la fase de lectura"))?;
+    let mut overrides = serde_json::Map::new();
+    if let Some(servers) = config.get("mcp_servers") {
+        let servers = servers.as_object().ok_or_else(|| anyhow!("Configuración MCP no reconocida"))?;
+        for name in servers.keys() { overrides.insert(format!("mcp_servers.{}.enabled", serde_json::to_string(name)?), json!(false)); }
+    }
+    overrides.insert("features.apps".into(), json!(false));
+    overrides.insert("features.multi_agent".into(), json!(false));
+    Ok(json!(overrides))
 }
 
 fn sandbox_policy(mode: &str) -> Value {
@@ -780,7 +812,7 @@ pub fn normalize_item(item: &Value, completed: bool) -> Option<Value> {
             "id": id, "kind": "tool",
             "status": status_of(item["status"].as_str()),
             "tool": format!("{}/{}", item["server"].as_str().unwrap_or("mcp"), item["tool"].as_str().unwrap_or("?")),
-            "input": item["arguments"],
+            "input": item["arguments"], "moderation": item["moderation"],
             "result": if item["error"].is_null() { item["result"].clone() } else { item["error"].clone() },
         }),
         "webSearch" => json!({
@@ -879,12 +911,33 @@ fn project_agents(item: &Value, thread: &str) -> Value {
 }
 
 fn handle_notification(studio: &Arc<Studio>, server: &Arc<CodexServer>, method: &str, params: Value) {
+    if matches!(method, "account/updated" | "account/login/completed") {
+        server.quota_identity.lock().take();
+    }
     if method == "account/rateLimits/updated" {
-        studio.emit(json!({ "type": "rateLimits", "agent": "codex", "data": params }));
+        if let Some(id) = params["accountId"].as_str().filter(|id| !id.is_empty()) {
+            *server.quota_identity.lock() = Some(quota_identity(id));
+        }
+        if let Ok(target) = studio.active_provider_target("codex") {
+            if target.config_dir == server.config_dir {
+                studio.emit(json!({ "type": "rateLimits", "agent": "codex", "accountId": target.account_id, "data": params }));
+            }
+        }
         return;
     }
     if compaction_event(studio, server, method, &params) {
         return;
+    }
+    if matches!(method,"item/started"|"item/completed") {
+        let item=&params["item"];
+        let mode=item["moderation"]["display"]["mode"].as_str();
+        if !item["moderation"].is_null() && mode != Some("show") {
+            if let (Some(thread),Some(turn),Some(operation))=(params["threadId"].as_str(),params["turnId"].as_str(),item["id"].as_str()) {
+                if let Ok(Some((message,cid)))=studio.db.restrict_artifact_turn(server.config_dir.as_deref().unwrap_or(""),thread,turn,operation,matches!(mode,Some("hide"|"block"))) {
+                    studio.emit(json!({"type":"artifactVisibility","messageId":message,"conversationId":cid,"itemId":operation}));
+                }
+            }
+        }
     }
     let Some(run) = server.run_for(studio, &params) else { return };
     let thread = params["threadId"].as_str().unwrap_or_default();
@@ -990,6 +1043,9 @@ fn handle_notification(studio: &Arc<Studio>, server: &Arc<CodexServer>, method: 
                     json!({ "id": format!("retry-{}", crate::util::now_ms()), "kind": "notice", "status": "completed", "text": format!("Codex reintenta tras un error: {message}") }),
                 );
             } else {
+                if params["error"]["codexErrorInfo"] == "usageLimitExceeded" {
+                    studio.update_insights(&run, json!({ "usageLimitExceeded": true, "quotaIdentity": server.quota_identity.lock().clone() }));
+                }
                 run.state.lock().error = Some(message);
             }
         }
@@ -1015,6 +1071,9 @@ fn handle_notification(studio: &Arc<Studio>, server: &Arc<CodexServer>, method: 
                 Some("interrupted") => "interrupted",
                 _ => "failed",
             };
+            if turn["error"]["codexErrorInfo"] == "usageLimitExceeded" {
+                studio.update_insights(&run, json!({ "usageLimitExceeded": true, "quotaIdentity": server.quota_identity.lock().clone() }));
+            }
             if let Some(msg) = turn["error"]["message"].as_str() {
                 run.state.lock().error = Some(provider_diagnostic(msg, "Codex no pudo completar el turno. Revisa la ejecución antes de reintentar."));
             }
@@ -1048,6 +1107,10 @@ async fn handle_server_request(studio: &Arc<Studio>, server: &Arc<CodexServer>, 
         _ => None,
     };
     if active_turn.as_deref().is_none_or(|turn| params["turnId"].as_str() != Some(turn)) {
+        let _ = server.respond(id, approval_response(method, &params, "decline")).await;
+        return;
+    }
+    if run.duo.as_ref().is_some_and(|d| d.read_only) {
         let _ = server.respond(id, approval_response(method, &params, "decline")).await;
         return;
     }
@@ -1234,7 +1297,17 @@ pub async fn account_status(studio: &Arc<Studio>, config_dir: Option<String>) ->
 
 pub async fn rate_limits(studio: &Arc<Studio>, config_dir: Option<String>) -> Result<Value> {
     let server = studio.codex_server_for(config_dir).await?;
-    server.request("account/rateLimits/read", json!({})).await
+    let data = server.request("account/rateLimits/read", json!({})).await?;
+    if let Some(id) = data["accountId"].as_str().filter(|id| !id.is_empty()) {
+        *server.quota_identity.lock() = Some(quota_identity(id));
+    }
+    Ok(data)
+}
+
+pub(super) fn quota_identity(id: &str) -> String {
+    use ring::digest::{digest, SHA256};
+    use base64::Engine;
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(digest(&SHA256, id.as_bytes()).as_ref())
 }
 
 pub async fn start_login(studio: &Arc<Studio>, config_dir: Option<String>) -> Result<Value> {
@@ -1245,6 +1318,15 @@ pub async fn start_login(studio: &Arc<Studio>, config_dir: Option<String>) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fases_de_lectura_aislan_mcp_apps_y_subagentes_por_hilo() {
+        let config=read_only_config(&json!({"config":{"mcp_servers":{"name.with.dot":{}}}})).unwrap();
+        assert_eq!(config["mcp_servers.\"name.with.dot\".enabled"],false);
+        assert_eq!(config["features.apps"],false);
+        assert_eq!(config["features.multi_agent"],false);
+        assert!(read_only_config(&json!({})).is_err());
+    }
 
     #[test]
     fn la_paginacion_de_modelos_detecta_ciclos_y_tiene_limite() {

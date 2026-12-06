@@ -5,6 +5,8 @@ import { getLocale } from './index';
  * completo y conservan los detalles variables, como rutas, modelos y errores de las CLIs.
  */
 const BACKEND_EN: Record<string, string> = {
+  'La modalidad Rápido no dispone de revisión.': 'Quick mode does not include review.',
+  'No hay un plan validado para revisar.': 'There is no validated plan to review.',
   // 1.0.14
   'Revisión aprobada, pero quedan requisitos sin verificar. Puedes continuar para comprobarlos.': 'Review approved, but some requirements are still unverified. You can continue to check them.',
   'Objetivo parcialmente cumplido: hay requisitos parciales o incumplidos. Puedes continuar desde el trabajo hecho.': 'Goal partially met: some requirements are partial or unmet. You can continue from the work done.',

@@ -29,6 +29,7 @@ export function toolVisuals(input: unknown): VisualSource[] {
     const text = block.text ?? block.content ?? block.data;
     if (typeof text !== 'string') return [];
     const kind = block.mimeType === 'image/svg+xml' ? 'svg' : block.mimeType === 'text/html' || block.mimeType === 'application/xhtml+xml' ? 'html' : undefined;
+    if (kind === 'svg' && (text.length > 256 * 1024 || !/^\s*(?:<\?xml[^?]*\?>\s*)?<svg[\s>]/i.test(text))) return [];
     const source: VisualSource | undefined = kind ? { kind, text } : fromText(text);
     return source ? [source] : [];
   });

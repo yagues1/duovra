@@ -228,7 +228,16 @@
 .perm-btn { gap: 2px; padding-inline: 5px 4px; color: var(--text-secondary); }
 .perm-btn[data-restricted] > svg:first-child { color: rgb(var(--hue-strong)); }
 .perm-btn[data-risk='reduced'] > svg:first-child { color: var(--warning); }
-.perm-btn[data-risk='danger'] { background: color-mix(in srgb, var(--danger) 12%, transparent); }
+.perm-btn[data-habitual='danger']::after,
+.perm-btn[data-habitual='reduced']::after {
+  content: '';
+  position: absolute;
+  inset: auto 3px 4px auto;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--warning);
+}
 .perm-btn[data-risk='danger'] > svg:first-child { color: var(--danger); }
 .perm-menu { display: flex; flex-direction: column; gap: 4px; }
 .perm-group + .perm-group { padding-top: 4px; border-top: 1px solid var(--hairline); }

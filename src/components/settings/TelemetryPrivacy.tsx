@@ -4,7 +4,7 @@ import { ChartColumn, ChevronLeft, ExternalLink, EyeOff, ShieldCheck } from 'luc
 import { getLocale, tr, type Locale } from '../../i18n';
 import {
   completeTelemetryNotice, dismissTelemetryNoticeForSession, setTelemetryConsent, setTelemetryObjection,
-  telemetryNoticeKind, useTelemetryNoticeVisible, useTelemetryStatus, type TelemetryMetric, type TelemetryStatus,
+  telemetryNoticeKind, telemetryStateLabel, useTelemetryNoticeVisible, useTelemetryStatus, type TelemetryMetric, type TelemetryStatus,
 } from '../../lib/telemetry';
 import { Card } from '../ui/Controls';
 
@@ -193,7 +193,7 @@ export function TelemetryPrivacyCard() {
       {consent.length > 0 && <div className="telemetry-control">
         <div className="min-w-0">
           <p className="telemetry-control-title">{tr('Estadísticas opcionales')}</p>
-          <p className="telemetry-control-state" role="status">{consentEnabled ? tr('Estadísticas opcionales activadas') : tr('Estadísticas opcionales desactivadas')}</p>
+          <p className="telemetry-control-state" role="status">{telemetryStateLabel(status, 'consent')}</p>
           {/* Lo que se acepta, a la vista junto al botón (consentimiento informado). */}
           <p className="telemetry-control-list">{tr('Solo si las aceptas: {list}.', { list: metricList(consent) })}</p>
         </div>
@@ -207,9 +207,7 @@ export function TelemetryPrivacyCard() {
       {kind === 'informative' && status?.available && <div className="telemetry-control">
         <div className="min-w-0">
           <p className="telemetry-control-title">{tr('Estadísticas automáticas')}</p>
-          <p className="telemetry-control-state" role="status">{status.automatic === 'active' ? tr('Estadísticas automáticas activas')
-            : status.automatic === 'objected' ? tr('Te has opuesto a las estadísticas automáticas')
-            : tr('Las estadísticas automáticas empiezan cuando se muestra el aviso informativo')}</p>
+          <p className="telemetry-control-state" role="status">{telemetryStateLabel(status, 'automatic')}</p>
         </div>
         {status.automatic === 'objected'
           ? <button className="btn" type="button" disabled={busy} onClick={() => void run(() => setTelemetryObjection(false))}>{tr('Retirar la oposición')}</button>
@@ -228,7 +226,7 @@ export function TelemetryPrivacyCard() {
       <button className="btn" type="button" onClick={openPolicy}>{tr('Política de privacidad completa')}<ExternalLink size={12} aria-hidden /></button>
     </div>
     <details className="settings-advanced telemetry-more">
-      <summary>{tr('Más detalles')}</summary>
+      <summary>{tr('Tratamiento de datos')}</summary>
       <dl className="telemetry-privacy-facts">
         {rows.filter(([term]) => term !== tr('Estado del servicio')).map(([term, detail]) => <div key={term}><dt>{term}</dt><dd>{detail}</dd></div>)}
       </dl>

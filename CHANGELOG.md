@@ -2,6 +2,24 @@
 
 All notable changes to Duovra are documented here. Older entries keep their original language.
 
+## 1.0.17
+
+**Daily Experience**
+
+### Español
+
+- **Chat y Workbench.** Workbench se integra junto al chat cuando hay espacio y se superpone en ventanas estrechas. Se conserva el borrador al cambiar de vista. Desde Live Preview se puede llevar una selección al compositor como nota.
+- **Ventana.** El arranque maximizado conserva una posición de restauración utilizable.
+- **Cuotas.** Los indicadores distinguen el uso medido de la disponibilidad efectiva. Si Codex se detiene por cuota, puedes autorizar una continuación cuando se confirme la renovación. El sondeo autenticado de Claude permanece desactivado.
+- **Archivos y actividad.** El chat muestra imágenes de las herramientas. Workbench mantiene accesibles Actividad, los cambios y los archivos al cambiar de tamaño.
+
+### English
+
+- **Chat and Workbench.** Workbench sits alongside the chat when space allows and opens as an overlay in narrower windows. Drafts stay in place when switching views. Selections in Live Preview can be sent to the composer as notes.
+- **Window.** Starting maximized preserves a usable restored window position.
+- **Quotas.** Indicators distinguish measured usage from effective availability. When Codex stops at a quota limit, you can authorize it to continue once the reset is confirmed. Authenticated Claude probing remains disabled.
+- **Files and activity.** Chat displays tool images. Workbench keeps Activity, changes, and files accessible as the window resizes.
+
 ## 1.0.16
 
 **Clarity & Refinement**

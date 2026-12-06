@@ -20,7 +20,30 @@ export const DUO_MODALITIES: DuoModality[] = ['quick', 'verified', 'autonomous']
 export const DUO_TERMINAL: DuoState[] = ['cancelled', 'completed', 'completedWithNotes', 'incomplete', 'failed'];
 export const DUO_RUNNING: DuoState[] = ['planning', 'building', 'reviewing', 'fixing'];
 
-export interface RoleConfig { model: string; effort: string | null }
+export interface RoleConfig { agent?: 'claude' | 'codex'; model: string; effort: string | null }
+interface RolePreference extends RoleConfig {
+  fallback?: RoleConfig | null;
+  providers?: Partial<Record<'claude' | 'codex', { model: string; effort: string | null; fallback: RoleConfig | null }>>;
+}
+
+export function roleFallback(role: DuoRole, settings: Settings): RoleConfig | null {
+  const raw = settings[DUO_KEYS[role]] as RolePreference | undefined;
+  return raw && 'fallback' in raw ? raw.fallback ?? null : ((settings[DUO_KEYS.fallback] ?? {}) as Partial<Record<DuoRole, RoleConfig>>)[role] ?? null;
+}
+
+export function editRolePreference(role: DuoRole, settings: Settings, patch: Partial<RoleConfig> & { fallback?: RoleConfig | null }): RolePreference {
+  const agent = roleAgent(role, settings);
+  const raw = (settings[DUO_KEYS[role]] ?? { model: '', effort: null }) as RolePreference;
+  return { ...raw, agent, fallback: roleFallback(role, settings), ...patch };
+}
+
+/** Migra al escribir: una preferencia durable conserva las elecciones de ambos proveedores. */
+export function switchRoleProvider(role: DuoRole, settings: Settings): RolePreference {
+  const raw = editRolePreference(role, settings, {});
+  const agent = raw.agent!, next = agent === 'claude' ? 'codex' : 'claude';
+  const providers = { ...raw.providers, [agent]: { model: raw.model, effort: raw.effort, fallback: raw.fallback ?? null } };
+  return { agent: next, providers, ...(providers[next] ?? { model: '', effort: null, fallback: null }) };
+}
 
 export interface DuoConfig {
   architect: RoleConfig;
@@ -33,6 +56,7 @@ export interface DuoConfig {
   maxRetries: number;
   tokenBudget: number | null;
   builderPermissions?: Permissions;
+  claudePermissions?: Permissions;
 }
 
 export interface DuoPhase {
@@ -232,6 +256,8 @@ export type DuoAction =
 
 export const isTerminal = (s: DuoState) => DUO_TERMINAL.includes(s);
 export const isRunning = (s: DuoState) => DUO_RUNNING.includes(s);
+export const hasReviewer = (run: Pick<DuoRun, 'modality' | 'config'>) => run.modality !== 'quick' && !!run.config.reviewer.model.trim()
+  && ['claude', 'codex'].includes(run.config.reviewer.agent ?? 'claude');
 
 // ---------- Ajustes ----------
 
@@ -279,6 +305,11 @@ const PREFERRED: Record<DuoRole, { agent: 'claude' | 'codex'; family: string; ef
   builder: { agent: 'codex', family: 'sol', effort: null },
   reviewer: { agent: 'claude', family: 'opus', effort: 'high' },
 };
+
+export function roleAgent(role: DuoRole, settings: Settings): 'claude' | 'codex' {
+  const config = settings[DUO_KEYS[role]] as RoleConfig | undefined;
+  return config?.agent === 'claude' || config?.agent === 'codex' ? config.agent : ROLE_AGENT[role];
+}
 
 export const ROLE_AGENT: Record<DuoRole, 'claude' | 'codex'> = { architect: 'claude', builder: 'codex', reviewer: 'claude' };
 
@@ -329,12 +360,16 @@ function readRole(settings: Settings, key: string): RoleConfig | null {
  */
 export function resolveRole(role: DuoRole, models: ModelInfo[] | null, settings: Settings): RoleResolution {
   if (!models) return { status: 'loading' };
+  const agent = roleAgent(role, settings);
+  const raw = settings[DUO_KEYS[role]] as RoleConfig | undefined;
+  if (agent !== ROLE_AGENT[role] && !raw?.model) return { status: 'unavailable', reason: tr('Elige un modelo para esta fase.'), alternatives: models.slice(0, 6) };
   const chosen = readRole(settings, DUO_KEYS[role]);
-  const fallback = ((settings[DUO_KEYS.fallback] ?? {}) as Partial<Record<DuoRole, RoleConfig>>)[role];
+  const fallback = roleFallback(role, settings);
   const fit = (cfg: RoleConfig, m: ModelInfo) => (cfg.effort && m.efforts.includes(cfg.effort) ? cfg.effort : preferredEffort(role, m));
   if (chosen) {
     const m = models.find((x) => x.id === chosen.model);
-    if (m) return { status: 'ok', model: m, effort: fit(chosen, m), source: 'setting' };
+    if (m && (!chosen.effort || m.efforts.includes(chosen.effort))) return { status: 'ok', model: m, effort: fit(chosen, m), source: 'setting' };
+    if (m) return { status: 'unavailable', reason: tr('El esfuerzo «{effort}» ya no está disponible para «{model}».', { effort: chosen.effort, model: chosen.model }), alternatives: models.slice(0, 6) };
   } else {
     const m = preferredModel(role, models);
     if (m) return { status: 'ok', model: m, effort: preferredEffort(role, m), source: 'preferred' };
@@ -342,7 +377,7 @@ export function resolveRole(role: DuoRole, models: ModelInfo[] | null, settings:
   const wanted = chosen?.model ?? FAMILY_LABEL[role];
   if (fallback?.model) {
     const m = models.find((x) => x.id === fallback.model);
-    if (m) return { status: 'ok', model: m, effort: fit(fallback, m), source: 'fallback', note: tr('«{wanted}» no está disponible en esta cuenta: se usa el modelo alternativo que autorizaste.', { wanted }) };
+    if (m && (!fallback.effort || m.efforts.includes(fallback.effort))) return { status: 'ok', model: m, effort: fit(fallback, m), source: 'fallback', note: tr('«{wanted}» no está disponible en esta cuenta: se usa el modelo alternativo que autorizaste.', { wanted }) };
   }
   return {
     status: 'unavailable',
@@ -452,6 +487,25 @@ export function duoVerification(view: DuoView): { label: string; tone: 'muted' |
     return { label: tr('Objetivo verificado'), tone: 'ok' };
   }
   return { label: tr('Revisión parcial'), tone: 'warn' };
+}
+
+export function duoReviewStatus(view: DuoView): { label: string; tone: 'muted' | 'warn' | 'ok' } {
+  const { run, phases } = view;
+  const s = run.summary;
+  const lastBuild = phases.findLastIndex((p) => p.kind === 'build' || p.kind === 'fix');
+  const review = phases.slice(lastBuild + 1).findLast((p) => p.kind === 'review');
+  if (!review) {
+    return { label: run.modality === 'quick' ? tr('Sin revisión independiente') : tr('Revisión pendiente'), tone: 'muted' };
+  }
+  if (review.status === 'failed' || review.status === 'cancelled' || review.status === 'interrupted') {
+    return { label: tr('Revisión incompleta'), tone: 'warn' };
+  }
+  if (review.status !== 'done') return { label: tr('Revisión en curso'), tone: 'muted' };
+  if (!review.contract || !s) return { label: tr('Revisión sin verificar'), tone: 'muted' };
+  const contract = review.contract as Partial<DuoReview>;
+  if (contract.verdict === 'approved_with_notes') return { label: tr('Revisión aprobada con observaciones no bloqueantes'), tone: 'warn' };
+  if (contract.verdict === 'approved') return { label: tr('Revisión aprobada'), tone: 'ok' };
+  return { label: tr('Revisión: quedan problemas'), tone: 'warn' };
 }
 
 export function levelLabel(l: EvidenceLevel): string {

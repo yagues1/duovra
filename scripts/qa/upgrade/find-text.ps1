@@ -9,7 +9,8 @@ param(
   [int]$TimeoutSeconds = 60,
   # Botones que se pulsan si aparecen (p. ej. el aviso de estadísticas del primer arranque, que vuelve
   # inerte el resto de la ventana para la accesibilidad). Mismo formato que TextsJson.
-  [string]$DismissJson = ''
+  [string]$DismissJson = '',
+  [switch]$Any
 )
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
@@ -36,6 +37,7 @@ while ((Get-Date) -lt $deadline -and $found.Count -lt $Texts.Count) {
       foreach ($t in $Texts) { if (-not $found.ContainsKey($t) -and $name.Contains($t)) { $found[$t] = $name.Substring(0, [Math]::Min(160, $name.Length)) } }
     }
   }
+  if ($Any -and $found.Count -gt 0) { break }
   if ($found.Count -lt $Texts.Count) { Start-Sleep -Seconds 2 }
 }
 [pscustomobject]@{

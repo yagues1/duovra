@@ -459,3 +459,29 @@
   .duo-perms { gap: 3px; padding-bottom: 2px; }
   .duo-perms-grid { gap: 4px; }
 }
+
+/* Daily Experience: la pista resume estados; las respuestas siguen completas. */
+.duo-card { padding: 12px 16px; }
+.duo-head { gap: 8px; flex-wrap: wrap; }
+.duo-head-status { margin-left: auto; font-size: 12px; }
+.duo-objective { margin-block: 6px; }
+.duo-steps { margin-block: 8px; }
+.duo-detail, .duo-now { margin-block: 6px; }
+.duo-actions { margin-top: 8px; }
+
+.duo-basic-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.duo-basic-head .gselect { min-width: 130px; }
+.duo-role-capsule { display: flex; border: 1px solid var(--hairline); border-radius: 12px; margin-top: 10px; padding: 7px; }
+.duo-role-slot { flex: 1; min-width: 0; position: relative; }
+.duo-role-slot button { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 6px; border-radius: 8px; font-size: 11px; color: var(--text-tertiary); }
+.duo-role-slot button:hover { background: var(--surface-hover); }
+.duo-role-arrow { position: absolute; left: -5px; top: 16px; color: var(--text-tertiary); }
+.duo-config-expanded { max-height: min(390px, 42vh); overflow-y: auto; overscroll-behavior: contain; margin-top: 8px; }
+
+.duo-objective .duo-decision-context { padding: 0; border: 0; background: transparent; gap: 4px; }
+.duo-objective .duo-decision-context strong { font-weight: 400; }
+
+.duo-card { gap: 6px; padding: 10px 14px; }
+.duo-card > .duo-objective, .duo-card > .duo-steps, .duo-card > .duo-detail, .duo-card > .duo-now, .duo-card > .duo-actions { margin-block: 0; }
+.duo-card .duo-step { padding-bottom: 4px; }
+.duo-card > .duo-objective .duo-decision-context strong { -webkit-line-clamp: 2; }

@@ -23,7 +23,7 @@ afterEach(() => { useStore.setState(originalStore, true); useQuota.setState(orig
 describe('Halo conserva precisión e identidad de cuota', () => {
   it('muestra la misma fracción restante que Ajustes, también con lectura obsoleta', () => {
     useStore.setState({ settings: { 'accounts.active.codex': 'work' }, accountChanges: {}, ready: false });
-    useQuota.setState({ codex: { ...originalQuota.codex, accountId: 'work', data: { primary: { usedPercent: 74.5, resetsAt: 1 } }, receivedAt: 1000 } });
+    useQuota.setState({ codex: { ...originalQuota.codex, accountId: 'work', data: { primary: { usedPercent: 74.5, resetsAt: 1 } } } });
     for (const locale of ['es', 'en'] as const) {
       setLocale(locale);
       const html = renderToStaticMarkup(<QuotaOrbs />);
@@ -34,7 +34,7 @@ describe('Halo conserva precisión e identidad de cuota', () => {
 
   it('oculta una lectura ajena y los datos durante el cambio, sin atribuirlos a la cuenta nueva', () => {
     useStore.setState({ settings: { 'accounts.active.codex': 'other' }, accountChanges: {}, ready: false });
-    useQuota.setState({ codex: { ...originalQuota.codex, accountId: 'work', data: { primary: { usedPercent: 74.5 } }, receivedAt: 1000 } });
+    useQuota.setState({ codex: { ...originalQuota.codex, accountId: 'work', data: { primary: { usedPercent: 74.5 } } } });
     expect(renderToStaticMarkup(<QuotaOrbs />)).not.toContain('25,5 % restante');
     useStore.setState({ settings: { 'accounts.active.codex': 'work' }, accountChanges: { codex: true } });
     const switching = renderToStaticMarkup(<QuotaOrbs />);

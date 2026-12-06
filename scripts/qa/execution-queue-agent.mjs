@@ -1,3 +1,4 @@
+import dailyImages from './daily-images.json' with { type: 'json' };
 // Dos adaptadores de protocolo locales. Nunca llaman a un proveedor ni ejecutan herramientas.
 import { streamStart, streamEnd, toolOutput, visualResponse } from './visual-previews-content.mjs';
 import { firstChunk, throughFence, followingText, interactiveResponse } from './interactive-views-content.mjs';
@@ -177,7 +178,20 @@ if (mode === '--version') {
       log({ type: 'start', tag, model, effort: getFlag('--effort'), settings: getFlag('--settings'), cwd: process.cwd(), prompt: markers(prompt), sessionId });
       const insights = tag.startsWith('INSIGHTS-CLAUDE');
       emit({ type: 'system', subtype: 'init', session_id: sessionId, model: insights || tag === 'CTX-1014' ? 'claude-haiku-5-5' : model });
-      if (tag.startsWith('DUO-')) {
+      if (tag === 'IMAGE-1017' || tag === 'IMAGE-HOLD-1017') {
+        const id='qa-image-1017';
+        emit({type:'assistant',message:{id:randomUUID(),content:[{type:'tool_use',id,name:'RenderFixture',input:{}}]}});
+        const result={type:'user',message:{content:[{type:'tool_result',tool_use_id:id,content:[{type:'image',source:{type:'base64',media_type:'image/png',data:dailyImages.png}}]}]}};
+        emit(result); emit(result);
+        if (tag !== 'IMAGE-HOLD-1017') finish('Imagen PNG recibida de la herramienta.');
+      } else if (tag === 'LINKS-1017') {
+        finish('[Documento](./native.md) · [Código](./native.json) · [Imagen](./native.png) · [Mismo documento](./native.md#L2) · [Externo](../outside.txt)');
+      } else if (tag.startsWith('DUO-')) {
+        if(tag==='DUO-ALT'&&duoPhase(prompt)==='build') {
+          writeFileSync(join(process.cwd(),'hola.txt'),'hola!\n');
+          finish('Hecho.\n\n'+duoFence('duo-report',{contract:'duovra.duo.report/1',completedTasks:['T1'],filesModified:['hola.txt'],filesCreated:[],testsRun:[{command:'fixture local',result:'passed'}],deviations:[],needsAuthorization:[]}));
+          continue;
+        }
         const body = duoClaude(tag, prompt);
         setTimeout(() => finish(body), 220);
       } else if (insights) {
@@ -343,6 +357,7 @@ if (mode === '--version') {
     const reply = (result) => emit({ id, result });
     const reject = (code, message) => emit({ id, error: { code, message } });
     if (method === 'initialize') reply({ userAgent: 'duovra-queue-fixture' });
+    else if (method === 'config/read') reply({config:{mcp_servers:{}}});
     else if (method === 'account/read') reply({ account: settings().offline ? null : {
       type: 'chatgpt', email: (settings().identity ?? account) + '@qa.invalid',
     }, requiresOpenaiAuth: true });
@@ -393,8 +408,30 @@ if (mode === '--version') {
         notify('turn/completed', old);
         log({ type: 'duplicate', tag, oldTurn: old.turn.id });
       }
+      if (tag === 'IMAGE-1017' || tag === 'IMAGE-HOLD-1017') {
+        const item={id:run.id+'-image',type:'mcpToolCall',server:'fixture',tool:'render',status:'completed',result:{content:[{type:'image',mimeType:'image/jpeg',data:dailyImages.jpeg}]}};
+        notify('item/completed',{threadId,turnId:run.id,item}); notify('item/completed',{threadId,turnId:run.id,item});
+        if (tag !== 'IMAGE-HOLD-1017') {
+          const preview = process.env.DUOVRA_PHASE7_PREVIEW_URL;
+          const link = /^http:\/\/127\.0\.0\.1:\d+\/local$/.test(preview ?? '') ? '\n\n[Vista local de Fase 7](' + preview + ')' : '';
+          finish(run,'completed','Imagen JPEG recibida de la herramienta.' + link);
+        }
+        continue;
+      }
+      if (tag === 'PHASE3-1017') {
+        const changes=Array.from({length:26},(_,i)=>({path:`agent-${String(i).padStart(2,'0')}.txt`,kind:{type:'update'},
+          diff:i===0?'@@ -1,4000 +1,4000 @@\n'+Array.from({length:4000},(_,n)=>'-old '+n).join('\n')+'\n'+Array.from({length:4000},(_,n)=>'+new '+n).join('\n'):'@@ -1 +1 @@\n-old\n+new'}));
+        notify('item/completed',{threadId,turnId:run.id,item:{id:run.id+'-files',type:'fileChange',status:'completed',changes}});
+        // F6-03: el agregado rezagado no debe ocultar la edición individual ni las otras rutas.
+        notify('turn/diff/updated',{threadId,turnId:run.id,diff:'diff --git a/agent-01.txt b/agent-01.txt\n--- a/agent-01.txt\n+++ b/agent-01.txt\n@@ -1 +1 @@\n-old\n+mid\n'});
+        for(let i=0;i<3;i++)notify('item/completed',{threadId,turnId:run.id,item:{id:run.id+'-op'+i,type:'commandExecution',command:'qa operation '+i,cwd:process.cwd(),status:i===2?'failed':'completed',aggregatedOutput:'fixture '+i,exitCode:i===2?1:0,durationMs:20,commandActions:[]}});
+        finish(run,'completed','Fixture nativa de cambios y operaciones.'); continue;
+      }
       if (tag.startsWith('DUO-')) {
         const phase = duoPhase(prompt);
+        if(tag==='DUO-ALT'&&['plan','review','format'].includes(phase)) {
+          finish(run,'completed',duoClaude(tag,prompt));continue;
+        }
         const n = duoCount(tag + '-build');
         const cwd = threadCwd.get(threadId) ?? process.cwd();
         log({ type: 'duo', agent: 'codex', tag, phase, cwd });

@@ -467,6 +467,7 @@ async fn pausa_en_un_punto_seguro_y_reanudacion() {
     let id = duo.start(state::VERIFIED, json!({})).await;
     duo.sim.until("construcción en curso", Duration::from_secs(40), |s| (s.studio.db.duo_get(&id).unwrap().state == state::BUILDING).then_some(())).await;
     act(&duo.sim.studio, &id, Action::Pause).await.unwrap();
+    assert!(duo.sim.studio.db.duo_get(&id).unwrap().pause_requested, "DX-14: acuse durable antes de terminar la fase");
     let run = duo.until_state(&id, &[state::PAUSED, state::COMPLETED, state::FAILED]).await;
     assert_eq!(run.state, state::PAUSED);
     assert_eq!(run.resume.as_deref(), Some(state::STEP_REVIEW));
@@ -474,6 +475,31 @@ async fn pausa_en_un_punto_seguro_y_reanudacion() {
     act(&duo.sim.studio, &id, Action::Resume { confirm_effects: false }).await.unwrap();
     let run = duo.until_state(&id, &[state::COMPLETED, state::FAILED, state::AWAITING_INTERVENTION]).await;
     assert_eq!(run.state, state::COMPLETED, "{:?}", run.detail);
+}
+
+#[tokio::test]
+async fn dx17_rechaza_revision_invalida_sin_perder_resultado() {
+    let duo = Duo::new("dx17", "");
+    let id = duo.start(state::QUICK, json!({"reviewer":{"model":"","effort":null}})).await;
+    let run = duo.until_state(&id, &[state::COMPLETED,state::COMPLETED_WITH_NOTES,state::INCOMPLETE]).await;
+    let preserved=run.summary.clone();
+    // IPC directo: incluso un estado que permitiría reabrir no convierte Rápido en revisión.
+    duo.sim.studio.db.exec_for_tests(&format!("UPDATE duo_runs SET state='completedWithNotes' WHERE id='{id}'")).unwrap();
+    let before=duo.sim.studio.db.duo_get(&id).unwrap();
+    assert!(act(&duo.sim.studio,&id,Action::RerunReview).await.unwrap_err().to_string().contains("Rápido"));
+    let after=duo.sim.studio.db.duo_get(&id).unwrap();
+    assert_eq!(after.revision,before.revision); assert_eq!(after.summary,preserved);
+    // Revisor vacío, modelo obsoleto y fallo de preparación: ningún resultado se borra.
+    for (model, clear_plan) in [("",false),("obsolete-model",false),("haiku",true)] {
+        let mut cfg=config_of(&before).unwrap(); cfg.reviewer.model=model.into(); cfg.reviewer.effort=None;
+        let cfg=serde_json::to_string(&cfg).unwrap().replace('\'',"''");
+        let plan=if clear_plan { ",plan='null'" } else { "" };
+        duo.sim.studio.db.exec_for_tests(&format!("UPDATE duo_runs SET modality='verified',config='{cfg}'{plan} WHERE id='{id}'")).unwrap();
+        let before=duo.sim.studio.db.duo_get(&id).unwrap();
+        assert!(act(&duo.sim.studio,&id,Action::RerunReview).await.is_err());
+        let after=duo.sim.studio.db.duo_get(&id).unwrap();
+        assert_eq!(after.revision,before.revision); assert_eq!(after.state,before.state); assert_eq!(after.summary,preserved);
+    }
 }
 
 #[tokio::test]
@@ -550,4 +576,56 @@ async fn un_requisito_parcial_no_se_da_por_cumplido_y_se_puede_continuar() {
     // Continuar autoriza un ciclo más aunque la modalidad Verificado no tenga ciclos automáticos.
     assert_eq!(run.cycles, 1);
     assert_eq!(run.summary["goal"], "met");
+}
+
+#[tokio::test]
+async fn f6_08_repite_con_revisor_valido_y_modelos_historicos_obsoletos() {
+    let duo = Duo::new("f6-review", "notes");
+    let id = duo.start(state::VERIFIED, json!({})).await;
+    let run = duo.until_state(&id, &[state::COMPLETED_WITH_NOTES]).await;
+    let previous = duo.phases(&id);
+    let mut cfg = config_of(&run).unwrap();
+    cfg.architect.model = "retired-architect".into();
+    cfg.builder.model = "retired-builder".into();
+    let config = serde_json::to_string(&cfg).unwrap();
+    let db = &duo.sim.studio.db;
+    db.exec_for_tests(&format!("UPDATE duo_runs SET config='{config}' WHERE id='{id}'")).unwrap();
+    act(&duo.sim.studio, &id, Action::RerunReview).await.unwrap();
+    duo.until_state(&id, &[state::COMPLETED_WITH_NOTES]).await;
+    let phases = duo.phases(&id);
+    assert_eq!(phases.len(), previous.len() + 1);
+    assert!(previous.iter().zip(&phases).all(|(a, b)| a.id == b.id && a.contract == b.contract));
+    assert_eq!(phases.last().unwrap().kind, state::PHASE_REVIEW);
+    assert_eq!(phases.last().unwrap().model, cfg.reviewer.model);
+    assert!(start(&duo.sim.studio, duo.request(state::VERIFIED, json!({"builder":{"model":"retired-builder"}}))).await.is_err());
+    assert!(start(&duo.sim.studio, duo.request(state::VERIFIED, json!({"architect":{"model":"retired-architect"}}))).await.is_err());
+}
+
+#[tokio::test]
+async fn f6_08_pausa_limite_y_arranque_fallido_conservan_resultado() {
+    let duo = Duo::new("f6-review-failure", "notes");
+    let id = duo.start(state::VERIFIED, json!({})).await;
+    let run = duo.until_state(&id, &[state::COMPLETED_WITH_NOTES]).await;
+    let db = &duo.sim.studio.db;
+    let mut cfg = config_of(&run).unwrap();
+    let phases = duo.phases(&id);
+    cfg.reviewer.model = "retired-reviewer".into();
+    cfg.token_budget = Some(10_000);
+    let config = serde_json::to_string(&cfg).unwrap();
+    let message = phases.last().unwrap().message_id.as_ref().unwrap();
+    db.exec_for_tests(&format!("UPDATE duo_runs SET config='{config}', pause_requested=1 WHERE id='{id}';
+        UPDATE messages SET usage='{{\"inputTokens\":10000}}' WHERE id='{message}';")).unwrap();
+    assert!(act(&duo.sim.studio, &id, Action::RerunReview).await.unwrap_err().to_string().contains("pausa"));
+    db.exec_for_tests(&format!("UPDATE duo_runs SET pause_requested=0 WHERE id='{id}'")).unwrap();
+    assert!(act(&duo.sim.studio, &id, Action::RerunReview).await.unwrap_err().to_string().contains("presupuesto"));
+    assert_eq!(duo.phases(&id).len(), phases.len());
+    assert_eq!(db.duo_get(&id).unwrap().summary, run.summary);
+
+    let config = serde_json::to_string(&config_of(&run).unwrap()).unwrap();
+    db.exec_for_tests(&format!("UPDATE duo_runs SET config='{config}' WHERE id='{id}';
+        CREATE TRIGGER f6_fail_review_start BEFORE INSERT ON messages BEGIN SELECT RAISE(ABORT, 'fixture-start-failure'); END;")).unwrap();
+    let error = act(&duo.sim.studio, &id, Action::RerunReview).await.unwrap_err().to_string();
+    assert!(error.contains("No se pudo iniciar la fase"), "{error}");
+    assert_eq!(db.duo_get(&id).unwrap().summary, run.summary);
+    assert_eq!(duo.phases(&id).last().unwrap().status, "failed");
 }

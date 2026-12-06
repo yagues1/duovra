@@ -1,7 +1,7 @@
 // Solo se ejecuta desde el lanzador PowerShell con preflight propio y reciente.
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, existsSync, mkdirSync, readFileSync, writeFileSync, realpathSync, unlinkSync, copyFileSync } from 'node:fs';
 import { resolve, dirname, join, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,7 +17,11 @@ import { connectBridge } from './bridge.mjs';
 import { assertProviderRun } from './provider-oracle.mjs';
 import { finalStatus } from './cleanup-contract.mjs';
 import { advanceWatchdog } from '../managed-watchdog.mjs';
+import { phase6dNative } from './phase6d.mjs';
+import { v1017Steps } from './v1017.mjs';
+import { phase3Steps } from './phase3.mjs';
 import { v1016Steps } from './v1016.mjs';
+import { phase5Reopen } from './phase5-reopen.mjs';
 
 const here=dirname(fileURLToPath(import.meta.url)), root=resolve(here,'../../..');
 // Build QA: perfil debug sobre la caché incremental del worktree (mismas dependencias que la suite
@@ -38,16 +42,17 @@ assert(preflight.profile==='standard'&&preflight.operation===mode&&freemem()>=cr
 const git=args=>execFileSync('git',args,{cwd:root,encoding:'utf8',windowsHide:true}).trim();
 // 1.0.16: rama de Clarity & Refinement sobre la base acreditada (main 4d2b3f9). La procedencia del
 // binario la acredita el resumen de fuentes (sourceDigest) del build propio, no un commit fijo.
-assert(git(['branch','--show-current'])==='feat/duovra-1.0.16','QA: worktree no autorizado');
-execFileSync('git',['merge-base','--is-ancestor','4d2b3f9','HEAD'],{cwd:root,windowsHide:true});
+assert(git(['branch','--show-current'])==='feat/duovra-1.0.17','QA: worktree no autorizado');
+execFileSync('git',['merge-base','--is-ancestor','359ac7a233dba95f4d13cb9240ef10597b46f5c3','HEAD'],{cwd:root,windowsHide:true});
 assert(realpathSync(git(['rev-parse','--show-toplevel']))===realpathSync(root));
 const hashFile=async path=>{
   const hash=createHash('sha256');
   for await(const part of createReadStream(path))hash.update(part);
   return hash.digest('hex');
 };
+const phase6d = process.env.DUOVRA_QA_PHASE6D === '1';
 const sourceDigest=async()=>{
-  const files=git(['ls-files','-co','--exclude-standard','--','src','src-tauri','scripts/qa/native-isolated','scripts/qa/execution-queue-agent.mjs','scripts/qa/visual-previews-content.mjs','scripts/qa/interactive-views-content.mjs','package.json','package-lock.json','tsconfig.json','vite.config.ts','index.html','public','assets']).split(/\r?\n/).filter(Boolean);
+  const files=git(['ls-files','-co','--exclude-standard','--','src','src-tauri','scripts/qa/native-isolated','scripts/qa/workbench-geometry.mjs',...(phase6d?['scripts/qa/phase6c-fixtures.tsx','scripts/qa/phase6d-checks.mjs']:[]),'scripts/qa/execution-queue-agent.mjs','scripts/qa/daily-images.json','scripts/qa/visual-previews-content.mjs','scripts/qa/interactive-views-content.mjs','package.json','package-lock.json','tsconfig.json','vite.config.ts','index.html','public','assets']).split(/\r?\n/).filter(Boolean);
   const hash=createHash('sha256');
   for(const f of [...new Set(files)].sort()){hash.update(f+'\0');hash.update(await hashFile(join(root,f)));}
   return hash.digest('hex');
@@ -60,7 +65,7 @@ persist();
 let failPage=null, spawnedAt=0, child, monitor, monitorReader, browser, watchdog, cdpPort, trustedBrowser=false, lastSample=0, pressure=null, stopped=false;
 const resourceLog=join(out,basename(evidence,'.json')+'-resources.jsonl');
 function killOwned(proc) {
-  if(!proc?.pid||proc.exitCode!==null||proc.signalCode!==null)return;
+  if(!proc?.pid||proc.killed||proc.exitCode!==null||proc.signalCode!==null)return;
   // The outer Job Object terminates and accounts for all descendants.
   if(!proc.kill())throw Error('QA: no se pudo señalizar el proceso propio');
 }
@@ -130,7 +135,9 @@ try {
     const linker=join(sysroot,'lib','rustlib','x86_64-pc-windows-gnu','bin','self-contained','x86_64-w64-mingw32-gcc.exe');
     if(existsSync(linker)){env.CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=linker;env.CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS='-C link-self-contained=yes';}
     if(existsSync(exe))unlinkSync(exe);
-    child=spawn(process.execPath,[cli,'build','--debug','--no-bundle','--features','qa-isolation','--config',join(here,'tauri.conf.json')],{cwd:root,env,windowsHide:true,stdio:'inherit'});
+    child=spawn(process.execPath,[cli,'build','--debug','--no-bundle','--features','qa-isolation','--config',join(here,'tauri.conf.json'), ...(phase6d ? ['--config', JSON.stringify({
+      build: {beforeBuildCommand: 'npm run build && node scripts/qa/native-isolated/phase6d-build.mjs'},
+    })] : [])],{cwd:root,env,windowsHide:true,stdio:'inherit'});
     const exit=await new Promise((res,rej)=>{child.once('error',rej);child.once('exit',res);});
     safe();assert.equal(exit,0,'QA: build fallido');
     assert(existsSync(built)&&before===await sourceDigest(),'QA: fuente cambió durante build');
@@ -150,6 +157,11 @@ try {
     const port=socket.address().port;await new Promise((res,rej)=>socket.close(e=>e?rej(e):res()));
     cdpPort=port;
     const spec=launchSpec({temp:realpathSync(tmpdir()),node:realpathSync(process.execPath),port,parentEnv:process.env});
+    // Solo Git para las lecturas reales de Workbench. No heredar PATH de las CLI personales.
+    const gitExe=execFileSync('where.exe',['git.exe'],{encoding:'utf8',windowsHide:true}).trim().split(/\r?\n/)[0];
+    assert(existsSync(gitExe)&&basename(gitExe).toLowerCase()==='git.exe');
+    spec.env.PATH=dirname(realpathSync(gitExe));
+    spec.env.DUOVRA_ISOLATED_QA_GIT=realpathSync(gitExe);
     assert(!existsSync(spec.root),'QA: raíz ya existente');
     safe();
     child=spawn(exe,[],{cwd:root,env:spec.env,windowsHide:true,stdio:['ignore','ignore','pipe']});
@@ -159,7 +171,7 @@ try {
     const appErr=[];child.stderr.on('data',d=>{appErr.push(String(d));if(appErr.length>40)appErr.shift();});
     child.once('exit',(code,signal)=>{result.appExit={code,signal,stderr:appErr.join('').slice(-4000)};});
     result.pid=child.pid;result.root=spec.root;result.nonce=spec.nonce;persist();
-    const expected={...spec,pid:child.pid,executable:realpathSync(exe),node:realpathSync(process.execPath)};
+    const expected={...spec,pid:child.pid,executable:realpathSync(exe),node:realpathSync(process.execPath),git:realpathSync(gitExe)};
     const proofPath=join(spec.root,'attestation.json');
     await step('backend acredita antes de crear ventana',async()=>{
       const proof=await until(()=>existsSync(proofPath)?JSON.parse(readFileSync(proofPath,'utf8')):null,'attestation');
@@ -171,7 +183,7 @@ try {
     browser=await until(async()=>{if(result.appExit)throw Error('QA: la aplicación terminó antes del puente CDP');try{return await connectBridge(port,spec.activationToken,{timeout:2000});}catch{return null;}},'puente CDP propio',60000);
     result.cdpTransport='qa-bridge:CallDevToolsProtocolMethod';
     await until(async()=>{await browser.refresh();return browser.page.url().startsWith(origin+'/');},'documento QA cargado',20000);
-    const page=await step('identidad nativa, bloqueo externo y activación previa a bootstrap',()=>activatePage(browser,expected,async page=>{
+    let page=await step('identidad nativa, bloqueo externo y activación previa a bootstrap',()=>activatePage(browser,expected,async page=>{
       trustedBrowser=true;
       await assert.rejects(page.evaluate(()=>window.__TAURI_INTERNALS__.invoke('bootstrap')), /sesión sin acreditar/);
       await assert.rejects(page.evaluate(()=>window.__TAURI_INTERNALS__.invoke('set_setting',{key:'ui.lastProjectId',value:'qa-project'})), /sesión sin acreditar/);
@@ -197,6 +209,46 @@ try {
     assert(boot.qaMode==='fixture'&&boot.projects.length===1&&boot.projects[0].id==='qa-project'&&boot.accounts.length===4);
     const distribution=await invoke('distribution_info');
     assert(!distribution.reportingEnabled&&!distribution.updaterEnabled);
+    const phase6b = process.env.DUOVRA_QA_PHASE6B === '1';
+    const phase6c = process.env.DUOVRA_QA_PHASE6C === '1';
+    const focused = (pattern) => phase6b || phase6c || phase6d ? (name, action) => pattern.test(name) ? step(name, action) : undefined : step;
+    const geometryOnly = phase6d && process.env.DUOVRA_QA_PHASE6D_GEOMETRY === '1';
+    if (process.argv.includes('--workbench')) {
+      await phase3Steps({step:focused(/enlaces Markdown|resumen de 26|diff de 8|Git separado/),page,invoke,until,result,out,evidence,here});
+    } else if (process.argv.includes('--daily')) {
+      if (!geometryOnly) await v1017Steps({ step: focused(/arranque maximizado|imagen de |Señalar en WebView2|objetivo parcial|cuota experimental|Fase 6C/), page, invoke, until, result, out, evidence, here });
+      if (phase6d) await phase6dNative({step,page,invoke,until,result,out,evidence,here,ensureRunning:safe,geometryOnly});
+      const restart = async (abrupt) => {
+        const previousPid = child.pid, previousToken = spec.activationToken;
+        await browser.close(); browser=null; trustedBrowser=false;
+        if (abrupt) killOwned(child);
+        else {
+          const output=execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-File',join(here,'window.ps1'),'-TargetPid',String(previousPid),'-Action','Close'],{encoding:'utf8',windowsHide:true,timeout:15000});
+          assert.equal(JSON.parse(output.trim()).posted,true);
+        }
+        await exitOf(child,20000);
+        if (!abrupt) assert.equal(child.exitCode,0,'El cierre por WM_CLOSE debe terminar normalmente');
+        result.cleanup.push({name:abrupt?'interrupted-app-exited':'closed-app-exited',ok:true,pid:previousPid});
+        spec.activationToken=randomUUID(); spec.env.DUOVRA_ISOLATED_QA_RESUME=previousToken; spec.env.DUOVRA_ISOLATED_QA_TOKEN=spec.activationToken;
+        unlinkSync(proofPath); delete result.appExit;
+        safe(); child=spawn(exe,[],{cwd:root,env:spec.env,windowsHide:true,stdio:['ignore','ignore','pipe']}); spawnedAt=Date.now();
+        child.once('error',abort); const tail=[]; child.stderr.on('data',d=>{tail.push(String(d));if(tail.length>20)tail.shift();});
+        child.once('exit',(code,signal)=>{result.appExit={code,signal,stderr:tail.join('').slice(-2000)};});
+        expected.pid=child.pid; expected.activationToken=spec.activationToken; result.pid=child.pid;
+        const proof=await until(()=>existsSync(proofPath)?JSON.parse(readFileSync(proofPath,'utf8')):null,'reapertura acreditada',30000);
+        validateProof(proof,{...expected,activated:false});
+        browser=await until(async()=>{if(result.appExit)throw Error('QA reapertura: '+JSON.stringify(result.appExit));try{return await connectBridge(port,spec.activationToken,{timeout:2000});}catch{return null;}},'puente tras reapertura',60000);
+        await until(async()=>{await browser.refresh();return browser.page.url().startsWith(origin+'/');},'documento reabierto',20000);
+        page=await activatePage(browser,expected,async candidate=>{
+          trustedBrowser=true;
+          return candidate.evaluate(async()=>{try{await fetch('https://duovra-qa.invalid/reopen',{signal:AbortSignal.timeout(1000)});return false;}catch{return true;}});
+        });
+        failPage=page;
+        // validateProof compara el recinto y SQLite con rutas Windows normalizadas.
+        return {previousPid,pid:child.pid,root:expected.root,database:proof.database,personalFallback:proof.personalFallback};
+      };
+      if (!phase6b && !phase6c && !phase6d) await phase5Reopen({step,invoke,until,restart,result,getPage:()=>page,out,evidence});
+    } else {
     await step('cuenta explícita y cambio persistido',async()=>{
       const a=await invoke('agent_account',{agent:'codex',accountId:'qa-codex-a'});
       await invoke('set_setting',{key:'accounts.active.codex',value:'qa-codex-b'});
@@ -439,7 +491,12 @@ try {
       await sendComposer();
       const pending=await until(async()=>{const v=await duoRun(cid);return (v?.run.instructions??[]).length?v.run.instructions:null;},'instrucción registrada',8000);
       result.duo.instructionsRecord=pending;
-      await page.evaluate(()=>document.querySelector('[data-activity-center]').click());
+      await page.keyboard.press('Control+Shift+P');
+      await until(() => page.evaluate(() => {
+        const entry = [...document.querySelectorAll('.command-palette button')].find(button => /^Activity Center$|^Centro de actividad$/.test(button.textContent.trim()));
+        if (!entry) return false;
+        entry.click(); return true;
+      }), 'Centro de actividad en la paleta', 5000);
       const ac=await until(()=>page.evaluate(()=>{const t=[...document.querySelectorAll('.activity-center .ac-duo')].map(e=>e.textContent.trim());return t.length?t:null;}),'Activity Center con Duo',8000);
       assert(ac.some(t=>/Modo Duo|Duo Mode/.test(t)),'fila Duo: '+JSON.stringify(ac));
       await shotDuo('activity-center');
@@ -883,10 +940,12 @@ try {
     await v1016Steps({step,page,invoke,until,result,out,evidence,here,closeOverlays,openSettings,settingsNav,closeSettings,
       newChat14,newDuoChat,typeComposer,sendComposer,clickText});
     persist();
+    }
     result.status='native-smoke-passed';
   }
 } catch(error) {
   result.status=error.code==='QA_RESOURCE_STOP'||pressure?'blocked-resource':'failed';
+  if(pressure)result.resourceStop=pressure;
   result.error=String(error);
   // Diagnóstico de interfaz: captura y estado del compositor y de Duo en el momento del fallo.
   if(failPage&&trustedBrowser&&!pressure){

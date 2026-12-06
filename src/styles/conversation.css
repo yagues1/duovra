@@ -26,7 +26,7 @@
   max-width: 100%;
   padding: 0 9px;
   border-radius: var(--p-radius-pill);
-  background: rgb(4 9 21 / 0.35);
+  background: var(--surface-sunken);
   box-shadow: inset 0 0 0 1px rgb(var(--hue-rim) / 0.2);
   color: rgb(var(--hue-strong) / 0.92);
   font-size: 11.5px;
@@ -206,7 +206,7 @@ button.bubble-file:hover { background: var(--surface-hover); }
   text-align: left;
   transition: background var(--motion-base) var(--motion-ease);
 }
-.activity-head:not(:disabled):hover { background: rgb(150 195 255 / 0.045); }
+.activity-head:not(:disabled):hover { background: var(--surface-hover); }
 .activity-head:disabled { cursor: default; opacity: 1; }
 .activity-head:focus-visible { outline-color: rgb(var(--hue) / 0.8); outline-offset: -1px; }
 .activity-head[aria-expanded='true'] > .activity-chev { transform: rotate(90deg); }
@@ -263,7 +263,7 @@ button.bubble-file:hover { background: var(--surface-hover); }
 }
 .step-row:disabled { opacity: 1; cursor: default; }
 .step-row:not(:disabled):hover,
-.steps-summary:hover { background: rgb(150 195 255 / 0.05); }
+.steps-summary:hover { background: var(--surface-hover); }
 .step-row:focus-visible,
 .steps-summary:focus-visible,
 .step-open:focus-visible { outline-color: rgb(var(--hue) / 0.8); outline-offset: -1px; }
@@ -337,7 +337,7 @@ button.bubble-file:hover { background: var(--surface-hover); }
   overflow: auto;
   padding: 9px 12px;
   border-radius: 12px;
-  background: rgb(3 8 20 / 0.62);
+  background: var(--surface-sunken);
   border: 1px solid rgb(170 200 255 / 0.07);
   color: var(--text-secondary);
   font: 12px/1.6 var(--font-mono);
@@ -353,13 +353,13 @@ button.bubble-file:hover { background: var(--surface-hover); }
   line-height: 1.6;
   white-space: pre-wrap;
 }
-.step-plan { padding: 6px 12px; border-radius: 12px; background: rgb(3 8 20 / 0.4); }
+.step-plan { padding: 6px 12px; border-radius: 12px; background: var(--surface-sunken); }
 
 /* Vista previa de diff */
 .diffp {
   overflow: hidden;
   border-radius: 12px;
-  background: rgb(3 8 20 / 0.62);
+  background: var(--surface-sunken);
   border: 1px solid rgb(170 200 255 / 0.07);
 }
 .diffp-head {
@@ -375,7 +375,7 @@ button.bubble-file:hover { background: var(--surface-hover); }
   font-size: 12px;
   text-align: left;
 }
-.diffp-head:hover { background: rgb(150 195 255 / 0.04); }
+.diffp-head:hover { background: var(--surface-hover); }
 .diffp-path { min-width: 0; overflow: hidden; color: var(--text-primary); font: 12px var(--font-mono); text-overflow: ellipsis; white-space: nowrap; }
 .diffp-tag { padding: 1px 6px; border-radius: 6px; font-size: 10.5px; letter-spacing: 0.06em; text-transform: uppercase; }
 .diffp-tag[data-tone='new'] { background: rgb(127 224 166 / 0.1); color: var(--success); }
@@ -392,7 +392,7 @@ button.bubble-file:hover { background: var(--surface-hover); }
 .changes {
   overflow: hidden;
   border-radius: 14px;
-  background: rgb(3 8 20 / 0.36);
+  background: var(--surface-sunken);
   border: 1px solid rgb(170 200 255 / 0.08);
 }
 .changes-head { display: flex; align-items: center; gap: 8px; padding: 8px 8px 6px 12px; font-size: 12.5px; }
@@ -408,6 +408,7 @@ button.bubble-file:hover { background: var(--surface-hover); }
   font-size: 12px;
 }
 .changes-all:hover { background: rgb(150 195 255 / 0.12); color: var(--text-strong); }
+.changes-toggle { display: inline-flex; align-items: center; gap: 4px; margin: 0 4px 4px; }
 .changes-list { padding: 0 4px 4px; }
 .file-line {
   display: flex;
@@ -435,7 +436,7 @@ button.bubble-file:hover { background: var(--surface-hover); }
   margin: 10px 0 6px;
   padding: 9px 12px;
   border-radius: 10px;
-  background: rgb(3 8 20 / 0.6);
+  background: var(--surface-sunken);
   color: var(--text-strong);
   font: 12.5px/1.55 var(--font-mono);
   white-space: pre-wrap;
@@ -541,3 +542,11 @@ button.bubble-file:hover { background: var(--surface-hover); }
 }
 .approval-batch > svg { flex: none; color: var(--warning); }
 .approval-batch > span { flex: 1 1 200px; min-width: 0; }
+
+/* El ancla nativa debe seguir texto estable, no el interior que cambia de altura. */
+.chat-scroll :is(.step-detail, .activity-list) { overflow-anchor: none; }
+
+.chat-quota-notice {
+  display: grid;
+  gap: .25rem;
+}

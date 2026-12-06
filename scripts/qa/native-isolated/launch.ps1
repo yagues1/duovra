@@ -1,4 +1,4 @@
-param([ValidateSet('Preflight','Build','Run')][string]$Mode='Preflight')
+param([ValidateSet('Preflight','Build','Run')][string]$Mode='Preflight',[switch]$Daily,[switch]$Workbench)
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot '../visual-stage-c/resources.ps1')
 . (Join-Path $PSScriptRoot 'supervisor.ps1')
@@ -26,5 +26,5 @@ $samples | Format-Table -AutoSize | Out-Host
 if ($reason) { Write-Warning "QA bloqueada: $reason"; exit 2 }
 if ($Mode -eq 'Preflight') { exit 0 }
 $evidence=Join-Path $out (([IO.Path]::GetFileNameWithoutExtension($ticket))+'-session.json')
-exit (Invoke-QaSupervised -NodeScript (Join-Path $PSScriptRoot 'launch.mjs') -NodeArgs @("--mode=$($Mode.ToLowerInvariant())","--preflight=$ticket") -Evidence $evidence -Root $root)
+exit (Invoke-QaSupervised -NodeScript (Join-Path $PSScriptRoot 'launch.mjs') -NodeArgs (@("--mode=$($Mode.ToLowerInvariant())","--preflight=$ticket") + $(if($Daily){@('--daily')}else{@()}) + $(if($Workbench){@('--workbench')}else{@()})) -Evidence $evidence -Root $root)
 

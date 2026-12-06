@@ -1,3 +1,4 @@
+import { QuotaNotice } from './QuotaNotice';
 import { AnimatePresence, motion, useIsPresent } from 'motion/react';
 import { ArrowDown, FolderPlus, MessageSquarePlus, Upload } from 'lucide-react';
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentProps } from 'react';
@@ -49,9 +50,10 @@ export const ChatView = memo(function ChatView({ intensity }: { intensity: Inten
   const [dragging, setDragging] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
   const composerInput = useRef<HTMLTextAreaElement>(null);
-  const stageRef = useRef<HTMLElement>(null);
   const composerAgent = useStore((s) => (convId ? s.prefs[convId]?.agent : undefined));
   const stick = useRef(true);
+  const followingOperation = useRef(false);
+  const readingAnchor = useRef<{ element: HTMLElement; top: number } | null>(null);
   const [showJump, setShowJump] = useState(false);
   const request = useStore((s) => s.chatFind?.conversationId === convId ? s.chatFind : null);
   const focusHeading = useStore((s) => convId != null && s.focusConversationId === convId);
@@ -66,6 +68,8 @@ export const ChatView = memo(function ChatView({ intensity }: { intensity: Inten
     if (!searching || !box) return;
     const focus = document.activeElement;
     const wasStuck = stick.current;
+    readingAnchor.current = null;
+    followingOperation.current = false;
     const top = box.scrollTop;
     stick.current = false;
     return () => {
@@ -101,11 +105,15 @@ export const ChatView = memo(function ChatView({ intensity }: { intensity: Inten
     return () => { cancelled = true; un?.(); };
   }, []);
 
+  const releaseReadingAnchor = useCallback(() => {
+    readingAnchor.current = null;
+    followingOperation.current = false;
+  }, []);
   const onScroll = useCallback(() => {
     const el = scroller.current;
     if (!el) return;
     const near = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-    stick.current = !useStore.getState().chatFind && near;
+    if (!readingAnchor.current && !followingOperation.current) stick.current = !useStore.getState().chatFind && near;
     setShowJump(!near);
   }, []);
   const focusAfterJump = useCallback(() => {
@@ -118,25 +126,13 @@ export const ChatView = memo(function ChatView({ intensity }: { intensity: Inten
     if (el && stick.current) el.scrollTop = el.scrollHeight;
   }, [messages, activity.activity]);
 
-  // El texto en streaming se revela poco a poco dentro de cada mensaje (1.0.14): sus cambios de altura no
-  // pasan por `messages`. Si el usuario está abajo, la vista lo acompaña; si subió, no se mueve nada.
-  useEffect(() => {
-    const el = scroller.current;
-    const column = el?.firstElementChild;
-    if (!el || !column || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(() => {
-      if (stick.current) el.scrollTop = el.scrollHeight;
-    });
-    observer.observe(column);
-    return () => observer.disconnect();
-  }, [convId]);
-
   useLayoutEffect(() => {
+    releaseReadingAnchor();
     stick.current = !useStore.getState().chatFind;
     setShowJump(false);
     const el = scroller.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [convId]);
+  }, [convId, releaseReadingAnchor]);
 
   useLayoutEffect(() => {
     if (!focusHeading || !messages || !scroller.current) return;
@@ -156,7 +152,15 @@ export const ChatView = memo(function ChatView({ intensity }: { intensity: Inten
     const content = el?.firstElementChild;
     if (!el || !content) return;
     const ro = new ResizeObserver(() => {
-      if (stick.current) el.scrollTop = el.scrollHeight;
+      if (stick.current) {
+        el.scrollTop = el.scrollHeight;
+        followingOperation.current = false;
+        return;
+      }
+      const anchor = readingAnchor.current;
+      if (!anchor || !el.contains(anchor.element)) return;
+      const delta = anchor.element.getBoundingClientRect().top - el.getBoundingClientRect().top - anchor.top;
+      if (Math.abs(delta) >= 1) el.scrollTop += delta;
     });
     ro.observe(content);
     ro.observe(el);
@@ -175,9 +179,27 @@ export const ChatView = memo(function ChatView({ intensity }: { intensity: Inten
   const list = messages ?? EMPTY_MESSAGES;
   const empty = list.length === 0;
   return (
-    <section ref={stageRef} className="chat-stage relative isolate flex min-h-0 min-w-0 flex-1 flex-col" aria-label={tr('Conversación')}>
+    <section className="chat-stage relative isolate flex min-h-0 min-w-0 flex-1 flex-col" aria-label={tr('Conversación')}>
       <Background view={activity} intensity={intensity} />
-      <div ref={scroller} onScroll={onScroll} tabIndex={0} aria-label={tr('Historial de la conversación')}
+      <div ref={scroller} onScroll={onScroll} tabIndex={0}
+        onWheelCapture={releaseReadingAnchor} onTouchStartCapture={releaseReadingAnchor}
+        onPointerDownCapture={releaseReadingAnchor}
+        onKeyDownCapture={(event) => {
+          if (['Tab', 'ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'].includes(event.key)) releaseReadingAnchor();
+        }}
+        onClickCapture={(event) => {
+          const box = event.currentTarget;
+          if (searching || !(event.target instanceof Element)) return;
+          const trigger = event.target.closest<HTMLElement>('.activity-head[aria-expanded], .step-row[aria-expanded]');
+          if (!trigger) return;
+          if (stick.current || box.scrollHeight - box.clientHeight - box.scrollTop < 2) {
+            releaseReadingAnchor();
+            stick.current = true;
+            followingOperation.current = true;
+          } else {
+            readingAnchor.current = { element: trigger, top: trigger.getBoundingClientRect().top - box.getBoundingClientRect().top };
+          }
+        }} aria-label={tr('Historial de la conversación')}
         data-searching={searching || undefined} className="chat-scroll min-h-0 flex-1 overflow-y-auto">
         <div className="chat-column">
           {/* El título visible vive en la barra superior; este encabezado conserva la estructura y el destino del foco. */}
@@ -197,14 +219,16 @@ export const ChatView = memo(function ChatView({ intensity }: { intensity: Inten
             returnFocus={focusAfterJump}
             onJump={() => {
               const el = scroller.current;
+              releaseReadingAnchor();
               if (el) el.scrollTo({ top: el.scrollHeight, behavior: intensity === 'reduced' ? 'instant' : 'smooth' });
             }}
           />
         )}
       </AnimatePresence>
 
-      <Composer key={conv.id} conv={conv} attachments={attachments} setAttachments={setAttachments} activity={activity} inputRef={composerInput} />
-      <MascotHost key={'mascot:' + conv.id} view={activity} agent={composerAgent ?? conv.lastAgent ?? 'codex'} empty={empty} stage={stageRef} input={composerInput} />
+      <Composer key={conv.id} conv={conv} attachments={attachments} setAttachments={setAttachments} activity={activity} inputRef={composerInput}
+        notice={<QuotaNotice conversation={conv} last={list.at(-1)} />} />
+      <MascotHost key={'mascot:' + conv.id} view={activity} agent={composerAgent ?? conv.lastAgent ?? 'codex'} empty={empty} input={composerInput} />
 
       <AnimatePresence>
         {dragging && (

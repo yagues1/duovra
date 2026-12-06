@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][ValidateSet('rust-tests','rust-compile','rust-run','release')][string]$Task, [ValidatePattern('^[a-z0-9_:]*$')][string]$Filter='')
+param([Parameter(Mandatory=$true)][ValidateSet('rust-tests','rust-compile','rust-run','rust-check','release','release-stage','distribution-updater-build','distribution-updater-run','distribution-clean','distribution-upgrade','distribution-portable','distribution-restore')][string]$Task, [ValidatePattern('^[a-z0-9_:]*$')][string]$Filter='', [switch]$Phase3Retry)
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'visual-stage-c/resources.ps1')
 . (Join-Path $PSScriptRoot 'native-isolated/supervisor.ps1')
@@ -7,7 +7,7 @@ $out=Join-Path $root 'output/qa/managed'
 New-Item -ItemType Directory -Path $out -Force | Out-Null
 $samples=@()
 # rust-run ejecuta el binario de pruebas (E/S de archivos, SQLite, Git): mismo perfil que rust-tests.
-$phase='build'
+$phase=if ($Task -in @('distribution-clean','distribution-upgrade','distribution-portable','distribution-restore','distribution-updater-run')) {'run'} else {'build'}
 $reason=$null
 try {
   foreach($i in 1..7) {
@@ -25,4 +25,4 @@ $ticket=Join-Path $out ('preflight-'+[datetime]::UtcNow.ToString('yyyyMMdd-HHmms
 Write-Output "Evidencia: $ticket"
 if($reason){Write-Warning $reason;exit 2}
 $evidence=Join-Path $out (([IO.Path]::GetFileNameWithoutExtension($ticket))+'-session.json')
-exit (Invoke-QaSupervised -NodeScript (Join-Path $PSScriptRoot 'managed-task.mjs') -NodeArgs (@("--mode=$phase","--task=$Task","--preflight=$ticket") + $(if($Filter -and $Task -eq 'rust-run'){@("--filter=$Filter")}else{@()})) -Evidence $evidence -Root $root)
+exit (Invoke-QaSupervised -NodeScript (Join-Path $PSScriptRoot 'managed-task.mjs') -NodeArgs (@("--mode=$phase","--task=$Task","--preflight=$ticket") + $(if($Filter -and $Task -eq 'rust-run'){@("--filter=$Filter")}else{@()}) + $(if($Phase3Retry -and $Task -eq 'rust-run'){@('--phase3-retry')}else{@()})) -Evidence $evidence -Root $root)

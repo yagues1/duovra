@@ -17,13 +17,20 @@ const actual = execFileSync('powershell.exe', ['-NoProfile', '-Command', '(Get-I
 assert.equal(actual, version);
 const child = spawn(exe, [], { stdio: 'ignore' });
 try {
-  const texts = ['Proyecto de migración', 'Migración QA · conversación con historial', 'Migración QA · borrador con adjunto'];
+  const phase7 = process.argv.includes('--phase7');
+  const texts = ['Proyecto de migración', 'Migración QA · conversación con historial'];
+  if (!phase7) texts.push('Migración QA · borrador con adjunto');
   const b64 = (value) => Buffer.from(JSON.stringify(value)).toString('base64');
   const ui = JSON.parse(execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', fileURLToPath(new URL('find-text.ps1', import.meta.url)),
     '-TargetPid', String(child.pid), '-TextsJson', b64(texts), '-TimeoutSeconds', '60',
     '-DismissJson', b64(['Continuar sin estadísticas', 'Continue without statistics'])], { encoding: 'utf8', timeout: 120_000 }).trim());
   assert.equal(child.exitCode, null, 'El ZIP se cerró al arrancar');
   assert.deepEqual(ui.missing, [], 'El ZIP debe mostrar los datos conservados');
+  if (phase7) {
+    execFileSync('powershell.exe', ['-NoProfile', '-Command',
+      '$p=Get-Process -Id $env:DUOVRA_TARGET_PID; if (!$p.CloseMainWindow() -or !$p.WaitForExit(20000)) { exit 1 }',
+    ], { env: { ...process.env, DUOVRA_TARGET_PID: String(child.pid) }, timeout: 25_000 });
+  }
   writeFileSync(join(out, 'portable-report.json'), JSON.stringify({ status: 'passed', version, loader: true, ui }, null, 2));
   console.log(JSON.stringify({ status: 'passed', version, ui }));
 } finally {

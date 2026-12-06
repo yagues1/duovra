@@ -8,7 +8,7 @@ import { Popover, MenuItem, MenuSeparator } from '../ui/Popover';
 import { confirmDialog, promptDialog } from '../ui/Dialog';
 import { AGENT_NAME, displayTitle, fmtRelative, fmtShortRelative } from '../../lib/format';
 import { Mascot } from '../mascot/Mascot';
-import { SIDEBAR_W, useLayout } from '../../hooks/useLayout';
+import { SIDEBAR_W, type Layout } from '../../hooks/useLayout';
 
 /** Separación entre paneles (`--pane-gap`): la barra oculta no deja hueco junto al Dock. */
 const PANE_GAP = 8;
@@ -94,8 +94,16 @@ function WaitDot({ count }: { count: number }) {
  * accesos globales están en el Dock. Se oculta aparte del Dock (Ctrl+B); en ventanas estrechas se
  * abre como cajón superpuesto junto al Dock.
  */
-export function Sidebar() {
-  const { rail, compactNav } = useLayout();
+export function Sidebar({ rail, compactNav, reduced }: Pick<Layout, 'rail' | 'compactNav'> & { reduced: boolean }) {
+  const sidebar = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const element = sidebar.current;
+    if (!element) return;
+    if (rail && element.contains(document.activeElement)) {
+      document.getElementById('conversation-nav-toggle')?.focus({ preventScroll: true });
+    }
+    element.inert = rail;
+  }, [rail]);
   const drawer = useStore((s) => s.navDrawer);
   const setDrawer = useStore((s) => s.setNavDrawer);
   return (
@@ -104,11 +112,12 @@ export function Sidebar() {
         {!rail && (
           <motion.aside
             key="sidebar"
+            ref={sidebar}
             className="surface-panel sidebar relative z-20 flex shrink-0 flex-col overflow-hidden"
-            initial={{ width: 0, opacity: 0, marginInlineStart: -PANE_GAP }}
+            initial={reduced ? false : { width: 0, opacity: 0, marginInlineStart: -PANE_GAP }}
             animate={{ width: SIDEBAR_W, opacity: 1, marginInlineStart: 0 }}
             exit={{ width: 0, opacity: 0, marginInlineStart: -PANE_GAP }}
-            transition={{ type: 'spring', bounce: 0, duration: 0.36 }}
+            transition={reduced ? { duration: 0 } : { type: 'spring', bounce: 0, duration: 0.36 }}
             aria-label={tr('Conversaciones')}
           >
             <Full />
@@ -286,11 +295,7 @@ function Full() {
                         <span className="relative truncate">{tr('Sin conversaciones · crear una')}</span>
                       </button>
                     )}
-                    {list.map((c) => {
-                      const open = menu?.kind === 'conversation' && menu.conv.id === c.id;
-                      return <ConversationRow key={c.id} conv={c} open={open} menuId={menuId}
-                        onMenu={(target) => setMenu(target ? { kind: 'conversation', conv: c, ...target } : null)} />;
-                    })}
+                    <ConversationRows list={list} menu={menu} menuId={menuId} setMenu={setMenu} />
                     {spaces.map((w) => (
                       <WorktreeNode key={w.id} worktree={w} conversations={bySpace.get(w.id) ?? []} menu={menu} menuId={menuId}
                         projectOpen={open} setMenu={setMenu} />
@@ -388,6 +393,30 @@ function TreeActions({ label, open, menuId, onClick }: {
   );
 }
 
+const RECENT_CONVERSATIONS = 5;
+
+function ConversationRows({ list, menu, menuId, setMenu }: {
+  list: Conversation[]; menu: Menu | null; menuId: string; setMenu: (menu: Menu | null) => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const rowsId = useId();
+  return <>
+    <div id={rowsId}>
+      {(expanded ? list : list.slice(0, RECENT_CONVERSATIONS)).map((conv) => (
+        <ConversationRow key={conv.id} conv={conv} menuId={menuId}
+          open={menu?.kind === 'conversation' && menu.conv.id === conv.id}
+          onMenu={(target) => setMenu(target ? { kind: 'conversation', conv, ...target } : null)} />
+      ))}
+    </div>
+    {list.length > RECENT_CONVERSATIONS && (
+      <button type="button" className="tree-conv tree-conv-empty" aria-controls={rowsId}
+        aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+        {expanded ? tr('Mostrar menos') : tr('Mostrar más')}
+      </button>
+    )}
+  </>;
+}
+
 function ConversationRow({ conv, open, menuId, onMenu }: {
   conv: Conversation;
   open: boolean;
@@ -434,7 +463,7 @@ function ConversationRow({ conv, open, menuId, onMenu }: {
           {conv.pinnedAt && <Pin size={10} strokeWidth={2} className="tree-conv-pin" aria-label={tr('Fijada')} />}
         </span>
         <span className="tree-conv-time relative" aria-hidden={Boolean(running) || undefined}>
-          {waiting ? <span className="tree-busy" data-waiting>{phase === 'waiting' ? 'permiso' : tr('espera')}</span> : running ? <span className="tree-busy">{phase === 'stopping' ? 'parando' : 'activo'}</span> : <time data-tip={fmtRelative(conv.updatedAt)}>{fmtShortRelative(conv.updatedAt)}</time>}
+          {waiting ? <span className="tree-busy" data-waiting>{phase === 'waiting' ? tr('permiso') : tr('espera')}</span> : running ? <span className="tree-busy">{phase === 'stopping' ? tr('parando') : tr('activo')}</span> : <time data-tip={fmtRelative(conv.updatedAt)}>{fmtShortRelative(conv.updatedAt)}</time>}
         </span>
       </button>
       <TreeActions label={tr('Acciones de {name}', { name: conv.title })} open={open} menuId={menuId}
@@ -512,11 +541,7 @@ function WorktreeNode({ worktree: w, conversations, menu, menuId, projectOpen, s
                 <span className="relative truncate">{tr('Sin conversaciones · crear una')}</span>
               </button>
             )}
-            {conversations.map((c) => {
-              const rowOpen = menu?.kind === 'conversation' && menu.conv.id === c.id;
-              return <ConversationRow key={c.id} conv={c} open={rowOpen} menuId={menuId}
-                onMenu={(target) => setMenu(target ? { kind: 'conversation', conv: c, ...target } : null)} />;
-            })}
+            <ConversationRows list={conversations} menu={menu} menuId={menuId} setMenu={setMenu} />
           </motion.div>
         )}
       </AnimatePresence>

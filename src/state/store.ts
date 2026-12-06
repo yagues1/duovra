@@ -1,6 +1,8 @@
+import { effortKey, habitualPermission, permissionChoice, permissionCounts, permissionKey, rememberedEffort } from '../lib/habitualPreferences';
 // Estado global de la interfaz (Zustand). El backend es la fuente de verdad: este almacén
 // refleja la base de datos y los eventos de ejecución en curso.
 import { create } from 'zustand';
+import { invalidateToolImages } from '../lib/toolImageReads';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { api, errorText, type SendResult } from '../lib/ipc';
 import { normalizeCatalog } from '../lib/catalog';
@@ -32,6 +34,7 @@ import type {
   Settings,
   TimelineItem,
 } from '../lib/types';
+import { mergeClaudeSnapshots } from '../lib/quota';
 import { getLocale, tr } from '../i18n';
 import { displayTitle } from '../lib/format';
 import { useActivityCenter } from './activityCenter';
@@ -48,6 +51,7 @@ export type ComposerRequestKind = 'agent' | 'model' | 'effort' | 'perm' | 'fast'
 export interface SendOptions {
   /** Interrumpir la ejecución activa y enviar este mensaje a continuación. */
   interrupt?: boolean;
+  continuation?: { messageId: string; blockedUntil: number; accountId: string; providerAccountId: string };
   /** Revisión nativa de Codex. */
   review?: import('../lib/types').ReviewTarget;
   /** Comando de Claude Code elegido en el menú «/». */
@@ -240,7 +244,8 @@ export type RunEvent =
   | { type: 'contextNote'; messageId: string; note: Message['contextNote'] }
   | { type: 'finished'; runId: string; conversationId: string; status: string; message: Message | null }
   | { type: 'persistencePending'; runId: string; conversationId: string; items: TimelineItem[] }
-  | { type: 'rateLimits'; agent: AgentId; data: unknown }
+  | { type: 'rateLimits'; agent: AgentId; data: unknown; accountId?: string | null }
+  | { type: 'artifactVisibility'; conversationId: string; messageId: string; itemId: string }
   /** El registro confirmó datos nuevos de un agente (catálogo o capacidades). */
   | { type: 'capabilitiesChanged'; agent: AgentId; checkedAt: number }
   /** Compactación nativa (1.0.11): la atiende el store de contexto. */
@@ -407,6 +412,7 @@ function mergeMessages(previous: Message[], incoming: Message[]): Message[] {
 function upsertItem(items: TimelineItem[], item: TimelineItem): TimelineItem[] {
   const i = items.findIndex((x) => x.id === item.id);
   if (i === -1) return [...items, item];
+  if ((item.changeSequence ?? 0) < (items[i].changeSequence ?? 0)) return items;
   const next = items.slice();
   next[i] = { ...items[i], ...item };
   return next;
@@ -624,6 +630,7 @@ export const useStore = create<State>((set, get) => ({
     if (accountSetting) {
       if (accountWrites.has(key)) throw new Error(tr('Espera a que termine el cambio de cuenta.'));
       accountWrites.add(key);
+      if (accountAgent === 'codex') useQuota.getState().resetCodex((get().settings[key] as string | null) || null);
       set((s) => ({ accountChanges: { ...s.accountChanges, [accountAgent]: true } }));
       requirePersistence = true;
     }
@@ -632,6 +639,7 @@ export const useStore = create<State>((set, get) => ({
     try {
       await api.setSetting(key, value);
       if (accountSetting) {
+        if (accountAgent === 'codex') useQuota.getState().resetCodex((value as string | null) || null);
         catalogReads.delete(accountAgent);
         capabilityReads.delete(accountAgent);
         set((s) => ({
@@ -780,6 +788,20 @@ export const useStore = create<State>((set, get) => ({
       }
       const conv = await api.createConversation(pid, undefined, wid);
       set((s) => ({ conversations: [{ ...conv, started: conv.started ?? false, worktreeId: conv.worktreeId ?? wid }, ...s.conversations], messages: { ...s.messages, [conv.id]: [] } }));
+      for (const agent of ['claude', 'codex'] as const) {
+        const habitual = habitualPermission(get().settings, agent);
+        if (!habitual) continue;
+        // Las opciones que requieren confirmación se proponen en el compositor.
+        if (habitual.mode === 'bypassPermissions' || habitual.sandbox === 'danger-full-access' || habitual.approval === 'never') continue;
+        try {
+          await api.setConversationPermissions(conv.id, agent, habitual);
+        } catch (error) {
+          get().toast(errorText(error), 'error');
+          continue;
+        }
+        set((s) => ({ conversations: s.conversations.map((c) => c.id === conv.id
+          ? { ...c, permissionPrefs: { ...c.permissionPrefs, [agent]: habitual } } : c) }));
+      }
       await get().selectConversation(conv.id);
     };
     creatingConversation = create()
@@ -927,6 +949,7 @@ export const useStore = create<State>((set, get) => ({
     const next = { ...(cur ?? resolvePrefs(conv, state)), ...patch };
     const saveModel = canDispatch(next, state.catalogs[next.agent]);
     if (!saveModel && !patch.agent) return;
+    if (saveModel && !patch.model && !patch.agent && 'effort' in patch) void get().setSetting(effortKey(next.agent, next.model), next.effort);
     set((s) => ({
       prefs: { ...s.prefs, [conversationId]: next },
       conversations: s.conversations.map((c) => c.id === conversationId ? rememberPrefs(c, next, saveModel) : c),
@@ -941,6 +964,12 @@ export const useStore = create<State>((set, get) => ({
     set((s) => ({ conversations: s.conversations.map((c) => c.id === conversationId
       ? { ...c, permissionPrefs: { ...c.permissionPrefs, [agent]: permissions } } : c) }));
     void writeInOrder(preferenceWrites, conversationId, () => api.setConversationPermissions(conversationId, agent, permissions))
+      .then(() => {
+        const choice = permissionChoice(agent, permissions);
+        if (!choice) return;
+        const counts = permissionCounts(get().settings, agent);
+        return get().setSetting(permissionKey(agent), { ...counts, [choice]: (counts[choice] ?? 0) + 1 });
+      })
       .catch((err) => get().toast(errorText(err), 'error'));
   },
 
@@ -1074,6 +1103,13 @@ export const useStore = create<State>((set, get) => ({
       get().toast(tr('Espera a que termine el cambio de cuenta.'), 'error');
       return false;
     }
+    const continuation = options.continuation;
+    if (continuation && (
+      text !== 'Contin\u00faa' || attachments.length || prefs.agent !== 'codex'
+      || get().activeConversationId !== conversationId || get().runs[conversationId] || pendingSends.has(conversationId)
+      || selectedAccountId(settings, 'codex') !== continuation.accountId
+      || get().messages[conversationId]?.at(-1)?.id !== continuation.messageId
+    )) return false;
     const interruptRun = options.interrupt ? get().runs[conversationId] : undefined;
     if (options.interrupt && !interruptRun) return get().send(conversationId, text, attachments, { ...options, interrupt: false });
     if (interruptRun) {
@@ -1104,7 +1140,14 @@ export const useStore = create<State>((set, get) => ({
       // Interrumpir y continuar: el backend detiene la ejecución, espera su cierre y envía este mensaje.
       const result = interruptRun
         ? await writeInOrder(preferenceWrites, conversationId, () => api.interruptAndSubmit(interruptRun.runId, request, account))
-        : await writeInOrder(preferenceWrites, conversationId, () => api.submitMessage(crypto.randomUUID(), request, account));
+        : await writeInOrder(preferenceWrites, conversationId, () => {
+          if (continuation && (get().activeConversationId !== conversationId || get().prefs[conversationId] !== prefs
+            || accountSelectionPending('codex') || selectedAccountId(get().settings, 'codex') !== account)) {
+            throw new Error(tr('La solicitud de continuación ya no está disponible.'));
+          }
+          return api.submitMessage(crypto.randomUUID(), request, account, continuation ? [continuation.messageId, continuation.blockedUntil, continuation.providerAccountId] : undefined);
+        });
+      void get().setSetting(effortKey(prefs.agent, prefs.model), prefs.effort);
       if (result.mode === 'queued') {
         set((s) => ({
           queues: { ...s.queues, [conversationId]: result.queue },
@@ -1406,7 +1449,7 @@ export const useStore = create<State>((set, get) => ({
       return;
     }
     const state = get();
-    if ('conversationId' in ev && !state.runs[ev.conversationId]) {
+    if ('conversationId' in ev && ev.type !== 'artifactVisibility' && !state.runs[ev.conversationId]) {
       const pending = pendingSends.get(ev.conversationId);
       if (pending) {
         pending.events.push(ev);
@@ -1508,10 +1551,22 @@ export const useStore = create<State>((set, get) => ({
       }
       case 'rateLimits': {
         // Última instantánea de cuota que entregó la CLI (Claude Code: rate_limit_event).
-        if (ev.agent === 'claude') set((st) => ({ settings: { ...st.settings, 'quota.claude': ev.data } }));
+        if (ev.agent === 'claude') set((st) => ({ settings: { ...st.settings, 'quota.claude': mergeClaudeSnapshots(st.settings['quota.claude'], ev.data) } }));
         // Codex (account/rateLimits/updated): actualiza el orbe del Dock si es la cuenta activa.
-        else if (ev.agent === 'codex' && !accountSelectionPending('codex'))
-          useQuota.getState().applyCodexEvent((state.settings['accounts.active.codex'] as string | null | undefined) || null, ev.data);
+        else if (ev.agent === 'codex' && !accountSelectionPending('codex') && ev.accountId === selectedAccountId(state.settings, 'codex'))
+          useQuota.getState().applyCodexEvent(ev.accountId, ev.data);
+        return;
+      }
+      case 'artifactVisibility': {
+        const cid = ev.conversationId;
+        const message = state.messages[cid]?.find((m) => m.id === ev.messageId);
+        const run = state.runs[cid];
+        const ids = new Set([...(message?.items ?? []), ...(run?.messageId === ev.messageId ? run.items : [])]
+          .filter((item) => item.id === ev.itemId).flatMap((item) => (item.artifacts ?? []).map((ref) => ref.id)));
+        invalidateToolImages((owner) => owner.conversationId === cid && owner.messageId === ev.messageId && (owner.itemId === ev.itemId || ids.has(owner.id)));
+        const strip = (items: TimelineItem[]) => items.map((item) => item.id === ev.itemId ? { ...item, artifacts: [] } : item);
+        set((st) => ({ messages: { ...st.messages, [cid]: (st.messages[cid] ?? []).map((m) => m.id === ev.messageId ? { ...m, items: strip(m.items ?? []) } : m) },
+          runs: st.runs[cid]?.messageId === ev.messageId ? { ...st.runs, [cid]: { ...st.runs[cid], items: strip(st.runs[cid].items) } } : st.runs }));
         return;
       }
       case 'contextNote': {
@@ -1618,7 +1673,8 @@ export function resolvePrefs(conv: Conversation, s: Pick<State, 'settings' | 'ca
   const info = found ?? models.find((m) => m.isDefault) ?? models[0];
   if (!info) return { agent, model: '', effort: null };
   const wantedEffort = (s.settings[`defaults.effort.${agent}`] as string | undefined) ?? null;
-  const effort = wantedEffort && info.efforts.includes(wantedEffort) ? wantedEffort : info.defaultEffort ?? null;
+  const remembered = rememberedEffort(s.settings, agent, info);
+  const effort = remembered !== undefined ? remembered : wantedEffort && info.efforts.includes(wantedEffort) ? wantedEffort : info.defaultEffort ?? null;
   return { agent, model: info.id, effort };
 }
 
@@ -1657,3 +1713,14 @@ function planRequest(conv: Conversation, agent: AgentId, text: string, workMode:
     speed: speedFor(prefs, state.catalogs[agent], state.settings), permissions: permissionsFor(conv, agent, state.settings), workMode,
   };
 }
+
+// Cambiar de contexto invalida también las respuestas y miniaturas efímeras pendientes.
+useStore.subscribe((state, previous) => {
+  if (state.activeConversationId !== previous.activeConversationId || state.activeProjectId !== previous.activeProjectId || state.activeWorktreeId !== previous.activeWorktreeId) {
+    invalidateToolImages((owner) => owner.conversationId === previous.activeConversationId);
+  }
+  if (state.conversations !== previous.conversations) {
+    const remaining = new Set(state.conversations.map((conversation) => conversation.id));
+    invalidateToolImages((owner) => !remaining.has(owner.conversationId));
+  }
+});

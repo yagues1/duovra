@@ -11,14 +11,17 @@ import {advanceWatchdog} from './managed-watchdog.mjs';
 import {sourceProof,readRustArtifact,makeRustCandidate,verifyRustCandidate,RUST_TEST_EXE} from './rust-artifact.mjs';
 const here=dirname(fileURLToPath(import.meta.url)),root=resolve(here,'../..'),out=join(root,'output','qa','managed');
 const get=name=>process.argv.find(a=>a.startsWith('--'+name+'='))?.slice(name.length+3);
-const task=get('task'),ticket=resolve(get('preflight')??'missing'),evidence=resolve(get('session-evidence')??'missing');
-assert(['rust-tests','rust-compile','rust-run','release'].includes(task)&&get('mode')==='build');
+const task=get('task');
+const phase=['distribution-clean','distribution-upgrade','distribution-portable','distribution-restore','distribution-updater-run'].includes(task)?'run':'build';
+const ticket=resolve(get('preflight')??'missing'),evidence=resolve(get('session-evidence')??'missing');
+assert(['rust-tests','rust-compile','rust-run','rust-check','release','release-stage','distribution-updater-build','distribution-updater-run','distribution-clean','distribution-upgrade','distribution-portable','distribution-restore'].includes(task)&&get('mode')===phase);
 assert(dirname(ticket)===out&&/^preflight-\d{8}-\d{6}-\d{3}\.json$/.test(basename(ticket)));
 assert(evidence===join(out,basename(ticket,'.json')+'-session.json'));
 const p=JSON.parse(readFileSync(ticket,'utf8').replace(/^\uFEFF/,''));
-validateTicket(p,{root,parentPid:process.ppid});assert(p.operation==='build'&&p.task===task);
+validateTicket(p,{root,parentPid:process.ppid});assert(p.operation===phase&&p.task===task);
 const git=args=>execFileSync('git',args,{cwd:root,encoding:'utf8',windowsHide:true}).trim();
-assert(git(['branch','--show-current'])==='feat/duovra-1.0.12'&&git(['rev-parse','HEAD'])==='9b03151d7a52dc5e5bd27bcd911aaec54c1d5e4e');
+assert(git(['branch','--show-current'])==='feat/duovra-1.0.17');
+execFileSync('git',['merge-base','--is-ancestor','359ac7a233dba95f4d13cb9240ef10597b46f5c3','HEAD'],{cwd:root,windowsHide:true});
 assert(realpathSync(git(['rev-parse','--show-toplevel']))===realpathSync(root));
 assert(realpathSync(process.env.TEMP)===realpathSync(evidence+'.scratch'));
 const result={mode:'managed',task,status:'starting',supervisedPid:process.pid,cleanup:[],startedAt:new Date().toISOString()};
@@ -34,9 +37,8 @@ const logfile=join(out,basename(evidence,'.json')+'.log');
 const log=createWriteStream(logfile,{flags:'wx'});
 const waitExit=p=>p.exitCode!==null||p.signalCode!==null?Promise.resolve(p.exitCode):new Promise((res,rej)=>{p.once('exit',res);p.once('error',rej)});
 try{
-  // Todas las tareas gestionadas son procesos de compilación o pruebas, no la aplicación interactiva:
-  // rust-run ejecuta el mismo binario de pruebas que rust-tests y comparte su perfil (relevo 28/11).
-  const phase='build';
+  // Las instalaciones y recorridos WebView2 usan el perfil de ejecución del monitor.
+  // Las compilaciones y el binario de pruebas Rust conservan el perfil de compilación.
   monitor=spawn('powershell.exe',['-NoProfile','-NonInteractive','-File',join(here,'visual-stage-c','monitor.ps1'),'-Preflight',ticket,'-Owner',String(process.pid),'-Phase',phase],{windowsHide:true,stdio:['ignore','pipe','ignore']});
   monitor.on('error',abort);monitor.on('exit',()=>abort('monitor-exit'));
   reader=createInterface({input:monitor.stdout});
@@ -61,6 +63,7 @@ try{
   watchdog=setInterval(checkWatchdog,1000);
   const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>!/^(ANTHROPIC_|OPENAI_|CLAUDE_|CODEX_|DUOVRA_|WEBVIEW2_|TAURI_SIGNING_|TAURI_CONFIG|STUDIO_REPORT_ENDPOINT|STUDIO_TELEMETRY_ENDPOINT|VITE_|NODE_OPTIONS)/i.test(k)));
   env.CARGO_BUILD_JOBS='1';env.CARGO_NET_OFFLINE='true';
+  if(task==='release-stage' && process.env.GITHUB_ACTIONS!=='true')throw Error('Release stage supervisado: solo en el runner de Actions');
   if(task==='release')env.DUOVRA_MANAGED_STAGE=evidence+'.scratch';
   if(task==='rust-run'||task==='rust-tests'){
     // El scratch de sesión supera MAX_PATH junto con las rutas de las pruebas (SQLite/Git fallan con
@@ -71,9 +74,16 @@ try{
   }
   const scratch=evidence+'.scratch';
   const proof=task==='rust-compile'?sourceProof(root):null;
-  let executable=task==='release'?process.execPath:'powershell.exe';
-  let args=task==='release'?[join(root,'scripts','release','build-windows.mjs'),'--unsigned']:['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',join(here,'rust-cached-tests.ps1'),'-Scratch',scratch];
+  const releaseBuild=task==='release'||task==='release-stage';
+  let executable=releaseBuild?process.execPath:'powershell.exe';
+  let args=releaseBuild?[join(root,'scripts','release','build-windows.mjs'),task==='release-stage'?'--stage':'--unsigned']:['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',join(here,'rust-cached-tests.ps1'),'-Scratch',scratch];
+  if(task.startsWith('distribution-')){
+    assert(process.env.RUNNER_ENVIRONMENT==='github-hosted'&&process.env.GITHUB_REPOSITORY==='yagues1/duovra-review-1.0.17'&&process.env.GITHUB_ACTIONS==='true','QA: runner privado requerido');
+    executable=process.execPath;
+    args=task==='distribution-updater-build'?[join(here,'update-flow-build.mjs'),'--phase7']:[join(here,'upgrade','phase7-run.mjs'),task];
+  }
   if(task==='rust-compile')args.push('-CompileOnly');
+  if(task==='rust-check')args.push('-CheckOnly');
   if(task==='rust-run'){
     const artifact=readRustArtifact(root);
     for(const name of Object.keys(artifact.manifest.files))copyFileSync(join(artifact.dir,name),join(scratch,name));
@@ -82,8 +92,15 @@ try{
     args=['--test-threads=1'];
     // Mediciones (`#[ignore]`): una sola prueba exacta, con su salida, sobre el mismo artefacto acreditado.
     const filter=get('filter');
-    if(filter){assert(/^[a-z0-9_:]+$/.test(filter),'QA: filtro no válido');args=['--test-threads=1','--ignored','--exact',filter,'--nocapture'];result.filter=filter;}
-    env.PATH=scratch+';'+env.PATH;
+    if(filter){assert(/^[a-z0-9_:]+$/.test(filter),'QA: filtro no válido');args=['--ignored','--exact',filter,'--nocapture','--test-threads=1'];result.filter=filter;}
+    // Windows expone normalmente `Path`: dos variantes hacen que Node conserve solo la primera.
+    env.PATH=scratch+';'+(env.PATH??env.Path??'');delete env.Path;
+    if(process.argv.includes('--phase3-retry')){
+      assert(!filter,'QA: filtros incompatibles');
+      const failed=JSON.parse(readFileSync(join(here,'phase3-rust-retry.json'),'utf8'));
+      assert(Array.isArray(failed)&&failed.length>0&&failed.length<=42&&failed.every(n=>/^[a-z0-9_:]+$/.test(n)));
+      args.push('--exact',...failed);result.selection='affected-regressions';result.referenceRuns=['47379738850','47380980632','47382774047'];result.selectedTests=failed;
+    }
     env.GIT_CEILING_DIRECTORIES=shortTemp;
     result.rustArtifact=artifact.manifest;
   }

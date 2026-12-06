@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { getLocale } from '../i18n';
+import { getLocale, tr } from '../i18n';
 import { invoke } from './tauriTransport';
 
 export type TelemetryDecision = 'pending' | 'disabled' | 'enabled' | 'unavailable';
@@ -68,6 +68,16 @@ export function telemetryNoticeKind(current: TelemetryStatus | null): 'informati
 /** Algún régimen está registrando: consentimiento otorgado o régimen automático activo. */
 export function telemetryCollecting(current: TelemetryStatus | null): boolean {
   return !!current && current.available && (current.decision === 'enabled' || current.automatic === 'active');
+}
+
+/** Presentación compartida; nunca interpreta ausencia de estado como rechazo. */
+export function telemetryStateLabel(current: TelemetryStatus | null, branch?: 'consent' | 'automatic'): string {
+  if (!current) return tr('Cargando…');
+  if (!current.available || current.decision === 'unavailable') return tr('No disponible');
+  if (branch === 'automatic') return current.automatic === 'active' ? tr('Activadas') : current.automatic === 'inactive' && current.notice === 'pending' ? tr('Decisión pendiente') : tr('Desactivadas');
+  if (!branch && current.mode === 'hybrid') return tr('Automáticas: {automatic} · Opcionales: {consent}', { automatic: telemetryStateLabel(current, 'automatic'), consent: telemetryStateLabel(current, 'consent') });
+  if (!branch && current.mode === 'automatic') return telemetryStateLabel(current, 'automatic');
+  return current.decision === 'enabled' ? tr('Activadas') : current.decision === 'pending' ? tr('Decisión pendiente') : tr('Desactivadas');
 }
 let noticeDismissed = false;
 const getNoticeVisible = () => shouldShowTelemetryNotice(status, noticeDismissed);

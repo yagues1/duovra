@@ -13,6 +13,7 @@ use std::path::Path;
 
 use crate::util::now_ms;
 
+pub(crate) mod artifacts;
 mod background_images;
 pub(crate) use background_images::parse_image_id as background_image_id;
 pub mod queue;
@@ -384,6 +385,7 @@ fn init_schema(conn: &mut Connection) -> Result<()> {
     tx.execute_batch(SCHEMA)?;
     tx.execute_batch(queue::SCHEMA)?;
     tx.execute_batch(background_images::SCHEMA)?;
+    tx.execute_batch(artifacts::SCHEMA)?;
     tx.execute_batch(worktrees::SCHEMA)?;
     tx.execute_batch(memory::SCHEMA)?;
     memory::migrate_delivery_identity(&tx)?;
@@ -535,6 +537,8 @@ impl Db {
     fn recover_interrupted(&self) -> Result<()> {
         let mut c = self.conn.lock();
         let tx = c.transaction()?;
+        // Tras reconciliar el diario: limpia también huérfanos de versiones previas/copia antigua.
+        artifacts::prune_unreferenced(&tx)?;
         tx.execute(
             "INSERT INTO queue_pauses(conversation_id, reason, message_id)
              SELECT conversation_id, 'restart', id FROM messages WHERE status='running'
@@ -912,10 +916,14 @@ impl Db {
     }
 
     pub fn update_message_progress(&self, id: &str, content: &str, items: &Value) -> Result<()> {
-        self.conn.lock().execute(
+        let mut conn = self.conn.lock();
+        let tx = conn.transaction()?;
+        let items = artifacts::checkpoint_items(&tx, id, items)?;
+        tx.execute(
             "UPDATE messages SET content=?2, items=?3 WHERE id=?1 AND status='running'",
             params![id, content, items.to_string()],
         )?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -939,6 +947,7 @@ impl Db {
         c: &Connection, id: &str, content: &str, items: &Value, status: &str,
         error: Option<&str>, usage: &Value, model: Option<&str>,
     ) -> Result<Message> {
+        let items = artifacts::checkpoint_items(c, id, items)?;
         c.execute(
             "UPDATE messages SET content=?2, items=?3, status=?4, error=?5, usage=?6, completed_at=?7, model=COALESCE(?8, model) WHERE id=?1",
             params![id, content, items.to_string(), status, error, usage.to_string(), now_ms(), model],
@@ -1109,6 +1118,39 @@ impl Db {
             )?;
         }
         Ok(map)
+    }
+
+    /// Mezcla por ventana bajo el mismo bloqueo SQLite: una respuesta parcial no rejuvenece las ausentes.
+    pub(crate) fn merge_claude_quota(&self, account: &str, incoming: &Value) -> Result<Value> {
+        let conn = self.conn.lock();
+        let raw: Option<String> = conn.query_row("SELECT value FROM settings WHERE key='quota.claude'", [], |r| r.get(0)).optional()?;
+        let mut all = raw.and_then(|v| serde_json::from_str::<Value>(&v).ok()).filter(Value::is_object).unwrap_or_else(|| json!({}));
+        let old = all[account].clone();
+        let old_at = old["receivedAt"].as_i64().unwrap_or(0);
+        let at = incoming["receivedAt"].as_i64().unwrap_or(0);
+        let mut windows = old["windows"].as_object().cloned().unwrap_or_default();
+        for w in windows.values_mut() { if w.get("receivedAt").is_none() { w["receivedAt"] = json!(old_at); } }
+        let mut accepted = false;
+        for (key, w) in incoming["windows"].as_object().into_iter().flatten() {
+            let Some(used) = w["usedPercent"].as_f64() else { continue };
+            let old_window = windows.get(key).unwrap_or(&Value::Null);
+            let prior = old_window["receivedAt"].as_i64().unwrap_or(0);
+            let reset = w["resetsAt"].as_i64();
+            let older_cycle = old_window["resetsAt"].as_i64().is_some_and(|old| reset.is_none_or(|next| next < old));
+            let uncertain_recovery = old_window["usedPercent"].as_f64().is_some_and(|old| old >= 100.0)
+                && used < 100.0 && (at <= prior || reset.is_none_or(|time| time <= at / 1000));
+            if !older_cycle && !uncertain_recovery && (at > prior || (at == prior && incoming["source"] != "get_usage")) {
+                let mut w = w.clone(); w["receivedAt"] = json!(at); windows.insert(key.clone(), w); accepted = true;
+            }
+        }
+        if accepted || old.is_null() || (incoming["source"] != "get_usage" && at > old_at) {
+            let mut snapshot = if at >= old_at { incoming.clone() } else { old };
+            snapshot["windows"] = json!(windows);
+            snapshot["receivedAt"] = json!(at.max(old_at));
+            all[account] = snapshot;
+            conn.execute("INSERT INTO settings(key,value) VALUES('quota.claude',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value", [all.to_string()])?;
+        }
+        Ok(all)
     }
 
     pub fn set_setting(&self, key: &str, value: &Value) -> Result<()> {

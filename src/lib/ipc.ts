@@ -57,6 +57,7 @@ export interface WorkspaceEntry { path: string; name: string; directory: boolean
 export interface WorkspaceListing { entries: WorkspaceEntry[]; limited: boolean }
 export interface WorkspaceDocument {
   path: string; relative: string; revision: string | null; size: number; truncated: boolean; binary: boolean; content: string;
+  image?: string | null;
 }
 export interface GitEntry { path: string; index: string; worktree: string }
 export interface GitStatus { repository: boolean; branch: string; initial: boolean; limited: boolean; entries: GitEntry[] }
@@ -101,6 +102,7 @@ export const api = {
   agentModels: (agent: AgentId, refresh = false, accountId: string | null = null) => invoke<ModelCatalog>('agent_models', { agent, refresh, accountSelection: { accountId } }),
   agentCapabilities: (agent: AgentId, refresh = false, accountId: string | null = null) => invoke<AgentCapabilities>('agent_capabilities', { agent, refresh, accountSelection: { accountId } }),
   agentAccount: (agent: AgentId, accountId: string | null) => invoke<Record<string, unknown>>('agent_account', { agent, accountSelection: { accountId } }),
+  claudeQuotaRefresh: () => invoke<{ status: string }>('claude_quota_refresh'),
   codexRateLimits: (accountId: string | null = null) => invoke<Record<string, unknown>>('codex_rate_limits', { accountSelection: { accountId } }),
   startLogin: (agent: AgentId, accountId: string | null) => invoke<Record<string, unknown>>('start_login', { agent, accountSelection: { accountId } }),
   usageSummary: (days = 30) => invoke<{ days: number; rows: UsageRow[] }>('usage_summary', { days }),
@@ -114,8 +116,8 @@ export const api = {
     invoke<{ accounts: Account[] }>('add_account', { agent, label, configDir }),
   removeAccount: (id: string) => invoke<{ accounts: Account[] }>('remove_account', { id }),
   sendMessage: (request: SendRequest) => trackOperation(invoke<SendResult>('send_message', { request }), undefined, 'send'),
-  submitMessage: (id: string, request: SendRequest, accountId: string | null) =>
-    trackOperation(invoke<SubmitResult>('submit_message', { id, request, accountId }), undefined, 'send'),
+  submitMessage: (id: string, request: SendRequest, accountId: string | null, continuation?: [string, number, string]) =>
+    trackOperation(invoke<SubmitResult>('submit_message', { id, request, accountId, ...(continuation ? { continuation } : {}) }), undefined, 'send'),
   messageQueue: (conversationId: string) => invoke<QueueView>('message_queue', { conversationId }),
   enqueueMessage: (id: string, request: SendRequest, accountId: string | null, defer: boolean) =>
     trackOperation(invoke<QueueView>('enqueue_message', { id, request, accountId, defer }), undefined, 'queue'),
@@ -155,7 +157,7 @@ export const api = {
   workspaceCatalog: (projectId: string) => invoke<WorkspaceListing>('workspace_catalog', { projectId }),
   workspaceRead: (projectId: string, path: string, revision?: string) =>
     invoke<WorkspaceDocument | null>('workspace_read', { projectId, path, revision }),
-  gitStatus: (projectId: string) => invoke<GitStatus>('workspace_git_status', { projectId }),
+  gitStatus: (projectId: string, untracked: boolean | null = false, statusPaths?: string[]) => invoke<GitStatus>('workspace_git_status', { projectId, untracked, statusPaths }),
   gitDiff: (projectId: string, path: string, scope: GitScope) =>
     invoke<{ diff: string; limited: boolean }>('workspace_git_diff', { projectId, path, scope }),
   /** Ruta del archivo escrito, o `null` si el usuario cancela el selector. */

@@ -43,6 +43,8 @@ export interface Layout {
   /** Ancho que ocupa la navegación a la izquierda del chat: Dock más, si se muestra, la barra de conversaciones. */
   sidebarW: number;
   panelMode: 'inline' | 'overlay';
+  inlinePanelW: number;
+  overlayPanelW: number;
   panelW: number;
 }
 
@@ -57,13 +59,14 @@ export function computeLayout(vw: number, userCollapsed: boolean, settingsOpen =
   const inlinePanelW = panelWidth(vw, wide);
   const room = vw - sidebarW - inlinePanelW - 40;
   const panelMode = room >= CHAT_MIN ? 'inline' : 'overlay';
-  const panelW = panelMode === 'inline' ? inlinePanelW : Math.min(wide ? 860 : 500, vw - sidebarW - 24);
-  return { vw, compactNav, rail, sidebarW, panelMode, panelW };
+  const overlayPanelW = Math.min(wide ? 860 : 500, vw - sidebarW - 24);
+  const panelW = panelMode === 'inline' ? inlinePanelW : overlayPanelW;
+  return { vw, compactNav, rail, sidebarW, panelMode, inlinePanelW, overlayPanelW, panelW };
 }
 
 export function useLayout(): Layout {
   const vw = useSyncExternalStore(subscribe, width, () => 1360);
   const collapsed = useStore((s) => s.settings['ui.sidebarCollapsed'] === true);
-  const wide = useStore((s) => s.panel.open && s.panel.active === 'preview');
+  const wide = useStore((s) => s.panel.active === 'preview');
   return computeLayout(vw, collapsed, false, wide);
 }

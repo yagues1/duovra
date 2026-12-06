@@ -1,6 +1,6 @@
 [package]
 name = "duovra"
-version = "1.0.16"
+version = "1.0.17"
 description = "Duovra: an open-source desktop workspace for Claude Code and OpenAI Codex"
 edition = "2021"
 publish = false
@@ -14,6 +14,8 @@ crate-type = ["rlib"]
 [features]
 qa-loopback = []
 qa-isolation = []
+# Desactivado hasta acreditar get_usage autenticado en Windows con autorización específica.
+claude-quota-probe = []
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

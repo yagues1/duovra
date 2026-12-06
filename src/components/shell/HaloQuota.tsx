@@ -1,8 +1,9 @@
 import { RefreshCw } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useStore, accountSelectionPending } from '../../state/store';
+import { useClaudeQuota as useSharedClaudeQuota } from '../../hooks/useClaudeQuota';
 import { useQuota } from '../../state/quota';
-import { claudeWindows, codexPlan, codexWindows, summarize, quotaTone, formatQuotaPercent, type ClaudeSnapshot, type QuotaSummary, type QuotaWindowView } from '../../lib/quota';
+import { codexWindows, quotaBarLabel, summarize, quotaTone, quotaReadingLabel, windowLabel, formatQuotaPercent, type QuotaSummary, type QuotaWindowView } from '../../lib/quota';
 import type { AgentId } from '../../lib/types';
 import { AGENT_NAME, fmtRelative } from '../../lib/format';
 import { besideDock } from '../activity/ActivityCenter';
@@ -30,37 +31,16 @@ export function QuotaOrbs() {
 
 interface Detail {
   summary: QuotaSummary;
-  receivedAt: number | null;
-  source: string | null;
   error?: string | null;
   note?: string | null;
   refresh?: () => void;
   refreshing?: boolean;
 }
 
-function useNow(open: boolean) {
-  // Se recalcula al abrir y al cambiar los datos; sin temporizadores permanentes.
-  return useMemo(() => Date.now(), [open]);
-}
-
 function useClaudeQuota(): Detail {
-  const stored = useStore((s) => s.settings['quota.claude']) as Record<string, ClaudeSnapshot> | undefined;
-  const activeId = useStore((s) => s.settings['accounts.active.claude']) as string | null | undefined;
-  const snapshot = stored?.[activeId ?? 'default'];
-  // Las etiquetas se traducen al calcular el resumen: el idioma forma parte de la memoización.
-  const locale = useLocale();
-  const now = useNow(!!snapshot);
-  return useMemo(() => {
-    const windows = claudeWindows(snapshot);
-    return {
-      summary: summarize(windows, { now }),
-      receivedAt: snapshot?.receivedAt ?? null,
-      source: snapshot ? snapshot.accountLabel ?? tr('Configuración predeterminada de Claude Code') : null,
-      note: !snapshot
-        ? tr('Claude Code comunica el uso de la suscripción al terminar cada respuesta. Aparecerá aquí después del primer turno con esta cuenta.')
-        : !windows.length ? tr('El último evento no incluía porcentajes de uso (estado: {status}).', { status: snapshot.status ?? tr('desconocido') }) : null,
-    };
-  }, [snapshot, now, locale]);
+  const q = useSharedClaudeQuota(true);
+  return { summary: q.summary, note: q.note,
+    refresh: () => void q.refresh(), refreshing: q.loading };
 }
 
 function useCodexQuota(): Detail {
@@ -76,42 +56,43 @@ function useCodexQuota(): Detail {
     if (current.accountId === active && (current.data || current.loading)) return;
     void refreshCodex(active);
   }, [ready, active, switching, refreshCodex]);
-  const now = useNow(codex.receivedAt != null);
   const locale = useLocale();
   return useMemo(() => {
     // La identidad activa puede cambiar antes de que su lectura llegue al store compartido.
     const currentAccount = codex.accountId === active && !switching;
     const data = currentAccount ? codex.data : null;
-    const windows = codexWindows(data);
-    const plan = codexPlan(data);
+    const windows = currentAccount ? codex.windows.length ? codex.windows.map(w => ({ ...w, label: windowLabel(w.windowDurationMins) })) : codexWindows(data) : [];
     return {
-      summary: summarize(windows, { loading: switching || (codex.loading && !data), error: currentAccount && !!codex.error, now }),
-      receivedAt: currentAccount ? codex.receivedAt : null,
-      source: plan.planType ? tr('plan {plan}', { plan: plan.planType }) : null,
+      summary: summarize(windows, { loading: switching || (codex.loading && !data), error: currentAccount && !!codex.error, now: Date.now() }),
       error: currentAccount ? codex.error : null,
       note: data && !windows.length ? tr('Codex no informa ventanas de uso para esta cuenta.') : null,
       refresh: () => { if (!accountSelectionPending('codex')) void refreshCodex(active); },
       refreshing: codex.loading,
     };
-  }, [codex, now, active, switching, refreshCodex, locale]);
+  }, [codex, active, switching, refreshCodex, locale]);
 }
 
 const fmtPct = formatQuotaPercent;
 
 function stateText(summary: QuotaSummary) {
+  if (summary.remaining == null && summary.windows.length) return tr('Cuota global desconocida');
   switch (summary.state) {
     case 'loading': return tr('Consultando…');
     case 'error': return tr('No se pudo consultar');
     case 'empty': return tr('Sin datos todavía');
     case 'stale': return tr('Desactualizado');
-    default: return tr('Dato oficial');
+    default: return summary.remaining === 0 ? tr('Límite alcanzado') : tr('Dato oficial');
   }
 }
 
 function orbLabel(agent: AgentId, summary: QuotaSummary) {
   const name = AGENT_NAME[agent];
   if (summary.remaining == null) return tr('Cuota de {agent}: {state}', { agent: name, state: stateText(summary).toLowerCase() });
-  const windows = summary.windows.map((w) => tr('{window}: {pct} restante', { window: w.label, pct: fmtPct(w.remaining) })).join(' · ');
+  const windows = summary.windows.map(w => {
+    const blocked = windowBlocked(w, summary);
+    const label = tr('{window}: {pct} restante', { window: w.label, pct: fmtPct(blocked ? 0 : w.remaining) });
+    return blocked ? label + ' · ' + tr('Límite alcanzado') : label;
+  }).join(' · ');
   return `${tr('Cuota de {agent}', { agent: name })} · ${windows}${summary.state === 'stale' ? ' · ' + tr('Desactualizado') : ''}`;
 }
 
@@ -121,24 +102,31 @@ const INNER_R = 16.5;
 const OUTER_C = 2 * Math.PI * OUTER_R;
 const INNER_C = 2 * Math.PI * INNER_R;
 
+function windowBlocked(w: QuotaWindowView, summary: QuotaSummary) {
+  return w.remaining === 0 || !!summary.weeklyBlocked && w.windowDurationMins === 300;
+}
+
 function HaloOrb({ agent, summary, detail }: { agent: AgentId; summary: QuotaSummary; detail: Detail }) {
   const ref = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const point = useMemo(() => (open ? besideDock(ref.current, 'bottom') : undefined), [open]);
-  const [outer, inner] = summary.windows;
+  const general = summary.windows.filter((w) => w.scope !== 'specific');
+  const weekly = general.find((w) => w.windowDurationMins === 10080);
+  const outer = general.find((w) => w !== weekly);
+  const inner = weekly ?? general[1];
   const label = orbLabel(agent, summary);
-  const showData = summary.state === 'fresh' || summary.state === 'stale';
+  const showData = summary.windows.length > 0;
   return (
     <>
-      <button ref={ref} type="button" className="halo-orb" data-agent={agent} data-state={summary.state}
+      <button ref={ref} type="button" className="halo-orb" data-agent={agent} data-state={summary.state} data-blocked={summary.weeklyBlocked || undefined}
         data-tone={showData ? summary.tone ?? undefined : undefined} aria-label={label} data-tip={label} data-tip-side="right"
         aria-haspopup="dialog" aria-expanded={open} data-active={open || undefined} onClick={() => setOpen((o) => !o)}>
         <svg viewBox="0 0 56 56" className="halo-svg" aria-hidden focusable="false">
           <circle className="halo-bg" cx="28" cy="28" r="27" />
-          <circle className="halo-track" cx="28" cy="28" r={OUTER_R} strokeWidth="4" />
-          <circle className="halo-track halo-track-inner" cx="28" cy="28" r={INNER_R} strokeWidth="1.6" />
-          {showData && outer && <Ring r={OUTER_R} c={OUTER_C} width={4} w={outer} main />}
-          {showData && inner && <Ring r={INNER_R} c={INNER_C} width={1.6} w={inner} />}
+          <circle className="halo-track" cx="28" cy="28" r={OUTER_R} strokeWidth="4" data-exhausted={outer?.remaining === 0 || undefined} />
+          <circle className="halo-track halo-track-inner" cx="28" cy="28" r={INNER_R} strokeWidth="1.6" data-exhausted={inner?.remaining === 0 || undefined} />
+          {showData && outer && <Ring r={OUTER_R} c={OUTER_C} width={4} w={outer} blocked={windowBlocked(outer, summary)} main />}
+          {showData && inner && <Ring r={INNER_R} c={INNER_C} width={1.6} w={inner} blocked={windowBlocked(inner, summary)} />}
           <g className="halo-glyph" transform="translate(17.2 17.2) scale(.9)">
             <path d={PROVIDER_LOGO_PATH[agent]} fill="currentColor" />
           </g>
@@ -153,7 +141,8 @@ function HaloOrb({ agent, summary, detail }: { agent: AgentId; summary: QuotaSum
   );
 }
 
-function Ring({ r, c, width, w, main }: { r: number; c: number; width: number; w: QuotaWindowView; main?: boolean }) {
+function Ring({ r, c, width, w, main, blocked }: { r: number; c: number; width: number; w: QuotaWindowView; main?: boolean; blocked: boolean }) {
+  if (blocked) return null;
   const filled = (w.remaining / 100) * c;
   return (
     <circle className={main ? 'halo-ring halo-ring-main' : 'halo-ring'} data-tone={quotaTone(w.remaining)} cx="28" cy="28" r={r}
@@ -162,9 +151,9 @@ function Ring({ r, c, width, w, main }: { r: number; c: number; width: number; w
 }
 
 function QuotaPanel({ agent, detail }: { agent: AgentId; detail: Detail }) {
-  const { summary } = detail;
+  const summary = summarize(detail.summary.windows, { now: Date.now(), loading: detail.refreshing, error: detail.summary.state === 'error' || !!detail.error || Object.values(detail.summary.reasons ?? {}).includes('error') });
   const now = Date.now();
-  const badge = summary.state === 'fresh' ? 'ok' : summary.state === 'stale' ? 'warn' : summary.state === 'error' ? 'danger' : 'neutral';
+  const badge = summary.state === 'fresh' ? summary.remaining === 0 ? 'neutral' : 'ok' : summary.state === 'stale' ? 'warn' : summary.state === 'error' ? 'danger' : 'neutral';
   return (
     <div className="halo-panel-body" data-agent={agent}>
       <div className="halo-panel-head">
@@ -172,37 +161,38 @@ function QuotaPanel({ agent, detail }: { agent: AgentId; detail: Detail }) {
         <span className="halo-badge" data-tone={badge}>{stateText(summary)}</span>
         {detail.refresh && (
           <button type="button" className="btn-icon halo-refresh" data-popover-focus aria-label={tr('Actualizar cuota')} data-tip={tr('Actualizar cuota')}
-            aria-busy={detail.refreshing || undefined} disabled={detail.refreshing} onClick={detail.refresh}>
-            <RefreshCw size={14} aria-hidden className={detail.refreshing ? 'animate-spin' : undefined} />
+            aria-busy={detail.refreshing || undefined} aria-disabled={detail.refreshing || undefined} onClick={() => { if (!detail.refreshing) detail.refresh?.(); }}>
+            <RefreshCw size={14} aria-hidden className="quota-refresh-icon" />
           </button>
         )}
       </div>
       {summary.windows.map((w) => {
-        const tone = quotaTone(w.remaining);
+        const blocked = windowBlocked(w, summary);
+        const remaining = blocked ? 0 : w.remaining;
+        const reading = quotaReadingLabel(summary, w.key);
+        const tone = blocked ? 'exhausted' : quotaTone(w.remaining);
         const renewed = w.resetsAt != null && w.resetsAt * 1000 < now;
         return (
           <div key={w.key} className="halo-row">
             <div className="halo-row-top">
               <span>{w.label}</span>
-              <span className="tabular-nums halo-row-pct" data-tone={summary.state === 'stale' ? undefined : tone}>{tr('{pct} restante', { pct: fmtPct(w.remaining) })}</span>
+              <span className="tabular-nums halo-row-pct" data-tone={summary.reasons?.[w.key] && !blocked ? undefined : tone}>{tr('{pct} restante', { pct: fmtPct(remaining) })}</span>
             </div>
-            <div className="halo-bar"><span data-tone={summary.state === 'stale' ? undefined : tone} style={{ transform: `scaleX(${w.remaining / 100})` }} /></div>
+            <div className="halo-bar" tabIndex={0} role="meter" aria-valuenow={remaining} aria-valuetext={quotaBarLabel(w, reading, blocked)} aria-valuemin={0} aria-valuemax={100} aria-label={w.label} data-tip={quotaBarLabel(w, reading, blocked)} data-blocked={blocked || undefined}><span data-tone={summary.reasons?.[w.key] && !blocked ? undefined : tone} style={{ transform: `scaleX(${remaining / 100})` }} /></div>
             <div className="halo-row-sub">
+              {w.receivedAt && <span>{tr('Última lectura: {date}', { date: fmtRelative(w.receivedAt) })} · </span>}
               {w.resetsAt == null ? tr('{agent} no informa la renovación', { agent: AGENT_NAME[agent] })
                 : renewed ? tr('Se renovó {date}', { date: fmtRelative(w.resetsAt * 1000) })
                 : tr('Se renueva {date}', { date: `${fmtRelative(w.resetsAt * 1000)} · ${fmt.dateTime(w.resetsAt * 1000, { weekday: 'short', hour: '2-digit', minute: '2-digit' })}` })}
+              {reading && ' · ' + reading}
+              {blocked && ' · ' + tr('Límite alcanzado')}
             </div>
           </div>
         );
       })}
       {detail.error && <p className="halo-note selectable" role="alert" data-tone="danger">{detail.error}</p>}
       {detail.note && <p className="halo-note">{detail.note}</p>}
-      {(detail.receivedAt || detail.source) && (
-        <p className="halo-note halo-meta">
-          {[detail.source, detail.receivedAt ? tr('recibido {date}', { date: fmtRelative(detail.receivedAt) }) : null].filter(Boolean).join(' · ')}
-          {summary.state === 'stale' && ' · ' + (agent === 'claude' ? tr('la ventana se renovó desde entonces; se actualizará con el próximo turno') : tr('la ventana se renovó desde entonces'))}
-        </p>
-      )}
+      {!summary.windows.length && !detail.note && !detail.error && summary.state !== 'loading' && <p className="halo-note">{tr('Datos no disponibles')}</p>}
     </div>
   );
 }

@@ -8,6 +8,8 @@
 
 pub mod capabilities;
 pub mod claude;
+pub mod claude_quota;
+mod protocol;
 pub mod codex;
 pub mod context;
 mod insights;
@@ -250,6 +252,7 @@ pub struct RunState {
     declined_claude_tools: HashSet<String>,
     last_flush: Option<Instant>,
     dirty_progress: bool,
+    change_sequence: u64,
     /// Último evento del proveedor (ms). Lo usa la vigilancia de inactividad de Duo (1.0.14).
     pub last_activity_ms: i64,
 }
@@ -450,6 +453,7 @@ pub struct Studio {
     shutting_down: AtomicBool,
     pub codex: tokio::sync::Mutex<HashMap<(PathBuf, Option<String>), Arc<codex::CodexServer>>>,
     pub registry: capabilities::Registry,
+    pub(crate) claude_quota: claude_quota::Probe,
     /// Compactaciones nativas en curso por conversación, con propietario único.
     compactions: Mutex<HashMap<String, shared_context::CompactionOwner>>,
     /// Coordinador de Duo Mode (1.0.13).
@@ -491,6 +495,7 @@ impl Studio {
             shutting_down: AtomicBool::new(false),
             codex: tokio::sync::Mutex::new(HashMap::new()),
             registry: capabilities::Registry::default(),
+            claude_quota: claude_quota::Probe::default(),
             compactions: Mutex::new(HashMap::new()),
             duo: crate::duo::Coordinator::default(),
         })
@@ -640,12 +645,20 @@ impl Studio {
     }
 
     fn start_run_for(
-        self: &Arc<Self>, mut req: SendRequest, head: Option<&crate::db::queue::QueueEntry>,
+        self: &Arc<Self>, req: SendRequest, head: Option<&crate::db::queue::QueueEntry>,
         codex_server: Option<Arc<codex::CodexServer>>, target: queue::ProviderTarget,
+    ) -> Result<Option<Value>> {
+        self.start_run_with_resume_policy(req, head, codex_server, target, false)
+    }
+
+    fn start_run_with_resume_policy(
+        self: &Arc<Self>, mut req: SendRequest, head: Option<&crate::db::queue::QueueEntry>,
+        codex_server: Option<Arc<codex::CodexServer>>, target: queue::ProviderTarget, resume_only: bool,
     ) -> Result<Option<Value>> {
         if *self.installing_update.lock() || self.shutting_down.load(Ordering::SeqCst) {
             return Err(anyhow!("La aplicación está cerrándose o iniciando el instalador de la actualización."));
         }
+        self.claude_quota.invalidate();
         self.freeze_permissions(&mut req)?;
         if self.conv_runs.lock().contains_key(&req.conversation_id) || self.steering.lock().contains(&req.conversation_id) {
             return Err(anyhow!("Ya hay un agente trabajando en esta conversación. Espera a que termine o detenlo."));
@@ -719,7 +732,15 @@ impl Studio {
             Some(duo) => crate::duo::without_run(&history, &duo.duo_id),
             None => history.clone(),
         };
-        let (resume_plan, fresh_plan) = self.context_plans(&conv, &req.agent, &shared_history, plan_session.as_ref(), &user_text, &fresh_text, &root)?;
+        let (resume_plan, fresh_plan) = if resume_only {
+            let plain = || context::ContextPlan {
+                prompt: req.text.clone(), note: json!({ "mode": "none" }),
+                memories: vec![], retracted: vec![], shared: String::new(),
+            };
+            (Some(plain()), plain())
+        } else {
+            self.context_plans(&conv, &req.agent, &shared_history, plan_session.as_ref(), &user_text, &fresh_text, &root)?
+        };
         let mut provisional_note = resume_plan.as_ref().map(|p| p.note.clone()).unwrap_or(fresh_plan.note.clone());
         if let Some(purpose) = &req.purpose {
             provisional_note["purpose"] = json!(purpose);
@@ -794,7 +815,7 @@ impl Studio {
             "requestedModel": run.model, "requestedEffort": run.effective_effort,
             // Resolución que anunciaba el catálogo al enviar (alias → exacto); no prueba el modelo usado.
             "catalogResolved": capabilities::catalog_resolution(self, &run.agent, run.config_dir.as_deref(), &run.model),
-            "requestedSpeed": run.speed,
+            "requestedSpeed": run.speed, "requestedPermissions": run.permissions,
             "workMode": if run.plan_mode { "plan" } else { "build" },
             "duo": run.duo.as_ref().map(|d| json!({ "duoId": d.duo_id, "phaseId": d.phase_id, "kind": d.kind })),
         }));
@@ -823,6 +844,7 @@ impl Studio {
             fork,
             resume_plan,
             fresh_plan,
+            resume_only,
             user_message_id: user_msg.id.clone(),
             attachments,
             codex_server,
@@ -864,13 +886,29 @@ impl Studio {
 
     // ---------- Eventos de progreso desde los adaptadores ----------
 
-    pub fn item(&self, run: &Run, item: Value) {
-        let merged = {
-            let mut state = run.state.lock();
-            if run.is_finished() { return; }
-            state.last_activity_ms = crate::util::now_ms();
-            state.upsert(item)
-        };
+    pub fn item(&self, run: &Run, mut item: Value) {
+        // Mismo cerrojo que los checkpoints: ninguno puede borrar la referencia recién confirmada.
+        let mut state = run.state.lock();
+        if run.is_finished() { return; }
+        if run.agent == "claude" && item.get("imageContent").is_some() {
+            let opened = state.get(item["id"].as_str().unwrap_or("")).is_some_and(|v| v["tool"] == "Read");
+            if opened { item["imageProvenance"] = json!("opened"); }
+        }
+        if item.get("imageContent").is_some() || item.get("result").is_some() || item.get("moderation").is_some() {
+            if self.db.tool_artifacts(&run.message_id, &run.agent, &mut item).is_err() {
+                item.as_object_mut().map(|m| m.remove("imageContent"));
+                crate::db::artifacts::scrub(&mut item);
+                item["artifacts"] = json!([]);
+                item["artifactError"] = json!(true);
+            }
+        }
+        state.last_activity_ms = crate::util::now_ms();
+        if matches!(item["kind"].as_str(), Some("file_change" | "diff")) {
+            state.change_sequence += 1;
+            item["changeSequence"] = json!(state.change_sequence);
+        }
+        let merged = state.upsert(item);
+        drop(state);
         self.emit(json!({ "type": "item", "runId": run.id, "conversationId": run.conversation_id, "item": merged }));
         self.maybe_flush(run, false);
     }
@@ -1299,6 +1337,7 @@ impl Studio {
     pub fn shutdown(&self) {
         let _gate = self.lifecycle.lock();
         self.shutting_down.store(true, Ordering::SeqCst);
+        self.claude_quota.invalidate();
         let runs: Vec<Arc<Run>> = self.runs.lock().values().cloned().collect();
         for run in runs {
             if let Control::Claude { kill, .. } = &mut *run.control.lock() {
@@ -1484,6 +1523,7 @@ pub struct RunJob {
     pub cwd: PathBuf,
     pub session_id: Option<String>,
     pub fork: Option<NativeFork>,
+    pub resume_only: bool,
     pub resume_plan: Option<context::ContextPlan>,
     pub fresh_plan: context::ContextPlan,
     pub user_message_id: String,

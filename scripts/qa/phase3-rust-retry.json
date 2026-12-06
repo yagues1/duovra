@@ -1,0 +1,7 @@
+[
+  "qa_isolation::tests::contrato_qa_impide_mutar_las_fronteras_de_aislamiento",
+  "live_preview::cdp::tests::only_confirmed_registration_succeeds",
+  "live_preview::tests::only_main_and_preview_bar_can_invoke",
+  "live_preview::tests::la_barra_solo_usa_sus_comandos_sobre_su_espacio",
+  "workspace::tests::phase2_git_categorias_exclusiones_y_limites"
+]

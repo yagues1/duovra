@@ -6,6 +6,7 @@
       "label": "main",
       "title": "Duovra QA aislada",
       "create": false,
+      "visible": false,
       "url": "index.html",
       "width": 1360,
       "height": 768,

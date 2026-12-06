@@ -24,7 +24,7 @@ reconcileSessionRelease(result,sample,()=>{
       }catch(error){
         result.rustPublicationError=String(error);
       }finally{
-        rmSync(scratch,{recursive:true});
+        rmSync(scratch,{recursive:true,maxRetries:5,retryDelay:200});
       }
     }
     if(existsSync(scratch))throw Error('QA: scratch sigue presente');

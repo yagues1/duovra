@@ -1,3 +1,4 @@
+import { rememberedEffort } from '../../lib/habitualPreferences';
 import { Check, ChevronLeft, ChevronRight, RefreshCw, Search, TriangleAlert } from 'lucide-react';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { catalogModels, useStore } from '../../state/store';
@@ -62,7 +63,8 @@ export function ModelPicker({ conv, onDone }: { conv: Conversation; onDone: () =
     setMore(value);
   };
   const pick = (m: ModelInfo) => {
-    const effort = prefs.effort && m.efforts.includes(prefs.effort) ? prefs.effort : (m.defaultEffort ?? null);
+    const saved = rememberedEffort(useStore.getState().settings, prefs.agent, m);
+    const effort = m.id === prefs.model ? prefs.effort : saved !== undefined ? saved : m.defaultEffort ?? null;
     setPrefs(conv.id, { model: m.id, effort }, prefs);
     onDone();
   };

@@ -291,7 +291,7 @@ pub async fn execute(studio: Arc<Studio>, job: RunJob) -> Result<()> {
         let tx = tx.clone();
         tauri::async_runtime::spawn(async move {
             let mut parser = StreamParser { resumed: resumable, fork: fork.map(|f| (f.session_id, f.last_seq)), config_dir: run.config_dir.clone(), permission_mode, ..Default::default() };
-            let mut lines = BufReader::new(stdout).lines();
+            let mut lines = super::protocol::Lines::new(stdout);
             let mut got_result = false;
             while let Ok(Some(line)) = lines.next_line().await {
                 // DUO-AUD-0017: tras el cierre del Run, ningún evento tardío produce efectos.
@@ -303,6 +303,11 @@ pub async fn execute(studio: Arc<Studio>, job: RunJob) -> Result<()> {
                 if parser.handle(&studio, &run, &tx, msg) {
                     got_result = true;
                     let _ = tx.send(CLOSE.to_string());
+                }
+            }
+            if !got_result {
+                if let Control::Claude { kill, .. } = &mut *run.control.lock() {
+                    if let Some(kill) = kill.take() { let _ = kill.send(()); }
                 }
             }
             got_result
@@ -421,14 +426,14 @@ pub(super) fn rate_limit_snapshot(info: &Value, account_id: Option<&str>, accoun
     let mut windows = serde_json::Map::new();
     if let Some(unified) = info["unifiedWindows"].as_object() {
         for (key, window) in unified {
-            let Some(used) = window["utilization"].as_f64() else { continue };
+            let Some(used) = window["utilization"].as_f64().filter(|v| v.is_finite() && (0.0..=1.0).contains(v)) else { continue };
             windows.insert(key.clone(), json!({
                 "usedPercent": (used * 1000.0).round() / 10.0,
-                "resetsAt": window["resetsAt"], "status": window["status"],
+                "resetsAt": window["resetsAt"], "status": window["status"], "receivedAt": now,
             }));
         }
-    } else if let (Some(kind), Some(used)) = (info["rateLimitType"].as_str(), info["utilization"].as_f64()) {
-        windows.insert(kind.to_owned(), json!({ "usedPercent": (used * 1000.0).round() / 10.0, "resetsAt": info["resetsAt"], "status": info["status"] }));
+    } else if let (Some(kind), Some(used)) = (info["rateLimitType"].as_str(), info["utilization"].as_f64().filter(|v| v.is_finite() && (0.0..=1.0).contains(v))) {
+        windows.insert(kind.to_owned(), json!({ "usedPercent": (used * 1000.0).round() / 10.0, "resetsAt": info["resetsAt"], "status": info["status"], "receivedAt": now }));
     }
     if windows.is_empty() && info["status"].is_null() { return None; }
     Some(json!({
@@ -441,7 +446,7 @@ fn record_rate_limits(studio: &Arc<Studio>, run: &Arc<Run>, info: &Value) {
     let label = run.account_id.as_ref().and_then(|id| studio.db.list_accounts().ok()?.into_iter().find(|a| &a.id == id).map(|a| a.label));
     let Some(snapshot) = rate_limit_snapshot(info, run.account_id.as_deref(), label.as_deref(), crate::util::now_ms()) else { return };
     let key = run.account_id.clone().unwrap_or_else(|| "default".into());
-    if let Ok(all) = studio.db.merge_setting_entry("quota.claude", &key, &snapshot, "receivedAt") {
+    if let Ok(all) = studio.db.merge_claude_quota(&key, &snapshot) {
         studio.emit(json!({ "type": "rateLimits", "agent": "claude", "data": all }));
     }
 }
@@ -740,7 +745,11 @@ impl StreamParser {
             let update = normalize_tool_result(&run.state.lock(), b);
             if let Some(update) = update {
                 let structured = if single_result { &message["tool_use_result"] } else { &Value::Null };
-                self.project_tool_result(studio, run, b, structured, &update);
+                let mut projection = update.clone();
+                let mut structured = structured.clone();
+                crate::db::artifacts::scrub(&mut projection);
+                crate::db::artifacts::scrub(&mut structured);
+                self.project_tool_result(studio, run, b, &structured, &projection);
                 studio.item(run, update);
             }
         }
@@ -1113,6 +1122,8 @@ fn normalize_tool_result(state: &RunState, block: &Value) -> Option<Value> {
     let field = if state.get(id).is_some_and(|item| item["kind"] == "command") { "output" } else { "result" };
     let mut update = json!({ "id": id, "status": status });
     update[field] = json!(tool_result_text(&block["content"]));
+    if block["content"].as_array().is_some_and(|a| a.iter().any(|b| b["type"] == "image")) { update["imageContent"] = block["content"].clone(); }
+    if let Some(moderation) = block.get("moderation") { update["moderation"] = moderation.clone(); }
     Some(update)
 }
 
@@ -1129,7 +1140,7 @@ fn tool_result_text(content: &Value) -> String {
             .collect::<Vec<_>>()
             .join("\n"),
         Value::Null => String::new(),
-        other => other.to_string(),
+        other => { let mut value = other.clone(); crate::db::artifacts::scrub(&mut value); value.to_string() },
     }
 }
 

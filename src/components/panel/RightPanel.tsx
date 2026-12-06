@@ -1,19 +1,19 @@
-import { motion } from 'motion/react';
-import { SPRING } from '../../lib/motion';
 import { Activity, AppWindow, FileCode2, FileDiff, FolderOpen, GitBranch, GitCompareArrows, Info, PanelsTopLeft, ScanEye, SquareTerminal, X, PanelTopClose } from 'lucide-react';
 import { lazy, memo, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { revealItemInDir } from '@tauri-apps/plugin-opener';
 import { activeRoot, activeSpace, useStore, type PanelTab } from '../../state/store';
 import { spaceOf } from '../../lib/worktrees';
-import { api, errorText, type GitScope, type WorkspaceDocument } from '../../lib/ipc';
+import { api, errorText, type GitScope, type GitStatus, type WorkspaceDocument } from '../../lib/ipc';
 import { highlight, escapeHtml } from '../../lib/highlight';
 import { asText, basename, displayCommand, langFromPath, relativeTo } from '../../lib/format';
-import { diffStats, firstChangedLine, parseUnified, TURN_DIFF_PATH } from '../../lib/diff';
+import { firstChangedLine, parseUnified, TURN_DIFF_PATH } from '../../lib/diff';
 import type { FileChange, TimelineItem } from '../../lib/types';
-import { CopyButton, openFileTab } from '../chat/Markdown';
+import { CopyButton, Markdown, openFileTab } from '../chat/Markdown';
+import { VisualCanvas } from '../visual/VisualCanvas';
 import { changeLines } from '../chat/TimelineItems';
-import { collectChanges } from '../chat/Messages';
+import { changeInfo, collectChanges, rawChangePatch, unifiedInfo } from '../../lib/changes';
+import { ChangeStats, DiffNotice, turnDiffTitle } from './ChangeStats';
 
 import { RefreshButton, WorkspaceFiles, WorkspaceGit, useWorkspaceQuery } from './WorkspaceViews';
 import { DiffRows, InlineChanges, MAX_LINES } from './DiffParts';
@@ -36,6 +36,8 @@ const ICON = { file: FileCode2, diff: FileDiff, terminal: SquareTerminal, detail
 /** Vistas de consulta del contexto de la conversación y de los elementos que se abren en ella. */
 export function RightPanel({ mode }: { mode: 'inline' | 'overlay' }) {
   const panel = useStore((s) => s.panel);
+  const settingsOpen = useStore((s) => s.settingsOpen);
+  const interruptedDraft = useRef<{ input: HTMLTextAreaElement; start: number; end: number; direction: 'forward' | 'backward' | 'none'; value: string } | null>(null);
   const close = useStore((s) => s.closePanel);
   const closeTab = useStore((s) => s.closeTab);
   const setActive = useStore((s) => s.setActiveTab);
@@ -44,22 +46,26 @@ export function RightPanel({ mode }: { mode: 'inline' | 'overlay' }) {
   const tabLabel = tab && 'path' in tab.payload ? fileIdentity(String(tab.payload.path), tabPaths).label : tab?.title;
   // Espacio activo (worktree o directorio principal): Workbench nunca mezcla espacios.
   const projectId = useStore(activeSpace);
+  const [dialogRevision, refreshModality] = useState(0);
   const [expanded, setExpanded] = useState(false);
   const previewExpanded = useLivePreview((s) => s.expanded) && panel.active === 'preview';
   const id = useId();
+  const openingFocus = useRef(false);
   const closeButton = useRef<HTMLButtonElement>(null);
   const tabList = useRef<HTMLDivElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const latest = useLatestChanges();
   const git = useGitStatus(projectId, panel.open);
-  const changeCount = git.result.data?.entries.length ?? 0;
+  const changeCount = git.result.reconciling || git.result.reconciliationError || git.result.pending || git.result.untrackedPending || git.result.untrackedError || git.result.error || git.result.data?.limited || git.result.untrackedLimited ? undefined : git.result.data?.entries.length;
 
   useLayoutEffect(() => {
     const shell = dialog.current;
     if (!panel.open || !shell) return;
+    openingFocus.current = true;
     const origin = document.activeElement;
     return () => {
-      shell.close();
+      if (shell.matches(':modal')) shell.close();
+      if (document.querySelector('dialog:modal')) return;
       if (origin instanceof HTMLElement && origin !== document.body && origin.isConnected && !shell.contains(origin)) origin.focus({ preventScroll: true });
       else document.getElementById('workbench-toggle')?.focus({ preventScroll: true });
     };
@@ -70,23 +76,90 @@ export function RightPanel({ mode }: { mode: 'inline' | 'overlay' }) {
     // Promover Workbench a modal aquí pondría su diálogo encima de la vista ampliada.
     if (!panel.open || !shell || expanded || previewExpanded && !shell.matches(':modal')) return;
     // Live Preview ampliado vive en `body`: con Workbench modal (capa superior) quedaría debajo.
+    const settings = document.querySelector<HTMLDialogElement>('.settings-dialog:modal');
+    if (settingsOpen || settings) {
+      if (!shell.open) shell.setAttribute('open', '');
+      if (settings) {
+        const retry = () => refreshModality((n) => n + 1);
+        settings.addEventListener('close', retry, { once: true });
+        return () => settings.removeEventListener('close', retry);
+      }
+      return;
+    }
     const modal = mode === 'overlay' && !previewExpanded;
-    if (shell.open && shell.matches(':modal') === modal) return;
+    const wasModal = shell.matches(':modal');
     const active = document.activeElement;
-    const focus = active instanceof HTMLElement && shell.contains(active) ? active : closeButton.current;
-    shell.close();
-    if (modal) shell.showModal();
-    else shell.show();
-    if (!previewExpanded) focus?.focus({ preventScroll: true });
-  }, [expanded, mode, panel.open, previewExpanded]);
+    const inside = active instanceof HTMLElement && shell.contains(active);
+    if (modal && active instanceof HTMLTextAreaElement && active.matches('.composer-input')) {
+      interruptedDraft.current = { input: active, start: active.selectionStart, end: active.selectionEnd, direction: active.selectionDirection, value: active.value };
+    }
+    if (modal) {
+      shell.inert = false;
+      openingFocus.current = false;
+      if (wasModal) return;
+      shell.close();
+      shell.showModal();
+      (inside ? active : closeButton.current)?.focus({ preventScroll: true });
+      return;
+    }
+    if (wasModal) shell.close();
+    if (!shell.open) shell.setAttribute('open', '');
+    const origin = document.activeElement;
+    const draft = interruptedDraft.current;
+    interruptedDraft.current = null;
+    const restoreDraft = draft?.input.isConnected && draft.input.value === draft.value && (inside || origin === document.body);
+    const target = inside ? active : openingFocus.current || shell.inert || origin === document.body ? closeButton.current : null;
+    if (restoreDraft) {
+      draft.input.focus({ preventScroll: true });
+      draft.input.setSelectionRange(draft.start, draft.end, draft.direction);
+    }
+    // El diálogo no modal puede estar visible pero recortado al abrirse. Su cabecera y pestañas
+    // solo entran en el orden de tabulación cuando la ocupación ya alcanza su tamaño final.
+    const ready = () => {
+      const slot = shell.parentElement;
+      if (!slot || shell.clientWidth === 0) return false;
+      if (mode === 'overlay') return true;
+      const style = getComputedStyle(slot);
+      const fullWidth = parseFloat(style.getPropertyValue(slot.hasAttribute('data-preview') ? '--preview-panel-width' : '--activity-panel-width'));
+      return Number(style.getPropertyValue('--workbench-visible')) >= 1 && shell.getBoundingClientRect().width >= fullWidth - 1;
+    };
+    const activate = () => {
+      openingFocus.current = false;
+      shell.inert = false;
+      if (!restoreDraft && !previewExpanded && !document.querySelector('dialog:modal')
+        && (document.activeElement === origin || document.activeElement === document.body)) {
+        target?.focus({ preventScroll: true });
+      }
+    };
+    if (ready()) {
+      activate();
+      return;
+    }
+    shell.inert = true;
+    if (inside && document.activeElement === active) document.getElementById('workbench-toggle')?.focus({ preventScroll: true });
+    const slot = shell.parentElement;
+    const finish = () => {
+      if (!ready()) return;
+      cleanup();
+      activate();
+    };
+    const resize = new ResizeObserver(finish);
+    const cleanup = () => {
+      resize.disconnect();
+      slot?.removeEventListener('transitionend', finish);
+      slot?.removeEventListener('transitioncancel', finish);
+    };
+    resize.observe(shell);
+    slot?.addEventListener('transitionend', finish);
+    slot?.addEventListener('transitioncancel', finish);
+    return cleanup;
+  }, [expanded, mode, panel.open, previewExpanded, settingsOpen, dialogRevision]);
 
-  useLayoutEffect(() => {
-    if (panel.open && document.activeElement === document.body) {
+  const focusActive = () => requestAnimationFrame(() => {
+    if (!dialog.current?.inert && dialog.current?.open && !useStore.getState().settingsOpen) {
       tabList.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
     }
-  }, [panel.open, tab?.id]);
-
-  const focusActive = () => requestAnimationFrame(() => tabList.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus());
+  });
   // Tres vistas fijas (qué hizo el agente, qué archivos hay, qué ha cambiado) y, separadas, las
   // pestañas abiertas desde la conversación (archivos, diffs, salidas y vistas).
   const tabOptions = [
@@ -122,39 +195,78 @@ export function RightPanel({ mode }: { mode: 'inline' | 'overlay' }) {
       <div className="min-h-0 flex-1 overflow-hidden" id={id + '-view'} role="tabpanel"
         aria-labelledby={`${id}-tab-${Math.max(0, tabOptions.findIndex((item) => item.id === panel.active))}`} tabIndex={0}>
         {projectId && <WorkspacePane key={projectId} projectId={projectId} active={panel.active} latest={latest} result={git.result} refresh={git.refresh} />}
-        {projectId && panel.active === 'preview' && <Suspense fallback={loadingVisual}><LivePreview key={projectId} space={projectId} /></Suspense>}
+        {projectId && panel.open && panel.active === 'preview' && <Suspense fallback={loadingVisual}><LivePreview key={projectId} space={projectId} /></Suspense>}
         {tab ? <TabBody key={tab.id} tab={tab} /> : panel.active === null ? <ActivityPanel /> :
           !projectId && <p className="workspace-note">{tr('Selecciona un proyecto.')}</p>}
       </div>
     </>
   );
 
-  if (!panel.open) return null;
   return (
-    <motion.dialog ref={dialog} id="workbench" data-view={panel.active === 'preview' ? 'preview' : undefined} className="right-panel relative z-20 flex shrink-0 flex-col overflow-hidden"
+    <dialog ref={dialog} id="workbench" data-mode={mode} data-closing={!panel.open || undefined} inert={!panel.open || undefined}
+      onPointerDownCapture={() => { interruptedDraft.current = null; }}
+      onKeyDownCapture={(event) => { if (event.key !== 'Escape') interruptedDraft.current = null; }} data-view={panel.active === 'preview' ? 'preview' : undefined} className="right-panel relative z-20 flex shrink-0 flex-col overflow-hidden"
       aria-labelledby={id + '-title'}
-      // Entrada suave (1.0.9): se desliza unos píxeles desde la derecha mientras aparece. Con
-      // movimiento reducido, MotionConfig deja solo el fundido.
-      initial={{ opacity: 0, x: 18 }}
-      animate={{ opacity: 1, x: 0 }} transition={{ opacity: { duration: 0.22, ease: [0.23, 1, 0.32, 1] }, x: SPRING.surface }}
       onCancel={(event) => { event.preventDefault(); close(); }}
       onClick={(event) => { if (event.target === event.currentTarget && event.currentTarget.matches(':modal')) close(); }}>
       <ExpandedVisualState value={setExpanded}>{contents}</ExpandedVisualState>
-    </motion.dialog>
+    </dialog>
   );
 }
 
-function useGitStatus(projectId: string | null | undefined, active: boolean) {
+type GitObservation = { status: GitStatus; started: number; finished: number };
+let gitObservation = 0;
+
+async function observeGit(projectId: string, untracked: boolean): Promise<GitObservation> {
+  const started = ++gitObservation;
+  const status = await api.gitStatus(projectId, untracked);
+  return { status, started, finished: ++gitObservation };
+}
+
+export function mergeGitObservations(tracked?: GitObservation, untracked?: GitObservation) {
+  const base = tracked?.status ?? untracked?.status;
+  const entries = new Map(tracked?.status.entries.map((entry) => [entry.path, entry]));
+  const conflicts: string[] = [];
+  for (const entry of untracked?.status.entries ?? []) {
+    if (!entries.has(entry.path) || untracked!.started > tracked!.finished) entries.set(entry.path, entry);
+    else if (tracked!.started <= untracked!.finished) {
+      entries.delete(entry.path);
+      conflicts.push(entry.path);
+    }
+  }
+  return { data: base && { ...base, entries: [...entries.values()] }, conflicts };
+}
+
+export function useGitStatus(projectId: string | null | undefined, active: boolean) {
   const [revision, setRevision] = useState(0);
+  const [newRevision, setNewRevision] = useState(0);
   const busy = useStore((s) => Object.keys(s.runs).some((id) => s.conversations.some((c) => c.id === id && spaceOf(c) === projectId)));
-  const read = useMemo(() => () => api.gitStatus(projectId!), [projectId]);
-  const result = useWorkspaceQuery(read, revision, active && !!projectId);
+  const read = useMemo(() => () => observeGit(projectId!, false), [projectId]);
+  const tracked = useWorkspaceQuery(read, revision, active && !!projectId);
+  const readNew = useMemo(() => () => observeGit(projectId!, true), [projectId]);
+  // Un reintento de seguidos conserva la observación previa y la consulta de nuevos que ya esté en vuelo.
+  const readNewEnabled = tracked.settled && (tracked.data?.status.repository ?? true);
+  const untracked = useWorkspaceQuery(readNew, newRevision, active && !!projectId && readNewEnabled);
+  const merged = useMemo(() => mergeGitObservations(tracked.data, untracked.data), [tracked.data, untracked.data]);
+  const reconcile = useMemo(() => () => api.gitStatus(projectId!, null, merged.conflicts), [projectId, merged.conflicts]);
+  const needsReconciliation = merged.conflicts.length > 0;
+  const focused = useWorkspaceQuery(reconcile, 0, active && !!projectId && needsReconciliation && !tracked.pending && !untracked.pending);
+  const data = merged.data && focused.data ? { ...merged.data, entries: [...merged.data.entries, ...focused.data.entries] } : merged.data;
+  const result = { ...tracked, data, untrackedPending: readNewEnabled && untracked.pending, untrackedError: untracked.error, untrackedLimited: untracked.data?.status.limited ?? false,
+    reconciling: needsReconciliation && focused.pending, reconciliationError: needsReconciliation && (focused.error || focused.data?.limited),
+    retryTracked: () => setRevision((n) => n + 1), retryUntracked: () => setNewRevision((n) => n + 1) };
+  useEffect(() => {
+    const refresh = () => { setRevision((n) => n + 1); setNewRevision((n) => n + 1); };
+    window.addEventListener('duovra:git-refresh', refresh);
+    window.addEventListener('focus', refresh);
+    return () => { window.removeEventListener('duovra:git-refresh', refresh); window.removeEventListener('focus', refresh); };
+  }, []);
   const wasBusy = useRef(busy);
   useEffect(() => {
-    if (wasBusy.current && !busy) setRevision((n) => n + 1);
+    if (wasBusy.current && !busy) { setRevision((n) => n + 1); setNewRevision((n) => n + 1); }
     wasBusy.current = busy;
   }, [busy]);
-  return { result, refresh: () => setRevision((n) => n + 1) };
+  return { result, refresh: () => { setRevision((n) => n + 1); setNewRevision((n) => n + 1); } };
 }
 
 function WorkspacePane({ projectId, active, latest, result, refresh }: {
@@ -184,15 +296,16 @@ function useLatestChanges() {
   const agent = useStore((s) => id && liveItems.length ? s.runs[id]?.agent : undefined);
   const live = !!liveItems.length;
   const items = live ? liveItems : history?.items;
+  const root = useStore(activeRoot);
   return useMemo(() => {
     if (!items) return undefined;
-    let changes = collectChanges(items);
+    let changes = collectChanges(items, root);
     if (!changes.length) {
       const diff = items.findLast((i) => i.kind === 'diff' && i.diff)?.diff;
       if (diff) changes = [{ path: TURN_DIFF_PATH, kind: 'update', diff }];
     }
     return { changes, agent: live ? agent : history?.agent, live };
-  }, [items, agent, live, history?.agent]);
+  }, [items, agent, live, history?.agent, root]);
 }
 
 function LatestChanges({ latest }: { latest: ReturnType<typeof useLatestChanges> }) {
@@ -218,7 +331,7 @@ function TabBody({ tab }: { tab: PanelTab }) {
     case 'widget':
       return <Suspense fallback={loadingVisual}><WidgetViewer view={tab.payload.view} /></Suspense>;
     case 'gitDiff':
-      return <GitDiffView projectId={String(tab.payload.projectId)} path={String(tab.payload.path)} scope={tab.payload.scope as GitScope} />;
+      return <GitDiffView key={String(tab.payload.selectedAt)} projectId={String(tab.payload.projectId)} path={String(tab.payload.path)} scope={tab.payload.scope as GitScope} />;
     case 'diff':
       return <DiffView change={tab.payload.change as FileChange} root={tab.payload.root as string | undefined} />;
     case 'terminal':
@@ -282,6 +395,8 @@ const CodeLines = memo(function CodeLines({ text, lang, mark }: { text: string; 
 
 function FileView({ path, projectId, line, initialPreview }: { path: string; projectId: string; line?: number; initialPreview?: boolean }) {
   const [state, setState] = useState<WorkspaceDocument | { error: string } | null>(null);
+  const [renderMarkdown, setRenderMarkdown] = useState(!line);
+  useEffect(() => { setRenderMarkdown(!line); }, [path, line]);
   const reload = useRef<() => void>(() => {});
   useEffect(() => {
     let alive = true;
@@ -336,6 +451,8 @@ function FileView({ path, projectId, line, initialPreview }: { path: string; pro
       <Toolbar title={basename(path)} sub={file?.relative ?? path}>
         <RefreshButton label={tr('Recargar archivo')} onClick={() => reload.current()} />
         {file && <>
+          {/\.(md|markdown)$/i.test(path) && !file.binary && <button type="button" className="changes-all" aria-pressed={renderMarkdown}
+            onClick={() => setRenderMarkdown((value) => !value)}>{renderMarkdown ? tr('Ver original') : tr('Vista renderizada')}</button>}
           {!file.binary && <CopyButton text={file.content} label={tr('Copiar contenido')} />}
           {fileActions}
         </>}
@@ -343,11 +460,13 @@ function FileView({ path, projectId, line, initialPreview }: { path: string; pro
       <div className="min-h-0 flex-1 overflow-auto">
         {!state && <p className="workspace-note" role="status">Cargando…</p>}
         {state && 'error' in state && <p className="workspace-note" role="status">{state.error}</p>}
-        {file && (file.binary ? (
-          <p className="workspace-note">Archivo binario ({file.size} bytes).</p>
+        {file?.truncated && <p className="workspace-note" role="status">{tr('Vista limitada al primer MB del archivo.')}</p>}
+        {file && (file.image ? <VisualCanvas content={{ type: 'image', src: file.image, width: null, height: null }} title={basename(path)} zoom={null} viewport="fit" backdrop="dark" /> : file.binary ? (
+          <p className="workspace-note">{tr('Archivo binario')} ({file.size} bytes).</p>
         ) : <>
-          {file.truncated && <p className="workspace-note">{tr('Vista limitada al primer MB del archivo.')}</p>}
-          <CodeLines text={file.content} lang={langFromPath(path)} mark={line} />
+          {/\.(md|markdown)$/i.test(path) && renderMarkdown
+            ? <div className="workspace-markdown selectable"><Markdown text={file.content} basePath={file.relative} /></div>
+            : <CodeLines text={file.content} lang={langFromPath(path)} mark={line} />}
         </>)}
       </div>
     </div>
@@ -358,42 +477,58 @@ const gitView = (scope: GitScope) => ({ staged: tr('Preparado (staged)'), unstag
 
 function GitDiffView({ projectId, path, scope }: { projectId: string; path: string; scope: GitScope }) {
   const [revision, setRevision] = useState(0);
-  const read = useMemo(() => () => api.gitDiff(projectId, path, scope), [projectId, path, scope]);
+  useEffect(() => {
+    const refresh = () => setRevision((n) => n + 1);
+    window.addEventListener('focus', refresh);
+    return () => window.removeEventListener('focus', refresh);
+  }, []);
+  const read = useMemo(() => async () => {
+    // Siempre es el Git actual; el diff histórico del agente no interviene aquí.
+    const status = await api.gitStatus(projectId, scope === 'untracked');
+    const entry = status.entries.find((entry) => entry.path === path);
+    const present = entry && (scope === 'staged' ? entry.index !== '.' : scope === 'untracked' ? entry.worktree === '?' : !['.', '?'].includes(entry.worktree));
+    if (!present && !status.limited) return { diff: '', limited: false, gone: true };
+    const patch = await api.gitDiff(projectId, path, scope);
+    return { ...patch, gone: !patch.diff && !patch.limited };
+  }, [projectId, path, scope]);
   const result = useWorkspaceQuery(read, revision);
-  const lines = useMemo(() => parseUnified(result.data?.diff ?? ''), [result.data]);
-  const stats = diffStats(lines);
+  useEffect(() => {
+    if ((result.data?.gone || result.error) && !result.pending) window.dispatchEvent(new Event('duovra:git-refresh'));
+  }, [result.data, result.error, result.pending]);
+  const patch = !result.pending ? result.data : undefined;
+  const lines = useMemo(() => parseUnified(patch?.diff ?? ''), [patch]);
+  const info = result.data ? unifiedInfo(result.data.diff) : { state: 'unavailable' as const };
   return <div className="flex h-full flex-col">
     <Toolbar title={basename(path)} sub={`Git · ${gitView(scope)} · ${path}`}>
-      {result.data && <>
-        <span className="text-[12px]" style={{ color: 'var(--success)' }}>+{stats.added}</span>
-        <span className="text-[12px]" style={{ color: 'var(--danger)' }}>−{stats.removed}</span>
-        <CopyButton text={result.data.diff} label={tr('Copiar diff Git')} />
+      {patch && !patch.gone && <>
+        <ChangeStats info={patch.limited ? { ...info, state: 'partial' } : info} />
+        <CopyButton text={patch.diff} label={tr('Copiar diff Git')} />
       </>}
       <RefreshButton label={tr('Recargar diff Git')} onClick={() => setRevision((n) => n + 1)} />
     </Toolbar>
     <div className="min-h-0 flex-1 overflow-auto" aria-busy={result.pending || undefined}>
-      {result.pending && !result.data && <p className="workspace-note" role="status">Cargando diff…</p>}
+      {result.pending && <p className="workspace-note" role="status">{tr('Cargando diff…')}</p>}
       {result.error && <p className="workspace-note" role="status">{result.error}</p>}
-      {result.data?.limited && <p className="workspace-note">{tr('El diff supera el límite de vista.')}</p>}
-      {result.data && (lines.length ? <DiffRows lines={lines} /> : (
-        <p className="workspace-note">{result.data.diff || tr('Sin diferencias de texto que mostrar.')}</p>
-      ))}
+      {patch?.limited && <p className="workspace-note">{tr('El diff supera el límite de vista.')}</p>}
+      {patch?.gone && <p className="workspace-note" role="status">{tr('El archivo ya no presenta cambios en este ámbito. Se ha actualizado Git; consulta su estado actual en Cambios.')}</p>}
+      {patch && !patch.gone && <><DiffNotice info={info} />
+        {lines.length > 0 && <DiffRows lines={lines} />}</>}
     </div>
   </div>;
 }
 
 function DiffView({ change, root }: { change: FileChange; root?: string }) {
   const lines = useMemo(() => changeLines(change), [change]);
-  const st = diffStats(lines);
-  const text = change.diff ?? lines.map((l) => ('oldNo' in l ? (l.type === 'add' ? '+' : l.type === 'del' ? '-' : ' ') : '') + l.text).join('\n');
+  const info = changeInfo(change);
+  const patch = rawChangePatch(change);
+  const text = patch ?? lines.map((l) => ('oldNo' in l ? (l.type === 'add' ? '+' : l.type === 'del' ? '-' : ' ') : '') + l.text).join('\n');
   // Pestañas guardadas antes de 1.0.3 usan la etiqueta española como ruta del diff completo.
   const isFile = change.path !== TURN_DIFF_PATH && !change.path.startsWith('Diff completo');
   return (
     <div className="flex h-full flex-col">
-      <Toolbar title={isFile ? basename(change.path) : tr('Diff completo del turno')} sub={isFile ? relativeTo(change.path, root) : undefined}>
-        <span className="text-[12px]" style={{ color: 'var(--success)' }}>+{st.added}</span>
-        <span className="text-[12px]" style={{ color: 'var(--danger)' }}>−{st.removed}</span>
-        <CopyButton text={text} label={tr('Copiar diff')} />
+      <Toolbar title={isFile ? basename(change.path) : turnDiffTitle(info)} sub={isFile ? relativeTo(change.path, root) : undefined}>
+        <ChangeStats info={info} />
+        {text && <CopyButton text={text} label={patch ? tr('Copiar diff') : tr('Copiar resumen de cambios')} />}
         {isFile && (
           <button
             className="btn h-7 px-3 text-[12px]"
@@ -406,7 +541,12 @@ function DiffView({ change, root }: { change: FileChange; root?: string }) {
         )}
       </Toolbar>
       <div className="min-h-0 flex-1 overflow-auto">
-        {lines.length ? <DiffRows lines={lines} /> : <div className="p-4 text-[13px] muted">{tr('Sin diferencias de texto que mostrar.')}</div>}
+        <DiffNotice info={info} />
+        {!patch && change.edits?.flatMap((edit) => edit.edits ?? [edit]).map((edit, index) => {
+          const raw = rawChangePatch(edit);
+          return raw && <div key={index} className="workspace-note">{edit.path} · {index + 1} <CopyButton text={raw} label={tr('Copiar diff')} /></div>;
+        })}
+        {lines.length > 0 && <DiffRows lines={lines} />}
       </div>
     </div>
   );
