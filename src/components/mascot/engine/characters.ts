@@ -236,7 +236,7 @@ function createNexo(): Character {
   const svg = root(agent);
   const defs = el('defs', {}, svg);
   gradient(defs, 'linearGradient', id + 'b', [[0, '#e6e2ff'], [.32, c.light], [.7, c.main], [1, c.deep]], { x1: .2, y1: 0, x2: .7, y2: 1 });
-  gradient(defs, 'radialGradient', id + 'c', [[0, '#f6f4ff', .85], [1, '#f6f4ff', 0]], {});
+  gradient(defs, 'radialGradient', id + 'c', [[0, '#f4f2ff', .92], [.55, c.light, .42], [1, c.main, 0]], {});
   const U = (n: string) => `url(#${id}${n})`;
 
   const shadow = el('ellipse', { cx: 60, cy: 109, rx: 22, ry: 3.2, fill: '#000', opacity: .5 }, svg);

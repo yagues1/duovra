@@ -3,8 +3,9 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { Mascot } from './Mascot';
 import { Brain } from './engine/brain';
 import { createCharacter } from './engine/characters';
-import { fromActivity, STATES, type MascotState } from './engine/states';
+import { AGENT_COLORS, fromActivity, STATES, type MascotState } from './engine/states';
 import { ACTIVITIES } from '../../lib/activity';
+import { agentFieldTint } from '../shell/Background';
 
 describe('estados del personaje', () => {
   it('traduce cada actividad real de 1.0.6 a un estado del personaje', () => {
@@ -160,5 +161,29 @@ describe('Nexo (Google)', () => {
   it('se renderiza también en el compositor con su estado', () => {
     const html = renderToStaticMarkup(<Mascot agent="google" state="idle" size={22} animated={false} />);
     expect(html).toContain('data-s="idle"');
+  });
+
+  it('conserva su identidad violeta-azulada en todos los estados activos sin pasar a ámbar', () => {
+    const activeStates: MascotState[] = ['preparing', 'thinking', 'reading', 'editing', 'command', 'streaming'];
+    for (const s of activeStates) {
+      expect(STATES[s].tone).toBe('agent');
+      const c = drawn(s);
+      const list = nodes(c);
+      const stops = list.filter((n) => n.tag === 'stop').map((n) => n.attrs.get('stop-color') ?? '');
+      expect(stops).toContain(AGENT_COLORS.google.main);
+      expect(stops).toContain(AGENT_COLORS.google.light);
+      expect(stops).toContain(AGENT_COLORS.google.deep);
+      const planner = paths(c).find((n) => n.attrs.has('fill') && (n.attrs.get('d') ?? '').includes('Z') && n.attrs.get('fill')?.startsWith('rgb('));
+      expect(planner?.attrs.get('fill')).toBe('rgb(167 159 246)');
+      const executor = list.find((n) => n.tag === 'circle');
+      expect(executor?.attrs.get('fill')).toBe('rgb(167 159 246)');
+      const linkNode = paths(c).find((n) => n.attrs.has('stroke-dasharray'));
+      expect(linkNode?.attrs.get('stroke')).toBe('rgb(167 159 246)');
+    }
+    const tint = agentFieldTint('google', true);
+    expect(tint).not.toBeNull();
+    expect(tint!.hue).toBeGreaterThanOrEqual(235);
+    expect(tint!.hue).toBeLessThanOrEqual(260);
+    expect(agentFieldTint('google', false)).toBeNull();
   });
 });

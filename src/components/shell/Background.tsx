@@ -11,6 +11,7 @@ import { BACKGROUND_KEY, readBackground, type BackgroundConfig, type FieldSettin
 import { useBackgroundImage } from '../../lib/backgroundImages';
 import { backdropCell, backdropStrength, DIRECTIONAL, type PatternSettings } from '../../lib/backdrop';
 import type { AgentId } from '../../lib/types';
+import { isProviderId } from '../../lib/providers';
 import { subscribeWindowPresence } from '../../lib/windowPresence';
 
 const beats: Partial<Record<Activity, [FieldBeat, number]>> = {
@@ -23,8 +24,15 @@ const beats: Partial<Record<Activity, [FieldBeat, number]>> = {
   done: ['done', 0.66],
   error: ['fail', 0.56],
 };
-/** Matiz del agente activo: Claude Code cálido (paleta ember), Codex frío (cian de su identidad). */
+/** Matiz del agente activo: Claude Code cálido (paleta ember), Codex frío (cian de su identidad), Google violeta azulado. */
 const CODEX_HUE = 191;
+const GOOGLE_HUE = 246;
+export function agentFieldTint(agent: AgentId | null | undefined, active: boolean): { hue: number; sat: number } | null {
+  if (!active) return null;
+  if (agent === 'codex') return { hue: CODEX_HUE, sat: 0.62 };
+  if (agent === 'google') return { hue: GOOGLE_HUE, sat: 0.72 };
+  return null;
+}
 /** Velocidad de deriva al trabajar: claramente por encima de cualquier deriva en reposo. */
 const WORK_SPEED = 1.05;
 const hues = { domino: 78, frio: 192, cian: 192, hielo: 215, violeta: 250, lavanda: 266, menta: 159, ambar: 34, rosa: 333 };
@@ -168,7 +176,7 @@ export function PatternBackground({ pattern, view, intensity, surface = 'convers
 }) {
   const covered = useCovered();
   const idleAgent = useStore((s) => (s.activeConversationId ? s.prefs[s.activeConversationId]?.agent : undefined)
-    ?? (s.settings['defaults.agent'] === 'claude' ? 'claude' : 'codex')) as AgentId;
+    ?? (isProviderId(s.settings['defaults.agent']) ? s.settings['defaults.agent'] : 'codex')) as AgentId;
   const host = useRef<HTMLDivElement>(null);
   const controller = useRef<FieldController | null>(null);
   const swatch = surface === 'swatch';
@@ -193,15 +201,15 @@ export function PatternBackground({ pattern, view, intensity, surface = 'convers
     const agentColour = pattern.colour === 'agent';
     // «Acento y agente»: en reposo la luz es el acento; mientras un agente trabaja (y al terminar), su color.
     const busy = working || (reacting && activity === 'done');
-    const codex = busy && agent === 'codex';
+    const tint = agentFieldTint(agent, busy);
     const claude = busy && agent === 'claude';
     const light = accentLight(accent);
     const palette = pattern.colour === 'mono' ? 'mono' : waiting && agentColour ? 'amber' : claude && !custom && !failed ? 'ember' : 'custom';
     return {
       variant: pattern.pattern,
       palette,
-      hue: custom ? pattern.hue : failed ? 351 : codex ? CODEX_HUE : light.hue,
-      sat: custom ? pattern.saturation / 100 : failed ? 0.6 : codex ? 0.62 : light.sat,
+      hue: custom ? pattern.hue : failed ? 351 : tint ? tint.hue : light.hue,
+      sat: custom ? pattern.saturation / 100 : failed ? 0.6 : tint ? tint.sat : light.sat,
       focus: [0.72, 0.78],
       spot: [pattern.focus.x, pattern.focus.y, pattern.reach / 100],
       angle: DIRECTIONAL.includes(pattern.pattern) ? pattern.angle : undefined,
@@ -336,12 +344,12 @@ function FieldBackground({ config, view, intensity, still, swatch = false }: Sur
     const done = paintedActivity === 'done';
     const idle = paintedActivity === 'idle';
     const working = !idle && !waiting && !failed && !done;
-    const codex = agent === 'codex' && (working || done);
+    const tint = agentFieldTint(agent, working || done);
     const original: Look = {
       variant: 'streak',
       palette: waiting ? 'amber' : agent === 'claude' && (working || done) ? 'ember' : 'custom',
-      hue: failed ? 351 : codex ? CODEX_HUE : accentLight(hue).hue,
-      sat: failed ? 0.6 : codex ? 0.62 : accentLight(hue).sat,
+      hue: failed ? 351 : tint ? tint.hue : accentLight(hue).hue,
+      sat: failed ? 0.6 : tint ? tint.sat : accentLight(hue).sat,
       focus: [0.5, 1.15],
       full: false,
       speed: idle || done ? idleSpeed : waiting ? Math.min(idleSpeed, 0.1) : failed ? 0.35 : WORK_SPEED,

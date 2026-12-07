@@ -72,6 +72,9 @@
 .mascot-host[data-agent='claude'] { --mascot-tone: var(--agent-claude); }
 .mascot-host[data-agent='codex'] { --mascot-tone: var(--agent-codex); }
 .mascot-host[data-agent='google'] { --mascot-tone: var(--agent-google); }
+.mascot-host[data-agent='google'][data-tone='agent'] .mascot-actor > .mascot {
+  filter: drop-shadow(0 0 12px rgb(var(--agent-google-rgb) / .24));
+}
 .mascot-host[data-tone='warn'] { --mascot-tone: var(--warning); }
 .mascot-host[data-tone='danger'] { --mascot-tone: var(--danger); }
 .mascot-host[data-tone='success'] { --mascot-tone: var(--success); }
@@ -80,8 +83,10 @@
 .mascot-hero-anchor { display: block; margin-inline: auto; }
 
 :is([data-animations='off'], [data-intensity='reduced']) :is(.mascot-actor, .mascot-actor > .mascot, .mascot-floor, .mascot-bubble) { transition: none; }
+:is([data-animations='off'], [data-intensity='reduced']) .mascot-host[data-agent='google'][data-tone='agent'] .mascot-actor > .mascot { filter: none; }
 @media (prefers-reduced-motion: reduce) {
   :is(.mascot-actor, .mascot-actor > .mascot, .mascot-floor, .mascot-bubble) { transition: none; }
+  .mascot-host[data-agent='google'][data-tone='agent'] .mascot-actor > .mascot { filter: none; }
 }
 :root[data-mascots='off'] .mascot-floor { display: none; }
 
