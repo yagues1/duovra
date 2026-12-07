@@ -12,6 +12,7 @@ import { Dock } from './components/shell/Dock';
 import { RightPanel } from './components/panel/RightPanel';
 import { ChatView } from './components/chat/ChatView';
 import { ProjectsView } from './components/projects/ProjectsView';
+import { NewsPage } from './components/distribution/Distribution';
 import { DialogHost } from './components/ui/Dialog';
 import { WorktreeDialogHost } from './components/worktrees/WorktreeDialogs';
 import { MessageMenuHost } from './components/context/MessageMenu';
@@ -31,7 +32,7 @@ import { TelemetryNotice } from './components/settings/TelemetryPrivacy';
 import { useActivityCenter } from './state/activityCenter';
 import { ActivityCenterHost } from './components/activity/ActivityCenter';
 
-const viewName = (view: 'chat' | 'projects') => (view === 'chat' ? tr('la conversación') : tr('Proyectos y conversaciones'));
+const viewName = (view: 'chat' | 'projects' | 'news') => (view === 'chat' ? tr('la conversación') : view === 'news' ? tr('Novedades') : tr('Proyectos y conversaciones'));
 const SettingsDialog = lazy(() => import('./components/settings/SettingsView').then((m) => ({ default: m.SettingsDialog })));
 
 
@@ -53,7 +54,8 @@ export default function App() {
   const layout = useLayout();
   useEffect(() => { if (ready && !bootError) void initTelemetry(qaMode); }, [ready, bootError, qaMode]);
   const collecting = telemetryCollecting(analytics);
-  useEffect(() => { if (collecting) recordTelemetryFeature(view); }, [view, collecting]);
+  // Novedades no forma parte del catálogo cerrado de funciones de la telemetría: no se registra.
+  useEffect(() => { if (collecting && view !== 'news') recordTelemetryFeature(view); }, [view, collecting]);
   useEffect(() => { recordTelemetryLanguage(locale); }, [locale, collecting]);
   useEffect(() => { if (settingsOpen) recordTelemetryFeature('settings'); }, [settingsOpen]);
   useEffect(() => { if (workbenchOpen) recordTelemetryFeature('workbench'); }, [workbenchOpen]);
@@ -174,6 +176,7 @@ export default function App() {
                       <ErrorBoundary area={viewName(view)} resetKey={view}>
                         {view === 'chat' && <ChatView intensity={effective} />}
                         {view === 'projects' && <ProjectsView />}
+                        {view === 'news' && <NewsPage />}
                       </ErrorBoundary>
                     </motion.div>
                   </AnimatePresence>

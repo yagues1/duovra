@@ -2324,4 +2324,13 @@ export const EN: Record<string, string> = {
   "Ventana semanal": "Weekly window",
   "falló": "failed",
   "Ejecutor de Orchestrator": "Orchestrator executor",
+  "Novedades": "What's New",
+  "Novedades de Duovra {version}": "What's new in Duovra {version}",
+  "Instalada": "Installed",
+  "1 novedad más": "1 more change",
+  "{n} novedades más": "{n} more changes",
+  "Ver todas las novedades": "See all changes",
+  "Lo nuevo de cada versión de Duovra.": "What's new in each Duovra version.",
+  "Duovra {version} está disponible: sus novedades aparecen en el aviso de actualización.": "Duovra {version} is available: its changes appear in the update notice.",
+  "Las versiones anteriores a 1.0.11 se conservan en CHANGELOG.md en su idioma original.": "Versions before 1.0.11 are kept in CHANGELOG.md in their original language.",
 };

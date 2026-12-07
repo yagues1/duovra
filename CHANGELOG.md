@@ -2,6 +2,30 @@
 
 All notable changes to Duovra are documented here. Older entries keep their original language.
 
+## 1.0.19
+
+**Three Providers**
+
+### Español
+
+- **Google como tercer proveedor.** Duovra integra Antigravity CLI (`agy`) con su propia sesión de Google: streaming, continuidad de la conversación, catálogo de modelos Gemini 4 con su esfuerzo y cancelación limpia. Los permisos se eligen por perfil (solo lectura, aceptar ediciones o automático); Antigravity no pregunta en Duovra, así que lo que el perfil no permite se deniega y se muestra en el chat.
+- **Orchestrator.** El selector de modelos de Google tiene un grupo propio para Orchestrator (planificador + ejecutor de Google en una sola tarea), sin control de esfuerzo y claramente separado de Duo, que sigue siendo experimental y sin Google en esta versión.
+- **Nexo y la identidad de Google.** Nueva mascota Nexo, una gema facetada con dos núcleos que se separan al planificar y se enlazan al trabajar, y un violeta azulado único para Google en acentos, brillos, insignias, cuotas y estadísticas.
+- **Cuotas.** Una sola tarjeta de cuota para Claude, Codex y Google, estable al refrescar. La cuota de Claude se lee de nuevo de forma independiente con Claude Code 2.1.325 y la de Google con `agy usage`, con sus ventanas de 5 horas y semanal.
+- **Un chat igual para todos.** Claude, Codex y Google comparten los mismos bloques de actividad. Los comandos fallidos de Claude muestran su código real, los archivos nuevos que escribe Claude muestran sus líneas y su razonamiento ya no se presenta como un resumen.
+- **Estadísticas y Actividad.** El total de tokens ya no cuenta la caché (se informa aparte) y se añade un coste equivalente orientativo a tarifa de API. Los totales de Claude bajan respecto a 1.0.18 por este cambio de criterio. Actividad muestra la última versión del plan y agrupa las operaciones; las sesiones importadas largas conservan sus mensajes más recientes.
+- **Novedades.** El aviso de actualización muestra las novedades en tu idioma y una nueva vista Novedades, en el menú Ayuda del Dock, reúne el historial de la aplicación en español e inglés.
+
+### English
+
+- **Google as a third provider.** Duovra integrates Antigravity CLI (`agy`) with your own Google session: streaming, conversation continuity, the Gemini 4 model catalog with its effort levels, and clean cancellation. Permissions are chosen as a profile (read-only, accept edits or automatic); Antigravity does not ask inside Duovra, so anything the profile does not allow is denied and shown in the chat.
+- **Orchestrator.** Google's model picker has its own Orchestrator group (Google's planner + executor in a single task), without an effort control and clearly separate from Duo, which remains experimental and without Google in this version.
+- **Nexo and Google's identity.** A new mascot, Nexo: a faceted gem with two cores that split apart while planning and link up while working, plus a single blue-violet for Google across accents, glows, badges, quotas and statistics.
+- **Quotas.** A single quota card for Claude, Codex and Google that stays stable while refreshing. Claude's quota is read independently again with Claude Code 2.1.325, and Google's with `agy usage`, including its 5-hour and weekly windows.
+- **The same chat for everyone.** Claude, Codex and Google share the same activity blocks. Failed Claude commands show their real exit code, new files written by Claude show their lines, and its reasoning is no longer labeled as a summary.
+- **Statistics and Activity.** Token totals no longer include cache (reported separately), and an indicative API-rate cost equivalent is added. Claude's totals drop compared with 1.0.18 because of this change. Activity shows the latest plan revision and groups operations; long imported sessions keep their most recent messages.
+- **What's New.** The update notice shows what's new in your language, and a new What's New view, in the Dock's Help menu, gathers the app's history in English and Spanish.
+
 ## 1.0.18
 
 **Recovery & Refinement**

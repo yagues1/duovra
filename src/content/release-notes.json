@@ -1,0 +1,828 @@
+{
+  "$comment": "Fuente única de las notas de versión (es/en). Genera CHANGELOG.md con scripts/release/release-notes.mjs write.",
+  "releases": [
+    {
+      "version": "1.0.19",
+      "title": {
+        "es": "Three Providers",
+        "en": "Three Providers"
+      },
+      "items": [
+        {
+          "title": {
+            "es": "Google como tercer proveedor.",
+            "en": "Google as a third provider."
+          },
+          "body": {
+            "es": "Duovra integra Antigravity CLI (`agy`) con su propia sesión de Google: streaming, continuidad de la conversación, catálogo de modelos Gemini 4 con su esfuerzo y cancelación limpia. Los permisos se eligen por perfil (solo lectura, aceptar ediciones o automático); Antigravity no pregunta en Duovra, así que lo que el perfil no permite se deniega y se muestra en el chat.",
+            "en": "Duovra integrates Antigravity CLI (`agy`) with your own Google session: streaming, conversation continuity, the Gemini 4 model catalog with its effort levels, and clean cancellation. Permissions are chosen as a profile (read-only, accept edits or automatic); Antigravity does not ask inside Duovra, so anything the profile does not allow is denied and shown in the chat."
+          }
+        },
+        {
+          "title": {
+            "es": "Orchestrator.",
+            "en": "Orchestrator."
+          },
+          "body": {
+            "es": "El selector de modelos de Google tiene un grupo propio para Orchestrator (planificador + ejecutor de Google en una sola tarea), sin control de esfuerzo y claramente separado de Duo, que sigue siendo experimental y sin Google en esta versión.",
+            "en": "Google's model picker has its own Orchestrator group (Google's planner + executor in a single task), without an effort control and clearly separate from Duo, which remains experimental and without Google in this version."
+          }
+        },
+        {
+          "title": {
+            "es": "Nexo y la identidad de Google.",
+            "en": "Nexo and Google's identity."
+          },
+          "body": {
+            "es": "Nueva mascota Nexo, una gema facetada con dos núcleos que se separan al planificar y se enlazan al trabajar, y un violeta azulado único para Google en acentos, brillos, insignias, cuotas y estadísticas.",
+            "en": "A new mascot, Nexo: a faceted gem with two cores that split apart while planning and link up while working, plus a single blue-violet for Google across accents, glows, badges, quotas and statistics."
+          }
+        },
+        {
+          "title": {
+            "es": "Cuotas.",
+            "en": "Quotas."
+          },
+          "body": {
+            "es": "Una sola tarjeta de cuota para Claude, Codex y Google, estable al refrescar. La cuota de Claude se lee de nuevo de forma independiente con Claude Code 2.1.325 y la de Google con `agy usage`, con sus ventanas de 5 horas y semanal.",
+            "en": "A single quota card for Claude, Codex and Google that stays stable while refreshing. Claude's quota is read independently again with Claude Code 2.1.325, and Google's with `agy usage`, including its 5-hour and weekly windows."
+          }
+        },
+        {
+          "title": {
+            "es": "Un chat igual para todos.",
+            "en": "The same chat for everyone."
+          },
+          "body": {
+            "es": "Claude, Codex y Google comparten los mismos bloques de actividad. Los comandos fallidos de Claude muestran su código real, los archivos nuevos que escribe Claude muestran sus líneas y su razonamiento ya no se presenta como un resumen.",
+            "en": "Claude, Codex and Google share the same activity blocks. Failed Claude commands show their real exit code, new files written by Claude show their lines, and its reasoning is no longer labeled as a summary."
+          }
+        },
+        {
+          "title": {
+            "es": "Estadísticas y Actividad.",
+            "en": "Statistics and Activity."
+          },
+          "body": {
+            "es": "El total de tokens ya no cuenta la caché (se informa aparte) y se añade un coste equivalente orientativo a tarifa de API. Los totales de Claude bajan respecto a 1.0.18 por este cambio de criterio. Actividad muestra la última versión del plan y agrupa las operaciones; las sesiones importadas largas conservan sus mensajes más recientes.",
+            "en": "Token totals no longer include cache (reported separately), and an indicative API-rate cost equivalent is added. Claude's totals drop compared with 1.0.18 because of this change. Activity shows the latest plan revision and groups operations; long imported sessions keep their most recent messages."
+          }
+        },
+        {
+          "title": {
+            "es": "Novedades.",
+            "en": "What's New."
+          },
+          "body": {
+            "es": "El aviso de actualización muestra las novedades en tu idioma y una nueva vista Novedades, en el menú Ayuda del Dock, reúne el historial de la aplicación en español e inglés.",
+            "en": "The update notice shows what's new in your language, and a new What's New view, in the Dock's Help menu, gathers the app's history in English and Spanish."
+          }
+        }
+      ]
+    },
+    {
+      "version": "1.0.18",
+      "title": {
+        "es": "Recovery & Refinement",
+        "en": "Recovery & Refinement"
+      },
+      "items": [
+        {
+          "title": {
+            "es": "Workbench y archivos.",
+            "en": "Workbench and files."
+          },
+          "body": {
+            "es": "Recupera la fluidez visual al abrir y cerrar Workbench sin provocar reflujo en el chat y acelera el cambio entre pestañas. Separa los cambios seguidos de Git de los archivos sin seguimiento (plegados por defecto), agiliza el visor de diffs, actualiza en vivo el resumen de archivos modificados y amplía la resolución de enlaces locales.",
+            "en": "Restores smooth opening and closing of Workbench without chat reflow and speeds up switching between tabs. Separates tracked Git changes from untracked files (collapsed by default), speeds up the diff viewer, updates the modified files summary live, and improves local link resolution."
+          }
+        },
+        {
+          "title": {
+            "es": "Chat, desplazamiento y mascotas.",
+            "en": "Chat, scroll, and mascots."
+          },
+          "body": {
+            "es": "Recupera la estabilidad del desplazamiento y del ancla de lectura en conversaciones largas, junto con el movimiento y posicionamiento de Aura y Flujo.",
+            "en": "Restores scroll and reading-anchor stability in long conversations, along with Aura and Flujo's movement and positioning."
+          }
+        },
+        {
+          "title": {
+            "es": "Cuotas y preferencias.",
+            "en": "Quotas and preferences."
+          },
+          "body": {
+            "es": "Refina la estructura visual y la coherencia de porcentaje restante de las cuotas, añade el bloqueo semanal unificado, centra el giro del indicador de refresco y garantiza la persistencia y aplicación de las preferencias habituales de esfuerzo y permisos. El sondeo independiente experimental de cuota de Claude continúa desactivado; la continuación automática de Codex se ha validado mediante simulación y sigue pendiente de validación con cuenta real.",
+            "en": "Refines quota layout and remaining-percentage consistency, adds unified weekly blocking, centers the refresh spin indicator, and ensures default effort and permission preferences persist and apply reliably. Experimental standalone Claude quota probing remains disabled; automatic Codex continuation has been validated in simulation and remains pending validation with a real account."
+          }
+        },
+        {
+          "title": {
+            "es": "Imágenes en comandos.",
+            "en": "Images inside commands."
+          },
+          "body": {
+            "es": "Agrupa las imágenes generadas o leídas por herramientas dentro del bloque de actividad de cada turno, sin cargarlas mientras permanece contraído.",
+            "en": "Groups tool images inside each turn's activity block without loading them while collapsed."
+          }
+        },
+        {
+          "title": {
+            "es": "Modo Duo experimental.",
+            "en": "Experimental Duo Mode."
+          },
+          "body": {
+            "es": "Modo Duo pasa a ser una funcionalidad experimental desactivada por defecto en Ajustes → Funciones experimentales, conservando la configuración guardada y el historial de ejecuciones previas.",
+            "en": "Duo Mode is now an experimental feature disabled by default under Settings → Experimental features, while preserving saved settings and previous run history."
+          }
+        },
+        {
+          "title": {
+            "es": "Estadísticas voluntarias.",
+            "en": "Voluntary statistics."
+          },
+          "body": {
+            "es": "Al actualizar se conservan, con su versión de origen, los agregados que 1.0.17 dejó pendientes de enviar.",
+            "en": "Data that 1.0.17 left pending on the device is kept with its original version when updating."
+          }
+        }
+      ]
+    },
+    {
+      "version": "1.0.17",
+      "title": {
+        "es": "Daily Experience",
+        "en": "Daily Experience"
+      },
+      "items": [
+        {
+          "title": {
+            "es": "Chat y Workbench.",
+            "en": "Chat and Workbench."
+          },
+          "body": {
+            "es": "Workbench se integra junto al chat cuando hay espacio y se superpone en ventanas estrechas. Se conserva el borrador al cambiar de vista. Desde Live Preview se puede llevar una selección al compositor como nota.",
+            "en": "Workbench sits alongside the chat when space allows and opens as an overlay in narrower windows. Drafts stay in place when switching views. Selections in Live Preview can be sent to the composer as notes."
+          }
+        },
+        {
+          "title": {
+            "es": "Ventana.",
+            "en": "Window."
+          },
+          "body": {
+            "es": "El arranque maximizado conserva una posición de restauración utilizable.",
+            "en": "Starting maximized preserves a usable restored window position."
+          }
+        },
+        {
+          "title": {
+            "es": "Cuotas.",
+            "en": "Quotas."
+          },
+          "body": {
+            "es": "Los indicadores distinguen el uso medido de la disponibilidad efectiva. Si Codex se detiene por cuota, puedes autorizar una continuación cuando se confirme la renovación. El sondeo autenticado de Claude permanece desactivado.",
+            "en": "Indicators distinguish measured usage from effective availability. When Codex stops at a quota limit, you can authorize it to continue once the reset is confirmed. Authenticated Claude probing remains disabled."
+          }
+        },
+        {
+          "title": {
+            "es": "Archivos y actividad.",
+            "en": "Files and activity."
+          },
+          "body": {
+            "es": "El chat muestra imágenes de las herramientas. Workbench mantiene accesibles Actividad, los cambios y los archivos al cambiar de tamaño.",
+            "en": "Chat displays tool images. Workbench keeps Activity, changes, and files accessible as the window resizes."
+          }
+        }
+      ]
+    },
+    {
+      "version": "1.0.16",
+      "title": {
+        "es": "Clarity & Refinement",
+        "en": "Clarity & Refinement"
+      },
+      "items": [
+        {
+          "title": {
+            "es": "Duo más claro.",
+            "en": "Clearer Duo."
+          },
+          "body": {
+            "es": "La tarjeta muestra una sola duración, el objetivo y una pista de fases con el agente y la acción reales. Junto a la decisión se puede leer el objetivo completo aunque el original haya quedado fuera de vista. La revisión independiente solo se da por hecha cuando existe; *Terminar aquí* y *Detener Duo* quedan claramente separados.",
+            "en": "The card shows a single duration, the objective and a phase track with the actual agent and action. Next to a decision you can read the full objective even when the original has scrolled out of view. Independent review is only reported when it happened; *Finish here* and *Stop Duo* are clearly separated."
+          }
+        },
+        {
+          "title": {
+            "es": "Workbench y archivos.",
+            "en": "Workbench and files."
+          },
+          "body": {
+            "es": "El resumen del turno cabe en ventanas pequeñas sin perder la cabecera; los archivos con el mismo nombre se distinguen por su carpeta en pestañas, listas y diferencias; el contador de Git refleja el árbol real.",
+            "en": "The turn summary fits small windows without losing its header; files with the same name are told apart by their folder in tabs, lists and diffs; the Git badge reflects the real tree."
+          }
+        },
+        {
+          "title": {
+            "es": "Live Preview.",
+            "en": "Live Preview."
+          },
+          "body": {
+            "es": "Detecta servidores locales del proyecto y distingue un puerto disponible de una página que no carga. Al ampliar la vista, el teclado se queda dentro y el foco vuelve a su sitio al reducirla.",
+            "en": "Detects the project's local servers and tells an available port apart from a page that fails to load. When the view is expanded, the keyboard stays inside and focus returns when it is reduced."
+          }
+        },
+        {
+          "title": {
+            "es": "Visores.",
+            "en": "Viewers."
+          },
+          "body": {
+            "es": "Diagramas, HTML y vistas interactivas se amplían y vuelven sin recargarse ni perder su estado.",
+            "en": "Diagrams, HTML and interactive views expand and return without reloading or losing their state."
+          }
+        },
+        {
+          "title": {
+            "es": "Ajustes, cuentas y cuota.",
+            "en": "Settings, accounts and quota."
+          },
+          "body": {
+            "es": "Cada proveedor agrupa su cuenta activa, su conexión y su cuota; las cuentas se activan con teclado y la cuota restante y la usada suman 100 %. Las filas se recolocan cuando falta espacio.",
+            "en": "Each provider groups its active account, connection and quota; accounts can be switched with the keyboard, and remaining and used quota add up to 100 %. Rows reflow when space runs out."
+          }
+        },
+        {
+          "title": {
+            "es": "Proyecto y actividad.",
+            "en": "Project and activity."
+          },
+          "body": {
+            "es": "El nombre del proyecto no se recorta por una rama o una conversación largas; los contadores de actividad distinguen conversaciones en ejecución, que necesitan atención y en cola.",
+            "en": "The project name is no longer cut off by a long branch or conversation; activity counters separate running conversations, those that need attention and queued ones."
+          }
+        },
+        {
+          "title": {
+            "es": "Reportes y actualizaciones.",
+            "en": "Reports and updates."
+          },
+          "body": {
+            "es": "El formulario de reporte mantiene sus acciones visibles e indica qué campo hay que revisar; la pantalla de actualización explica cada paso y el cierre y la reapertura.",
+            "en": "The report form keeps its actions visible and points to the field to review; the update screen explains each step, including closing and reopening."
+          }
+        },
+        {
+          "title": {
+            "es": "Estadísticas voluntarias.",
+            "en": "Voluntary statistics."
+          },
+          "body": {
+            "es": "Al actualizar se conservan, con su versión de origen, los datos que 1.0.15 dejó pendientes de enviar.",
+            "en": "Data that 1.0.15 left pending on the device is kept, with its original version, when updating."
+          }
+        }
+      ]
+    },
+    {
+      "version": "1.0.15",
+      "title": {
+        "es": "Security & Simplicity",
+        "en": "Security & Simplicity"
+      },
+      "items": [
+        {
+          "title": {
+            "es": "Seguridad reforzada.",
+            "en": "Hardened security."
+          },
+          "body": {
+            "es": "Revisión de seguridad completa del lanzamiento de las CLI, los procesos, las rutas de archivos, la comunicación entre la interfaz y la aplicación y la cadena de publicación. Las CLI se inician sin una capa de shell construida a mano; cancelar o agotar el tiempo de una tarea termina todos sus procesos; los archivos de un proyecto enlazados desde fuera de él (hardlinks) no se leen ni se referencian; la barra de Live Preview solo usa sus propias órdenes.",
+            "en": "A full security review of how Duovra launches the CLIs, manages processes, resolves file paths, talks between the interface and the app, and builds releases. The CLIs start without a hand-built shell layer; cancelling or timing out a task ends all of its processes; project files hard-linked from outside the project are neither read nor referenced; the Live Preview bar can only use its own commands."
+          }
+        },
+        {
+          "title": {
+            "es": "Archivos y carpetas que eliges tú.",
+            "en": "Files and folders you choose."
+          },
+          "body": {
+            "es": "Los adjuntos y las carpetas de cuenta solo se aceptan si los eliges en el selector de Windows o los arrastras a la ventana. Los borradores guardados con versiones anteriores siguen funcionando.",
+            "en": "Attachments and account folders are accepted only when you pick them in the Windows dialog or drag them onto the window. Drafts saved by earlier versions keep working."
+          }
+        },
+        {
+          "title": {
+            "es": "Duo Mode en un solo panel.",
+            "en": "Duo Mode in one panel."
+          },
+          "body": {
+            "es": "El botón Duo abre un panel sin submenús con la modalidad, los tres papeles con su modelo y esfuerzo, la revisión del plan y los permisos de Codex; los límites quedan en *Avanzado*. Ajustes → Duo Mode usa el mismo panel para los valores predeterminados.",
+            "en": "The Duo button opens a panel without submenus: mode, the three roles with their model and effort, plan review and Codex permissions; limits live under *Advanced*. Settings → Duo Mode uses the same panel for the defaults."
+          }
+        },
+        {
+          "title": {
+            "es": "Dock global.",
+            "en": "Global Dock."
+          },
+          "body": {
+            "es": "Una barra vertical siempre visible reúne la navegación (conversaciones, actividad, estadísticas), la actualización, el apoyo, la ayuda y Ajustes. La barra lateral queda solo para las conversaciones y se oculta con Ctrl+B.",
+            "en": "An always-visible vertical bar brings together navigation (conversations, activity, statistics), updates, support, help and Settings. The sidebar is now only for conversations and hides with Ctrl+B."
+          }
+        },
+        {
+          "title": {
+            "es": "Cuota a la vista.",
+            "en": "Quota at a glance."
+          },
+          "body": {
+            "es": "Dos indicadores circulares muestran la cuota restante de Claude Code y de Codex con los datos que ya comunican los proveedores (sin consultas periódicas): verde, ámbar o rojo, y gris si la lectura se ha quedado antigua. Al pulsarlos se ven las ventanas de uso y su renovación.",
+            "en": "Two round indicators show the remaining Claude Code and Codex quota from the data the providers already report (no polling): green, amber or red, and grey when the reading is out of date. Click one to see each usage window and when it resets."
+          }
+        },
+        {
+          "title": {
+            "es": "Publicación más segura.",
+            "en": "Safer releases."
+          },
+          "body": {
+            "es": "La compilación y la firma de las versiones se hacen en trabajos separados: la clave de firma nunca está donde se compila el código y solo firma una distribución idéntica a la revisada.",
+            "en": "Building and signing run as separate jobs: the signing key is never where the code is compiled, and it only signs a distribution identical to the reviewed one."
+          }
+        },
+        {
+          "title": {
+            "es": "pnpm.",
+            "en": "pnpm."
+          },
+          "body": {
+            "es": "Los proyectos con pnpm funcionan con normalidad; los archivos de `node_modules` que pnpm enlaza desde su almacén global no se abren en el visor del Workbench, por la protección frente a hardlinks.",
+            "en": "pnpm projects work normally; `node_modules` files that pnpm hard-links from its global store don't open in the Workbench viewer, because of the hard-link protection."
+          }
+        },
+        {
+          "title": {
+            "es": "Estadísticas voluntarias.",
+            "en": "Voluntary statistics."
+          },
+          "body": {
+            "es": "Al actualizar se conservan, con su versión de origen, los datos que 1.0.14 dejó pendientes de enviar.",
+            "en": "Data that 1.0.14 left pending on the device is kept, with its original version, when updating."
+          }
+        }
+      ]
+    },
+    {
+      "version": "1.0.14",
+      "title": {
+        "es": "Experience & Efficiency",
+        "en": "Experience & Efficiency"
+      },
+      "items": [
+        {
+          "title": {
+            "es": "Chat más tranquilo.",
+            "en": "Calmer chat."
+          },
+          "body": {
+            "es": "Comandos, ediciones y errores de comandos aparecen contraídos (el fallo se ve en su insignia y se despliega al pulsar); las notas de progreso de Codex y Claude usan el mismo color principal; las respuestas se revelan de forma progresiva sobre el streaming real, sin saltos de desplazamiento.",
+            "en": "Commands, edits and command errors start collapsed (failures keep a visible badge); Codex and Claude progress notes share the primary text colour; answers are revealed progressively over the real stream without scroll jumps."
+          }
+        },
+        {
+          "title": {
+            "es": "Preguntas de Codex con opciones.",
+            "en": "Codex questions with options."
+          },
+          "body": {
+            "es": "La tarjeta entrega las respuestas asíncronas al turno activo mediante `turn/steer`; las preguntas síncronas usan su respuesta nativa.",
+            "en": "The card delivers asynchronous answers into the active turn through `turn/steer`; synchronous questions use their native response."
+          }
+        },
+        {
+          "title": {
+            "es": "Compositor más limpio.",
+            "en": "Cleaner composer."
+          },
+          "body": {
+            "es": "El agente se identifica por su mascota junto a modelo y esfuerzo; modo de trabajo y permisos pasan a iconos junto a Enviar.",
+            "en": "The agent is shown by its mascot next to model and effort; work mode and permissions become icons next to Send."
+          }
+        },
+        {
+          "title": {
+            "es": "Duo Mode más sencillo.",
+            "en": "Simpler Duo Mode."
+          },
+          "body": {
+            "es": "Modalidades en lenguaje llano (*Rápido*, *Con revisión*, *Automático*), inicio sin esperar la aprobación del plan y permisos de Codex en el propio menú de Duo; modelos y límites, en Opciones avanzadas. Progreso de una línea, transferencias internas ocultas por defecto y respuestas de cada fase resumidas. Sin límite de duración por defecto: si una fase pasa 20 minutos sin actividad del proveedor, Duo se detiene y pregunta.",
+            "en": "Plain-language modes (*Quick*, *With review*, *Automatic*), start without waiting for plan approval and Codex permissions right in the Duo menu; models and limits under Advanced options. One-line progress, internal hand-offs hidden by default and phase answers summarised. No time limit by default: if a phase spends 20 minutes without provider activity, Duo stops and asks."
+          }
+        },
+        {
+          "title": {
+            "es": "Objetivos honestos y continuar.",
+            "en": "Honest goals and continue."
+          },
+          "body": {
+            "es": "El resultado depende de los requisitos (cumplido, parcial, bloqueado o pendiente de verificar), no solo del veredicto del revisor. «Continuar y resolver lo pendiente» corrige desde el trabajo hecho, también lo menor.",
+            "en": "The outcome follows the requirements (met, partial, blocked or pending verification), not only the reviewer's verdict. “Continue and resolve what's pending” fixes from the work already done, minor items included."
+          }
+        },
+        {
+          "title": {
+            "es": "Menos consumo en Duo.",
+            "en": "Lower Duo usage."
+          },
+          "body": {
+            "es": "La revisión empieza en una sesión nueva, las fases no reenvían su propia ejecución como historial, el plan viaja compacto y es más conciso, y el constructor parte de los archivos ya identificados.",
+            "en": "The review starts in a fresh session, phases no longer resend their own run as history, the plan travels compact and is more concise, and the builder starts from the files already identified."
+          }
+        },
+        {
+          "title": {
+            "es": "Contexto en vivo.",
+            "en": "Live context."
+          },
+          "body": {
+            "es": "El indicador muestra la ocupación durante la respuesta, también con Claude Code cuando el proveedor da datos fiables.",
+            "en": "The indicator updates while the agent responds, Claude Code included when the provider reports reliable data."
+          }
+        },
+        {
+          "title": {
+            "es": "Autorizaciones.",
+            "en": "Approvals."
+          },
+          "body": {
+            "es": "Varias solicitudes a la vez se aprueban o rechazan juntas (solo para ese uso). «Aprobar en esta sesión» recuerda la solicitud exacta con su cuenta, conversación, sesión y permisos, sin instalar reglas amplias ni permanentes.",
+            "en": "Several pending requests can be approved or declined together (for that use only). “Approve for this session” remembers the exact request within its account, conversation, session and permissions, without installing broad or permanent rules."
+          }
+        },
+        {
+          "title": {
+            "es": "Ajustes y Workbench.",
+            "en": "Settings and Workbench."
+          },
+          "body": {
+            "es": "Privacidad con los controles primero y la política enlazada; cuotas y cuentas sin detalles técnicos; estadísticas más útiles; Workbench con errores contraídos.",
+            "en": "Privacy with controls first and the published policy linked; quotas and accounts without technical details; more useful statistics; Workbench with collapsed errors."
+          }
+        },
+        {
+          "title": {
+            "es": "Notificaciones.",
+            "en": "Notifications."
+          },
+          "body": {
+            "es": "Nombre «Duovra» y logotipo actual también si quedaba el acceso directo de la beta.",
+            "en": "“Duovra” name and current logo even if the beta shortcut was still present."
+          }
+        },
+        {
+          "title": {
+            "es": "Inicio de conversaciones.",
+            "en": "Conversation initialization."
+          },
+          "body": {
+            "es": "Consultar de nuevo el estado de la aplicación conserva la conversación provisional abierta; la limpieza de chats vacíos se hace solo al arrancar. Corrige el envío de Duo tras cambiar su aprobación automática.",
+            "en": "Refreshing the application snapshot preserves the open provisional conversation; empty-chat cleanup runs only at startup. This fixes Duo submission after changing automatic plan approval."
+          }
+        },
+        {
+          "title": {
+            "es": "Estadísticas voluntarias.",
+            "en": "Voluntary statistics."
+          },
+          "body": {
+            "es": "Al actualizar se conservan, con su versión de origen, los datos que 1.0.13 dejó en el equipo.",
+            "en": "Data left on the device by 1.0.13 is kept, with its original version, when updating."
+          }
+        }
+      ]
+    },
+    {
+      "version": "1.0.13",
+      "title": {
+        "es": "Duo Mode",
+        "en": "Duo Mode"
+      },
+      "intro": {
+        "es": "**Claude planifica. Codex construye. Claude verifica. Duovra coordina.**\n\nDuo Mode convierte una sola solicitud en un trabajo coordinado entre Claude Code y Codex: Claude piensa, Codex construye y Duovra los conecta, dentro de tu conversación y con las CLI que ya tienes instaladas.",
+        "en": "**Claude plans. Codex builds. Claude verifies. Duovra coordinates.**\n\nDuo Mode turns a single request into coordinated work between Claude Code and Codex: Claude thinks, Codex builds and Duovra connects them, inside your conversation and with the CLIs you already have installed."
+      },
+      "items": [
+        {
+          "title": {
+            "es": "Tres modalidades.",
+            "en": "Three modes."
+          },
+          "body": {
+            "es": "*Planificar y construir*: Claude analiza el proyecto y prepara un plan; Codex lo implementa. *Verificado* (recomendada): además, Claude revisa los cambios efectivos. *Autónomo*: Codex corrige lo que encuentre Claude y Claude vuelve a revisar, hasta cumplir los criterios de aceptación o alcanzar los límites que configures (3 ciclos por defecto). Las sugerencias cosméticas nunca abren otro ciclo.",
+            "en": "*Plan and build*: Claude analyzes the project and prepares a plan; Codex implements it. *Verified* (recommended): Claude also reviews the actual changes. *Autonomous*: Codex fixes what Claude finds and Claude reviews again, until the acceptance criteria are met or the limits you set are reached (3 cycles by default). Cosmetic suggestions never open another cycle."
+          }
+        },
+        {
+          "title": {
+            "es": "En el compositor.",
+            "en": "In the composer."
+          },
+          "body": {
+            "es": "Un botón «Duo» muestra la cadena de modelos (`Duo · Opus → Sol → Opus`) y reúne en un menú la modalidad, los modelos de cada fase y la aprobación del plan. Con Duo activo, lo que escribes durante la ejecución se entrega como instrucción en la siguiente fase.",
+            "en": "A \"Duo\" button shows the model chain (`Duo · Opus → Sol → Opus`) and gathers the mode, the model for each phase and plan approval in one menu. While Duo is running, what you type is delivered as an instruction in the next phase."
+          }
+        },
+        {
+          "title": {
+            "es": "Modelos reales, sin sustituciones silenciosas.",
+            "en": "Real models, no silent substitutions."
+          },
+          "body": {
+            "es": "Duovra elige Claude Opus para planificar y revisar y un modelo Sol de Codex para construir a partir de los catálogos de tu cuenta. Si no están disponibles, te lo indica y solo usa un modelo alternativo si lo autorizas en Ajustes → Duo Mode.",
+            "en": "Duovra picks Claude Opus to plan and review and a Codex Sol model to build, from your account's catalogs. If they are not available, it tells you and only uses an alternative model if you authorize it in Settings → Duo Mode."
+          }
+        },
+        {
+          "title": {
+            "es": "Plan aprobado antes de tocar nada.",
+            "en": "An approved plan before anything changes."
+          },
+          "body": {
+            "es": "Claude planifica y revisa sin poder modificar el proyecto: en esas fases Claude Code se inicia en modo restringido con solo herramientas de lectura (sin comandos, subagentes, MCP ni web, y sin salir de la carpeta del proyecto), y Duovra comprueba además con Git que nada cambió. En esas fases no se aplican los ajustes personales de Claude Code (`settings.json`). Puedes aprobar el plan, pedir cambios o cancelar; la continuación automática se detiene si hay decisiones pendientes u operaciones que no pediste.",
+            "en": "Claude plans and reviews without being able to modify the project: in those phases Claude Code starts in restricted mode with read-only tools only (no commands, subagents, MCP or web, and no access outside the project folder), and Duovra also checks with Git that nothing changed. Your personal Claude Code settings (`settings.json`) do not apply in those phases. You can approve the plan, request changes or cancel; automatic continuation stops if there are pending decisions or operations you did not ask for."
+          }
+        },
+        {
+          "title": {
+            "es": "Evidencias, no promesas.",
+            "en": "Evidence, not promises."
+          },
+          "body": {
+            "es": "Duovra contrasta lo que declara cada agente con lo que observa (cambios de Git y comandos con su código de salida) y muestra un nivel de verificación honesto. Un «aprobado» nunca se presenta como ausencia de errores.",
+            "en": "Duovra compares what each agent declares with what it observes (Git changes and commands with their exit codes) and shows an honest verification level. An \"approved\" review is never presented as a guarantee of no bugs."
+          }
+        },
+        {
+          "title": {
+            "es": "Progreso claro y control total.",
+            "en": "Clear progress and full control."
+          },
+          "body": {
+            "es": "Una tarjeta en la conversación muestra cada fase con su agente, modelo y estado, el ciclo, el tiempo y el resultado final, con acceso a las respuestas completas y a lo que se transfirió a cada agente. Puedes pausar entre fases, detener, repetir solo la revisión o terminar con el resultado actual. Activity Center agrupa la ejecución en una sola fila.",
+            "en": "A card in the conversation shows each phase with its agent, model and status, the cycle, the elapsed time and the final result, with access to the full responses and to what was handed to each agent. You can pause between phases, stop, rerun just the review or finish with the current result. Activity Center groups the run in a single row."
+          }
+        },
+        {
+          "title": {
+            "es": "Seguro ante cierres.",
+            "en": "Safe across restarts."
+          },
+          "body": {
+            "es": "El estado se guarda en la base de datos local; tras un cierre inesperado, Duovra deja la ejecución en un punto seguro y nunca repite sola una fase que pudo modificar archivos.",
+            "en": "State is stored in the local database; after an unexpected close, Duovra leaves the run at a safe point and never repeats a phase that may have modified files on its own."
+          }
+        },
+        {
+          "title": {
+            "es": "Permisos intactos.",
+            "en": "Permissions untouched."
+          },
+          "body": {
+            "es": "Codex trabaja con el sandbox y la aprobación que elegiste. Ningún plan ni informe puede aprobar herramientas, ampliar permisos ni autorizar operaciones externas.",
+            "en": "Codex works with the sandbox and approval you chose. No plan or report can approve tools, expand permissions or authorize external operations."
+          }
+        },
+        {
+          "title": {
+            "es": "Privacidad.",
+            "en": "Privacy."
+          },
+          "body": {
+            "es": "Duo comparte con Claude Code y Codex el contexto necesario de la conversación, como cualquier mensaje. No hay servidores ni cuentas nuevas y las estadísticas voluntarias no cambian.",
+            "en": "Duo shares the necessary conversation context with Claude Code and Codex, like any message. There are no new servers or accounts and the voluntary statistics do not change."
+          }
+        },
+        {
+          "title": {
+            "es": "Actualización.",
+            "en": "Upgrading."
+          },
+          "body": {
+            "es": "Se añaden dos tablas a la base de datos local sin cambiar su versión de esquema, de modo que una versión anterior no la rechaza por versión (no se ha probado una vuelta atrás con el instalador de 1.0.12). Haz una copia de tus datos antes de actualizar.",
+            "en": "Two tables are added to the local database without changing its schema version, so an earlier version does not reject it because of the version (rolling back with the 1.0.12 installer has not been tested). Back up your data before upgrading."
+          }
+        }
+      ]
+    },
+    {
+      "version": "1.0.12",
+      "title": {
+        "es": "Stability & Quality · Telemetry & Analytics",
+        "en": "Stability & Quality · Telemetry & Analytics"
+      },
+      "intro": {
+        "es": "Una versión dedicada a la fiabilidad: corrige las incidencias de la auditoría integral de 1.0.11 e incorpora unas estadísticas de uso voluntarias, sin identificadores, que solo se comparten si las aceptas.",
+        "en": "A release focused on reliability: it fixes the issues found in the full 1.0.11 audit and adds voluntary usage statistics without identifiers, shared only if you accept them."
+      },
+      "items": [
+        {
+          "title": {
+            "es": "Tus datos, mejor protegidos.",
+            "en": "Better protected data."
+          },
+          "body": {
+            "es": "Restaurar una copia ya no impide crear o restaurar otras; la copia que se restaura es exactamente la que confirmaste, y una restauración interrumpida se reconcilia o revierte al iniciar. Si falla el guardado de una respuesta, Duovra la conserva y la reintenta sin volver a ejecutar el turno. Los borradores y sus adjuntos se guardan antes de cerrar la ventana, también desde el botón nativo.",
+            "en": "Restoring a backup no longer prevents creating or restoring others; the backup restored is exactly the one you confirmed, and an interrupted restore is reconciled or rolled back at startup. If saving a response fails, Duovra keeps it and retries without rerunning the turn. Drafts and their attachments are saved before the window closes, including through the native close button."
+          }
+        },
+        {
+          "title": {
+            "es": "Cuenta y permisos explícitos.",
+            "en": "Explicit account and permissions."
+          },
+          "body": {
+            "es": "Cada envío, encargo en cola, catálogo, cuota y compactación usa la cuenta que elegiste, nunca otra por omisión. Los permisos se fijan al aceptar el envío y una revisión de Codex no da por aplicados permisos que no transmitió.",
+            "en": "Every send, queued task, catalog, quota and compaction uses the account you chose, never a fallback. Permissions are frozen when the request is accepted, and a Codex review never reports permissions it did not transmit as applied."
+          }
+        },
+        {
+          "title": {
+            "es": "Agentes más fiables.",
+            "en": "More reliable agents."
+          },
+          "body": {
+            "es": "Duovra distingue un rechazo de Codex de un resultado incierto y no reenvía nada que pudo aceptarse. El texto definitivo de Claude sustituye a un streaming incompleto. Las imágenes que no se pueden adjuntar se comunican antes de enviar. Los planes aprobados viajan completos aunque la sesión se reconstruya, las preguntas conservan sus opciones exactas y un plan repetido ya no oculta la tarjeta que admite decisiones.",
+            "en": "Duovra distinguishes a Codex rejection from an uncertain outcome and never resends something that may have been accepted. Claude's final text replaces incomplete streaming. Images that cannot be attached are reported before sending. Approved plans travel in full even when the session is rebuilt, questions keep their exact options, and a repeated plan no longer hides the card that accepts decisions."
+          }
+        },
+        {
+          "title": {
+            "es": "Memoria y contexto coherentes.",
+            "en": "Consistent memory and context."
+          },
+          "body": {
+            "es": "Retirar un recuerdo durante su primera entrega conserva el aviso para el siguiente turno, y tras una compactación con reenvío activado los recuerdos vuelven a enviarse.",
+            "en": "Removing a memory during its first delivery keeps the withdrawal notice for the next turn, and after a compaction with resending enabled, memories are sent again."
+          }
+        },
+        {
+          "title": {
+            "es": "Workbench, worktrees y Live Preview.",
+            "en": "Workbench, worktrees and Live Preview."
+          },
+          "body": {
+            "es": "El parser de diffs y el de estado Git interpretan correctamente contenidos y nombres especiales; los diffs grandes se calculan bastante más rápido con el mismo resultado. Reparar un worktree comprueba su identidad. Cada servidor de Live Preview se controla como un grupo de procesos: Detener actúa sobre todo el árbol y comunica cualquier fallo. No se elimina un espacio con su servidor en marcha ni se supera el máximo de vistas. Los comandos de servidor que contienen comillas se ejecutan tal como se escribieron.",
+            "en": "The diff and Git status parsers handle special content and file names correctly; large diffs are computed considerably faster with identical results. Repairing a worktree verifies its identity. Each Live Preview server is managed as a process group: Stop acts on the whole tree and reports any failure. A space cannot be deleted while its server is running, and the view limit is enforced. Server commands containing quotes now run exactly as typed."
+          }
+        },
+        {
+          "title": {
+            "es": "Interfaz y accesibilidad.",
+            "en": "Interface and accessibility."
+          },
+          "body": {
+            "es": "Los controles segmentados siguen el patrón de radio (flechas, Inicio/Fin y nombre de grupo), los menús largos se desplazan dentro de la ventana, el zoom aplica siempre el último ajuste y quedan traducidos al inglés los textos que permanecían en español. La paleta de comandos ya no falla con títulos Unicode como «İstanbul» y la captura de Live Preview se abre centrada.",
+            "en": "Segmented controls follow the radio pattern (arrows, Home/End and a group name), long menus scroll within the window, zoom always applies the latest setting, and texts that remained in Spanish are now translated into English. The command palette no longer fails with Unicode titles such as “İstanbul”, and the Live Preview capture opens centered."
+          }
+        },
+        {
+          "title": {
+            "es": "Privacidad.",
+            "en": "Privacy."
+          },
+          "body": {
+            "es": "Las notificaciones de Windows no incluyen títulos ni texto de tus mensajes, los diagnósticos ocultan credenciales antes de guardarse y el inspector de Live Preview no adjunta valores de formularios.",
+            "en": "Windows notifications do not include titles or message text, diagnostics redact credentials before they are stored, and the Live Preview inspector does not attach form values."
+          }
+        },
+        {
+          "title": {
+            "es": "Estadísticas voluntarias, anonimizadas desde el origen.",
+            "en": "Voluntary statistics, anonymized at the source."
+          },
+          "body": {
+            "es": "La primera vez que abres Duovra, un aviso te pregunta una sola vez si quieres compartir estadísticas. «Compartir estadísticas» y «Continuar sin estadísticas» son igual de sencillos, ninguna opción está preseleccionada y rechazar no limita ninguna función. Nada se recoge ni se envía antes de aceptar. Puedes retirar el consentimiento cuando quieras en Ajustes → Datos y diagnóstico: el efecto es inmediato y se borra lo pendiente en tu equipo. Si aceptas, Duovra calcula en tu equipo totales por día de 14 métricas de uso, rendimiento y estabilidad (aperturas, instalaciones nuevas y activas, mensajes, duración de las sesiones y tiempo de arranque por intervalos, familias de modelos, funciones, idioma, RAM y CPU por intervalos, cierres inesperados, errores y operaciones fallidas). Solo envía días ya cerrados, sin identificadores de instalación, usuario, sesión ni equipo, sin horas y sin valores exactos. Nunca incluye conversaciones, prompts, código, archivos, rutas ni credenciales. El panel privado del proyecto añade los contadores públicos de descargas de GitHub y no muestra cifras con menos de 3 aportaciones. Los totales se conservan un máximo de 90 días. Consulta la [política de privacidad](https://duovra.pages.dev/privacidad).",
+            "en": "The first time you open Duovra, a notice asks you once whether you want to share statistics. \"Share statistics\" and \"Continue without statistics\" are equally easy, neither is preselected, and declining limits no feature. Nothing is collected or sent before you accept. You can withdraw consent at any time in Settings → Data and diagnostics: it takes effect immediately and deletes what is pending on your computer. If you accept, Duovra computes on your computer daily totals for 14 usage, performance and stability metrics (launches, new and active installations, messages, session duration and startup time as ranges, model families, features, language, RAM and CPU as ranges, unexpected closes, errors and failed operations). It only sends days that have ended, with no installation, user, session or device identifier, no times of day and no exact values. Conversations, prompts, code, files, paths and credentials are never included. The project's private dashboard adds the public GitHub download counters and hides figures with fewer than 3 contributions. Totals are kept for at most 90 days. See the [privacy policy](https://duovra.pages.dev/en/privacy)."
+          }
+        },
+        {
+          "title": {
+            "es": "Web y privacidad.",
+            "en": "Website and privacy."
+          },
+          "body": {
+            "es": "La web oficial se traslada a [duovra.pages.dev](https://duovra.pages.dev) (Cloudflare Pages), sin analítica, cookies ni recursos de terceros; la dirección anterior redirige a ella. La política de privacidad completa se publica en español e inglés en la web y se abre desde el aviso inicial y desde Ajustes.",
+            "en": "The official website moves to [duovra.pages.dev](https://duovra.pages.dev) (Cloudflare Pages), with no analytics, cookies or third-party resources; the previous address redirects to it. The full privacy policy is published in Spanish and English on the website and opens from the first-run notice and from Settings."
+          }
+        },
+        {
+          "title": {
+            "es": "Actualización.",
+            "en": "Upgrading."
+          },
+          "body": {
+            "es": "La base de datos pasa al esquema 2 y Duovra guarda automáticamente un respaldo previo a la migración. Para volver a una versión anterior no basta con reinstalarla: restaura ese respaldo con Duovra cerrada. Haz una copia de tus datos antes de actualizar.",
+            "en": "The database moves to schema 2 and Duovra automatically keeps a pre-migration backup. Going back to an earlier version requires more than reinstalling it: restore that backup with Duovra closed. Back up your data before upgrading."
+          }
+        }
+      ]
+    },
+    {
+      "version": "1.0.11",
+      "title": {
+        "es": "Agent Experience",
+        "en": "Agent Experience"
+      },
+      "intro": {
+        "es": "Una experiencia de trabajo más completa con Claude Code y Codex: conserva el contexto, explora alternativas y controla cada ejecución sin salir de tu conversación.",
+        "en": "A more complete workspace for Claude Code and Codex: keep context, explore alternatives, and control each run without leaving your conversation."
+      },
+      "items": [
+        {
+          "title": {
+            "es": "Agentes y modelos que se adaptan a tu instalación.",
+            "en": "Agents and models that adapt to your installation."
+          },
+          "body": {
+            "es": "El registro de capacidades distingue lo compatible, experimental y desconocido. El catálogo de modelos se actualiza desde cada CLI, con búsqueda, alias, razonamiento y velocidad cuando estén disponibles. Los detalles del turno distinguen el modelo solicitado del comunicado por el proveedor; los modelos retirados se identifican sin cambiar tu elección automáticamente.",
+            "en": "The capability registry distinguishes supported, experimental and unknown features. Model catalogs come from each CLI, with search, aliases, reasoning effort and speed where available. Turn details distinguish the requested model from the one reported by the provider; retired models are identified without silently changing your choice."
+          }
+        },
+        {
+          "title": {
+            "es": "Context Engine 2.0.",
+            "en": "Context Engine 2.0."
+          },
+          "body": {
+            "es": "Alterna agentes con una transferencia de contexto más precisa, configurable y consciente de las entregas confirmadas. Crea, edita, fija y archiva recuerdos compartidos; conserva decisiones y restricciones sin repetir innecesariamente el historial. Consulta la ocupación cuando el proveedor la comunica y solicita la compactación nativa de una sesión de forma explícita, sin borrar el historial visible.",
+            "en": "Switch agents with more precise, configurable context sharing that tracks confirmed deliveries. Create, edit, pin and archive shared memories; retain decisions and constraints without unnecessarily repeating history. View context usage when reported by the provider and explicitly request native session compaction without deleting visible chat history."
+          }
+        },
+        {
+          "title": {
+            "es": "Session Manager.",
+            "en": "Session Manager."
+          },
+          "body": {
+            "es": "Bifurca una conversación desde un mensaje, con su memoria histórica, adjuntos y preferencias; continúa una sesión nativa cuando existe un punto de bifurcación compatible, o reconstruye el contexto cuando no lo hay. Edita mensajes y prepara regeneraciones como nuevas ramas sin enviarlas automáticamente. Importa sesiones compatibles, exporta conversaciones, fíjalas o archívalas. El trabajo original se conserva; bifurcar no revierte archivos.",
+            "en": "Fork a conversation from a message with its historical memory, attachments and preferences; continue a native session when a compatible fork point exists, or rebuild context when it does not. Edit messages and prepare regenerations as new branches without automatically sending them. Import supported sessions, export conversations, pin or archive them. The original work stays intact; forking does not roll back files."
+          }
+        },
+        {
+          "title": {
+            "es": "De la planificación a la ejecución.",
+            "en": "From planning to building."
+          },
+          "body": {
+            "es": "Elige Construir o Planificar por conversación y agente, independientemente de los permisos. Revisa planes versionados, pide cambios, aprueba o rechaza, y pasa un plan aprobado al otro agente. Responde preguntas interactivas y solicitudes de aprobación desde el chat; las respuestas secretas no se guardan.",
+            "en": "Choose Build or Plan per conversation and agent, independently of permissions. Review versioned plans, request changes, approve or reject, and hand an approved plan to the other agent. Answer interactive questions and approval requests in chat; secret answers are not stored."
+          }
+        },
+        {
+          "title": {
+            "es": "El compositor, a tu ritmo.",
+            "en": "A composer that keeps up with you."
+          },
+          "body": {
+            "es": "Escribe `/` para descubrir comandos rápidos y abrir herramientas; las acciones del proveedor requieren envío o confirmación explícita. Define un objetivo persistente de conversación, solicita una revisión nativa de código compatible y recibe errores con acciones útiles. Intervén en un turno de Codex cuando admite steering, añade mensajes a la cola o interrumpe y continúa sin duplicar ejecuciones. Las preferencias del encargo se conservan.",
+            "en": "Type `/` to discover quick commands and open tools; provider actions require explicit submission or confirmation. Set a persistent conversation goal, request supported native code reviews, and get actionable error messages. Steer a compatible Codex turn, queue messages or interrupt and continue without duplicating runs. Queued requests retain their settings."
+          }
+        },
+        {
+          "title": {
+            "es": "Activity Center.",
+            "en": "Activity Center."
+          },
+          "body": {
+            "es": "Consulta desde la barra lateral qué conversaciones trabajan, esperan una decisión, tienen mensajes en cola o han terminado. Abre la conversación correspondiente o detén su ejecución. Workbench muestra tareas, dependencias, revisiones del progreso y subagentes cuando los comunica el proveedor; no inventa porcentajes ni estados finales.",
+            "en": "See which conversations are working, waiting for a decision, queued or finished from the sidebar. Open the relevant conversation or stop its run. Workbench shows tasks, dependencies, progress revisions and subagents when reported by the provider; it never invents percentages or final states."
+          }
+        },
+        {
+          "title": {
+            "es": "Más fluidez, mismo Duovra.",
+            "en": "Smoother, still Duovra."
+          },
+          "body": {
+            "es": "Graphite Glass, Dominó V2, el acento oficial, Aura y Flujo mantienen su identidad. Los desplegables se abren en 150 ms y se cierran en 100 ms, con contenido saliente estable, interacción desactivada inmediatamente y respeto al movimiento reducido. Se mejoran la restauración de ventana, la navegación estrecha y la coordinación entre compositor y paneles.",
+            "en": "Graphite Glass, Domino V2, the official accent, Aura and Flujo retain their identity. Composer menus open in 150 ms and close in 100 ms, with stable outgoing content, immediately disabled interaction and reduced-motion support. Window restoration, narrow-window navigation and coordination between composer and panels are more reliable."
+          }
+        },
+        {
+          "title": {
+            "es": "Compatibilidad y actualización.",
+            "en": "Compatibility and upgrading."
+          },
+          "body": {
+            "es": "La planificación de Codex usa una capacidad experimental; Claude Code puede cambiar de modelo en configuraciones de planificación y no ofrece steering real en el transporte integrado. Algunos comandos de Claude siguen sin verificar; tareas y subagentes dependen del proveedor, y el progreso de Codex se ha comprobado con datos de prueba. Los objetivos de Duovra son memoria persistente, no turnos autónomos. Consulta [compatibilidad](docs/compatibility.md). La actualización desde 1.0.10 conserva el perfil mediante migraciones aditivas; respalda tus datos y, cuando se publique la versión firmada, actualiza desde Ajustes o extrae el ZIP portátil completo.",
+            "en": "Codex planning uses an experimental capability; Claude Code may change models in certain planning configurations and does not support real steering through the integrated transport. Some Claude commands remain unverified; tasks and subagents depend on the provider, and Codex progress was tested with fixtures. Duovra goals are persistent memory, not autonomous turns. See [compatibility](docs/compatibility.md). Upgrading from 1.0.10 uses additive profile migrations; back up your data and, once the signed version is published, update through Settings or extract the full portable ZIP."
+          }
+        }
+      ]
+    }
+  ]
+}

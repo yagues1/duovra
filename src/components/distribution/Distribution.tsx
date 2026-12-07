@@ -7,6 +7,7 @@ import { Badge, Card, Field, Switch } from '../ui/Controls';
 import { DistributionDialog } from './DistributionDialog';
 import { ReportDialog } from './ReportDialog';
 import { UpdateScreen, type UpdatePhase } from './UpdateScreen';
+import { NewsView, UpdateNotes } from '../news/ReleaseNotes';
 import { fmt, tr } from '../../i18n';
 
 /** Una comprobación automática exige ajustes cargados sin error y la preferencia activada (DUO-AUD-0040). */
@@ -253,7 +254,7 @@ export function DistributionProvider({ children }: { children: ReactNode }) {
                 <p className="studio-dialog-note">{tr('Tienes instalada la versión {version}. La actualización está firmada y se verifica antes de instalarse.', { version: info?.version })}</p>
               </div>
             </div>
-            <div className="studio-release-notes selectable">{update.notes?.trim() || tr('Esta versión no incluye notas de publicación.')}</div>
+            <UpdateNotes version={update.version} raw={update.notes} onShowAll={() => { close(); useStore.getState().setView('news'); }} />
             {running > 0 && <p className="studio-dialog-note">{tr('Hay agentes trabajando. Puedes descargar ahora: Duovra esperará a que terminen antes de instalar.')}</p>}
             <p className="studio-dialog-note">{tr('Duovra se cerrará para instalar y se abrirá de nuevo automáticamente. Tus conversaciones, borradores y ajustes se conservan.')}</p>
             <div className="studio-dialog-actions">
@@ -279,6 +280,12 @@ export function DistributionProvider({ children }: { children: ReactNode }) {
       )}
     </DistributionContext.Provider>
   );
+}
+
+/** Vista Novedades con la versión instalada y, si la hay, la actualización disponible. */
+export function NewsPage() {
+  const { info, update } = useDistribution();
+  return <NewsView installed={info?.version ?? null} available={update?.version ?? null} />;
 }
 
 /**

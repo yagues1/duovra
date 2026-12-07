@@ -44,7 +44,7 @@ import { isDuoExperimentalEnabled } from '../lib/duo';
 import { PROVIDERS, RUNNABLE_IDS } from '../lib/providers';
 
 /** Vista principal. Ajustes ya no es una vista: se superpone a la actual (`settingsOpen`). */
-export type View = 'chat' | 'projects';
+export type View = 'chat' | 'projects' | 'news';
 /** Secciones de Ajustes en 0.6.0 (de nueve a siete, ordenadas por utilidad). */
 /** Selectores y paneles del compositor que un comando o un error pueden abrir (fase 5). */
 export type ComposerRequestKind = 'agent' | 'model' | 'effort' | 'perm' | 'fast' | 'mode' | 'context' | 'goal' | 'review' | 'compact' | 'help';

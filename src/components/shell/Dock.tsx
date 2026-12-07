@@ -1,4 +1,4 @@
-import { ChartNoAxesCombined, CircleHelp, Command, Bug, MessageCircle, PanelLeft, Settings } from 'lucide-react';
+import { ChartNoAxesCombined, CircleHelp, Command, Bug, MessageCircle, PanelLeft, Settings, Sparkles } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import { useStore } from '../../state/store';
 import { useLayout } from '../../hooks/useLayout';
@@ -76,7 +76,7 @@ function DockLink({ label, shortcut, current, onClick, children }: { label: stri
   );
 }
 
-/** Ayuda: la paleta de comandos (con sus atajos) y el reporte de errores, que ya existían. */
+/** Ayuda: la paleta de comandos (con sus atajos), las Novedades (1.0.19) y el reporte de errores. */
 function HelpMenu({ openPalette }: { openPalette: () => void }) {
   const ref = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
@@ -92,6 +92,7 @@ function HelpMenu({ openPalette }: { openPalette: () => void }) {
       <Popover open={open} onClose={() => setOpen(false)} anchor={ref.current} point={point} width={244} ariaLabel={label}>
         <MenuItem icon={<Command size={14} />} label={tr('Paleta de comandos')} hint={paletteShortcut.label}
           onSelect={() => { setOpen(false); openPalette(); }} />
+        <MenuItem icon={<Sparkles size={14} />} label={tr('Novedades')} onSelect={() => { setOpen(false); useStore.getState().setView('news'); }} />
         <MenuItem icon={<Bug size={14} />} label={tr('Reportar un error')} onSelect={() => { setOpen(false); openModal('report'); }} />
       </Popover>
     </>

@@ -37,7 +37,7 @@ export function TitleBar() {
   const view = useStore((s) => s.view);
   const rawThread = useStore((s) => s.conversations.find((c) => c.id === s.activeConversationId)?.title);
   const thread = rawThread && displayTitle(rawThread);
-  const location = view === 'projects' ? tr('Proyectos') : thread;
+  const location = view === 'projects' ? tr('Proyectos') : view === 'news' ? tr('Novedades') : thread;
   const conversations = useStore((s) => s.conversations);
   // Espacios del proyecto activo: directorio principal y sus worktrees (sin los retirados).
   const spaces = useMemo(() => allWorktrees.filter((w) => w.projectId === activeProjectId && !w.retired), [allWorktrees, activeProjectId]);

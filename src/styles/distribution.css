@@ -42,7 +42,6 @@ textarea.studio-input { resize: vertical; }
 .studio-consent input { margin-top: 3px; accent-color: var(--accent); }
 .studio-capture { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; }
 .studio-capture img { max-height: 96px; max-width: min(100%, 300px); object-fit: contain; border-radius: 8px; }
-.studio-release-notes { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 220px; overflow: auto; }
 .studio-download { display: flex; align-items: center; gap: 9px; }
 .studio-download progress { flex: 1; accent-color: var(--accent); }
 .studio-update-dot {

@@ -80,6 +80,23 @@ const question = [
     content: 'Encontré una configuración incompleta. **¿Quieres que guarde una copia antes de restaurarla?**' },
 ];
 
+/** Catálogo de Google con la forma que produce `google::parse_models` desde `agy models` (1.5.25). */
+const googleCatalog = {
+  source: 'Antigravity CLI · agy models',
+  version: '1.5.25',
+  checkedAt: Date.now(),
+  stale: false,
+  models: [
+    { id: 'gemini-4-neon', label: 'Gemini 4 Neon', exact: 'gemini-4-neon', group: 'gemini', efforts: ['low', 'medium', 'high', 'xhigh'], defaultEffort: 'medium', isDefault: true },
+    { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon', exact: 'gemini-4-carbon', group: 'gemini', efforts: ['low', 'medium', 'high'], defaultEffort: 'medium' },
+    { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', exact: 'gemini-4-hydrogen', group: 'gemini', efforts: ['low', 'medium', 'high', 'xhigh'], defaultEffort: 'medium' },
+    { id: 'gemini-pro-orchestrator-neon', label: 'Orchestrator (Neon)', exact: 'gemini-pro-orchestrator-neon', group: 'orchestrator', efforts: [], defaultEffort: null,
+      description: 'Planificador + ejecutor de Google en una sola tarea.', traits: { orchestrator: { planner: 'Neon', executor: 'Gemini 4 Hydrogen' } } },
+    { id: 'gemini-pro-orchestrator', label: 'Orchestrator (Carbon)', exact: 'gemini-pro-orchestrator', group: 'orchestrator', efforts: [], defaultEffort: null,
+      description: 'Planificador + ejecutor de Google en una sola tarea.', traits: { orchestrator: { planner: 'Carbon', executor: 'Gemini 4 Hydrogen' } } },
+  ],
+};
+
 const codexCatalog = {
   source: 'Codex App Server · model/list',
   models: [
@@ -433,12 +450,27 @@ export function install(native = false) {
           runs.get(String(a.runId))?.();
           return null;
         case 'agent_models':
-          return a.agent === 'claude' ? claudeRaw : codexCatalog;
+          return a.agent === 'claude' ? claudeRaw : a.agent === 'google' ? googleCatalog : codexCatalog;
         case 'detect_agents':
           return [
             { agent: 'claude', installed: true, path: 'C:\\Users\\Demo\\.local\\bin\\claude.exe', version: '2.1.316', working: true },
             { agent: 'codex', installed: true, path: 'C:\\Users\\Demo\\AppData\\Roaming\\npm\\codex.cmd', version: 'codex-cli 0.166.0', working: true },
+            { agent: 'google', installed: true, path: 'C:\\Users\\Demo\\AppData\\Local\\agy\\bin\\agy.exe', version: '1.5.25', working: true },
           ];
+        case 'google_quota_refresh': {
+          // Forma normalizada de la lectura real de `agy usage --json` (Fase 2B), con fechas relativas.
+          const now = Math.round(Date.now() / 1000);
+          return { receivedAt: Date.now(), groups: [
+            { name: 'Gemini Models', general: true, windows: [
+              { id: 'gemini-5h', windowDurationMins: 300, remainingPercent: 41.3, resetsAt: now + 3 * 3600 },
+              { id: 'gemini-weekly', windowDurationMins: 10080, remainingPercent: 72.9, resetsAt: now + 5 * 86400 },
+            ] },
+            { name: 'Claude and GPT models', general: false, windows: [
+              { id: '3p-5h', windowDurationMins: 300, remainingPercent: 100, resetsAt: null },
+              { id: '3p-weekly', windowDurationMins: 10080, remainingPercent: 78.9, resetsAt: now + 5 * 86400 },
+            ] },
+          ] };
+        }
         case 'set_setting':
           settings = { ...settings, [a.key as string]: a.value };
           return null;
