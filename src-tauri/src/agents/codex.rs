@@ -786,7 +786,8 @@ pub fn normalize_item(item: &Value, completed: bool) -> Option<Value> {
                 .as_array()
                 .map(|a| a.iter().filter_map(|s| s.as_str().map(str::to_string)).collect())
                 .unwrap_or_default();
-            let mut v = json!({ "id": id, "kind": "reasoning", "status": done });
+            // Codex publica solo el resumen del razonamiento: la interfaz lo titula así (paridad 1.0.19).
+            let mut v = json!({ "id": id, "kind": "reasoning", "status": done, "isSummary": true });
             if completed {
                 v["text"] = json!(summary.join("\n\n"));
             }

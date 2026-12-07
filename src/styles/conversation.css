@@ -302,6 +302,8 @@ button.bubble-file:hover { background: var(--surface-hover); }
 .step-badge[data-tone='err'] { color: var(--danger); }
 .step-badge[data-tone='warn'] { color: var(--warning); }
 .step-stats { display: inline-flex; flex: none; gap: 6px; }
+/* Ejecutor de Google Orchestrator (si el stream lo expone): etiqueta discreta con el tono del agente. */
+.step-exec { flex: none; padding: 0 6px; border-radius: var(--p-radius-pill); background: rgb(var(--agent-rgb) / .1); color: var(--agent); font: 10.5px/1.6 var(--font-mono); white-space: nowrap; }
 .add { color: var(--success); font: 11.5px var(--font-mono); }
 .del { color: var(--danger); font: 11.5px var(--font-mono); }
 .step-meta { flex: none; margin-left: auto; color: var(--text-faint); font-size: 11.5px; white-space: nowrap; }

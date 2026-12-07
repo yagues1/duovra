@@ -31,6 +31,7 @@ import { changeInfo, changeLines, resolveTurnChanges } from '../../lib/changes';
 import { ChangeStats, turnDiffTitle } from '../panel/ChangeStats';
 import { activeRoot, useStore } from '../../state/store';
 import { RevealStep } from '../../lib/conversationFind';
+import { TurnAgent } from '../../lib/turnAgent';
 import { openFileTab, Markdown } from './Markdown';
 import { tr, useTr } from '../../i18n';
 
@@ -178,8 +179,37 @@ function toolSummary(item: TimelineItem): { title: ReactNode; path?: string; ico
     case 'Bash':
       return { title: <code>{displayCommand(String(input.command ?? ''))}</code>, icon: <SquareTerminal size={13} /> };
     default:
-      return { title: item.tool ?? 'Herramienta', path, icon: <Wrench size={13} /> };
+      return { title: toolName(item.tool) ?? tr('Herramienta'), path, icon: <Wrench size={13} /> };
   }
+}
+
+/**
+ * Nombre legible de una herramienta sin resumen propio, igual para los tres proveedores: los nombres
+ * de protocolo (`mcp__servidor__herramienta`, `snake_case`) no llegan crudos a la cronología.
+ */
+export function toolName(tool: string | null | undefined): string | null {
+  if (!tool) return null;
+  const mcp = /^mcp__([^_].*?)__(.+)$/.exec(tool);
+  if (mcp) return `MCP · ${mcp[1]} › ${mcp[2].replace(/_/g, ' ')}`;
+  return /^[a-z]+(_[a-z0-9]+)+$/.test(tool) ? tool.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase()) : tool;
+}
+
+/** Insignia del resultado de un comando: el código solo se muestra si el proveedor lo informó. */
+export function commandBadge(item: TimelineItem): { tone: 'ok' | 'err'; text: string } | null {
+  if (item.status === 'running' || item.status === 'declined' || item.status === 'interrupted') return null;
+  const failed = item.status === 'failed' || (item.exitCode != null && item.exitCode !== 0);
+  if (failed) return { tone: 'err', text: item.exitCode != null ? tr('código {code}', { code: item.exitCode }) : tr('falló') };
+  return item.exitCode === 0 ? { tone: 'ok', text: tr('correcto') } : null;
+}
+
+/** Google Orchestrator: ejecutor que atendió la operación (solo si el stream lo expuso). */
+function ExecutorTag({ item }: { item: TimelineItem }) {
+  return item.executor ? <span className="step-exec" data-tip={tr('Ejecutor de Orchestrator')}>{item.executor}</span> : null;
+}
+
+/** Título del razonamiento: «Resumen» solo cuando el proveedor publica un resumen (Codex). */
+export function reasoningTitle(item: TimelineItem, agent: string | null): string {
+  return (item.isSummary ?? agent === 'codex') ? tr('Resumen del razonamiento') : tr('Razonamiento');
 }
 
 /** Vista previa de un diff dentro de la conversación (las primeras líneas; el resto, en el panel). */
@@ -225,11 +255,12 @@ function verbIcon(kind: string) {
 export const TimelineEntry = memo(function TimelineEntry({ item, live = false }: { item: TimelineItem; live?: boolean }) {
   useTr();
   const reveal = useContext(RevealStep);
+  const agent = useContext(TurnAgent);
   switch (item.kind) {
     case 'reasoning': {
       // Solo llega aquí con texto: los razonamientos sin contenido legible no se muestran.
       return (
-        <Step icon={<Sparkles size={13} />} title={tr('Resumen del razonamiento')}
+        <Step icon={<Sparkles size={13} />} title={reasoningTitle(item, agent)}
           meta={item.durationMs ? fmtDuration(item.durationMs) : undefined} status={item.status}>
           <div className="step-reasoning selectable">{item.text?.trim()}</div>
         </Step>
@@ -245,17 +276,15 @@ export const TimelineEntry = memo(function TimelineEntry({ item, live = false }:
     case 'command': {
       const out = item.output ?? '';
       const failed = item.status === 'failed' || (item.exitCode != null && item.exitCode !== 0);
+      const badge = commandBadge(item);
       return (
         <Step
           icon={<SquareTerminal size={13} />}
           title={commandTitle(item)}
-          extra={
-            item.status === 'running' ? null : failed ? (
-              <span className="step-badge" data-tone="err"><X size={11} /> {tr('código {code}', { code: item.exitCode ?? '?' })}</span>
-            ) : item.exitCode === 0 ? (
-              <span className="step-badge" data-tone="ok"><Check size={11} /> {tr('correcto')}</span>
-            ) : null
-          }
+          extra={<>
+            <ExecutorTag item={item} />
+            {badge && <span className="step-badge" data-tone={badge.tone}>{badge.tone === 'ok' ? <Check size={11} /> : <X size={11} />} {badge.text}</span>}
+          </>}
           meta={fmtDuration(item.durationMs) || undefined}
           status={failed && item.status !== 'running' ? 'failed' : item.status}
           onOpen={() => openTerminalTab(item)}
@@ -279,7 +308,7 @@ export const TimelineEntry = memo(function TimelineEntry({ item, live = false }:
         <Step
           icon={verbIcon(changes.length === 1 ? changes[0].kind : 'update')}
           title={<span className={running ? 'live-text' : undefined}>{title}</span>}
-          extra={<span className="step-stats"><ChangeStats info={total} /></span>}
+          extra={<><ExecutorTag item={item} /><span className="step-stats"><ChangeStats info={total} /></span></>}
           status={item.status}
         >
           <div className="flex flex-col gap-1.5">
@@ -309,6 +338,7 @@ export const TimelineEntry = memo(function TimelineEntry({ item, live = false }:
         <Step
           icon={icon}
           title={<span className={item.status === 'running' ? 'live-text' : undefined}>{title}</span>}
+          extra={<ExecutorTag item={item} />}
           status={item.status}
           onOpen={path ? () => openFileTab(path) : undefined}
           openLabel={tr('Abrir el archivo en el panel')}

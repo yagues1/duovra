@@ -10,6 +10,7 @@ import { isCompleteList, workerOutcome, type WorkerOutcome } from '../../lib/act
 import { activityOperations, layoutTurn, operationKind, summarizeActivity, TIMELINE_LIMIT } from '../../lib/turnActivity';
 import { diffStats } from '../../lib/diff';
 import { Mascot } from '../mascot/Mascot';
+import { TurnAgent } from '../../lib/turnAgent';
 import { changeLines, openDiffTab, TimelineEntry } from '../chat/TimelineItems';
 import { collectChanges } from '../chat/Messages';
 import { ChangeRows } from './DiffParts';
@@ -80,7 +81,9 @@ function TurnActivityPanel({ conversationId }: { conversationId: string }) {
   }
   return (
     <div className="activity-panel" data-agent={turn.agent}>
-      <TurnSummary key={turn.id} turn={turn} messages={messages} />
+      <TurnAgent.Provider value={turn.agent ?? null}>
+        <TurnSummary key={turn.id} turn={turn} messages={messages} />
+      </TurnAgent.Provider>
     </div>
   );
 }

@@ -33,8 +33,11 @@ export function diffLines(oldText: string, newText: string, context = 3): DiffLi
 
 function computeDiff(oldText: string, newText: string, context: number): DiffLine[] {
   // Un texto vacío no tiene líneas (archivo nuevo o eliminado).
-  const a = oldText === '' ? [] : oldText.split('\n');
-  const b = newText === '' ? [] : newText.split('\n');
+  // 1.0.19: el salto de línea final termina la última línea; no es una línea vacía más (mismo
+  // recuento que un diff unificado de Git).
+  const lines = (text: string) => text === '' ? [] : (text.endsWith('\n') ? text.slice(0, -1) : text).split('\n');
+  const a = lines(oldText);
+  const b = lines(newText);
   // DUO-AUD-0088: el prefijo común se recorre sin tabla (el recorrido lo trataría igual) y las
   // líneas se comparan por identificador entero en lugar de por texto.
   let head = 0;

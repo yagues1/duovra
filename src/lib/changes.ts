@@ -157,6 +157,9 @@ export function splitTurnDiff(diff: string, _knownPaths: string[] = []): FileCha
   return patchBlocks(diff).flatMap((block) => patchChange(block) ?? []);
 }
 
+/** Escritura de un archivo completo cuyo contenido previo no se conoce. */
+const overwrite = (change: FileChange) => change.kind === 'write' && change.newText != null && change.oldText == null && change.diff == null;
+
 const infos = new WeakMap<FileChange, ChangeInfo>();
 const lineCache = new WeakMap<FileChange, DiffLine[]>();
 export function changeInfo(change: FileChange): ChangeInfo {
@@ -177,6 +180,9 @@ export function changeInfo(change: FileChange): ChangeInfo {
     const stats = diffStats(lines);
     info = { state: lines[0]?.type === 'meta' ? 'partial' : stats.added || stats.removed ? 'available' : 'empty', stats };
   } else info = { state: 'unavailable' };
+  // Una escritura completa sin el contenido anterior (Claude `Write`, Google `write_to_file`) muestra
+  // sus líneas en la vista previa (`changeLines`), pero su recuento sigue «no disponible»: no se
+  // inventan −0 (contrato C02). Un archivo nuevo llega como `add` y sí tiene recuento completo.
   if (change.aggregate && change.coverage) info = change.coverage;
   if (change.partial) info = { ...info, state: 'partial' };
   infos.set(change, info);
@@ -216,6 +222,7 @@ export function changeLines(change: FileChange): DiffLine[] {
   const lines: DiffLine[] = change.edits ? change.edits.flatMap((edit, i) => [{ type: 'meta' as const, text: `# ${i + 1} · ${edit.path}` }, ...changeLines(edit)])
     : change.diff != null ? parseUnified(change.diff)
     : change.oldText != null && change.newText != null || change.kind === 'add' && change.newText != null || change.kind === 'delete' && change.oldText != null
+      || overwrite(change)
       ? diffLines(change.oldText ?? '', change.newText ?? '') : [];
   lineCache.set(change, lines);
   return lines;

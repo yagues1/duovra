@@ -2322,4 +2322,6 @@ export const EN: Record<string, string> = {
   "Edita archivos del proyecto; los comandos y MCP se deniegan.": "Edits project files; commands and MCP are denied.",
   "Antigravity decide qué acciones aprueba, incluidos comandos.": "Antigravity decides which actions to approve, including commands.",
   "Ventana semanal": "Weekly window",
+  "falló": "failed",
+  "Ejecutor de Orchestrator": "Orchestrator executor",
 };

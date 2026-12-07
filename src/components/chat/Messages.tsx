@@ -27,6 +27,7 @@ import { DuoGlyph } from '../duo/DuoGlyph';
 import { phaseLabel, roleLabel } from '../../lib/duo';
 import { useDuo } from '../../state/duo';
 import { PROVIDERS } from '../../lib/providers';
+import { TurnAgent } from '../../lib/turnAgent';
 
 /**
  * Entrada de un mensaje nuevo: sube 8 px y aparece. Solo los mensajes recién creados se animan: al
@@ -492,6 +493,7 @@ export const AssistantMessage = memo(function AssistantMessage({ m, run }: { m: 
       </header>
 
       <div className="turn-body">
+        <TurnAgent.Provider value={agent}>
         {live && !turn.segments.length && (
           <TurnActivity items={[]} run={run} messageId={m.id} />
         )}
@@ -515,6 +517,7 @@ export const AssistantMessage = memo(function AssistantMessage({ m, run }: { m: 
         {!live && !turn.segments.some((segment) => segment.kind !== 'group') && m.content && m.content.trim() !== m.error?.trim() && (
           <div className="turn-prose" data-find-id={findId(m.id, '')} data-role="answer"><Markdown text={m.content} /></div>
         )}
+        </TurnAgent.Provider>
 
         <OrphanInteractions message={m} items={items} />
 

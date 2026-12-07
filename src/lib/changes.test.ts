@@ -116,7 +116,10 @@ describe('C02 · contrato común de cambios históricos', () => {
   });
   it.each([{ path: 'x', kind: 'update' }, { path: 'x', kind: 'write', newText: 'final' }])('no inventa +0/−0 sin original ni parche', (change) => {
     expect(changeInfo(change)).toEqual({ state: 'unavailable' });
-    expect(changeLines(change)).toEqual([]);
+  });
+  it('una escritura completa muestra sus líneas aunque no tenga recuento (paridad 1.0.19)', () => {
+    expect(changeLines({ path: 'x', kind: 'update' })).toEqual([]);
+    expect(changeLines({ path: 'x', kind: 'write', newText: 'final' }).filter((l) => l.type !== 'hunk').map((l) => [l.type, l.text])).toEqual([['add', 'final']]);
   });
   it('distingue binario, vacío acreditado, parcial y no disponible', () => {
     expect(unifiedInfo('Binary files a/a.png and b/a.png differ')).toEqual({ state: 'available', binary: true });

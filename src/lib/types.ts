@@ -105,8 +105,16 @@ export interface TimelineItem {
   output?: string | null;
   exitCode?: number | null;
   durationMs?: number | null;
+  /** Razonamiento: `true` si el proveedor solo publica un resumen (Codex); `false`/ausente, texto completo. */
+  isSummary?: boolean | null;
+  /** Inicio de la herramienta (ms), para calcular su duración cuando el proveedor no la informa. */
+  startedAt?: number | null;
   changes?: FileChange[];
   tool?: string | null;
+  /** Nombre original de la herramienta cuando `tool` es el canónico (Google: `view_file` → `Read`). */
+  providerTool?: string | null;
+  /** Google Orchestrator: ejecutor que atendió la operación, si el stream lo expone. */
+  executor?: string | null;
   input?: unknown;
   result?: unknown;
   query?: unknown;

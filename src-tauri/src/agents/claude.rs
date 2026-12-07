@@ -678,7 +678,10 @@ impl StreamParser {
             match b["type"].as_str() {
                 Some("tool_use") => {
                     if let Some(id) = b["id"].as_str() {
-                        studio.item(run, normalize_tool(id, b["name"].as_str().unwrap_or("Tool"), &b["input"]));
+                        let mut tool = normalize_tool(id, b["name"].as_str().unwrap_or("Tool"), &b["input"]);
+                        // Inicio de la herramienta: permite mostrar la duración igual que Codex y Google.
+                        tool["startedAt"] = json!(crate::util::now_ms());
+                        studio.item(run, tool);
                     }
                 }
                 Some("text") => self.final_block(studio, run, &msg_id, i, "text", b["text"].as_str()),
@@ -1119,12 +1122,43 @@ fn normalize_tool_result(state: &RunState, block: &Value) -> Option<Value> {
     } else {
         "completed"
     };
-    let field = if state.get(id).is_some_and(|item| item["kind"] == "command") { "output" } else { "result" };
+    let item = state.get(id);
+    let command = item.is_some_and(|item| item["kind"] == "command");
+    let field = if command { "output" } else { "result" };
     let mut update = json!({ "id": id, "status": status });
-    update[field] = json!(tool_result_text(&block["content"]));
+    let text = tool_result_text(&block["content"]);
+    if command {
+        // Paridad con Codex: Claude Code informa un fallo de Bash/PowerShell como `is_error` con el
+        // texto «Exit code N»; un resultado sin error es una salida correcta (código 0). Una
+        // denegación no tiene código.
+        update["exitCode"] = match status {
+            "failed" => exit_code_of(&text).map_or(Value::Null, |c| json!(c)),
+            "completed" => json!(0),
+            _ => Value::Null,
+        };
+    }
+    if let Some(started) = item.and_then(|item| item["startedAt"].as_i64()) {
+        update["durationMs"] = json!((crate::util::now_ms() - started).max(0));
+    }
+    // `Write` sobre una ruta nueva: Claude Code confirma «File created successfully at: …». Se
+    // presenta como archivo creado (todas sus líneas como añadidas), igual que en Codex.
+    if status == "completed" && item.is_some_and(|i| i["tool"] == "Write") && text.trim_start().starts_with("File created successfully") {
+        if let Some(mut changes) = item.and_then(|i| i["changes"].as_array().cloned()) {
+            for change in changes.iter_mut() { change["kind"] = json!("add"); }
+            update["changes"] = Value::Array(changes);
+        }
+    }
+    update[field] = json!(text);
     if block["content"].as_array().is_some_and(|a| a.iter().any(|b| b["type"] == "image")) { update["imageContent"] = block["content"].clone(); }
     if let Some(moderation) = block.get("moderation") { update["moderation"] = moderation.clone(); }
     Some(update)
+}
+
+/// Código de salida del texto de error de Claude Code («Exit code 2», a veces tras «Error: »).
+fn exit_code_of(text: &str) -> Option<i64> {
+    let first = text.lines().next()?.trim();
+    let rest = first.strip_prefix("Error: ").unwrap_or(first).strip_prefix("Exit code ")?;
+    rest.split_whitespace().next()?.parse().ok()
 }
 
 fn tool_result_text(content: &Value) -> String {
@@ -1460,5 +1494,40 @@ mod tests {
         let update = normalize_tool_result(&state, &block).unwrap();
         assert_eq!(update["status"], "declined");
         assert_eq!(update["output"], "rechazado");
+        assert_eq!(update["exitCode"], Value::Null);
+    }
+
+    #[test]
+    fn comandos_con_codigo_de_salida_y_duracion_como_codex() {
+        let mut state = RunState::default();
+        let mut tool = normalize_tool("t1", "Bash", &json!({"command":"npm test"}));
+        tool["startedAt"] = json!(crate::util::now_ms() - 1500);
+        state.upsert(tool);
+        let failed = json!({"type":"tool_result","tool_use_id":"t1","content":"Exit code 2
+npm ERR! test failed","is_error":true});
+        let update = normalize_tool_result(&state, &failed).unwrap();
+        assert_eq!(update["exitCode"], 2);
+        assert!(update["durationMs"].as_i64().unwrap() >= 1500);
+        let ok = json!({"type":"tool_result","tool_use_id":"t1","content":"ok","is_error":false});
+        assert_eq!(normalize_tool_result(&state, &ok).unwrap()["exitCode"], 0);
+        let unknown = json!({"type":"tool_result","tool_use_id":"t1","content":"Command timed out","is_error":true});
+        assert_eq!(normalize_tool_result(&state, &unknown).unwrap()["exitCode"], Value::Null);
+        assert_eq!(exit_code_of("Error: Exit code 127"), Some(127));
+    }
+
+    #[test]
+    fn write_de_archivo_nuevo_se_presenta_como_creado() {
+        let mut state = RunState::default();
+        state.upsert(normalize_tool("w1", "Write", &json!({"file_path":"src/nuevo.ts","content":"a
+b
+"})));
+        let created = json!({"type":"tool_result","tool_use_id":"w1","content":"File created successfully at: src/nuevo.ts"});
+        let update = normalize_tool_result(&state, &created).unwrap();
+        assert_eq!(update["changes"][0]["kind"], "add");
+        assert_eq!(update["changes"][0]["newText"], "a
+b
+");
+        let updated = json!({"type":"tool_result","tool_use_id":"w1","content":"The file src/nuevo.ts has been updated."});
+        assert!(normalize_tool_result(&state, &updated).unwrap().get("changes").is_none());
     }
 }
