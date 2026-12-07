@@ -246,6 +246,7 @@
 .ap-timeline::before { content: ''; position: absolute; inset-block: 16px; inset-inline-start: 19px; width: 1px; background: linear-gradient(rgb(var(--agent-rgb) / .45), rgb(var(--agent-rgb) / .14)); }
 .ap-timeline .step-ic { position: relative; background: linear-gradient(rgb(var(--agent-rgb) / .14), rgb(var(--agent-rgb) / .14)), #141518; box-shadow: 0 0 0 1px rgb(var(--agent-rgb) / .16); }
 .ap-note { color: var(--text-tertiary); font-size: var(--fs-xs); line-height: 1.5; }
+.ap-more { align-self: flex-start; margin-top: 6px; }
 .ap-list { display: flex; flex-direction: column; gap: 1px; margin-inline: -4px; }
 .ap-fold { border-top: 1px solid var(--hairline); padding-top: 9px; }
 .ap-fold summary { cursor: pointer; list-style: none; border-radius: var(--p-radius-xs); }

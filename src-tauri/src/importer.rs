@@ -25,6 +25,14 @@ use crate::db::sessions::{ImportSpec, ImportedMessage};
 const PAGE: usize = 20;
 /// Máximo de mensajes que se importan de una sesión (los más antiguos se conservan).
 const MAX_MESSAGES: usize = 2000;
+
+/// Conserva los `max` mensajes MÁS RECIENTES y devuelve cuántos antiguos se omitieron. Una sesión larga
+/// no pierde su último turno: se descarta el principio, nunca el final.
+fn keep_recent<T>(messages: &mut Vec<T>, max: usize) -> usize {
+    let omitted = messages.len().saturating_sub(max);
+    if omitted > 0 { messages.drain(..omitted); }
+    omitted
+}
 const PREVIEW_MESSAGES: usize = 4;
 
 #[derive(Debug, Clone, Deserialize)]
@@ -241,8 +249,10 @@ async fn codex_read(server: &crate::agents::codex::CodexServer, thread: &str, li
     });
     let mut out = vec![];
     let mut cursor: Option<String> = None;
-    let page_size = limit.map(|n| n.max(2)).unwrap_or(50);
-    for _ in 0..80 {
+    // Vista previa (`limit`): solo el principio. Importación completa: se leen todas las páginas, porque
+    // lo que se conserva son los mensajes más recientes y esos están al final del hilo.
+    let page_size = limit.map(|n| n.max(2)).unwrap_or(100);
+    for _ in 0..500 {
         let params = json!({ "threadId": thread, "limit": page_size, "sortDirection": "asc", "itemsView": "full", "cursor": cursor });
         let page = match server.request("thread/turns/list", params).await {
             Ok(page) => page,
@@ -257,11 +267,12 @@ async fn codex_read(server: &crate::agents::codex::CodexServer, thread: &str, li
             codex_turn(turn, &mut out);
         }
         cursor = page["nextCursor"].as_str().map(str::to_owned);
-        if cursor.is_none() || out.len() >= limit.unwrap_or(MAX_MESSAGES) {
+        if cursor.is_none() || limit.is_some_and(|n| out.len() >= n) {
             break;
         }
     }
-    out.truncate(MAX_MESSAGES);
+    let mut meta = meta;
+    if limit.is_some() { out.truncate(MAX_MESSAGES); } else { meta["omittedOlder"] = json!(keep_recent(&mut out, MAX_MESSAGES)); }
     Ok((out, meta))
 }
 
@@ -426,9 +437,9 @@ fn claude_read(path: &Path, limit: Option<usize>) -> Result<(Vec<ImportedMessage
         });
         if limit.is_some_and(|n| out.len() >= n) { break; }
     }
-    out.truncate(MAX_MESSAGES);
+    let omitted = if limit.is_some() { out.truncate(MAX_MESSAGES); 0 } else { keep_recent(&mut out, MAX_MESSAGES) };
     let created = entries.iter().find_map(|e| e["timestamp"].as_str().and_then(iso_ms));
-    Ok((out, json!({ "cwd": cwd, "title": title.or(summary), "cliVersion": version, "createdAt": created })))
+    Ok((out, json!({ "cwd": cwd, "title": title.or(summary), "cliVersion": version, "createdAt": created, "omittedOlder": omitted })))
 }
 
 /// DUO-AUD-0057: como máximo 50 sesiones por lote; cada omitida consta como fallo explícito.
@@ -501,6 +512,44 @@ mod tests {
         assert!(claude_list(Some(&dir.join("projects")), "nada", None).unwrap().0.is_empty());
         // Identificadores con rutas no se aceptan.
         assert!(claude::session_file(Some(dir.to_str().unwrap()), "..\\..\\x").is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn keep_recent_conserva_el_final_y_cuenta_lo_omitido() {
+        let mut v: Vec<u32> = (0..2005).collect();
+        assert_eq!(keep_recent(&mut v, MAX_MESSAGES), 5);
+        assert_eq!((v.len(), v[0], *v.last().unwrap()), (MAX_MESSAGES, 5, 2004));
+        let mut short = vec![1, 2, 3];
+        assert_eq!(keep_recent(&mut short, MAX_MESSAGES), 0);
+        assert_eq!(short, [1, 2, 3]);
+    }
+
+    #[test]
+    fn sesion_de_mas_de_2000_mensajes_conserva_los_mas_recientes() {
+        let dir = std::env::temp_dir().join(format!("duovra-import-long-{}", crate::util::new_id()));
+        let project = dir.join("projects").join("C--p");
+        std::fs::create_dir_all(&project).unwrap();
+        let id = "0b0a1c2d-0000-4000-8000-000000000002";
+        let mut s = String::new();
+        let mut parent = serde_json::Value::Null;
+        // 1100 turnos = 2200 mensajes visibles (usuario/asistente alternos).
+        for turn in 0..1100 {
+            let (u, a) = (format!("u{turn}"), format!("a{turn}"));
+            s += &line(json!({ "type": "user", "uuid": u, "parentUuid": parent, "cwd": "C:/p", "timestamp": "2026-11-18T11:06:40.000Z", "message": { "role": "user", "content": format!("pregunta {turn}") } }));
+            s += &line(json!({ "type": "assistant", "uuid": a, "parentUuid": u, "timestamp": "2026-11-18T11:06:41.000Z", "message": { "role": "assistant", "model": "claude-haiku-5-5", "content": [{ "type": "text", "text": format!("respuesta {turn}") }] } }));
+            parent = json!(a);
+        }
+        std::fs::write(project.join(format!("{id}.jsonl")), s).unwrap();
+        let file = claude::session_file(Some(dir.to_str().unwrap()), id).unwrap();
+        let (messages, meta) = claude_read(&file, None).unwrap();
+        assert_eq!(messages.len(), MAX_MESSAGES);
+        assert_eq!(meta["omittedOlder"], 200);
+        assert_eq!(messages.first().unwrap().content, "pregunta 100");
+        assert_eq!(messages.last().unwrap().content, "respuesta 1099", "el último turno no se pierde");
+        // La vista previa sigue mostrando el principio.
+        let (preview, _) = claude_read(&file, Some(4)).unwrap();
+        assert_eq!(preview.first().unwrap().content, "pregunta 0");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -52,6 +52,22 @@ export function operationKind(item: TimelineItem): OperationKind | null {
   }
 }
 
+/** Operaciones visibles en la línea de tiempo antes de «Ver más». */
+export const TIMELINE_LIMIT = 50;
+
+/**
+ * Operaciones del turno para Workbench · Actividad, sin repeticiones: cada `TodoWrite` crea una revisión
+ * del plan y solo cuenta la última (las anteriores viven en «Plan y tareas»); los fallos y rechazos se
+ * muestran una vez, en «Errores y rechazos», no también en la línea de tiempo.
+ */
+export function activityOperations(items: readonly TimelineItem[]) {
+  const lastPlan = items.findLastIndex((item) => item.kind === 'plan');
+  const operations = items.filter((item, i) => operationKind(item) !== null && (item.kind !== 'plan' || i === lastPlan));
+  const problems = operations.filter(pinned);
+  const timeline = operations.filter((item) => !pinned(item));
+  return { operations, problems, timeline, planRevisions: items.filter((item) => item.kind === 'plan').length - (lastPlan >= 0 ? 1 : 0) };
+}
+
 /** Un resumen de razonamiento solo se muestra si el proveedor entregó texto legible. */
 export function visibleReasoning(item: TimelineItem): boolean {
   return item.kind === 'reasoning' && !!item.text?.trim();

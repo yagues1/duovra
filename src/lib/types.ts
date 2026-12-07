@@ -136,6 +136,8 @@ export interface Usage {
 
 export interface ContextNote {
   mode: 'none' | 'shared';
+  /** Mensaje importado de una sesión externa: no tiene registro de operaciones. */
+  imported?: boolean;
   messages?: number;
   omitted?: number;
   agents?: AgentId[];
