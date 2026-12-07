@@ -17,7 +17,7 @@ import { useId, useMemo, useRef, useState, type ComponentProps, type KeyboardEve
 import { AnimatePresence, motion } from 'motion/react';
 import { ChevronDown, RotateCcw, ShieldCheck, TriangleAlert } from 'lucide-react';
 import { Select as BaseSelect, Switch } from '../ui/Controls';
-import { PROVIDER_LOGO_PATH } from '../ui/ProviderLogo';
+import { GeminiLogoDefs, GeminiLogoShape, PROVIDER_LOGO_PATH } from '../ui/ProviderLogo';
 import { tr, useTr } from '../../i18n';
 import { catalogModels, useStore } from '../../state/store';
 import { useDuo } from '../../state/duo';
@@ -30,7 +30,7 @@ import {
   DUO_KEYS, DUO_MODALITIES, FAMILY_LABEL, ROLE_AGENT, roleAgent, duoLimits, duoModality, modalityLabel, resolveRole, switchRoleProvider, editRolePreference, roleFallback,
   type DuoModality, type DuoRole, type RoleConfig,
 } from '../../lib/duo';
-import type { Conversation } from '../../lib/types';
+import type { AgentId, Conversation } from '../../lib/types';
 
 const ROLES: DuoRole[] = ['architect', 'builder', 'reviewer'];
 const SPRING = { type: 'spring', bounce: 0, duration: 0.3 } as const;
@@ -56,8 +56,20 @@ export function modalitySummary(m: DuoModality): string {
       : tr('Revisa y corrige solo hasta cumplir el objetivo.');
 }
 
-export function ProviderMark({ agent, size = 14 }: { agent: Agent; size?: number }) {
-  return <svg className="duo-provider-mark" data-agent={agent} viewBox="0 0 24 24" width={size} height={size} aria-hidden><path d={PROVIDER_LOGO_PATH[agent]} fill="currentColor" /></svg>;
+export function ProviderMark({ agent, size = 14 }: { agent: AgentId; size?: number }) {
+  const id = useId();
+  return (
+    <svg className="duo-provider-mark" data-agent={agent} viewBox="0 0 24 24" width={size} height={size} aria-hidden>
+      {agent === 'google' ? (
+        <>
+          <defs><GeminiLogoDefs id={id} /></defs>
+          <GeminiLogoShape id={id} />
+        </>
+      ) : (
+        <path d={PROVIDER_LOGO_PATH[agent]} fill="currentColor" />
+      )}
+    </svg>
+  );
 }
 
 export function DuoConfigPanel({ conv, variant = 'chat' }: { conv?: Conversation; variant?: 'chat' | 'settings' }) {

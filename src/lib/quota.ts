@@ -140,10 +140,12 @@ export function googleWindows(data: unknown): QuotaWindowView[] {
       const remaining = num(w.remainingPercent);
       const mins = num(w.windowDurationMins);
       if (remaining == null || remaining < 0 || remaining > 100) continue;
+      // Google muestra porcentajes enteros en esfera, tarjeta y tooltip.
+      const roundedRemaining = Math.round(clamp(remaining));
       const base = mins === 300 ? tr('Ventana de 5 h') : mins === 10080 ? tr('Ventana semanal') : windowLabel(mins);
       const key = typeof w.id === 'string' && w.id ? w.id : `${name}-${mins}`;
       out.push({
-        ...view(key, general ? base : `${base} · ${name}`, 100 - remaining, w.resetsAt, mins),
+        ...view(key, general ? base : `${base} · ${name}`, 100 - roundedRemaining, w.resetsAt, mins),
         receivedAt,
         ...(general ? {} : { scope: 'specific' as const }),
       });

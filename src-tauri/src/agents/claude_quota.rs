@@ -3,12 +3,12 @@ use super::Studio;
 use anyhow::{anyhow, bail, ensure, Result};
 use parking_lot::Mutex;
 use serde_json::{json, Value};
-use std::{collections::HashMap, path::Path, process::Stdio, sync::{Arc, atomic::{AtomicU64, Ordering}}, time::Duration};
+use std::{collections::HashMap, path::{Path, PathBuf}, process::Stdio, sync::{Arc, atomic::{AtomicU64, Ordering}}, time::Duration};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
 const OUTPUT_MAX: u64 = 512 * 1024;
 const PERIOD: i64 = 5 * 60_000;
-const CLOSE_GRACE: Duration = Duration::from_secs(5);
+const CLOSE_GRACE: Duration = Duration::from_millis(400);
 
 #[derive(Default)]
 pub struct Probe {
@@ -93,25 +93,13 @@ fn spawn(studio: &Studio, generation: u64, cmd: &mut tokio::process::Command) ->
     Ok(child)
 }
 
-async fn identity(studio: &Studio, generation: u64, exe: &Path, dir: Option<&str>, cwd: &Path) -> Result<Value> {
-    let mut cmd = command(exe, dir, cwd); cmd.args(["auth","status"]); cmd.stdin(Stdio::null());
-    let mut child = spawn(studio, generation, &mut cmd)?;
-    let mut bytes = Vec::new();
-    child.stdout.take().ok_or_else(|| anyhow!("Sin stdout"))?.take(64*1024+1).read_to_end(&mut bytes).await?;
-    ensure!(bytes.len() <= 64*1024 && child.wait().await?.success(), "Identidad no disponible");
-    let auth: Value = serde_json::from_slice(&bytes)?;
-    if auth["loggedIn"] != true || !auth["email"].is_string() { bail!(ProbeIssue::Incompatible); }
-    if !auth["authMethod"].as_str().is_some_and(|s| matches!(s,"claude.ai" | "oauth")) { bail!(ProbeIssue::Incompatible); }
-    Ok(json!({"email":auth["email"],"orgId":auth["orgId"],"authMethod":auth["authMethod"],"apiProvider":auth["apiProvider"]}))
-}
-
 pub(crate) fn control_request(id: &str, subtype: &str) -> Value {
     let mut request = json!({"subtype":subtype});
     if subtype == "initialize" { request["skip_behaviors"] = json!(true); }
     json!({"type":"control_request","request_id":id,"request":request})
 }
 
-async fn transport(studio: &Studio, generation: u64, exe: &Path, dir: Option<&str>, cwd: &Path) -> Result<Value> {
+async fn transport(studio: &Studio, generation: u64, exe: &Path, dir: Option<&str>, cwd: &Path, cleanup_dir: Option<PathBuf>) -> Result<Value> {
     let mut cmd = command(exe, dir, cwd);
     cmd.args(["-p","--input-format","stream-json","--output-format","stream-json","--verbose","--permission-prompts","host",
         "--no-session-persistence","--strict-mcp-config","--mcp-config","{\"mcpServers\":{}}","--tools","","--setting-sources","","--settings","{\"disableAllHooks\":true}"]);
@@ -139,22 +127,19 @@ async fn transport(studio: &Studio, generation: u64, exe: &Path, dir: Option<&st
             break;
         }
     }
-    // Cierre limpio: stdin cerrado y espera acotada a que la CLI salga; si no lo hace, se termina el árbol.
+    // Respuesta recibida: devolvemos el payload de inmediato y cerramos el proceso hijo en segundo
+    // plano con una gracia acotada antes de terminar su árbol y retirar el directorio temporal.
     drop(stdin);
-    let drain = async {
-        loop {
-            let mut line=Vec::new(); let size=lines.read_until(b'\n',&mut line).await?; if size==0 {break;}
-            used+=size; ensure!(used as u64 <= OUTPUT_MAX,"Salida de cuota excesiva");
-            let event: Value=serde_json::from_slice(&line)?;
-            ensure!(!matches!(event["type"].as_str(),Some("user"|"assistant"|"stream_event")),"Actividad de inferencia inesperada");
+    drop(lines);
+    let killer = studio.claude_quota.child.lock().take();
+    tokio::spawn(async move {
+        if tokio::time::timeout(CLOSE_GRACE, child.wait()).await.is_err() {
+            if let Some(killer) = killer { killer.terminate(); }
+            let _ = child.wait().await;
         }
-        ensure!(child.wait().await?.success(), "La CLI no terminó normalmente");
-        Ok::<_, anyhow::Error>(())
-    };
-    match tokio::time::timeout(CLOSE_GRACE, drain).await {
-        Ok(done) => done?,
-        Err(_) => { if let Some(killer) = studio.claude_quota.child.lock().take() { killer.terminate(); } bail!("La CLI no cerró tras la consulta"); }
-    }
+        drop(child);
+        if let Some(dir) = cleanup_dir { let _ = std::fs::remove_dir(&dir); }
+    });
     Ok(result)
 }
 
@@ -175,10 +160,7 @@ pub async fn refresh(studio: Arc<Studio>, manual: bool) -> Result<Value> {
     let scratch = std::env::temp_dir().join(format!("duovra-quota-{}", crate::util::new_id()));
     std::fs::create_dir(&scratch)?;
     let query = async {
-        let before = identity(&studio, generation, &exe, target.config_dir.as_deref(), &scratch).await?;
-        let usage = transport(&studio, generation, &exe, target.config_dir.as_deref(), &scratch).await?;
-        let after = identity(&studio, generation, &exe, target.config_dir.as_deref(), &scratch).await?;
-        ensure!(before == after, "La identidad cambió durante la consulta");
+        let usage = transport(&studio, generation, &exe, target.config_dir.as_deref(), &scratch, Some(scratch.clone())).await?;
         normalize(&usage, target.account_id.as_deref(), started).ok_or_else(|| anyhow!(ProbeIssue::Unknown))
     };
     let cancel = async { loop { tokio::time::sleep(Duration::from_millis(100)).await; if studio.claude_quota.generation.load(Ordering::SeqCst) != generation { break; } } };
@@ -276,10 +258,10 @@ mod windows_tests {
             console.log(JSON.stringify({type:'control_response',response:{subtype:'success',request_id:r.request_id,response:r.request.subtype==='initialize'?{claude_code_version:'2.1.309'}:{five_hour:{utilization:42,resets_at:'2026-12-04T12:00:00Z'}}}}));
           });"#);
         runtime().block_on(async {
-            let usage=tokio::time::timeout(Duration::from_secs(8),transport(&sim.studio,0,&exe,None,&sim.dir)).await.unwrap().unwrap();
+            let usage=tokio::time::timeout(Duration::from_secs(8),transport(&sim.studio,0,&exe,None,&sim.dir,None)).await.unwrap().unwrap();
             assert_eq!(usage["five_hour"]["utilization"],42);
             sim.studio.claude_quota.invalidate();
-            assert!(transport(&sim.studio,0,&exe,None,&sim.dir).await.is_err(),"una generación cancelada no inicia otro proceso");
+            assert!(transport(&sim.studio,0,&exe,None,&sim.dir,None).await.is_err(),"una generación cancelada no inicia otro proceso");
         });
     }
     #[test] fn protocolo_2_1_325_lee_rate_limits_y_cierra_limpio() {
@@ -290,20 +272,36 @@ mod windows_tests {
             console.log(JSON.stringify({type:'control_response',response:{subtype:'success',request_id:r.request_id,response:init?{claude_code_version:'2.1.325'}:{rate_limits_available:true,rate_limits:{five_hour:{utilization:42,utilization_precise:41.4,resets_at:'2026-12-07T15:40:00+00:00'}}}}}));
           });"#);
         runtime().block_on(async {
-            let usage=tokio::time::timeout(Duration::from_secs(8),transport(&sim.studio,0,&exe,None,&sim.dir)).await.unwrap().unwrap();
+            let usage=tokio::time::timeout(Duration::from_secs(8),transport(&sim.studio,0,&exe,None,&sim.dir,None)).await.unwrap().unwrap();
             let n=normalize(&usage,None,1).unwrap();
             assert_eq!(n["windows"]["five_hour"]["usedPercent"],41.4);
+        });
+    }
+    #[test] fn devuelve_json_de_inmediato_sin_esperar_cierre_lento_del_hijo() {
+        let sim=Sim::new("quota-fast-return");
+        let exe=sim.agent("claude",r#"import {createInterface} from 'node:readline';
+          const input=createInterface({input:process.stdin});
+          input.on('line',line=>{
+            const r=JSON.parse(line); const init=r.request.subtype==='initialize';
+            console.log(JSON.stringify({type:'control_response',response:{subtype:'success',request_id:r.request_id,response:init?{claude_code_version:'2.1.325'}:{rate_limits_available:true,rate_limits:{five_hour:{utilization:15,resets_at:'2026-12-07T15:40:00+00:00'}}}}}));
+          });
+          setInterval(()=>{}, 1000);"#);
+        runtime().block_on(async {
+            let started=std::time::Instant::now();
+            let usage=tokio::time::timeout(Duration::from_secs(2),transport(&sim.studio,0,&exe,None,&sim.dir,None)).await.unwrap().unwrap();
+            assert_eq!(usage["rate_limits"]["five_hour"]["utilization"],15);
+            assert!(started.elapsed() < Duration::from_secs(2));
         });
     }
     #[test] fn timeout_y_salida_excesiva_limpian_el_job() {
         let sim=Sim::new("quota-timeout");
         let exe=sim.agent("claude","setInterval(()=>{},1000);");
         runtime().block_on(async {
-            assert!(tokio::time::timeout(Duration::from_millis(300),transport(&sim.studio,0,&exe,None,&sim.dir)).await.is_err());
+            assert!(tokio::time::timeout(Duration::from_millis(300),transport(&sim.studio,0,&exe,None,&sim.dir,None)).await.is_err());
             sim.studio.claude_quota.invalidate();
         });
         let exe=sim.agent("claude","console.log('x'.repeat(600000));setInterval(()=>{},1000);");
-        runtime().block_on(async { assert!(tokio::time::timeout(Duration::from_secs(5),transport(&sim.studio,1,&exe,None,&sim.dir)).await.unwrap().is_err()); });
+        runtime().block_on(async { assert!(tokio::time::timeout(Duration::from_secs(5),transport(&sim.studio,1,&exe,None,&sim.dir,None)).await.unwrap().is_err()); });
         sim.studio.claude_quota.invalidate();
     }
 }

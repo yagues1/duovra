@@ -1583,7 +1583,12 @@ export const useStore = create<State>((set, get) => ({
         else if (ev.agent === 'codex' && !accountSelectionPending('codex') && ev.accountId === selectedAccountId(state.settings, 'codex'))
           useQuota.getState().applyCodexEvent(ev.accountId, ev.data);
         // Google (agy usage --json): la lectura ya normalizada por el backend.
-        else if (ev.agent === 'google') useQuota.getState().publishGoogle(ev.data);
+        else if (ev.agent === 'google') {
+          useQuota.getState().publishGoogle(ev.data);
+          if (ev.data && typeof ev.data === 'object') {
+            set((st) => ({ settings: { ...st.settings, 'quota.google': ev.data } }));
+          }
+        }
         return;
       }
       case 'artifactVisibility': {

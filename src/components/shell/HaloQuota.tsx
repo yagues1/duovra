@@ -8,7 +8,7 @@ import { PROVIDERS } from '../../lib/providers';
 import { besideDock } from '../activity/ActivityCenter';
 import { QuotaCard } from '../quota/QuotaCard';
 import { Popover } from '../ui/Popover';
-import { PROVIDER_LOGO_PATH } from '../ui/ProviderLogo';
+import { GeminiLogoDefs, GeminiLogoShape, PROVIDER_LOGO_PATH } from '../ui/ProviderLogo';
 import { tr, useLocale, useTr } from '../../i18n';
 
 /**
@@ -22,12 +22,18 @@ export function QuotaOrbs() {
   const claude = useClaudeQuota();
   const codex = useCodexQuota();
   const google = useGoogleQuota();
-  const googleInstalled = useStore((s) => !!s.detection?.find((d) => d.agent === 'google')?.installed);
+  const detection = useStore((s) => s.detection);
+  const googleInstalled = detection?.find((d) => d.agent === 'google')?.installed;
+  const hasCachedGoogle = useStore((s) => {
+    const cached = s.settings['quota.google'];
+    return !!cached && typeof cached === 'object';
+  });
+  const showGoogle = detection === null || !!googleInstalled || hasCachedGoogle;
   return (
     <div className="dock-quota" role="group" aria-label={tr('Cuota restante')}>
       <HaloOrb agent="claude" summary={claude.summary} detail={claude} />
       <HaloOrb agent="codex" summary={codex.summary} detail={codex} />
-      {googleInstalled && <HaloOrb agent="google" summary={google.summary} detail={google} />}
+      {showGoogle && <HaloOrb agent="google" summary={google.summary} detail={google} />}
     </div>
   );
 }
@@ -75,10 +81,14 @@ function useCodexQuota(): Detail {
   }, [codex, active, switching, refreshCodex, locale]);
 }
 
-/** Google: una lectura al iniciar si la CLI está instalada; después, manual o al abrir Ajustes. */
+/** Google: hidrata al instante desde caché local y refresca al iniciar si la CLI está instalada. */
 export function useGoogleQuota(): Detail {
   const ready = useStore((s) => s.ready);
   const installed = useStore((s) => !!s.detection?.find((d) => d.agent === 'google')?.installed);
+  const cached = useStore((s) => {
+    const raw = s.settings['quota.google'];
+    return raw && typeof raw === 'object' ? raw as Record<string, unknown> : null;
+  });
   const google = useQuota((s) => s.google);
   const refreshGoogle = useQuota((s) => s.refreshGoogle);
   useEffect(() => {
@@ -89,16 +99,17 @@ export function useGoogleQuota(): Detail {
   }, [ready, installed, refreshGoogle]);
   const locale = useLocale();
   return useMemo(() => {
-    const windows = googleWindows(google.data);
+    const data = google.data ?? cached;
+    const windows = googleWindows(data);
     return {
-      summary: summarize(windows, { loading: google.loading && !google.data, error: !!google.error, now: Date.now() }),
+      summary: summarize(windows, { loading: google.loading && !data, error: !!google.error, now: Date.now() }),
       error: google.error,
-      note: google.data && !windows.length ? tr('Google no informa ventanas de uso para esta sesión.') : null,
+      note: data && !windows.length ? tr('Google no informa ventanas de uso para esta sesión.') : null,
       refresh: () => void refreshGoogle(true),
       refreshing: google.loading,
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [google, refreshGoogle, locale]);
+  }, [google, cached, refreshGoogle, locale]);
 }
 
 const fmtPct = formatQuotaPercent;
@@ -145,24 +156,39 @@ function HaloOrb({ agent, summary, detail }: { agent: AgentId; summary: QuotaSum
   const inner = weekly ?? general[1];
   const label = orbLabel(agent, summary);
   const showData = summary.windows.length > 0;
+  const outerExhausted = !!(showData && outer && windowBlocked(outer, summary));
+  const innerExhausted = !!(showData && inner && windowBlocked(inner, summary));
+  const stripeId = `halo-stripes-${agent}`;
+  const geminiId = `halo-gemini-${agent}`;
   return (
     <>
       <button ref={ref} type="button" className="halo-orb" data-agent={agent} data-state={summary.state} data-blocked={summary.weeklyBlocked || undefined}
         data-tone={showData ? summary.tone ?? undefined : undefined} aria-label={label} data-tip={label} data-tip-side="right"
         aria-haspopup="dialog" aria-expanded={open} data-active={open || undefined} onClick={() => setOpen((o) => !o)}>
         <svg viewBox="0 0 56 56" className="halo-svg" aria-hidden focusable="false">
+          <defs>
+            <pattern id={stripeId} width="3.2" height="6" patternUnits="userSpaceOnUse">
+              <rect width="3.2" height="6" fill="rgb(156 159 163 / .18)" />
+              <rect width="1.5" height="6" fill="var(--quota-exhausted)" />
+            </pattern>
+            {agent === 'google' && <GeminiLogoDefs id={geminiId} />}
+          </defs>
           <circle className="halo-bg" cx="28" cy="28" r="27" />
-          <circle className="halo-track" cx="28" cy="28" r={OUTER_R} strokeWidth="4" data-exhausted={outer?.remaining === 0 || undefined} />
-          <circle className="halo-track halo-track-inner" cx="28" cy="28" r={INNER_R} strokeWidth="1.6" data-exhausted={inner?.remaining === 0 || undefined} />
-          {showData && outer && <Ring r={OUTER_R} c={OUTER_C} width={4} w={outer} blocked={windowBlocked(outer, summary)} main />}
-          {showData && inner && <Ring r={INNER_R} c={INNER_C} width={1.6} w={inner} blocked={windowBlocked(inner, summary)} />}
+          <circle className="halo-track" cx="28" cy="28" r={OUTER_R} strokeWidth="4"
+            data-exhausted={outerExhausted || undefined}
+            style={outerExhausted ? { stroke: `url(#${stripeId})` } : undefined} />
+          <circle className="halo-track halo-track-inner" cx="28" cy="28" r={INNER_R} strokeWidth="1.6"
+            data-exhausted={innerExhausted || undefined}
+            style={innerExhausted ? { stroke: `url(#${stripeId})` } : undefined} />
+          {showData && outer && <Ring r={OUTER_R} c={OUTER_C} width={4} w={outer} blocked={outerExhausted} main />}
+          {showData && inner && <Ring r={INNER_R} c={INNER_C} width={1.6} w={inner} blocked={innerExhausted} />}
           <g className="halo-glyph" transform="translate(17.2 17.2) scale(.9)">
-            <path d={PROVIDER_LOGO_PATH[agent]} fill="currentColor" />
+            {agent === 'google' ? <GeminiLogoShape id={geminiId} /> : <path d={PROVIDER_LOGO_PATH[agent]} fill="currentColor" />}
           </g>
         </svg>
         {summary.state === 'stale' && <span className="halo-flag" aria-hidden />}
       </button>
-      <Popover open={open} onClose={() => setOpen(false)} anchor={ref.current} point={point} role="dialog" width={288}
+      <Popover open={open} onClose={() => setOpen(false)} anchor={ref.current} point={point} placement="top-start" role="dialog" width={288}
         ariaLabel={tr('Cuota de {agent}', { agent: PROVIDERS[agent].short })} className="halo-panel">
         {open && <QuotaPanel agent={agent} detail={detail} />}
       </Popover>

@@ -126,7 +126,6 @@
 .halo-glyph { color: var(--text-strong); }
 .halo-orb[data-agent='claude'] .halo-glyph { color: #d97757; }
 .halo-orb[data-agent='codex'] .halo-glyph { color: #eef0ec; }
-.halo-orb[data-agent='google'] .halo-glyph { color: var(--agent-google); }
 
 /* Sin datos, consultando o con error: anillos punteados y glifo apagado. */
 .halo-orb:is([data-state='empty'], [data-state='loading'], [data-state='error']) .halo-track { stroke-dasharray: 2 3.2; stroke: rgb(238 240 236 / .16); }
@@ -151,7 +150,23 @@
 .halo-badge[data-tone='ok'] { color: var(--success); background: color-mix(in srgb, var(--success) 12%, transparent); }
 .halo-badge[data-tone='warn'] { color: var(--warning); background: color-mix(in srgb, var(--warning) 12%, transparent); }
 .halo-badge[data-tone='danger'] { color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent); }
-.halo-refresh { display: inline-grid; place-items: center; flex: none; width: 26px; height: 26px; margin-left: auto; border-radius: 50%; }
+.halo-refresh {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  margin-left: auto;
+  border-radius: 50%;
+  box-sizing: border-box;
+  transform: none;
+  scale: 1;
+  transition: background-color var(--motion-quick) var(--motion-ease), color var(--motion-quick) var(--motion-ease);
+}
+.halo-refresh:is(:hover, :active, :focus, :focus-visible) { transform: none; scale: 1; }
+.halo-refresh:focus-visible { outline-offset: -2px; }
 .quota-card { min-width: 0; }
 .quota-card .halo-bar > span { transition: transform 420ms var(--p-ease-out), background-color var(--motion-quick) var(--motion-ease); }
 .quota-card .halo-row-pct { transition: color var(--motion-quick) var(--motion-ease); }
@@ -177,12 +192,10 @@
 /* El cajón de conversaciones (ventanas estrechas) se abre junto al Dock, no encima. */
 .nav-drawer { left: calc(var(--pane-gap) * 2 + var(--dock-w)); }
 
-.halo-orb[data-blocked] :is(.halo-ring, .halo-track),
-.halo-orb .halo-track[data-exhausted] { stroke: var(--quota-exhausted); }
 .halo-bar[data-blocked], .quota-track[data-blocked] { background: color-mix(in srgb, var(--quota-exhausted) 20%, transparent); box-shadow: inset 0 0 0 1px var(--quota-exhausted); }
-.halo-refresh > svg { display: block; flex: none; transform-origin: center; }
-.quota-refresh-icon { display: block; flex: none; transform-box: fill-box; transform-origin: center; animation: quota-refresh-spin 900ms linear infinite paused; }
-[aria-busy='true'] > .quota-refresh-icon { animation-play-state: running; }
+.halo-refresh > svg,
+.quota-refresh-icon { display: block; flex: none; width: 14px; height: 14px; transform-origin: 50% 50%; }
+[aria-busy='true'] > .quota-refresh-icon { animation: quota-refresh-spin 900ms linear infinite; }
 @keyframes quota-refresh-spin { to { transform: rotate(1turn); } }
 @media (prefers-reduced-motion: reduce) { .quota-refresh-icon { animation: none; } }
 :root:is([data-intensity='reduced'], [data-animations='off']) .quota-refresh-icon { animation: none; }

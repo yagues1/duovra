@@ -25,11 +25,27 @@ describe('cuota de Google (agy usage --json)', () => {
   it('ventana de 5 h y semanal de Gemini como generales, terceros como específicas', () => {
     const w = googleWindows(USAGE);
     expect(w.map((x) => x.key)).toEqual(['gemini-5h', 'gemini-weekly', '3p-5h', '3p-weekly']);
-    expect(w[0]).toMatchObject({ remaining: 41.3, windowDurationMins: 300, resetsAt: 1_796_656_986, receivedAt: USAGE.receivedAt });
+    expect(w[0]).toMatchObject({ remaining: 41, windowDurationMins: 300, resetsAt: 1_796_656_986, receivedAt: USAGE.receivedAt });
+    expect(w[1]).toMatchObject({ remaining: 73, windowDurationMins: 10080, resetsAt: 1_797_192_490, receivedAt: USAGE.receivedAt });
+    expect(w[3]).toMatchObject({ remaining: 79, windowDurationMins: 10080, resetsAt: 1_797_192_327, receivedAt: USAGE.receivedAt });
     expect(w[0].scope).toBeUndefined();
     expect(w[2].scope).toBe('specific');
     expect(w[2].resetsAt).toBeNull();
     expect(w[2].label).toContain('Claude and GPT models');
+  });
+
+  it('redondea los porcentajes de Google a enteros sin decimales', () => {
+    const w = googleWindows({
+      receivedAt: 1_796_650_000_000,
+      groups: [
+        { name: 'Gemini Models', general: true, windows: [
+          { id: 'gemini-5h', windowDurationMins: 300, remainingPercent: 41.6, resetsAt: null },
+          { id: 'gemini-weekly', windowDurationMins: 10080, remainingPercent: 72.4, resetsAt: null },
+        ] },
+      ],
+    });
+    expect(w[0]).toMatchObject({ remaining: 42, usedPercent: 58 });
+    expect(w[1]).toMatchObject({ remaining: 72, usedPercent: 28 });
   });
 
   it('la tarjeta resume con los datos de Gemini y tolera lecturas vacías o corruptas', () => {

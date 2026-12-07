@@ -51,9 +51,9 @@ export function Popover({
       const gap = point ? 0 : 8;
       let left = placement.endsWith('end') ? r.right - w : r.left;
       let top = placement.startsWith('top') ? r.top - h - gap : r.bottom + gap;
-      if (top + h > vh - 8) top = r.top - h - gap;
-      if (top < 8) top = Math.min(vh - h - 8, r.bottom + gap);
-      top = Math.max(8, top);
+      if (!placement.startsWith('top') && top + h > vh - 8) top = r.top - h - gap;
+      if (top < 8) top = placement.startsWith('top') ? 8 : Math.min(vh - h - 8, r.bottom + gap);
+      top = Math.max(8, Math.min(top, vh - h - 8));
       left = Math.min(Math.max(8, left), vw - w - 8);
       const above = top < r.top;
       const origin = Math.max(0, Math.min(w, (r.left + r.right) / 2 - left));

@@ -88,6 +88,11 @@ export const useQuota = create<QuotaStore>((set, get) => ({
         const data = await api.googleQuotaRefresh();
         if (manual) await new Promise((resolve) => setTimeout(resolve, Math.max(0, MIN_SPIN_MS - (Date.now() - started))));
         set({ google: { data, error: null, loading: false } });
+        if (data && typeof data === 'object') {
+          void import('./store').then(({ useStore }) => {
+            useStore.setState((st) => ({ settings: { ...st.settings, 'quota.google': data } }));
+          });
+        }
       } catch (e) {
         set((s) => ({ google: { ...s.google, loading: false, error: errorText(e) } }));
       } finally {
