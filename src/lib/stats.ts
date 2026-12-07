@@ -6,15 +6,17 @@
  * cuántos turnos la registraron, para distinguir «0» de «sin dato».
  */
 import type { AgentId } from './types';
+import type { InsightUsageRow } from './insights';
+import { apiCost, rateFor } from './pricing';
 import { PROVIDER_IDS, isProviderId, perProvider } from './providers';
 import { fmt, tr } from '../i18n';
 
 export type Period = '24h' | '7d' | '30d' | 'all';
 export const PERIODS: { id: Period; label: string }[] = [
-  { id: '24h', get label() { return tr('24 horas'); } },
+  { id: '24h', get label() { return tr('24 h'); } },
   { id: '7d', get label() { return tr('7 días'); } },
-  { id: '30d', get label() { return tr('Último mes'); } },
-  { id: 'all', get label() { return tr('Todo el historial'); } },
+  { id: '30d', get label() { return tr('30 días'); } },
+  { id: 'all', get label() { return tr('Todo'); } },
 ];
 
 const HOUR = 3_600_000;
@@ -213,3 +215,239 @@ export function cacheTokens(agg: Agg): Measure {
 
 /** Entrada fresca de un turno cuando solo se conoce la entrada total y la parte en caché. */
 export const freshInput = (input: number | null | undefined, cached: number | null | undefined) => Math.max(0, (input ?? 0) - (cached ?? 0));
+
+export type StatsMetric = 'tokens' | 'cost';
+
+export interface AgentCostSummary {
+  usd: number;
+  withoutCacheUsd: number;
+  savedUsd: number;
+  priced: number;
+}
+
+export interface ApiCostSummary {
+  usd: number;
+  withoutCacheUsd: number;
+  savedUsd: number;
+  priced: number;
+  excluded: number;
+  byAgent: Record<AgentId, AgentCostSummary>;
+}
+
+const emptyAgentCost = (): AgentCostSummary => ({ usd: 0, withoutCacheUsd: 0, savedUsd: 0, priced: 0 });
+
+/**
+ * Resumen orientativo de coste API con ahorro por caché:
+ * compara el coste con tarifas de caché frente a facturar toda la entrada (fresca + caché) como entrada fresca.
+ */
+export function apiCostSummary(rows: readonly InsightUsageRow[]): ApiCostSummary {
+  const byAgent = perProvider(emptyAgentCost);
+  let usd = 0;
+  let withoutCacheUsd = 0;
+  let priced = 0;
+  let excluded = 0;
+
+  for (const row of rows) {
+    const rate = rateFor(row.agent, row.model);
+    const usable = Math.max(0, row.runs - row.partial - row.legacy);
+    const measured = row.freshCount > 0 && row.outputCount > 0;
+    if (!rate || !measured || !usable) {
+      excluded += row.runs;
+      continue;
+    }
+    const fresh = row.freshInputTokens ?? 0;
+    const cacheRead = row.cachedInputTokens ?? 0;
+    const cacheWrite = row.cacheWriteInputTokens ?? 0;
+    const output = row.outputTokens ?? 0;
+
+    const rowUsd = (fresh * rate.input + cacheRead * rate.cachedInput + cacheWrite * rate.cacheWrite + output * rate.output) / 1_000_000;
+    const rowWithoutCacheUsd = ((fresh + cacheRead + cacheWrite) * rate.input + output * rate.output) / 1_000_000;
+
+    usd += rowUsd;
+    withoutCacheUsd += rowWithoutCacheUsd;
+    priced += usable;
+    excluded += row.runs - usable;
+
+    const agentEntry = byAgent[row.agent];
+    agentEntry.usd += rowUsd;
+    agentEntry.withoutCacheUsd += rowWithoutCacheUsd;
+    agentEntry.priced += usable;
+  }
+
+  for (const id of PROVIDER_IDS) {
+    const entry = byAgent[id];
+    entry.savedUsd = Math.max(0, entry.withoutCacheUsd - entry.usd);
+  }
+
+  return {
+    usd,
+    withoutCacheUsd,
+    savedUsd: Math.max(0, withoutCacheUsd - usd),
+    priced,
+    excluded,
+    byAgent,
+  };
+}
+
+/**
+ * Asigna el coste API de cada proveedor a cada intervalo de la serie temporal de forma proporcional
+ * a los tokens efectivos (o por turnos si el proveedor no registró desglose de tokens).
+ */
+export function bucketApiCosts(buckets: readonly Bucket[], cost: ApiCostSummary): Record<AgentId, number>[] {
+  const out = buckets.map(() => perProvider(() => 0));
+  for (const agent of PROVIDER_IDS) {
+    const totalUsd = cost.byAgent[agent].usd;
+    if (totalUsd <= 0) continue;
+
+    const totalTokens = buckets.reduce((sum, b) => sum + usedTokens(b.agents[agent]).value, 0);
+    if (totalTokens > 0) {
+      for (let i = 0; i < buckets.length; i++) {
+        out[i][agent] = totalUsd * (usedTokens(buckets[i].agents[agent]).value / totalTokens);
+      }
+      continue;
+    }
+
+    const totalRuns = buckets.reduce((sum, b) => sum + b.agents[agent].runs, 0);
+    if (totalRuns > 0) {
+      for (let i = 0; i < buckets.length; i++) {
+        out[i][agent] = totalUsd * (buckets[i].agents[agent].runs / totalRuns);
+      }
+    }
+  }
+  return out;
+}
+
+export interface ProviderStat {
+  agent: AgentId;
+  runs: number;
+  completed: number;
+  failed: number;
+  durationMs: number;
+  effectiveTokens: number;
+  freshTokens: number;
+  outputTokens: number;
+  cacheTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  hasTokenData: boolean;
+  apiCostUsd: number | null;
+  savedUsd: number;
+  tokenShare: number;
+  costShare: number;
+  runShare: number;
+}
+
+/** Desglose completo de los tres proveedores a partir de los totales del periodo y el coste API. */
+export function providerBreakdown(sums: Record<AgentId | 'all', Agg>, cost: ApiCostSummary): ProviderStat[] {
+  const totalEffectiveTokens = PROVIDER_IDS.reduce((sum, id) => sum + usedTokens(sums[id]).value, 0);
+  const totalCostUsd = PROVIDER_IDS.reduce((sum, id) => sum + (cost.byAgent[id].priced > 0 ? cost.byAgent[id].usd : 0), 0);
+  const totalRuns = PROVIDER_IDS.reduce((sum, id) => sum + sums[id].runs, 0);
+
+  return PROVIDER_IDS.map((agent) => {
+    const agg = sums[agent];
+    const eff = usedTokens(agg);
+    const cache = cacheTokens(agg);
+    const agentCost = cost.byAgent[agent];
+    const apiCostUsd = agentCost.priced > 0 ? agentCost.usd : null;
+    return {
+      agent,
+      runs: agg.runs,
+      completed: agg.completed,
+      failed: agg.failed,
+      durationMs: agg.duration.value,
+      effectiveTokens: eff.value,
+      freshTokens: agg.fresh.value,
+      outputTokens: agg.output.value,
+      cacheTokens: cache.value,
+      cacheReadTokens: agg.cacheRead.value,
+      cacheWriteTokens: agg.cacheWrite.value,
+      hasTokenData: eff.count > 0 || agg.fresh.count > 0 || agg.output.count > 0,
+      apiCostUsd,
+      savedUsd: agentCost.savedUsd,
+      tokenShare: totalEffectiveTokens > 0 ? (eff.value / totalEffectiveTokens) * 100 : 0,
+      costShare: totalCostUsd > 0 && apiCostUsd != null ? (apiCostUsd / totalCostUsd) * 100 : 0,
+      runShare: totalRuns > 0 ? (agg.runs / totalRuns) * 100 : 0,
+    };
+  });
+}
+
+/** Proveedor principal del periodo según consumo efectivo (desempate por turnos y coste API). */
+export function topProvider(providers: readonly ProviderStat[]): ProviderStat | null {
+  const active = providers.filter((p) => p.runs > 0);
+  if (!active.length) return null;
+  return [...active].sort((a, b) =>
+    b.effectiveTokens - a.effectiveTokens || b.runs - a.runs || (b.apiCostUsd ?? 0) - (a.apiCostUsd ?? 0),
+  )[0];
+}
+
+export interface ModelStat {
+  id: string;
+  agent: AgentId;
+  model: string | null;
+  runs: number;
+  effectiveTokens: number;
+  freshTokens: number;
+  outputTokens: number;
+  cacheTokens: number;
+  hasTokenData: boolean;
+  apiCostUsd: number | null;
+}
+
+/** Desglose por proveedor y modelo, ordenado descendentemente por consumo efectivo (sin caché). */
+export function modelBreakdown(rows: readonly InsightUsageRow[]): ModelStat[] {
+  const groups = new Map<string, InsightUsageRow[]>();
+  for (const row of rows) {
+    const key = JSON.stringify([row.agent, row.model]);
+    const list = groups.get(key);
+    if (list) list.push(row);
+    else groups.set(key, [row]);
+  }
+
+  const out: ModelStat[] = [];
+  for (const [id, items] of groups) {
+    const first = items[0];
+    let runs = 0;
+    let freshTokens = 0;
+    let outputTokens = 0;
+    let cacheRead = 0;
+    let cacheWrite = 0;
+    let freshCount = 0;
+    let outputCount = 0;
+
+    for (const item of items) {
+      runs += item.runs;
+      freshTokens += item.freshInputTokens ?? 0;
+      outputTokens += item.outputTokens ?? 0;
+      cacheRead += item.cachedInputTokens ?? 0;
+      cacheWrite += item.cacheWriteInputTokens ?? 0;
+      freshCount += item.freshCount;
+      outputCount += item.outputCount;
+    }
+
+    const cost = apiCost(items);
+    out.push({
+      id,
+      agent: first.agent,
+      model: first.model,
+      runs,
+      effectiveTokens: freshTokens + outputTokens,
+      freshTokens,
+      outputTokens,
+      cacheTokens: cacheRead + cacheWrite,
+      hasTokenData: freshCount > 0 || outputCount > 0,
+      apiCostUsd: cost.priced > 0 ? cost.usd : null,
+    });
+  }
+
+  return out.sort((a, b) =>
+    b.effectiveTokens - a.effectiveTokens
+    || b.runs - a.runs
+    || (a.model ?? '').localeCompare(b.model ?? ''),
+  );
+}
+
+/** Convierte una fecha ISO `YYYY-MM-DD` al formato compacto `DD/MM/YYYY`. */
+export function formatPricingDate(isoDate: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate.trim());
+  return match ? `${match[3]}/${match[2]}/${match[1]}` : isoDate;
+}

@@ -554,3 +554,25 @@ Commits sobre `dee753b` en `feat/duovra-1.0.19`: `144232f` (Bloque 1), `48e5edd`
   - `cargo test --manifest-path src-tauri/Cargo.toml --lib -- agents::shared_context agents::claude_quota agents::insights db::insights`: `22` pruebas ejecutadas, `22` en verde (`0` fallos).
   - `SCHEMA_VERSION` en `src-tauri/src/db.rs`: sin cambios (`2`).
   - Candidato aislado recompilado (`node scripts/tauri.mjs build --debug --no-bundle --config output/candidate-1.0.19/candidate.tauri.conf.json`) y copiado a `output/candidate-1.0.19/duovra-1.0.19-candidato.exe` (`445 574 160` bytes).
+
+---
+
+## Rework visual de la sección de Estadísticas (1.0.19)
+
+Realizado sobre `37708f1` en `feat/duovra-1.0.19`:
+
+- **Métricas y agregaciones (`src/lib/stats.ts`):**
+  - Etiquetas compactas de periodo (`24 h`, `7 días`, `30 días`, `Todo`).
+  - `apiCostSummary` y `bucketApiCosts`: cálculo orientativo del equivalente en tarifa API por proveedor y por intervalo, junto con el **ahorro estimado por uso de caché** frente a facturar toda la entrada como fresca.
+  - `providerBreakdown`, `topProvider`, `modelBreakdown` y `formatPricingDate`: reparto por proveedor (`claude`, `codex`, `google`) excluyendo la caché de los tokens efectivos, identificación del proveedor líder y ordenación de modelos por consumo efectivo.
+- **Rediseño visual y UX (`src/components/settings/UsageDashboard.tsx`, `src/styles/settings.css`, `src/i18n/en.ts`):**
+  - **Cabecera compacta:** selector de periodo y conmutador segmentado entre `Tokens efectivos` y `Coste API ($)` + refresco.
+  - **Fila de 4 KPIs:** Tokens efectivos (con mini barra entrada fresca vs salida), Equivalente en tarifa API (badge `Orientativo` y desplegable bajo demanda con la tabla de tarifas fechada `07/12/2026` y fuentes oficiales), Ahorro por caché (con caché informada aparte) y Turnos registrados (con badge del proveedor principal usando `ProviderLogo`).
+  - **Gráfica SVG nativa interactiva (`EvolutionChart`):** barras apiladas por periodo con colores de `Claude`, `Codex` y `Google`, rejilla horizontal sutil, ejes limpios, tooltip accesible por ratón y teclado (`ArrowLeft`/`ArrowRight`/`Home`/`End`/`Escape`), tabla colapsable por intervalo y estado vacío cuidado.
+  - **Comparativa por proveedor y desglose por modelos:** barra segmentada global de reparto porcentual, filas por proveedor con barra proporcional entrada fresca vs salida (sin caché), tokens de caché aparte y equivalente API; listado de modelos ordenado por consumo efectivo con barra relativa, turnos, tokens efectivos y coste API estimado.
+  - **Estilos con tokens de Duovra:** sin colores fijos ni librerías externas, adaptable a temas oscuros/claros y `@container` responsivo (`<= 640 px` y `<= 420 px`), con traducción completa `es`/`en`.
+- **Verificación tras el rework:**
+  - `npm run typecheck`: OK (`0` errores).
+  - `npx vitest run`: `95` archivos, `637` pruebas en verde (incluye `src/lib/stats.test.ts` con `13` pruebas, `src/components/settings/UsageDashboard.test.tsx` con `5` pruebas e `src/i18n/i18n.test.ts` con `11` pruebas).
+  - `SCHEMA_VERSION` en `src-tauri/src/db.rs`: sin cambios (`2`).
+  - Candidato aislado recompilado (`node scripts/tauri.mjs build --debug --no-bundle --config output/candidate-1.0.19/candidate.tauri.conf.json`) y actualizado en `output/candidate-1.0.19/duovra-1.0.19-candidato.exe` (`445 578 768` bytes).
