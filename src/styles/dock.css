@@ -114,7 +114,7 @@
 .halo-orb[data-active] .halo-bg { stroke: rgb(238 240 236 / .2); }
 .halo-orb svg { overflow: visible; display: block; width: var(--halo-size); height: var(--halo-size); }
 .halo-bg { fill: #0b0d10; stroke: rgb(238 240 236 / .07); stroke-width: 1; }
-.halo-track { fill: none; stroke: rgb(238 240 236 / .085); }
+.halo-track { fill: none; stroke: rgb(238 240 236 / .085); transition: stroke var(--motion-quick) var(--motion-ease); }
 .halo-track-inner { stroke: rgb(238 240 236 / .07); }
 .halo-ring { fill: none; stroke-linecap: round; stroke: var(--halo-tone); transition: stroke-dasharray 420ms var(--p-ease-out), stroke var(--motion-quick) var(--motion-ease); }
 .halo-ring[data-tone='ok'] { --halo-tone: var(--success); }
@@ -127,18 +127,22 @@
 .halo-orb[data-agent='claude'] .halo-glyph { color: #d97757; }
 .halo-orb[data-agent='codex'] .halo-glyph { color: #eef0ec; }
 
-/* Sin datos, consultando o con error: anillos punteados y glifo apagado. */
-.halo-orb:is([data-state='empty'], [data-state='loading'], [data-state='error']) .halo-track { stroke-dasharray: 2 3.2; stroke: rgb(238 240 236 / .16); }
+/* Sin datos, consultando, con error o cuota agotada/bloqueada: anillo discontinuo con marcas radiales. */
+.halo-orb:is([data-state='empty'], [data-state='loading'], [data-state='error']) .halo-track,
+.halo-orb .halo-track[data-dashed] {
+  stroke-dasharray: 2 3.2;
+  stroke: rgb(238 240 236 / .16);
+}
 .halo-orb:is([data-state='empty'], [data-state='loading'], [data-state='error']) .halo-glyph { opacity: .5; }
 .halo-orb[data-state='error'] .halo-track:not(.halo-track-inner) { stroke: color-mix(in srgb, var(--danger) 55%, transparent); }
 /* Desactualizado: progreso en gris, sin resplandor, con una marca ámbar. */
 .halo-orb[data-state='stale'] .halo-ring { --halo-tone: rgb(238 240 236 / .34); filter: none; }
 .halo-flag { position: absolute; top: 1px; right: 1px; width: 8px; height: 8px; border-radius: 50%; background: var(--warning); box-shadow: 0 0 0 2px rgb(13 15 18); }
 
-:root[data-intensity='reduced'] :is(.halo-ring, .dock-btn, .halo-orb) { transition-duration: 0ms; }
+:root[data-intensity='reduced'] :is(.halo-ring, .halo-track, .dock-btn, .halo-orb) { transition-duration: 0ms; }
 :root[data-intensity='reduced'] .halo-ring-main { filter: none; }
 @media (prefers-reduced-motion: reduce) {
-  :is(.halo-ring, .dock-btn, .halo-orb) { transition-duration: 0ms; }
+  :is(.halo-ring, .halo-track, .dock-btn, .halo-orb) { transition-duration: 0ms; }
   :is(.dock-btn, .halo-orb):active { transform: none; }
 }
 

@@ -81,7 +81,7 @@ describe('Halo conserva precisión e identidad de cuota', () => {
     expect(card).toContain('72 % restante');
   });
 
-  it('aplica patrón de rayas verticales cuando una ventana está agotada en Claude, Codex y Google', () => {
+  it('unifica el anillo discontinuo con marcas radiales cuando una ventana está agotada, bloqueada o sin lectura en Claude, Codex y Google', () => {
     const now = Date.now();
     const future = Math.floor((now + 3600_000) / 1000);
     useStore.setState({
@@ -91,18 +91,50 @@ describe('Halo conserva precisión e identidad de cuota', () => {
         { agent: 'google', installed: true, path: 'agy', version: '1.5.25' },
       ] as never,
       settings: {
+        // Claude: 5h agotada (0 % restante), semanal activa (70 % restante)
         'quota.claude': { default: { accountId: null, accountLabel: null, receivedAt: now, windows: { five_hour: { usedPercent: 100, resetsAt: future }, seven_day: { usedPercent: 30, resetsAt: future + 86400 } } } },
-        'quota.google': { receivedAt: now, groups: [{ name: 'Gemini Models', general: true, windows: [{ id: 'gemini-5h', windowDurationMins: 300, remainingPercent: 0, resetsAt: future }, { id: 'gemini-weekly', windowDurationMins: 10080, remainingPercent: 50, resetsAt: future + 86400 }] }] },
+        // Google: 5h activa (50 % restante), semanal agotada (0 % restante -> bloqueo semanal)
+        'quota.google': { receivedAt: now, groups: [{ name: 'Gemini Models', general: true, windows: [{ id: 'gemini-5h', windowDurationMins: 300, remainingPercent: 50, resetsAt: future }, { id: 'gemini-weekly', windowDurationMins: 10080, remainingPercent: 0, resetsAt: future + 86400 }] }] },
       },
       accountChanges: {},
     });
     useQuota.setState({
+      // Codex: 5h agotada (0 % restante), semanal activa (80 % restante)
       codex: { ...originalQuota.codex, accountId: null, data: { primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: future }, secondary: { usedPercent: 20, windowDurationMins: 10080, resetsAt: future + 86400 } } },
     });
     const html = renderToStaticMarkup(<QuotaOrbs />);
-    for (const agent of ['claude', 'codex', 'google']) {
-      expect(html).toContain(`id="halo-stripes-${agent}"`);
-      expect(html).toContain(`url(#halo-stripes-${agent})`);
+    expect(html).not.toContain('halo-stripes-');
+    expect(html).not.toContain('<pattern');
+
+    const orbs = html.split('<button ').slice(1);
+    expect(orbs).toHaveLength(3);
+    for (const orb of orbs) {
+      expect(orb).toContain('data-exhausted="true"');
+      expect(orb).toContain('data-dashed="true"');
+      expect(orb).toContain('stroke-dasharray="2 3.2"');
+    }
+
+    // Claude y Codex tienen 5h agotada y semanal activa: exactamente un halo-ring activo y un track agotado
+    const claudeOrb = orbs.find((o) => o.includes('data-agent="claude"'))!;
+    const codexOrb = orbs.find((o) => o.includes('data-agent="codex"'))!;
+    const googleOrb = orbs.find((o) => o.includes('data-agent="google"'))!;
+    expect(claudeOrb.match(/class="halo-ring/g)?.length).toBe(1);
+    expect(codexOrb.match(/class="halo-ring/g)?.length).toBe(1);
+    // Google tiene bloqueo semanal (semanal=0%): ambos anillos quedan bloqueados/discontinuos sin halo-ring
+    expect(googleOrb).toContain('data-blocked="true"');
+    expect(googleOrb.match(/data-dashed="true"/g)?.length).toBe(2);
+    expect(googleOrb.match(/class="halo-ring/g)).toBeNull();
+
+    // Sin lectura disponible en los 3 proveedores: ambos anillos llevan marcas radiales discontinuas
+    useStore.setState({ settings: {}, accountChanges: {} });
+    useQuota.setState({ codex: { ...originalQuota.codex, accountId: null, data: null } });
+    const emptyHtml = renderToStaticMarkup(<QuotaOrbs />);
+    const emptyOrbs = emptyHtml.split('<button ').slice(1);
+    expect(emptyOrbs).toHaveLength(3);
+    for (const orb of emptyOrbs) {
+      expect(orb.match(/data-dashed="true"/g)?.length).toBe(2);
+      expect(orb.match(/stroke-dasharray="2 3\.2"/g)?.length).toBe(2);
+      expect(orb).not.toContain('class="halo-ring');
     }
   });
 });

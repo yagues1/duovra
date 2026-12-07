@@ -158,7 +158,8 @@ function HaloOrb({ agent, summary, detail }: { agent: AgentId; summary: QuotaSum
   const showData = summary.windows.length > 0;
   const outerExhausted = !!(showData && outer && windowBlocked(outer, summary));
   const innerExhausted = !!(showData && inner && windowBlocked(inner, summary));
-  const stripeId = `halo-stripes-${agent}`;
+  const outerDashed = !showData || !outer || outerExhausted;
+  const innerDashed = !showData || !inner || innerExhausted;
   const geminiId = `halo-gemini-${agent}`;
   return (
     <>
@@ -166,20 +167,20 @@ function HaloOrb({ agent, summary, detail }: { agent: AgentId; summary: QuotaSum
         data-tone={showData ? summary.tone ?? undefined : undefined} aria-label={label} data-tip={label} data-tip-side="right"
         aria-haspopup="dialog" aria-expanded={open} data-active={open || undefined} onClick={() => setOpen((o) => !o)}>
         <svg viewBox="0 0 56 56" className="halo-svg" aria-hidden focusable="false">
-          <defs>
-            <pattern id={stripeId} width="3.2" height="6" patternUnits="userSpaceOnUse">
-              <rect width="3.2" height="6" fill="rgb(156 159 163 / .18)" />
-              <rect width="1.5" height="6" fill="var(--quota-exhausted)" />
-            </pattern>
-            {agent === 'google' && <GeminiLogoDefs id={geminiId} />}
-          </defs>
+          {agent === 'google' && (
+            <defs>
+              <GeminiLogoDefs id={geminiId} />
+            </defs>
+          )}
           <circle className="halo-bg" cx="28" cy="28" r="27" />
           <circle className="halo-track" cx="28" cy="28" r={OUTER_R} strokeWidth="4"
             data-exhausted={outerExhausted || undefined}
-            style={outerExhausted ? { stroke: `url(#${stripeId})` } : undefined} />
+            data-dashed={outerDashed || undefined}
+            strokeDasharray={outerDashed ? '2 3.2' : undefined} />
           <circle className="halo-track halo-track-inner" cx="28" cy="28" r={INNER_R} strokeWidth="1.6"
             data-exhausted={innerExhausted || undefined}
-            style={innerExhausted ? { stroke: `url(#${stripeId})` } : undefined} />
+            data-dashed={innerDashed || undefined}
+            strokeDasharray={innerDashed ? '2 3.2' : undefined} />
           {showData && outer && <Ring r={OUTER_R} c={OUTER_C} width={4} w={outer} blocked={outerExhausted} main />}
           {showData && inner && <Ring r={INNER_R} c={INNER_C} width={1.6} w={inner} blocked={innerExhausted} />}
           <g className="halo-glyph" transform="translate(17.2 17.2) scale(.9)">
