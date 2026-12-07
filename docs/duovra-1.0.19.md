@@ -1,6 +1,6 @@
 # Duovra 1.0.19 — Preparación e investigación técnica (Fases 1 y 2)
 
-Estado: **Fase 3 completada en `feat/duovra-1.0.19`.** Pendiente de validación manual en el candidato aislado `1.0.19`.
+Estado: **Fase 3 y correcciones post-revisión completadas en `feat/duovra-1.0.19`.** Candidato aislado `1.0.19` recompilado para verificación manual.
 Fecha: 7 de diciembre de 2026.
 
 Convención: **[V]** = verificado en el código o en este equipo (con evidencia `ruta:línea` o comando ejecutado). **[D]** = documentación oficial externa leída, no comprobada localmente. **[H]** = hipótesis o inferencia pendiente de comprobar.
@@ -504,3 +504,32 @@ Commits de cierre en `feat/duovra-1.0.19`: `009b75c` (Google `agy 1.5.25`, Orche
   - `npx vitest run`: `93` archivos, `617` pruebas en verde.
   - `node scripts/release/release-notes.mjs check`: `CHANGELOG.md sincronizado (9 versiones bilingües)`.
   - `node --test scripts/release/release-notes.test.mjs`: `5/5` en verde.
+
+---
+
+## Correcciones post-revisión del candidato 1.0.19
+
+Commits sobre `d105d3e` en `feat/duovra-1.0.19`: `2ee6682` (Bloque 1), `70ebbf7` (Bloque 2), `18c7837` (Bloque 3) y `bfbf671` (Bloque 4).
+
+- **Bloque 1 — Mascota Nexo en estado activo (`2ee6682`):**
+  - `src/components/shell/Background.tsx`, `src/components/mascot/engine/characters.ts`, `src/styles/mascot.css`: se preserva el tinte violeta azulado de Nexo (`google`, matiz `246`) en fondo, núcleo interior y aura durante turnos activos, evitando que caiga al amarillo/ámbar de `accentLight`.
+- **Bloque 2 — Esferas de cuota, tarjetas y latencia de Claude (`70ebbf7`):**
+  - `src/components/shell/HaloQuota.tsx`, `src/state/quota.ts`, `src/state/store.ts`: hidratación inmediata de la esfera de Google al arranque desde `settings['quota.google']` sin bloquear el renderizado esperando a la detección de `agy`.
+  - `src/components/shell/HaloQuota.tsx`, `src/styles/dock.css`: patrón SVG de rayas verticales (`#halo-stripes-*`) aplicado en los anillos agotados (`0 %` o bloqueo semanal) de Claude, Codex y Google en lugar de gris sólido.
+  - `src/lib/quota.ts`, `src-tauri/src/agents/google.rs`: redondeo a porcentajes enteros (`Math.round` / `.round() as i64`) en esfera, tarjeta y tooltip de Google.
+  - `src/components/ui/ProviderLogo.tsx`, `src/components/duo/DuoConfigPanel.tsx`: glifo oficial de Gemini con sus 4 colores de marca (`#4285F4`, `#EA4335`, `#FBBC04`, `#34A853`).
+  - `src/styles/dock.css`, `src/components/ui/Popover.tsx`, `src/components/shell/HaloQuota.tsx`: botón de refresco en `QuotaCard` sin desplazamiento ni animación en reposo, y apertura uniforme (`placement="top-start"`, anclaje desde la base de la esfera junto al Dock).
+  - `src-tauri/src/agents/claude_quota.rs`: retirada de spawns duplicados de `claude auth status` (`identity()`), retorno inmediato al recibir el `control_response` JSON de `get_usage`, `CLOSE_GRACE` reducido a `400 ms` y limpieza asíncrona del árbol del proceso hijo y directorio temporal.
+- **Bloque 3 — Contexto en vivo para Claude y Google (`18c7837`):**
+  - `src-tauri/src/agents/claude.rs`, `src-tauri/src/agents/insights.rs`: emisión incremental en vivo de `contextTokens`, `contextWindow`, `outputTokens` y `lastInputTokens` desde `stream_event` (`message_start` y `message_delta`) antes de `result`.
+  - `src-tauri/src/agents/google.rs`: extracción tolerante de métricas de uso en vivo desde `init` / `step_update` y cálculo de `contextTokens` / `contextWindow` en `result`.
+  - `src/components/context/ContextIndicator.tsx`, `src/components/panel/TurnInsights.tsx`, `src/dev/mockTauri.ts`: renderizado en vivo del indicador de contexto y detalle en Workbench.
+- **Bloque 4 — Persistencia y visualización de Estadísticas de Google (`bfbf671`):**
+  - `src-tauri/src/db/insights.rs`: trigger `run_insights_insert` ampliado a `('claude','codex','google')` e idempotencia (`ensure_google_insights`) que actualiza el trigger en bases existentes y recupera turnos previos de `google` sin incrementar `SCHEMA_VERSION` (permanece en `2`).
+  - `src/components/settings/UsageDashboard.tsx`, `src/i18n/en.ts`: gráfico y tabla de Estadísticas ampliados a los tres proveedores (`claude`, `codex`, `google`), excluyendo caché del total visual e incluyendo su equivalente en tarifa API.
+- **Verificación tras las correcciones:**
+  - `npm run typecheck`: OK (`0` errores).
+  - `npx vitest run`: `94` archivos, `622` pruebas en verde (incluye `Mascot.test.tsx`, `HaloQuota.test.tsx`, `google.test.ts`, `context.test.ts` y `UsageDashboard.test.tsx`).
+  - `cargo test --manifest-path src-tauri/Cargo.toml --lib -- agents::claude_quota agents::claude agents::google agents::insights db::insights`: `36` pruebas ejecutadas, `36` en verde (`0` fallos).
+  - `SCHEMA_VERSION` en `src-tauri/src/db.rs`: sin cambios (`2`).
+  - Candidato aislado recompilado (`--debug --no-bundle --config output/candidate-1.0.19/candidate.tauri.conf.json`) y actualizado en `output/candidate-1.0.19/duovra-1.0.19-candidato.exe`.
