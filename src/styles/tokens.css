@@ -44,6 +44,7 @@
   --warning: #e8bf7f;
   --agent-claude: #eba37e;
   --agent-codex: #83d4e1;
+  --agent-google: #9ea8f0;
   --focus-outline-width: 2px;
   --shadow-pop: 0 14px 34px -10px rgb(0 0 0 / .8), 0 2px 6px -2px rgb(0 0 0 / .6);
   --shadow-float: var(--shadow-pop);

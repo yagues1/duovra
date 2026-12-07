@@ -90,7 +90,8 @@ impl Studio {
         if target.config_dir.as_deref().is_some_and(|dir| !Path::new(dir).is_dir()) {
             bail!("La carpeta de la cuenta «{}» ya no está disponible.", target.label);
         }
-        if agent == "codex" {
+        let provider = crate::provider::Provider::runnable(agent)?;
+        if provider == crate::provider::Provider::Codex {
             let server = self.codex_server_for(target.config_dir.clone()).await?;
             let account = server.request("account/read", json!({ "refreshToken": false })).await?;
             let account = &account["account"];

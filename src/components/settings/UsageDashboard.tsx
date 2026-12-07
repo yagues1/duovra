@@ -4,6 +4,7 @@ import { AGENT_NAME, fmtDuration, fmtTokens } from '../../lib/format';
 import { groupBy, insightCost, insightNumber, totalUsage, type InsightUsageRow, type UsageScope } from '../../lib/insights';
 import { api, errorText } from '../../lib/ipc';
 import type { AgentId, UsageRow } from '../../lib/types';
+import { PROVIDER_IDS, perProvider } from '../../lib/providers';
 import { useStore } from '../../state/store';
 import { Segmented } from '../ui/Controls';
 import {
@@ -12,7 +13,9 @@ import {
 } from '../../lib/stats';
 import { fmt, tr } from '../../i18n';
 
+/** Proveedores mostrados: los ejecutables y, solo si hay datos, el resto (p. ej. Google importado). */
 const AGENTS: AgentId[] = ['claude', 'codex'];
+const visibleAgents = (sums: Record<AgentId | 'all', Agg>): AgentId[] => PROVIDER_IDS.filter((id) => AGENTS.includes(id) || sums[id].runs > 0);
 const PERIOD_DAYS: Record<Period, UsageScope['days'] | 1> = { '24h': 1, '7d': 7, '30d': 30, all: null };
 const periodEmpty = (p: Period) => ({ '24h': tr('Sin actividad en las últimas 24 horas'), '7d': tr('Sin actividad en los últimos 7 días'), '30d': tr('Sin actividad en los últimos 30 días'), all: tr('Sin actividad en todo el historial') })[p];
 const TOKEN_PARTS = [
@@ -233,16 +236,17 @@ function niceMax(value: number) {
 /** Comparación directa: turnos, tiempo y tokens de cada agente, a la misma escala por fila. */
 function AgentComparison({ sums }: { sums: Record<AgentId | 'all', Agg> }) {
   const rows: { label: string; values: Record<AgentId, number>; format: (n: number) => string }[] = [
-    { label: tr('Turnos'), values: { claude: sums.claude.runs, codex: sums.codex.runs }, format: insightNumber },
-    { label: tr('Tiempo'), values: { claude: sums.claude.duration.value, codex: sums.codex.duration.value }, format: (n) => n ? fmtDuration(n) : '—' },
-    { label: tr('Tokens'), values: { claude: usedTokens(sums.claude).value, codex: usedTokens(sums.codex).value }, format: (n) => n ? fmtTokens(n) : '—' },
+    { label: tr('Turnos'), values: perProvider((id) => sums[id].runs), format: insightNumber },
+    { label: tr('Tiempo'), values: perProvider((id) => sums[id].duration.value), format: (n) => n ? fmtDuration(n) : '—' },
+    { label: tr('Tokens'), values: perProvider((id) => usedTokens(sums[id]).value), format: (n) => n ? fmtTokens(n) : '—' },
   ];
   return <div className="stats-compare">
     {rows.map((row) => {
-      const max = Math.max(1, row.values.claude, row.values.codex);
+      const shown = visibleAgents(sums);
+      const max = Math.max(1, ...shown.map((id) => row.values[id]));
       return <div key={row.label} className="stats-compare-row">
         <span className="stats-compare-label">{row.label}</span>
-        {AGENTS.map((agent) => <div key={agent} className="stats-hbar" title={`${AGENT_NAME[agent]} · ${row.format(row.values[agent])}`}>
+        {shown.map((agent) => <div key={agent} className="stats-hbar" title={`${AGENT_NAME[agent]} · ${row.format(row.values[agent])}`}>
           <span className="stats-hbar-name">{AGENT_NAME[agent]}</span>
           <span className="stats-hbar-track"><span data-series={agent} style={{ width: `${(row.values[agent] / max) * 100}%` }} /></span>
           <span className="stats-hbar-value">{row.format(row.values[agent])}</span>
@@ -255,11 +259,12 @@ function AgentComparison({ sums }: { sums: Record<AgentId | 'all', Agg> }) {
 /** Desglose de tokens por agente: cuatro partidas con leyenda y cifras; la entrada no se duplica. */
 function TokenBars({ sums }: { sums: Record<AgentId | 'all', Agg> }) {
   const partsTotal = (agg: Agg) => TOKEN_PARTS.reduce((sum, part) => sum + agg[part.key].value, 0);
-  const max = Math.max(1, ...AGENTS.map((agent) => partsTotal(sums[agent])));
+  const shown = visibleAgents(sums);
+  const max = Math.max(1, ...shown.map((agent) => partsTotal(sums[agent])));
   const any = TOKEN_PARTS.some((part) => sums.all[part.key].count > 0);
   if (!any) return <p className="insight-note">{tr('Los proveedores no comunicaron tokens en este periodo.')}</p>;
   return <div className="stats-tokens">
-    {AGENTS.map((agent) => {
+    {shown.map((agent) => {
       const agg = sums[agent];
       const total = partsTotal(agg);
       return <div key={agent} className="stats-token-row">

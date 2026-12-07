@@ -179,6 +179,8 @@ const NATIVE: Record<AgentId, Native[]> = {
     { providerName: 'thread/goal/set', name: '/goal', description: null, capability: 'goals', action: 'protocol', args: [{ name: 'objetivo', required: true }], when: { idle: true, running: true }, requiresConfirmation: true, consumesCredits: true, integrated: false },
     { providerName: 'turn/interrupt', name: '/stop', description: null, capability: 'interrupt', action: 'protocol', args: [], when: { idle: false, running: true }, requiresConfirmation: false, consumesCredits: false, integrated: true },
   ],
+  // Google (Antigravity) sin adaptador: sin operaciones nativas hasta el Bloque B.
+  google: [],
 };
 
 const usable = (c: Capability | undefined) => c?.status === 'supported' || c?.status === 'experimental';

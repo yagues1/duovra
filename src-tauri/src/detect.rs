@@ -8,10 +8,8 @@ use std::time::Duration;
 use crate::util::hidden_command;
 
 fn binary_name(agent: &str) -> &'static str {
-    match agent {
-        "claude" => "claude",
-        _ => "codex",
-    }
+    // Un identificador desconocido no se resuelve a la CLI de otro proveedor.
+    crate::provider::Provider::parse(agent).map_or("", |p| p.binary())
 }
 
 /// Rutas habituales de instalación en Windows, por si la aplicación se abre sin el PATH del usuario.
@@ -29,7 +27,12 @@ fn candidates(agent: &str) -> Vec<PathBuf> {
                 v.push(r.join("npm").join("claude.cmd"));
             }
         }
-        _ => {
+        "google" => {
+            if let Some(l) = &local {
+                v.push(l.join("agy").join("bin").join("agy.exe"));
+            }
+        }
+        "codex" => {
             if let Some(l) = &local {
                 v.push(l.join("Programs").join("OpenAI").join("Codex").join("bin").join("codex.exe"));
             }
@@ -37,6 +40,7 @@ fn candidates(agent: &str) -> Vec<PathBuf> {
                 v.push(r.join("npm").join("codex.cmd"));
             }
         }
+        _ => {}
     }
     v
 }

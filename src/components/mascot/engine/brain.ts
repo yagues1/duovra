@@ -29,6 +29,8 @@ const PERSONALITY: Record<AgentId, Personality> = {
   // Curiosidad: muelles blandos, mirada errante, inclinación de cabeza.
   claude: { k: 115, c: 15, gazeK: 300, gazeC: 19, breath: 3.9, breathAmp: 1, sway: 1.25, tilt: 1.3, wander: 1.35, blink: [2.4, 5.6], double: .22, saccade: [.7, 2.2] },
   // Precisión: muelles firmes, sacádicos rápidos, mirada «a rejilla».
+  // Provisional hasta que exista la mascota de Google (Bloque B): reutiliza el temperamento de Codex.
+  google: { k: 210, c: 25, gazeK: 520, gazeC: 30, breath: 3.2, breathAmp: .75, sway: .55, tilt: .7, wander: .8, blink: [3, 6.4], double: .1, saccade: [.45, 1.5] },
   codex: { k: 210, c: 25, gazeK: 520, gazeC: 30, breath: 3.2, breathAmp: .75, sway: .55, tilt: .7, wander: .8, blink: [3, 6.4], double: .1, saccade: [.45, 1.5] },
 };
 

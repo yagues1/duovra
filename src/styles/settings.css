@@ -307,9 +307,10 @@
 }
 
 /* ── Estadísticas: colores de serie validados para la superficie oscura (dataviz) ── */
-.settings-content { --series-claude: #d0703f; --series-codex: #2b9fb8; --series-fresh: #3987e5; --series-cacheRead: #199e70; --series-cacheWrite: #c98500; --series-output: #d55181; }
+.settings-content { --series-claude: #d0703f; --series-codex: #2b9fb8; --series-google: #6d78d6; --series-fresh: #3987e5; --series-cacheRead: #199e70; --series-cacheWrite: #c98500; --series-output: #d55181; }
 [data-series='claude'] { --series: var(--series-claude); }
 [data-series='codex'] { --series: var(--series-codex); }
+[data-series='google'] { --series: var(--series-google); }
 [data-series='fresh'] { --series: var(--series-fresh); }
 [data-series='cacheRead'] { --series: var(--series-cacheRead); }
 [data-series='cacheWrite'] { --series: var(--series-cacheWrite); }

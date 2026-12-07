@@ -1,7 +1,7 @@
 import type { Permissions } from './permissions';
 // Tipos compartidos con el backend (src-tauri). Los nombres siguen el JSON en camelCase.
 
-export type AgentId = 'claude' | 'codex';
+export type AgentId = 'claude' | 'codex' | 'google';
 
 export interface Project {
   id: string;

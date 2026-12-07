@@ -1,7 +1,8 @@
 import type { AgentId } from './types';
 import { fmt, tr } from '../i18n';
+import { PROVIDERS } from './providers';
 
-export const AGENT_NAME: Record<AgentId, string> = { claude: 'Claude Code', codex: 'Codex' };
+export const AGENT_NAME: Record<AgentId, string> = { claude: PROVIDERS.claude.name, codex: PROVIDERS.codex.name, google: PROVIDERS.google.name };
 
 export function effortLabel(e: string | null | undefined): string {
   if (!e) return tr('Predeterminado');

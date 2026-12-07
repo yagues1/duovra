@@ -225,6 +225,7 @@ function createFlujo(): Character {
 }
 
 export function createCharacter(agent: AgentId): Character {
+  // Google reutiliza Flujo hasta que el Bloque B aporte su mascota propia.
   return agent === 'claude' ? createAura() : createFlujo();
 }
 

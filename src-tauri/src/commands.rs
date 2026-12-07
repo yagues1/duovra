@@ -257,7 +257,7 @@ pub async fn agent_account(studio: S<'_>, agent: String, account_id: Option<Stri
             let status = claude::auth_status_for(&studio, target.config_dir.as_deref()).await.map_err(e)?;
             Ok(json!({ "status": status }))
         }
-        _ => Err("Agente desconocido".into()),
+        other => crate::provider::Provider::runnable(other).map(|_| json!(null)).map_err(e),
     }
 }
 
@@ -278,7 +278,7 @@ pub async fn start_login(studio: S<'_>, agent: String, account_id: Option<String
             claude::open_login_terminal(&studio, target.config_dir.as_deref()).map_err(e)?;
             Ok(json!({ "terminal": true }))
         }
-        _ => Err("Agente desconocido".into()),
+        other => crate::provider::Provider::runnable(other).map(|_| json!(null)).map_err(e),
     }
 }
 

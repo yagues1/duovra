@@ -62,6 +62,7 @@ button.bubble-file:hover { background: var(--surface-hover); }
   column-gap: 14px;
 }
 .turn[data-agent='claude'] { --agent: var(--agent-claude); --agent-rgb: 244 176 143; }
+.turn[data-agent='google'] { --agent: var(--agent-google); --agent-rgb: 158 168 240; }
 .turn-gutter {
   grid-column: 1;
   grid-row: 1 / 3;

@@ -64,9 +64,7 @@ pub fn iso_ms(text: &str) -> Option<i64> {
 
 impl Studio {
     fn import_config_dir(&self, target: &ImportTarget) -> Result<Option<String>> {
-        if !crate::agents::AGENTS.contains(&target.agent.as_str()) {
-            bail!("Agente desconocido: {}", target.agent);
-        }
+        crate::provider::Provider::runnable(&target.agent)?;
         match &target.account_id {
             None => Ok(None),
             Some(id) => {

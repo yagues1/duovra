@@ -48,12 +48,14 @@ pub struct Registry {
     entries: Mutex<HashMap<String, Entry>>,
     /// Datos estáticos del binario (esquema de Codex, `--help` de Claude) por huella del ejecutable.
     binaries: Mutex<HashMap<String, Value>>,
-    gates: [tokio::sync::Mutex<()>; 2],
+    gates: [tokio::sync::Mutex<()>; 3],
 }
 
 impl Registry {
     fn gate(&self, agent: &str) -> &tokio::sync::Mutex<()> {
-        &self.gates[usize::from(agent == "codex")]
+        // Un identificador desconocido no comparte el cerrojo de Claude: usa el de Google (sin adaptador).
+        let provider = crate::provider::Provider::parse(agent).unwrap_or(crate::provider::Provider::Google);
+        &self.gates[provider.index()]
     }
 
     /// Obliga a confirmar de nuevo, sin borrar el último dato válido.
@@ -105,11 +107,12 @@ fn fingerprint(studio: &Studio, agent: &str, target: super::queue::ProviderTarge
 }
 
 async fn fetch_catalog(studio: &Arc<Studio>, agent: &str, fp: &Fingerprint) -> Result<Value> {
-    if agent == "codex" {
-        let server = studio.codex_server_for(fp.config_dir.clone()).await?;
-        codex::models_on(&server).await
-    } else {
-        claude::cli_info_for(studio, fp.config_dir.as_deref()).await
+    match crate::provider::Provider::runnable(agent)? {
+        crate::provider::Provider::Codex => {
+            let server = studio.codex_server_for(fp.config_dir.clone()).await?;
+            codex::models_on(&server).await
+        }
+        _ => claude::cli_info_for(studio, fp.config_dir.as_deref()).await,
     }
 }
 
@@ -171,6 +174,9 @@ pub fn catalog_resolution(studio: &Studio, agent: &str, config_dir: Option<&str>
 // ---------- Informe completo (Ajustes) ----------
 
 pub async fn report(studio: &Arc<Studio>, agent: &str, refresh: bool, target: super::queue::ProviderTarget) -> Value {
+    if let Err(error) = crate::provider::Provider::runnable(agent) {
+        return json!({ "installation": { "agent": agent, "error": error.to_string() } });
+    }
     let checked = now_ms();
     let (entry, stale, error, fp) = match entry_for(studio, agent, refresh, target).await {
         Ok(found) => found,

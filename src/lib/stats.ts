@@ -6,6 +6,7 @@
  * cuántos turnos la registraron, para distinguir «0» de «sin dato».
  */
 import type { AgentId } from './types';
+import { PROVIDER_IDS, isProviderId, perProvider } from './providers';
 import { fmt, tr } from '../i18n';
 
 export type Period = '24h' | '7d' | '30d' | 'all';
@@ -162,22 +163,22 @@ export function buildSeries(rows: TimelineRow[], period: Period, now: number): {
   const buckets: Bucket[] = [];
   const index = new Map<number, Bucket>();
   for (let t = startAt; t <= end && buckets.length < 2000; t = step(t, grain)) {
-    const bucket = { start: t, agents: { claude: emptyAgg(), codex: emptyAgg() } };
+    const bucket = { start: t, agents: perProvider(emptyAgg) };
     buckets.push(bucket);
     index.set(t, bucket);
   }
   for (const row of rows) {
     // Cada intervalo UTC de 15 minutos pertenece a una única hora y un único día locales.
     const bucket = index.get(align(row.bucket, grain));
-    if (bucket && (row.agent === 'claude' || row.agent === 'codex')) addRow(bucket.agents[row.agent], row);
+    if (bucket && isProviderId(row.agent)) addRow(bucket.agents[row.agent], row);
   }
   return { grain, buckets };
 }
 
 export function totals(buckets: Bucket[]): Record<AgentId | 'all', Agg> {
-  const out = { claude: emptyAgg(), codex: emptyAgg(), all: emptyAgg() };
+  const out = { ...perProvider(emptyAgg), all: emptyAgg() };
   for (const bucket of buckets) {
-    for (const agent of ['claude', 'codex'] as const) {
+    for (const agent of PROVIDER_IDS) {
       mergeAgg(out[agent], bucket.agents[agent]);
       mergeAgg(out.all, bucket.agents[agent]);
     }

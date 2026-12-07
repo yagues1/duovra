@@ -134,6 +134,7 @@ pub fn agent_label(agent: &str) -> &'static str {
     match agent {
         "claude" => "Claude Code",
         "codex" => "Codex",
+        "google" => "Google",
         _ => "Agente",
     }
 }

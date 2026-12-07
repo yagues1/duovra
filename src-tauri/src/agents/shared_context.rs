@@ -366,7 +366,7 @@ impl Studio {
         let config_dir = target.config_dir;
         let result = match agent {
             "codex" => codex::compact(self.clone(), &conv.id, &session.session_id, config_dir, &root, generation.clone()).await,
-            _ => {
+            "claude" => {
                 let model = conv.agent_prefs["claude"]["model"].as_str().map(str::to_owned)
                     .or_else(|| self.db.list_messages(&conv.id).ok()?.into_iter().rev()
                         .find(|m| m.role == "assistant" && m.agent.as_deref() == Some("claude")).and_then(|m| m.model));
@@ -375,6 +375,7 @@ impl Studio {
                     None => Err(anyhow!("No se conoce el modelo de la sesión de Claude Code.")),
                 }
             }
+            other => Err(anyhow!("La compactación no está disponible para «{other}».")),
         };
         result.map_err(|error| {
             // Este mismo error llega tanto al evento y a SQLite como a la respuesta IPC.

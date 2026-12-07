@@ -44,6 +44,7 @@ pub fn compose_in(kind: &str, agent: &str, english: bool) -> Option<(String, Str
     let label = match agent {
         "claude" => "Claude Code",
         "codex" => "Codex",
+        "google" => "Google",
         _ => return None,
     };
     if english {

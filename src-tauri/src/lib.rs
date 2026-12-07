@@ -19,6 +19,7 @@ mod grants;
 mod importer;
 mod live_preview;
 mod notify;
+mod provider;
 mod process_tree;
 mod qa_isolation;
 mod telemetry;

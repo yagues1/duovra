@@ -33,6 +33,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::db::Db;
+use crate::provider::Provider;
 use crate::util::new_id;
 use crate::telemetry::{Event as AnalyticsEvent, ErrorKind as AnalyticsError, Feature as AnalyticsFeature, Model as AnalyticsModel, Operation as AnalyticsOperation};
 
@@ -50,7 +51,8 @@ fn analytics_model(agent: &str, model: &str) -> AnalyticsModel {
     AnalyticsModel::Other
 }
 
-pub const AGENTS: [&str; 2] = ["claude", "codex"];
+/// Proveedores con adaptador (ver `crate::provider`). Google se añade al registro en el Bloque B.
+pub const AGENTS: [&str; 2] = crate::provider::RUNNABLE_IDS;
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -149,16 +151,14 @@ impl Permissions {
                 check(&self.sandbox, &CODEX_SANDBOXES, "Sandbox de Codex")?;
                 check(&self.approval, &CODEX_APPROVALS, "Política de aprobación de Codex")
             }
-            _ => Err(anyhow!("Agente desconocido: {agent}")),
+            other => crate::provider::Provider::runnable(other).map(|_| ()),
         }
     }
 }
 
 impl SendRequest {
     fn validate(&self) -> Result<()> {
-        if !AGENTS.contains(&self.agent.as_str()) {
-            return Err(anyhow!("Agente desconocido: {}", self.agent));
-        }
+        crate::provider::Provider::runnable(&self.agent)?;
         if self.text.trim().is_empty() && self.attachments.is_empty() {
             return Err(anyhow!("El mensaje está vacío"));
         }
@@ -234,6 +234,8 @@ impl SendRequest {
         if self.purpose.is_none() { return; }
         self.permissions = Some(match self.agent.as_str() {
             "claude" => Permissions { mode: Some("manual".into()), ..Default::default() },
+            // Google no tiene adaptador: `validate` ya lo rechaza; no se inventan permisos de Codex.
+            "google" => Permissions::default(),
             _ => Permissions { sandbox: Some("read-only".into()), approval: Some("never".into()), ..Default::default() },
         });
     }
@@ -563,14 +565,14 @@ impl Studio {
     fn freeze_permissions(&self, request: &mut SendRequest) -> Result<()> {
         request.validate()?;
         let chosen = request.permissions.as_ref().cloned().unwrap_or_default();
-        let effective = if request.agent == "claude" {
-            Permissions { mode: Some(self.permission(chosen.mode.as_ref(), "claude.permissionMode", "manual")), ..Default::default() }
-        } else {
-            Permissions {
+        let effective = match Provider::runnable(&request.agent)? {
+            Provider::Claude => Permissions { mode: Some(self.permission(chosen.mode.as_ref(), "claude.permissionMode", "manual")), ..Default::default() },
+            Provider::Codex => Permissions {
                 sandbox: Some(self.permission(chosen.sandbox.as_ref(), "codex.sandbox", "workspace-write")),
                 approval: Some(self.permission(chosen.approval.as_ref(), "codex.approvalPolicy", "on-request")),
                 ..Default::default()
-            }
+            },
+            Provider::Google => unreachable!("runnable() rechaza Google"),
         };
         effective.validate(&request.agent)?;
         request.permissions = Some(effective);
@@ -864,10 +866,11 @@ impl Studio {
         let agent = req.agent.clone();
         tauri::async_runtime::spawn(async move {
             let run_id = job.run.id.clone();
-            let result = if agent == "codex" {
-                codex::execute(studio.clone(), job).await
-            } else {
-                claude::execute(studio.clone(), job).await
+            let result = match Provider::runnable(&agent) {
+                Ok(Provider::Codex) => codex::execute(studio.clone(), job).await,
+                Ok(Provider::Claude) => claude::execute(studio.clone(), job).await,
+                Ok(Provider::Google) => unreachable!("runnable() rechaza Google"),
+                Err(e) => Err(e),
             };
             if let Err(e) = result {
                 studio.fail(&run_id, &format!("{e:#}"));
