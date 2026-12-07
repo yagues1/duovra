@@ -34,7 +34,9 @@ export async function phase3Steps({step,page,invoke,until,result,out,evidence,he
     const data=await page.evaluate(()=>({text:document.querySelector('.settings-dialog').textContent,overflow:document.querySelector('.settings-dialog').scrollWidth-document.querySelector('.settings-dialog').clientWidth}));
     assert(data.text.includes('Copias de seguridad')&&data.text.includes('Diagnóstico'));assert(data.overflow<=2);
     await page.keyboard.press('Escape');
-    await until(()=>page.evaluate(()=>{if(document.querySelector('.duo-menu'))return true;document.querySelector('.duo-btn').click();return false;}),'selector Duo',5000);
+    assert.equal(await page.evaluate(()=>!!document.querySelector('.duo-btn')),false,'Modo Duo debe iniciar oculto por defecto');
+    await invoke('set_setting',{key:'experimental.duo',value:true});
+    await until(()=>page.evaluate(()=>{if(document.querySelector('.duo-menu'))return true;const b=document.querySelector('.duo-btn');if(!b)return false;b.click();return false;}),'selector Duo',8000);
     const selector=await page.evaluate(()=>({roles:document.querySelectorAll('.duo-menu .duo-phase').length,text:document.querySelector('.duo-menu').textContent}));
     assert.equal(selector.roles,3);v.settings={data,selector};await shot('datos-selector');
     await page.keyboard.press('Escape');

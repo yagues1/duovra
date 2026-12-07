@@ -266,7 +266,9 @@ export async function v1017Steps({ step, page, invoke, until, result, out, evide
   });
   await step('DX-03 · preferencias Duo por proveedor desde los controles nativos',async()=>{
     await page.evaluate(()=>document.querySelector('[aria-label="Cerrar Workbench"]')?.click());
-    await page.evaluate(()=>{const b=document.querySelector('.duo-btn');if(b.getAttribute('aria-pressed')==='false')b.click();});
+    assert.equal(await page.evaluate(()=>!!document.querySelector('.duo-btn')),false,'Modo Duo debe iniciar oculto por defecto');
+    await invoke('set_setting',{key:'experimental.duo',value:true});
+    await until(()=>page.evaluate(()=>{const b=document.querySelector('.duo-btn');if(!b)return false;if(b.getAttribute('aria-pressed')==='false')b.click();return true;}),'botón Duo visible',8000);
     await until(()=>page.evaluate(()=>{const b=document.querySelector('.duo-btn');if(!b?.hasAttribute('data-on'))return false;b.click();return true;}),'abrir configuración Duo',8000);
     await until(()=>page.evaluate(()=>document.querySelectorAll('.duo-menu .duo-phase').length >= 2),'fases Duo',8000);
     const height=await page.evaluate(()=>document.querySelector('.duo-menu').getBoundingClientRect().height);

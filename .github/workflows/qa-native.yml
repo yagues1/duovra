@@ -76,6 +76,26 @@ jobs:
             $code = $LASTEXITCODE
           }
           exit $code
+      - name: Recorrido nativo focalizado (Workbench)
+        shell: pwsh
+        run: |
+          $code = 2
+          for ($i = 1; $i -le 6 -and $code -eq 2; $i++) {
+            Start-Sleep -Seconds 30
+            powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/qa/native-isolated/launch.ps1 -Mode Run -Workbench
+            $code = $LASTEXITCODE
+          }
+          exit $code
+      - name: Recorrido nativo focalizado (Daily)
+        shell: pwsh
+        run: |
+          $code = 2
+          for ($i = 1; $i -le 6 -and $code -eq 2; $i++) {
+            Start-Sleep -Seconds 30
+            powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/qa/native-isolated/launch.ps1 -Mode Run -Daily
+            $code = $LASTEXITCODE
+          }
+          exit $code
       - name: Evidencias
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

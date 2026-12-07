@@ -2,6 +2,28 @@
 
 All notable changes to Duovra are documented here. Older entries keep their original language.
 
+## 1.0.18
+
+**Recovery & Refinement**
+
+### Español
+
+- **Workbench y archivos.** Recupera la fluidez visual al abrir y cerrar Workbench sin provocar reflujo en el chat y acelera el cambio entre pestañas. Separa los cambios seguidos de Git de los archivos sin seguimiento (plegados por defecto), agiliza el visor de diffs, actualiza en vivo el resumen de archivos modificados y amplía la resolución de enlaces locales.
+- **Chat, desplazamiento y mascotas.** Recupera la estabilidad del desplazamiento y del ancla de lectura en conversaciones largas, junto con el movimiento y posicionamiento de Aura y Flujo.
+- **Cuotas y preferencias.** Refina la estructura visual y la coherencia de porcentaje restante de las cuotas, añade el bloqueo semanal unificado, centra el giro del indicador de refresco y garantiza la persistencia y aplicación de las preferencias habituales de esfuerzo y permisos. El sondeo independiente experimental de cuota de Claude continúa desactivado; la continuación automática de Codex se ha validado mediante simulación y sigue pendiente de validación con cuenta real.
+- **Imágenes en comandos.** Agrupa las imágenes generadas o leídas por herramientas dentro del bloque de actividad de cada turno, sin cargarlas mientras permanece contraído.
+- **Modo Duo experimental.** Modo Duo pasa a ser una funcionalidad experimental desactivada por defecto en Ajustes → Funciones experimentales, conservando la configuración guardada y el historial de ejecuciones previas.
+- **Estadísticas voluntarias.** Al actualizar se conservan, con su versión de origen, los agregados que 1.0.17 dejó pendientes de enviar.
+
+### English
+
+- **Workbench and files.** Restores smooth opening and closing of Workbench without chat reflow and speeds up switching between tabs. Separates tracked Git changes from untracked files (collapsed by default), speeds up the diff viewer, updates the modified files summary live, and improves local link resolution.
+- **Chat, scroll, and mascots.** Restores scroll and reading-anchor stability in long conversations, along with Aura and Flujo's movement and positioning.
+- **Quotas and preferences.** Refines quota layout and remaining-percentage consistency, adds unified weekly blocking, centers the refresh spin indicator, and ensures default effort and permission preferences persist and apply reliably. Experimental standalone Claude quota probing remains disabled; automatic Codex continuation has been validated in simulation and remains pending validation with a real account.
+- **Images inside commands.** Groups tool images inside each turn's activity block without loading them while collapsed.
+- **Experimental Duo Mode.** Duo Mode is now an experimental feature disabled by default under Settings → Experimental features, while preserving saved settings and previous run history.
+- **Voluntary statistics.** Data that 1.0.17 left pending on the device is kept with its original version when updating.
+
 ## 1.0.17
 
 **Daily Experience**
