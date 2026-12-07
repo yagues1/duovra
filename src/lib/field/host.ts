@@ -178,7 +178,7 @@ export function mountField(
     if (!engine) return;
     switch (msg.type) {
       case 'resize': engine.resize(msg.metrics, msg.atlas, msg.texture); break;
-      case 'look': engine.setLook(msg.look, !running); break;
+      case 'look': engine.setLook(msg.look, msg.immediate ?? !running); break;
       case 'beat': engine.beat(msg.kind, msg.x, msg.y, msg.strength); break;
       case 'state': engine.setState(msg.running, msg.running); break;
       case 'rest': engine.setRest(msg.rest); break;
@@ -358,7 +358,7 @@ export function mountField(
       sync();
       return;
     }
-    send({ type: 'look', id, look });
+    send({ type: 'look', id, look, immediate: !animate });
     resize();
     sync();
   }
@@ -449,7 +449,7 @@ export function mountField(
       sync();
       if (look !== next) {
         look = next;
-        if (mayDraw()) send({ type: 'look', id, look });
+        if (mayDraw()) send({ type: 'look', id, look, immediate: !animate });
       }
       if (gridChanged) resize();
     },

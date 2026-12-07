@@ -25,56 +25,71 @@
   z-index: 3;
   pointer-events: none;
   overflow: hidden;
+  transition: --mascot-tone 280ms var(--p-ease-out);
 }
 .mascot-actor {
   position: absolute;
   left: 0;
   top: 0;
+  transform-origin: 0 0;
+  will-change: transform;
   pointer-events: auto;
   transition: transform .72s cubic-bezier(.34, 1.2, .42, 1);
 }
-.mascot-actor > .mascot { transition: width .45s var(--p-ease-out), height .45s var(--p-ease-out); }
+.mascot-actor::before {
+  content: '';
+  position: absolute;
+  inset: -12%;
+  border-radius: 50%;
+  pointer-events: none;
+  background: radial-gradient(circle at 50% 56%, rgb(var(--agent-google-rgb) / .22), transparent 66%);
+  opacity: 0;
+  transition: opacity 280ms var(--p-ease-out);
+}
+.mascot-host[data-agent='google'][data-tone='agent'] .mascot-actor::before { opacity: 1; }
 .mascot-actor .m2 { cursor: default; }
 .mascot-floor {
   position: absolute;
   left: 0;
   top: 0;
+  width: 299px;
   height: 26px;
+  transform-origin: 0 50%;
+  will-change: transform, opacity;
   pointer-events: none;
   background:
-    radial-gradient(50% 50% at 50% 50%, color-mix(in srgb, var(--mascot-tone) 36%, transparent), transparent 72%),
-    radial-gradient(30% 30% at 50% 50%, color-mix(in srgb, var(--mascot-tone) 28%, transparent), transparent 80%);
-  filter: blur(3px);
-  transition: transform .8s cubic-bezier(.34, 1.18, .42, 1), width .45s var(--p-ease-out), opacity .4s var(--p-ease-out);
+    radial-gradient(50% 50% at 50% 50%, color-mix(in srgb, var(--mascot-tone) 34%, transparent), transparent 74%),
+    radial-gradient(30% 30% at 50% 50%, color-mix(in srgb, var(--mascot-tone) 26%, transparent), transparent 84%);
+  transition: transform .8s cubic-bezier(.34, 1.18, .42, 1), opacity .4s var(--p-ease-out);
 }
 .mascot-bubble {
   position: absolute;
+  top: 0;
+  right: 0;
   display: grid;
   gap: 2px;
   max-width: 260px;
   padding: 8px 12px;
+  border: 1px solid color-mix(in srgb, var(--mascot-tone) 34%, transparent);
   border-radius: 14px 14px 4px 14px;
   background: var(--glass-sheen), var(--glass-strong);
   -webkit-backdrop-filter: var(--blur-pane);
   backdrop-filter: var(--blur-pane);
-  box-shadow: var(--rim-inner), var(--shadow-glass), inset 0 0 0 1px color-mix(in srgb, var(--mascot-tone) 34%, transparent);
+  box-shadow: var(--rim-inner), var(--shadow-glass);
   color: var(--text-secondary);
   font-size: var(--fs-xs);
   line-height: 1.45;
-  translate: 0 -100%;
   transform-origin: 100% 100%;
+  will-change: transform, opacity;
   pointer-events: none;
-  transition: opacity .22s var(--p-ease-out), scale .34s cubic-bezier(.34, 1.4, .5, 1), top .6s var(--p-ease-out), right .6s var(--p-ease-out);
+  transition: opacity .22s var(--p-ease-out), scale .34s cubic-bezier(.34, 1.4, .5, 1), translate .6s var(--p-ease-out), border-color 240ms var(--p-ease-out), color 240ms var(--p-ease-out);
 }
 .mascot-bubble[data-empty] { opacity: 0; scale: .7; }
-.mascot-bubble strong { color: var(--mascot-tone); font-weight: 600; font-size: var(--fs-sm); }
+.mascot-bubble strong { color: var(--mascot-tone); font-weight: 600; font-size: var(--fs-sm); transition: color 240ms var(--p-ease-out); }
 .mascot-bubble span { font: 10.5px/1.4 var(--font-mono); color: var(--text-tertiary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mascot-host[data-agent='claude'] { --mascot-tone: var(--agent-claude); }
 .mascot-host[data-agent='codex'] { --mascot-tone: var(--agent-codex); }
 .mascot-host[data-agent='google'] { --mascot-tone: var(--agent-google); }
-.mascot-host[data-agent='google'][data-tone='agent'] .mascot-actor > .mascot {
-  filter: drop-shadow(0 0 12px rgb(var(--agent-google-rgb) / .24));
-}
 .mascot-host[data-tone='warn'] { --mascot-tone: var(--warning); }
 .mascot-host[data-tone='danger'] { --mascot-tone: var(--danger); }
 .mascot-host[data-tone='success'] { --mascot-tone: var(--success); }
@@ -82,11 +97,11 @@
 /* Hueco que la mascota ocupa en la conversación vacía (la mascota real flota encima). */
 .mascot-hero-anchor { display: block; margin-inline: auto; }
 
-:is([data-animations='off'], [data-intensity='reduced']) :is(.mascot-actor, .mascot-actor > .mascot, .mascot-floor, .mascot-bubble) { transition: none; }
-:is([data-animations='off'], [data-intensity='reduced']) .mascot-host[data-agent='google'][data-tone='agent'] .mascot-actor > .mascot { filter: none; }
+:is([data-animations='off'], [data-intensity='reduced']) :is(.mascot-host, .mascot-actor, .mascot-actor::before, .mascot-floor, .mascot-bubble, .mascot-bubble strong) { transition: none; }
+:is([data-animations='off'], [data-intensity='reduced']) .mascot-actor::before { opacity: 0; }
 @media (prefers-reduced-motion: reduce) {
-  :is(.mascot-actor, .mascot-actor > .mascot, .mascot-floor, .mascot-bubble) { transition: none; }
-  .mascot-host[data-agent='google'][data-tone='agent'] .mascot-actor > .mascot { filter: none; }
+  :is(.mascot-host, .mascot-actor, .mascot-actor::before, .mascot-floor, .mascot-bubble, .mascot-bubble strong) { transition: none; }
+  .mascot-actor::before { opacity: 0; }
 }
 :root[data-mascots='off'] .mascot-floor { display: none; }
 

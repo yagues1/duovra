@@ -538,7 +538,9 @@ export class Field {
   }
 
   step(s: Look, now: number, aspect: number) {
-    const dt = this.first ? 0 : Math.min(0.25, (now - this.last) / 1000);
+    const rawDt = this.first ? 0 : (now - this.last) / 1000;
+    // Al despertar tras reposo o pausa larga, arranca con un paso corto en vez de saltar 75 % del color en un fotograma.
+    const dt = rawDt > 0.25 ? 0.016 : Math.max(0, rawDt);
     this.last = now;
     // Speed eases (about half a second): a turn starting quickens the drift, waiting and rest still it.
     const sp = s.speed * this.restK;

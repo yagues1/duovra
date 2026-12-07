@@ -1174,7 +1174,10 @@ export const useStore = create<State>((set, get) => ({
           }
           return api.submitMessage(crypto.randomUUID(), request, account, continuation ? [continuation.messageId, continuation.blockedUntil, continuation.providerAccountId] : undefined);
         });
-      void get().setSetting(effortKey(prefs.agent, prefs.model), prefs.effort);
+      const rememberedEffortKey = effortKey(prefs.agent, prefs.model);
+      if (get().settings[rememberedEffortKey] !== prefs.effort) {
+        void get().setSetting(rememberedEffortKey, prefs.effort);
+      }
       if (result.mode === 'queued') {
         set((s) => ({
           queues: { ...s.queues, [conversationId]: result.queue },
@@ -1188,8 +1191,8 @@ export const useStore = create<State>((set, get) => ({
         return true;
       }
       const r = result.started;
-      if (get().activityFinish?.conversationId === conversationId) set({ activityFinish: undefined });
       set((s) => ({
+        activityFinish: s.activityFinish?.conversationId === conversationId ? undefined : s.activityFinish,
         messages: {
           ...s.messages,
           [conversationId]: [

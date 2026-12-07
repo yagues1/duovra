@@ -1,7 +1,8 @@
-import { habitualPermission } from '../../lib/habitualPreferences';
+import { habitualPermission, permissionKey } from '../../lib/habitualPreferences';
 import { AnimatePresence, motion } from 'motion/react';
 import { ArrowUp, ChevronDown, ChevronUp, CircleSlash, ClipboardList, FileText, Folder, Hammer, Image as ImageIcon, Info, ListPlus, Paperclip, Send, Square, StepForward, Terminal, TriangleAlert, X, Zap } from 'lucide-react';
 import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { canDispatch, catalogModels, draftOf, draftStillIs, useStore, workModeFor } from '../../state/store';
 import type { AgentId, Conversation, ModelCatalog } from '../../lib/types';
 import { AGENT_NAME, effortLabel } from '../../lib/format';
@@ -95,7 +96,15 @@ export const Composer = memo(function Composer({ conv, attachments, setAttachmen
     return found?.kind === 'plan' ? found : undefined;
   });
   const decidePlan = useStore((s) => s.decidePlan);
-  const settings = useStore((s) => s.settings);
+  const agent = prefs?.agent ?? conv.lastAgent ?? 'codex';
+  const permHistoryKey = permissionKey(agent);
+  const permSettings = useStore(useShallow((s) => ({
+    'claude.permissionMode': s.settings['claude.permissionMode'],
+    'google.permissionMode': s.settings['google.permissionMode'],
+    'codex.sandbox': s.settings['codex.sandbox'],
+    'codex.approvalPolicy': s.settings['codex.approvalPolicy'],
+    [permHistoryKey]: s.settings[permHistoryKey],
+  })));
   const setPermissions = useStore((s) => s.setPermissions);
   const [sending, setSending] = useState(false);
   const submitting = useRef(false);
@@ -136,10 +145,9 @@ export const Composer = memo(function Composer({ conv, attachments, setAttachmen
     el.style.height = `${el.scrollHeight}px`;
   }, [text]);
 
-  const agent = prefs?.agent ?? conv.lastAgent ?? 'codex';
   const catalog = useAgentCatalog(agent);
   // Permisos propios de esta conversación y agente; si no hay, los ajustes globales.
-  const permissions = useMemo(() => permissionsFor(conv, agent, settings), [conv, agent, settings]);
+  const permissions = useMemo(() => permissionsFor(conv, agent, permSettings), [conv, agent, permSettings]);
   // Modo de trabajo de este agente en la conversación. Es independiente de los permisos.
   const workMode = workModeFor(conv, agent);
   // Duo Mode (1.0.13): con Duo activo, el envío inicia una ejecución Duo (o añade una instrucción a la
@@ -148,9 +156,11 @@ export const Composer = memo(function Composer({ conv, attachments, setAttachmen
   const duoActive = useDuo((s) => activeDuo(s.byConversation[conv.id]));
   const duoStarting = useDuo((s) => !!s.busy[conv.id]);
   const selectedDuoMode = useDuo((s) => s.modality[conv.id]);
-  const duoReady = duoOn && Object.entries(duoRoles(settings)).every(([role, r]) => (role === 'reviewer' && (selectedDuoMode ?? duoModality(settings)) === 'quick') || r.status === 'ok');
+  const duoReady = useStore((s) => duoOn && Object.entries(duoRoles(s.settings)).every(
+    ([role, r]) => (role === 'reviewer' && (selectedDuoMode ?? duoModality(s.settings)) === 'quick') || r.status === 'ok',
+  ));
   useStore((s) => (duoOn ? s.catalogs : null));
-  const habitual = conv.started === false && !conv.permissionPrefs?.[agent] ? habitualPermission(settings, agent) : undefined;
+  const habitual = conv.started === false && !conv.permissionPrefs?.[agent] ? habitualPermission(permSettings, agent) : undefined;
   const suggested = habitual && (habitual.mode === 'bypassPermissions' || habitual.sandbox === 'danger-full-access' || habitual.approval === 'never') ? habitual : undefined;
   const shield = shieldFor(agent, permissions);
   const models = catalogModels(catalog);

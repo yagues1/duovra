@@ -300,7 +300,7 @@
   border-radius: 6px;
   background: var(--accent);
   color: #10181d;
-  transition: background-color var(--motion-quick) var(--motion-ease);
+  transition: background-color var(--motion-quick) var(--motion-ease), color var(--motion-quick) var(--motion-ease);
 }
 .send-btn:disabled { background: var(--surface-raised); color: var(--text-tertiary); }
 .send-btn:enabled:hover { background: var(--accent-strong); }
@@ -343,13 +343,13 @@
    transforma el icono. La función cambia al instante; la transición es solo visual. */
 .send-btn-ic {
   grid-area: 1 / 1;
-  transition: opacity 150ms var(--p-ease-out), scale 240ms var(--p-ease-out), rotate 240ms var(--p-ease-out), filter 150ms var(--p-ease-out);
+  transition: opacity 150ms var(--p-ease-out), scale 240ms var(--p-ease-out), rotate 240ms var(--p-ease-out);
 }
-.send-btn [data-icon='cancel'] { opacity: 0; scale: .4; rotate: -45deg; filter: blur(2px); }
-.send-btn[data-action='cancel'] [data-icon='send'] { opacity: 0; scale: .4; rotate: 45deg; filter: blur(2px); }
-.send-btn[data-action='cancel'] [data-icon='cancel'] { opacity: 1; scale: 1; rotate: 0deg; filter: none; }
+.send-btn [data-icon='cancel'] { opacity: 0; scale: .4; rotate: -45deg; }
+.send-btn[data-action='cancel'] [data-icon='send'] { opacity: 0; scale: .4; rotate: 45deg; }
+.send-btn[data-action='cancel'] [data-icon='cancel'] { opacity: 1; scale: 1; rotate: 0deg; }
 [data-intensity='reduced'] .send-btn-ic { transition: opacity var(--motion-quick) linear; }
-[data-intensity='reduced'] :is(.send-btn [data-icon='cancel'], .send-btn[data-action='cancel'] [data-icon='send']) { scale: none; rotate: none; filter: none; }
+[data-intensity='reduced'] :is(.send-btn [data-icon='cancel'], .send-btn[data-action='cancel'] [data-icon='send']) { scale: none; rotate: none; }
 
 .execution-queue {
   min-width: 0;

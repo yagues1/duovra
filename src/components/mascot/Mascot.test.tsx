@@ -1,10 +1,14 @@
+import { createRef } from 'react';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Mascot } from './Mascot';
+import { HERO_SIZE, MascotHost } from './MascotHost';
 import { Brain } from './engine/brain';
 import { createCharacter } from './engine/characters';
 import { AGENT_COLORS, fromActivity, STATES, type MascotState } from './engine/states';
 import { ACTIVITIES } from '../../lib/activity';
+import type { ActivityView } from '../../hooks/useActivity';
+import type { AgentId } from '../../lib/types';
 import { agentFieldTint } from '../shell/Background';
 
 describe('estados del personaje', () => {
@@ -185,5 +189,68 @@ describe('Nexo (Google)', () => {
     expect(tint!.hue).toBeGreaterThanOrEqual(235);
     expect(tint!.hue).toBeLessThanOrEqual(260);
     expect(agentFieldTint('google', false)).toBeNull();
+  });
+});
+
+describe('continuidad de estado de mascota sin remontaje', () => {
+  const stageRef = createRef<HTMLElement>();
+  const inputRef = createRef<HTMLTextAreaElement>();
+
+  it('mantiene dimensiones base fijas y atributos de tono en MascotHost al pasar de reposo a turno activo', () => {
+    const agents: AgentId[] = ['claude', 'codex', 'google'];
+    const phases: Array<{ empty: boolean; view: ActivityView; expectedState: MascotState; expectedTone: string }> = [
+      {
+        empty: true,
+        view: { activity: 'idle', agent: null, label: '', detail: null, runId: null, stopping: false },
+        expectedState: 'idle',
+        expectedTone: 'agent',
+      },
+      {
+        empty: false,
+        view: { activity: 'thinking', agent: null, label: 'Pensando…', detail: null, runId: 'r1', stopping: false },
+        expectedState: 'thinking',
+        expectedTone: 'agent',
+      },
+      {
+        empty: false,
+        view: { activity: 'coding', agent: null, label: 'Editando', detail: 'src/app.ts', runId: 'r1', stopping: false },
+        expectedState: 'editing',
+        expectedTone: 'agent',
+      },
+      {
+        empty: false,
+        view: { activity: 'done', agent: null, label: 'Listo', detail: null, runId: null, stopping: false },
+        expectedState: 'done',
+        expectedTone: 'success',
+      },
+    ];
+
+    for (const agent of agents) {
+      for (const phase of phases) {
+        const view: ActivityView = phase.view.activity === 'idle' ? phase.view : { ...phase.view, agent };
+        const html = renderToStaticMarkup(
+          <MascotHost view={view} agent={agent} empty={phase.empty} stage={stageRef} input={inputRef} />,
+        );
+        expect(html).toContain(`data-agent="${agent}"`);
+        expect(html).toContain(`data-tone="${phase.expectedTone}"`);
+        expect(html).toContain(`data-s="${phase.expectedState}"`);
+        expect(html).toContain(`width:${HERO_SIZE}px;height:${HERO_SIZE}px`);
+        expect(html).not.toContain('data-static');
+      }
+    }
+  });
+
+  it('transiciona el cerebro continuamente de reposo a escritura, preparación, ejecución y cierre en Aura, Flujo y Nexo', () => {
+    const sequence: MascotState[] = ['idle', 'typing', 'preparing', 'thinking', 'streaming', 'done', 'idle'];
+    for (const agent of ['claude', 'codex', 'google'] as const) {
+      const b = new Brain(agent, { autoSleep: false });
+      for (const next of sequence) {
+        b.setState(next);
+        const frame = b.update(1 / 60);
+        expect(frame.state).toBe(next);
+        expect(Number.isFinite(frame.y)).toBe(true);
+        expect(Number.isFinite(frame.glow)).toBe(true);
+      }
+    }
   });
 });

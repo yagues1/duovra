@@ -12,7 +12,7 @@ import { FieldEngine, type DitherTexture, type FieldBeat, type Look, type Metric
 export type FieldMessage =
   | { type: 'init'; id: number; canvas: OffscreenCanvas; look: Look; texture: DitherTexture }
   | { type: 'resize'; id: number; metrics: Metrics; texture: DitherTexture; atlas?: ImageBitmap }
-  | { type: 'look'; id: number; look: Look }
+  | { type: 'look'; id: number; look: Look; immediate?: boolean }
   | { type: 'beat'; id: number; kind: FieldBeat; x: number; y: number; strength: number }
   | { type: 'state'; id: number; running: boolean }
   | { type: 'rest'; id: number; rest: boolean }
@@ -44,7 +44,7 @@ scope.onmessage = ({ data }) => {
   const { engine } = entry;
   switch (data.type) {
     case 'resize': engine.resize(data.metrics, data.atlas, data.texture); break;
-    case 'look': engine.setLook(data.look, !entry.running); break;
+    case 'look': engine.setLook(data.look, data.immediate ?? !entry.running); break;
     case 'beat': engine.beat(data.kind, data.x, data.y, data.strength); break;
     case 'state': entry.running = data.running; engine.setState(data.running, data.running); break;
     case 'rest': engine.setRest(data.rest); break;

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { memo, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import type { ActivityView } from '../../hooks/useActivity';
 import { TURN_LABEL } from '../../lib/activity';
 import type { AgentId } from '../../lib/types';
@@ -13,6 +13,7 @@ export const HERO_SIZE = 176;
 const STAGE_MAX = 150;
 const STAGE_MIN = 96;
 const PERCH = 84;
+const FLOOR_BASE = Math.round(HERO_SIZE * 1.7);
 /** Fracción del alto del SVG en la que el personaje apoya los pies (y ≈ 108/120). */
 const FEET = .905;
 
@@ -22,11 +23,10 @@ const FEET = .905;
  * - Con mensajes: vive en un escenario a la derecha del compositor, de pie sobre un suelo de luz del
  *   color del estado, y cuenta lo que hace en un bocadillo. Si no hay sitio (ventana estrecha o
  *   Workbench abierto), se posa en el borde del compositor.
- * La posición se escribe en el DOM (sin renders de React por movimiento) y viaja con un muelle CSS.
- * Todo lo que dice sale de la actividad real; la escritura del usuario y la selección de agente son
- * señales locales del compositor.
+ * La posición y el escalado se escriben en el DOM con transformaciones GPU (sin renders de React ni
+ * animaciones de geometría) y viajan con un muelle CSS.
  */
-export function MascotHost({ view, agent, empty, stage, input }: {
+export const MascotHost = memo(function MascotHost({ view, agent, empty, stage, input }: {
   view: ActivityView;
   agent: AgentId;
   empty: boolean;
@@ -41,7 +41,6 @@ export function MascotHost({ view, agent, empty, stage, input }: {
   const brain = useRef<Brain | null>(null);
   const [typing, setTyping] = useState(false);
   const [selected, setSelected] = useState(false);
-  const [size, setSize] = useState(empty ? HERO_SIZE : STAGE_MAX);
 
   const active = view.activity !== 'idle' && view.agent !== null;
   const who = active ? view.agent! : agent;
@@ -50,6 +49,10 @@ export function MascotHost({ view, agent, empty, stage, input }: {
     : selected ? 'selected' : typing ? 'typing' : 'idle';
   const tone = STATES[state].tone;
   const speech = active ? { label: view.label, detail: view.detail } : typing ? { label: tr('Te escucho…'), detail: null } : null;
+
+  useEffect(() => {
+    if (active) setTyping(false);
+  }, [active]);
 
   // Escritura del usuario: atención y un asentimiento de vez en cuando.
   useEffect(() => {
@@ -75,12 +78,13 @@ export function MascotHost({ view, agent, empty, stage, input }: {
     return () => window.clearTimeout(timer);
   }, [agent]);
 
-  // Colocación
-  const sizeRef = useRef(size);
+  // Colocación (solo transformaciones GPU; sin reflow ni remontaje)
+  const placed = useRef(false);
   useLayoutEffect(() => {
     const root = stage.current;
     if (!root) return;
     let frame = 0;
+    let restore = 0;
     const place = () => {
       frame = 0;
       if (!usableViewport()) return;
@@ -113,22 +117,25 @@ export function MascotHost({ view, agent, empty, stage, input }: {
           ground = false;
         }
       }
-      el.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
-      if (s !== sizeRef.current) { sizeRef.current = s; setSize(s); }
+      const scale = s / HERO_SIZE;
+      el.style.transform = `translate3d(${Math.round(x)}px, ${Math.round(y)}px, 0) scale(${scale.toFixed(4)})`;
       fl.hidden = !ground;
-      fl.style.width = `${Math.round(s * 1.7)}px`;
-      fl.style.transform = `translate(${Math.round(x + s / 2 - s * .85)}px, ${Math.round(y + s * FEET - 13)}px)`;
-      bb.style.right = `${Math.round(sr.width - (x + s * .3))}px`;
-      bb.style.top = `${Math.round(y + s * .12)}px`;
+      fl.style.transform = `translate3d(${Math.round(x + s / 2 - s * .85)}px, ${Math.round(y + s * FEET - 13)}px, 0) scaleX(${((s * 1.7) / FLOOR_BASE).toFixed(4)})`;
+      bb.style.translate = `${-Math.round(sr.width - (x + s * .3))}px calc(${Math.round(y + s * .12)}px - 100%)`;
     };
     const schedule = () => { if (!frame) frame = requestAnimationFrame(place); };
-    // Primera colocación sin viaje: la mascota aparece en su sitio, no cruza desde la esquina.
     const els = [actor.current, floor.current, bubble.current];
-    for (const e of els) if (e) e.style.transition = 'none';
+    if (!placed.current) {
+      // Primera colocación sin viaje: la mascota aparece en su sitio, no cruza desde la esquina.
+      for (const e of els) if (e) e.style.transition = 'none';
+    }
     place();
-    let restore = requestAnimationFrame(() => {
-      restore = requestAnimationFrame(() => { for (const e of els) if (e) e.style.transition = ''; });
-    });
+    if (!placed.current) {
+      placed.current = true;
+      restore = requestAnimationFrame(() => {
+        restore = requestAnimationFrame(() => { for (const e of els) if (e) e.style.transition = ''; });
+      });
+    }
     const ro = new ResizeObserver(schedule);
     ro.observe(root);
     window.addEventListener('resize', schedule);
@@ -146,7 +153,7 @@ export function MascotHost({ view, agent, empty, stage, input }: {
     <div ref={layer} className="mascot-host" data-agent={who} data-tone={tone} data-empty={empty || undefined} aria-hidden>
       <div ref={floor} className="mascot-floor" style={{ opacity: active ? 1 : state === 'idle' ? .55 : .7 }} />
       <div ref={actor} className="mascot-actor">
-        <Mascot key={who} agent={who} state="idle" override={state} size={size} brainRef={brain} />
+        <Mascot agent={who} state="idle" override={state} size={HERO_SIZE} brainRef={brain} />
       </div>
       <div ref={bubble} className="mascot-bubble" data-empty={speech ? undefined : ''}>
         {speech && <strong>{speech.label}</strong>}
@@ -154,4 +161,4 @@ export function MascotHost({ view, agent, empty, stage, input }: {
       </div>
     </div>
   );
-}
+});

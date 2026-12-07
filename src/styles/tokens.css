@@ -124,3 +124,9 @@
 :root[data-density='compact'] { --chat-gap: 16px; --density-pad: .72; }
 :root[data-density='normal'] { --density-pad: 1; }
 :root[data-density='spacious'] { --chat-gap: 38px; --density-pad: 1.25; }
+
+@property --mascot-tone {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #83d4e1;
+}

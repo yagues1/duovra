@@ -1,7 +1,7 @@
 import { QuotaNotice } from './QuotaNotice';
 import { AnimatePresence, motion, useIsPresent } from 'motion/react';
 import { ArrowDown, FolderPlus, MessageSquarePlus, Upload } from 'lucide-react';
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentProps } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps } from 'react';
 import type { Intensity, Message } from '../../lib/types';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { activeRoot, useStore } from '../../state/store';
@@ -162,6 +162,8 @@ export const ChatView = memo(function ChatView({ intensity }: { intensity: Inten
 
   const list = messages ?? EMPTY_MESSAGES;
   const empty = list.length === 0;
+  const lastMessage = list.at(-1);
+  const quotaNotice = useMemo(() => <QuotaNotice conversation={conv} last={lastMessage} />, [conv, lastMessage]);
   return (
     <section ref={stageRef} className="chat-stage relative isolate flex min-h-0 min-w-0 flex-1 flex-col" aria-label={tr('Conversación')}>
       <Background view={activity} intensity={intensity} />
@@ -192,7 +194,7 @@ export const ChatView = memo(function ChatView({ intensity }: { intensity: Inten
       </AnimatePresence>
 
       <Composer key={conv.id} conv={conv} attachments={attachments} setAttachments={setAttachments} activity={activity} inputRef={composerInput}
-        notice={<QuotaNotice conversation={conv} last={list.at(-1)} />} />
+        notice={quotaNotice} />
       <MascotHost key={'mascot:' + conv.id} view={activity} agent={composerAgent ?? conv.lastAgent ?? 'codex'} empty={empty} stage={stageRef} input={composerInput} />
 
       <AnimatePresence>
