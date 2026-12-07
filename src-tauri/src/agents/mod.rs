@@ -36,18 +36,25 @@ use tokio::sync::mpsc::UnboundedSender;
 use crate::db::Db;
 use crate::provider::Provider;
 use crate::util::new_id;
-use crate::telemetry::{Event as AnalyticsEvent, ErrorKind as AnalyticsError, Feature as AnalyticsFeature, Model as AnalyticsModel, Operation as AnalyticsOperation};
+use crate::telemetry::{Event as AnalyticsEvent, ErrorKind as AnalyticsError, Feature as AnalyticsFeature, MessageOutcome as AnalyticsMessageOutcome, Model as AnalyticsModel, Operation as AnalyticsOperation};
 
 // Los valores de catálogo se traducen a familias cerradas exclusivamente en memoria.
 // Nunca se serializa el identificador original, aunque un proveedor lo haya comunicado.
 fn analytics_model(agent: &str, model: &str) -> AnalyticsModel {
+    let lower = model.trim().to_ascii_lowercase();
     if agent == "claude" {
-        if model == "haiku" || model.starts_with("claude-haiku-") { return AnalyticsModel::ClaudeHaiku; }
-        if model == "sonnet" || model.starts_with("claude-sonnet-") { return AnalyticsModel::ClaudeSonnet; }
-        if model == "opus" || model.starts_with("claude-opus-") { return AnalyticsModel::ClaudeOpus; }
+        if lower == "haiku" || lower.starts_with("claude-haiku-") { return AnalyticsModel::ClaudeHaiku; }
+        if lower == "sonnet" || lower.starts_with("claude-sonnet-") { return AnalyticsModel::ClaudeSonnet; }
+        if lower == "opus" || lower.starts_with("claude-opus-") { return AnalyticsModel::ClaudeOpus; }
     } else if agent == "codex" {
-        if model == "gpt-6" || model.starts_with("gpt-6-") || model.starts_with("gpt-6.") { return AnalyticsModel::CodexGpt6; }
-        if model == "gpt-5" || model.starts_with("gpt-5-") || model.starts_with("gpt-5.") { return AnalyticsModel::CodexGpt5; }
+        if lower == "gpt-6" || lower.starts_with("gpt-6-") || lower.starts_with("gpt-6.") { return AnalyticsModel::CodexGpt6; }
+        if lower == "gpt-5" || lower.starts_with("gpt-5-") || lower.starts_with("gpt-5.") { return AnalyticsModel::CodexGpt5; }
+    } else if agent == "google" {
+        if google::is_orchestrator(&lower) { return AnalyticsModel::GoogleOrchestrator; }
+        if lower.contains("neon") { return AnalyticsModel::GoogleNeon; }
+        if lower.contains("carbon") { return AnalyticsModel::GoogleCarbon; }
+        if lower.contains("hydrogen") { return AnalyticsModel::GoogleHydrogen; }
+        return AnalyticsModel::GoogleOther;
     }
     AnalyticsModel::Other
 }
@@ -397,6 +404,7 @@ pub struct Run {
     persistence_pending: AtomicBool,
     ready: AtomicBool,
     steerable: AtomicBool,
+    quota_exhausted: AtomicBool,
 }
 
 impl Run {
@@ -521,6 +529,11 @@ impl Studio {
     pub(crate) fn analytics(&self, event: AnalyticsEvent) {
         if let Some(analytics) = self.app.try_state::<crate::telemetry::Telemetry>() {
             analytics.record(event);
+        }
+    }
+    pub(crate) fn note_quota_exhausted(&self, run: &Run) {
+        if !run.quota_exhausted.swap(true, Ordering::SeqCst) {
+            self.analytics(AnalyticsEvent::Feature { feature: AnalyticsFeature::QuotaExhausted });
         }
     }
     pub(crate) fn analytics_agent(&self, child:&tokio::process::Child) {
@@ -817,6 +830,7 @@ impl Studio {
             persistence_pending: AtomicBool::new(false),
             ready: AtomicBool::new(false),
             steerable: AtomicBool::new(false),
+            quota_exhausted: AtomicBool::new(false),
         });
         let account_label = run.account_id.as_ref().and_then(|id| {
             self.db.list_accounts().ok()?.into_iter().find(|a| &a.id == id).map(|a| a.label)
@@ -834,8 +848,14 @@ impl Studio {
         }));
         self.runs.lock().insert(run.id.clone(), run.clone());
         self.conv_runs.lock().insert(conv.id.clone(), run.id.clone());
-        self.analytics(AnalyticsEvent::Message {});
-        self.analytics(AnalyticsEvent::Model { model: analytics_model(&run.agent, run.resolved_request_model.as_deref().unwrap_or(&run.model)) });
+        let selected_model = run.resolved_request_model.as_deref().unwrap_or(&run.model);
+        self.analytics(AnalyticsEvent::Model { model: analytics_model(&run.agent, selected_model) });
+        if run.agent == "google" {
+            self.analytics(AnalyticsEvent::Feature { feature: AnalyticsFeature::Google });
+            if google::is_orchestrator(&selected_model.to_ascii_lowercase()) {
+                self.analytics(AnalyticsEvent::Feature { feature: AnalyticsFeature::GoogleOrchestrator });
+            }
+        }
         if run.plan_mode { self.analytics(AnalyticsEvent::Feature { feature: AnalyticsFeature::Plans }); }
 
         // Un único checkpoint periódico por ejecución, incluso durante el silencio del proveedor.
@@ -999,6 +1019,9 @@ impl Studio {
     }
 
     pub fn update_insights(&self, run: &Run, patch: Value) {
+        if patch.get("usageLimitExceeded").and_then(|v| v.as_bool()) == Some(true) {
+            self.note_quota_exhausted(run);
+        }
         match self.db.patch_insights(&run.message_id, &patch) {
             Ok(true) => self.insights_changed(run),
             Ok(false) => {}
@@ -1215,9 +1238,18 @@ impl Studio {
         } else {
             status
         };
+        let outcome = match status {
+            "done" => AnalyticsMessageOutcome::Completed,
+            "cancelled" | "interrupted" => AnalyticsMessageOutcome::Cancelled,
+            _ => AnalyticsMessageOutcome::Failed,
+        };
+        self.analytics(AnalyticsEvent::MessageOutcome { outcome });
         if status == "failed" {
             self.analytics(AnalyticsEvent::FailedOperation { operation: AnalyticsOperation::Send });
             self.analytics(AnalyticsEvent::Error { error: AnalyticsError::Provider });
+            if run.state.lock().error.as_deref().is_some_and(is_quota_error_text) {
+                self.note_quota_exhausted(&run);
+            }
         }
         run.ready.store(false, Ordering::SeqCst);
         run.steerable.store(false, Ordering::SeqCst);
@@ -1327,6 +1359,7 @@ impl Studio {
                 context_tokens,
                 msg.created_at,
             ) {
+                self.analytics(AnalyticsEvent::Feature { feature: AnalyticsFeature::AutoCompact });
                 let studio = self.clone();
                 let cid = run.conversation_id.clone();
                 let agent = run.agent.clone();
@@ -1394,11 +1427,21 @@ impl Studio {
     }
 }
 
+const QUOTA_ERROR_PATTERNS: [&str; 9] = [
+    "usage limit", "rate limit", "rate_limit", "429", "quota", "too many requests",
+    "limit reached", "usagelimit", "credits",
+];
+
+fn is_quota_error_text(detail: &str) -> bool {
+    let lower = detail.trim().to_ascii_lowercase();
+    QUOTA_ERROR_PATTERNS.iter().any(|p| lower.contains(p))
+}
+
 fn provider_diagnostic(detail: &str, fallback: &str) -> String {
     let original = detail.trim();
     let lower = original.to_ascii_lowercase();
     let has = |patterns: &[&str]| patterns.iter().any(|p| lower.contains(p));
-    let friendly = if has(&["usage limit", "rate limit", "rate_limit", "429", "quota", "too many requests", "limit reached", "usagelimit", "credits"]) {
+    let friendly = if is_quota_error_text(original) {
         "Se alcanzó un límite de uso del proveedor. Consulta los límites antes de volver a intentarlo."
     } else if has(&["not logged in", "unauthorized", "authentication", "invalid api key", "401", "login required", "please run /login"]) {
         "La sesión del proveedor no está disponible. Comprueba la cuenta en Ajustes y vuelve a iniciar sesión."
@@ -1803,5 +1846,18 @@ mod tests {
     fn titulo_automatico() {
         assert_eq!(auto_title("\n  Arregla el login  \nmás"), "Arregla el login");
         assert!(auto_title(&"a".repeat(80)).ends_with('…'));
+    }
+
+    #[test]
+    fn analitica_clasifica_modelos_google_y_textos_de_cuota() {
+        assert!(matches!(analytics_model("claude", "haiku"), AnalyticsModel::ClaudeHaiku));
+        assert!(matches!(analytics_model("codex", "gpt-6-luna"), AnalyticsModel::CodexGpt6));
+        assert!(matches!(analytics_model("google", "gemini-4-neon-high"), AnalyticsModel::GoogleNeon));
+        assert!(matches!(analytics_model("google", "gemini-4-carbon-medium"), AnalyticsModel::GoogleCarbon));
+        assert!(matches!(analytics_model("google", "gemini-4-hydrogen-low"), AnalyticsModel::GoogleHydrogen));
+        assert!(matches!(analytics_model("google", "gemini-pro-orchestrator-1"), AnalyticsModel::GoogleOrchestrator));
+        assert!(matches!(analytics_model("google", "partner-custom-1"), AnalyticsModel::GoogleOther));
+        assert!(is_quota_error_text("HTTP 429: usageLimitExceeded"));
+        assert!(!is_quota_error_text("Connection reset by peer"));
     }
 }

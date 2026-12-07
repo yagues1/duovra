@@ -42,9 +42,9 @@ const MAX_SAMPLES: i64 = 100_000;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 // Las versiones publicadas cuyos datos pueden seguir en el equipo al actualizar, y la actual.
 // Sin 1.0.13 aquí, la migración del esquema 2 (que etiqueta desde el 01/12 como 1.0.13) los borraría;
-// sin 1.0.14, la purga del arranque de 1.0.15 borraría lo que 1.0.14 dejó pendiente de enviar; y sin
-// 1.0.15, la de 1.0.16 borraría lo que dejó 1.0.15.
-const ACCEPTED_VERSIONS: [&str; 7] = ["1.0.12", "1.0.13", "1.0.14", "1.0.15", "1.0.16", "1.0.17", VERSION];
+// sin 1.0.14, la purga del arranque de 1.0.15 borraría lo que 1.0.14 dejó pendiente de enviar; y lo
+// mismo ocurre con 1.0.15, 1.0.16, 1.0.17 y 1.0.18 al actualizar a 1.0.19.
+const ACCEPTED_VERSIONS: [&str; 8] = ["1.0.12", "1.0.13", "1.0.14", "1.0.15", "1.0.16", "1.0.17", "1.0.18", "1.0.19"];
 // El esquema v2 no registraba la versión por fila. Conservamos las aportaciones con este
 // corte por día UTC, que aproxima la versión desde la publicación de 1.0.13.
 const LEGACY_V2_SPLIT_DAY: &str = "2026-12-01";
@@ -124,11 +124,16 @@ macro_rules! categories {
     }
 }
 categories!(Model { ClaudeHaiku => "claude_haiku", ClaudeSonnet => "claude_sonnet",
-    ClaudeOpus => "claude_opus", CodexGpt6 => "codex_gpt6", CodexGpt5 => "codex_gpt5", Other => "other" });
+    ClaudeOpus => "claude_opus", CodexGpt6 => "codex_gpt6", CodexGpt5 => "codex_gpt5",
+    GoogleNeon => "google_neon", GoogleCarbon => "google_carbon", GoogleHydrogen => "google_hydrogen",
+    GoogleOrchestrator => "google_orchestrator", GoogleOther => "google_other", Other => "other" });
+categories!(MessageOutcome { Total => "total", Completed => "completed", Failed => "failed", Cancelled => "cancelled" });
 categories!(Feature { Chat => "chat", Projects => "projects", Context => "context",
     Activity => "activity", Workbench => "workbench", LivePreview => "live_preview",
     Settings => "settings", Plans => "plans", Questions => "questions", Worktrees => "worktrees",
-    Backup => "backup", Restore => "restore", Export => "export" });
+    Backup => "backup", Restore => "restore", Export => "export",
+    Google => "google", GoogleOrchestrator => "google_orchestrator", News => "news",
+    AutoCompact => "auto_compact", QuotaExhausted => "quota_exhausted" });
 categories!(Language { Es => "es", En => "en" });
 categories!(ErrorKind { Storage => "storage", Provider => "provider", Network => "network", Internal => "internal" });
 categories!(Operation { Send => "send", Queue => "queue", Backup => "backup", Restore => "restore",
@@ -140,6 +145,7 @@ categories!(Component { Backend => "backend", Webview => "webview", Agents => "a
 pub enum Event {
     Model { model: Model },
     Message {},
+    MessageOutcome { outcome: MessageOutcome },
     Language { locale: Language },
     Feature { feature: Feature },
     Error { error: ErrorKind },
@@ -154,6 +160,7 @@ impl Event {
         Some(match self {
             Self::Model { model } => ("models", model.key(), 1),
             Self::Message {} => ("messages", "total", 1),
+            Self::MessageOutcome { outcome } => ("messages", outcome.key(), 1),
             Self::Language { locale } => ("language", locale.key(), 1),
             Self::Feature { feature } => ("features", feature.key(), 1),
             Self::Error { error } => ("errors", error.key(), 1),
@@ -186,10 +193,25 @@ pub enum Notice { NotApplicable, Pending, Shown }
 #[serde(rename_all = "snake_case")]
 pub enum Automatic { Inactive, Active, Objected }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Snapshot { consent: Consent, notice: Notice, automatic: Automatic, unreachable: bool }
+struct Snapshot {
+    consent: Consent,
+    notice: Notice,
+    automatic: Automatic,
+    unreachable: bool,
+    pending_aggregates: u32,
+    pending_batches: u32,
+    pending_days: u32,
+}
 impl Snapshot {
-    const UNAVAILABLE: Self = Self { consent: Consent::Unavailable, notice: Notice::NotApplicable,
-        automatic: Automatic::Inactive, unreachable: false };
+    const UNAVAILABLE: Self = Self {
+        consent: Consent::Unavailable,
+        notice: Notice::NotApplicable,
+        automatic: Automatic::Inactive,
+        unreachable: false,
+        pending_aggregates: 0,
+        pending_batches: 0,
+        pending_days: 0,
+    };
 }
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -204,6 +226,12 @@ pub struct TelemetryStatus {
     automatic_metrics: Vec<&'static str>,
     consent_metrics: Vec<&'static str>,
     notice_revision: i64,
+    excluded: bool,
+    excluded_by_setting: bool,
+    excluded_by_env: bool,
+    pending_aggregates: u32,
+    pending_batches: u32,
+    pending_days: u32,
 }
 impl Consent {
     fn load(value: &AtomicU8) -> Self {
@@ -261,7 +289,8 @@ fn valid_day(day: &str) -> bool {
 }
 fn allowed(metric: &str, key: &str) -> bool {
     match metric {
-        "opens" | "new_installations" | "messages" | "session_seconds" | "startup_ms" => key == "total",
+        "opens" | "new_installations" | "session_seconds" | "startup_ms" => key == "total",
+        "messages" => MessageOutcome::accepts(key),
         "active_installations" => matches!(key, "day" | "month"),
         "unexpected_closes" => key == "unclean",
         "models" => Model::accepts(key),
@@ -294,7 +323,7 @@ fn valid_event(event: &WireEvent) -> bool {
 }
 impl Batch {
     fn valid(&self) -> bool {
-        self.schema == SCHEMA && ACCEPTED_VERSIONS.contains(&self.version.as_str())
+        self.schema == SCHEMA && (ACCEPTED_VERSIONS.contains(&self.version.as_str()) || self.version == VERSION)
             && is_uuid(&self.batch_id) && !self.events.is_empty()
             && self.events.len() <= MAX_BATCH && self.events.iter().all(valid_event)
             && (self.scope == Scope::Optional || self.events.iter().all(|e| AUTOMATIC_ELIGIBLE.contains(&e.metric.as_str())))
@@ -447,6 +476,44 @@ impl Store {
         if !keep_session { tx.execute("DELETE FROM session", [])?; }
         Ok(())
     }
+    /// Vacía toda la cola local pendiente sin alterar la memoria de aportaciones (`activity`) ni las decisiones guardadas.
+    fn clear_all(&mut self) -> Result<()> {
+        let tx = self.0.transaction()?;
+        tx.execute("DELETE FROM aggregates", [])?;
+        tx.execute("DELETE FROM outbox", [])?;
+        tx.execute("DELETE FROM session", [])?;
+        tx.commit()?;
+        Ok(())
+    }
+    fn queue_summary(&self) -> (u32, u32, u32) {
+        let aggregates: i64 = self.0.query_row("SELECT COUNT(*) FROM aggregates", [], |r| r.get(0)).unwrap_or(0);
+        let mut days: std::collections::HashSet<String> = {
+            let mut stmt = match self.0.prepare("SELECT DISTINCT day FROM aggregates") {
+                Ok(s) => s,
+                Err(_) => return (0, 0, 0),
+            };
+            stmt.query_map([], |r| r.get::<_, String>(0))
+                .ok()
+                .into_iter()
+                .flatten()
+                .filter_map(|r| r.ok())
+                .collect()
+        };
+        let mut batches = 0u32;
+        if let Ok(mut stmt) = self.0.prepare("SELECT body FROM outbox") {
+            if let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0)) {
+                for body in rows.flatten() {
+                    batches = batches.saturating_add(1);
+                    if let Ok(b) = serde_json::from_str::<Batch>(&body) {
+                        for e in b.events {
+                            days.insert(e.day);
+                        }
+                    }
+                }
+            }
+        }
+        (aggregates.max(0) as u32, batches, days.len() as u32)
+    }
     /// Oposición (RGPD art. 21) al régimen automático, o su retirada. Oponerse borra los agregados y el
     /// lote pendiente automáticos.
     fn set_objection(&mut self, objected: bool) -> Result<()> {
@@ -538,18 +605,36 @@ impl Store {
     }
     fn prune_aggregates(db: &Connection) -> Result<()> {
         // Incluso con cambios arbitrarios del reloj, la cola mantiene una cota absoluta.
-        let [v12, v13, v14, v15, v16, v17, current] = ACCEPTED_VERSIONS;
-        db.execute("DELETE FROM aggregates WHERE day<?1 OR day>?2 OR version NOT IN (?3,?4,?5,?6,?7,?8,?9)",
-            params![utc_day(1-LIVE_DAYS), utc_day(0), v12, v13, v14, v15, v16, v17, current])?;
+        let [v12, v13, v14, v15, v16, v17, v18, v19] = ACCEPTED_VERSIONS;
+        db.execute("DELETE FROM aggregates WHERE day<?1 OR day>?2 OR version NOT IN (?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+            params![utc_day(1-LIVE_DAYS), utc_day(0), v12, v13, v14, v15, v16, v17, v18, v19, VERSION])?;
         Ok(())
     }
+    #[cfg_attr(not(test), allow(dead_code))]
     fn record_batch(&mut self, events: &[Event]) -> Result<()> {
+        self.record_batch_on(&utc_day(0), events)
+    }
+    #[cfg_attr(not(test), allow(dead_code))]
+    fn record_batch_on(&mut self, day: &str, events: &[Event]) -> Result<()> {
+        ensure!(valid_day(day), "día fuera de la ventana");
         let active = self.active()?;
         let tx = self.0.transaction()?;
-        let today = utc_day(0);
         for event in events {
-            if let Some((metric,key,value)) = event.metric() {
-                Self::add_gated(&tx,active,&today,metric,key,value)?;
+            if let Some((metric, key, value)) = event.metric() {
+                Self::add_gated(&tx, active, day, metric, key, value)?;
+            }
+        }
+        Self::prune_aggregates(&tx)?;
+        tx.commit()?;
+        Ok(())
+    }
+    fn record_events_on(&mut self, events: &[(String, Event)]) -> Result<()> {
+        let active = self.active()?;
+        let tx = self.0.transaction()?;
+        for (day, event) in events {
+            if !valid_day(day) { continue; }
+            if let Some((metric, key, value)) = event.metric() {
+                Self::add_gated(&tx, active, day, metric, key, value)?;
             }
         }
         Self::prune_aggregates(&tx)?;
@@ -580,9 +665,9 @@ impl Store {
         let tx = self.0.transaction()?;
         let prior: Option<(String, i64, String)> = tx.query_row("SELECT day,seconds,version FROM session WHERE singleton=1", [],
             |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?;
-        if let Some((day, seconds, version)) = prior.filter(|(d, _, v)| valid_day(d) && ACCEPTED_VERSIONS.contains(&v.as_str())) {
+        if let Some((day, seconds, version)) = prior.filter(|(d, _, v)| valid_day(d) && (ACCEPTED_VERSIONS.contains(&v.as_str()) || v == VERSION)) {
             if active.contains("unexpected_closes") {
-                Self::add_versioned(&tx,&today,"unexpected_closes","unclean",1,&version)?;
+                Self::add_versioned(&tx,&day,"unexpected_closes","unclean",1,&version)?;
             }
             if active.contains("session_seconds") && (0..=7_776_000).contains(&seconds) {
                 Self::add_versioned(&tx,&day,"session_seconds","total",seconds,&version)?;
@@ -613,7 +698,7 @@ impl Store {
         if active.contains("session_seconds") {
             let prior: Option<(String, String)> = tx.query_row("SELECT day,version FROM session WHERE singleton=1", [],
                 |r| Ok((r.get(0)?,r.get(1)?))).optional()?;
-            if let Some((day, version)) = prior.filter(|(d, v)| valid_day(d) && ACCEPTED_VERSIONS.contains(&v.as_str())) {
+            if let Some((day, version)) = prior.filter(|(d, v)| valid_day(d) && (ACCEPTED_VERSIONS.contains(&v.as_str()) || v == VERSION)) {
                 Self::add_versioned(&tx,&day,"session_seconds","total",seconds.clamp(0,7_776_000),&version)?;
             }
         }
@@ -691,20 +776,27 @@ enum Command {
     Consent(bool, oneshot::Sender<Result<Consent,String>>),
     Notice(oneshot::Sender<Result<(),String>>),
     Objection(bool, oneshot::Sender<Result<(),String>>),
+    Exclude(bool, oneshot::Sender<Result<(),String>>),
     Ready(Language, Option<u32>, oneshot::Sender<Option<bool>>),
-    Record(Event),
+    Record(String, Event),
     Tick,
     Sent(String, bool),
     Shutdown(oneshot::Sender<()>),
 }
-/// Régimen automático de la build y su estado vivo (aviso mostrado y sin oposición).
+/// Régimen automático de la build y su estado vivo (aviso mostrado, oposición y exclusión local).
 #[derive(Clone, Default)]
-struct Policy { automatic: Metrics, live: Arc<AtomicBool> }
+struct Policy {
+    automatic: Metrics,
+    live: Arc<AtomicBool>,
+    excluded: Arc<AtomicBool>,
+}
 #[derive(Clone, Default)]
 pub struct Telemetry {
     tx: Option<mpsc::Sender<Command>>,
     status: Arc<AtomicU8>,
     available: bool,
+    excluded_by_env: bool,
+    excluded_by_setting: Arc<AtomicBool>,
     owned: Arc<parking_lot::Mutex<processes::Sampler>>,
     generation: Arc<std::sync::atomic::AtomicU64>,
     consent_lock: Arc<tokio::sync::Mutex<()>>,
@@ -712,13 +804,38 @@ pub struct Telemetry {
 }
 /// Métricas automáticas declaradas por la build firmada (vacío salvo base jurídica acreditada).
 fn automatic_config() -> Metrics { Metrics::parse_automatic(option_env!("STUDIO_TELEMETRY_AUTOMATIC")) }
+fn qa_env_active() -> bool {
+    ["DUOVRA_BETA_TEST_PROFILE","DUOVRA_RC1_TEST_PROFILE","DUOVRA_BACKGROUND_TEST_PROFILE",
+        "DUOVRA_PATTERN_TEST_PROFILE","DUOVRA_ISOLATED_QA_SESSION","DUOVRA_ISOLATED_QA_ROOT",
+        "DUOVRA_QA_LIVE_REPORT","DUOVRA_QA"].iter().any(|name| std::env::var_os(name).is_some())
+}
+fn is_official_release_target(
+    debug: bool,
+    qa_feature: bool,
+    is_dev: bool,
+    identifier: &str,
+    release_build: Option<&str>,
+    qa_env: bool,
+) -> bool {
+    !debug && !qa_feature && !is_dev && identifier == "dev.duovra.studio.beta"
+        && release_build == Some("1") && !qa_env
+}
 fn production(identifier: &str) -> bool {
-    !(cfg!(debug_assertions) || cfg!(feature = "qa-loopback") || cfg!(feature = "qa-isolation")
-        || tauri::is_dev() || identifier != "dev.duovra.studio.beta"
-        || option_env!("DUOVRA_RELEASE_BUILD") != Some("1")
-        || ["DUOVRA_BETA_TEST_PROFILE","DUOVRA_RC1_TEST_PROFILE","DUOVRA_BACKGROUND_TEST_PROFILE",
-            "DUOVRA_PATTERN_TEST_PROFILE","DUOVRA_ISOLATED_QA_SESSION","DUOVRA_ISOLATED_QA_ROOT",
-            "DUOVRA_QA_LIVE_REPORT","DUOVRA_QA"].iter().any(|name| std::env::var_os(name).is_some()))
+    is_official_release_target(
+        cfg!(debug_assertions),
+        cfg!(any(feature = "qa-loopback", feature = "qa-isolation")),
+        tauri::is_dev(),
+        identifier,
+        option_env!("DUOVRA_RELEASE_BUILD"),
+        qa_env_active(),
+    )
+}
+fn parse_env_flag(raw: Option<&str>) -> bool {
+    raw.map(str::trim)
+        .is_some_and(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
+}
+fn env_telemetry_disabled() -> bool {
+    parse_env_flag(std::env::var("DUOVRA_DISABLE_TELEMETRY").ok().as_deref())
 }
 fn endpoint(identifier: &str) -> Option<Url> {
     if !production(identifier) { return None; }
@@ -809,8 +926,16 @@ fn remove_revocation_marker(path: &Path) -> std::io::Result<()> {
     }
 }
 impl Telemetry {
-    pub fn new(data_dir: Option<PathBuf>, identifier: &str, app: tauri::AppHandle) -> Self {
-        let mut this = Self { status: Arc::new(AtomicU8::new(Consent::Unavailable as u8)), ..Default::default() };
+    pub fn new(data_dir: Option<PathBuf>, identifier: &str, app: tauri::AppHandle, excluded_setting: bool) -> Self {
+        let excluded_by_env = env_telemetry_disabled();
+        let excluded_flag = excluded_by_env || excluded_setting;
+        let mut this = Self {
+            status: Arc::new(AtomicU8::new(Consent::Unavailable as u8)),
+            excluded_by_env,
+            excluded_by_setting: Arc::new(AtomicBool::new(excluded_setting)),
+            policy: Policy { excluded: Arc::new(AtomicBool::new(excluded_flag)), ..Default::default() },
+            ..Default::default()
+        };
         if !production(identifier) { return this; }
         let Some(dir) = data_dir else { return this; };
         let transport = endpoint(identifier).and_then(|endpoint| {
@@ -857,13 +982,16 @@ impl Telemetry {
             }
         });
     }
-    /// Hay algún régimen activo: consentimiento otorgado o régimen automático vivo.
+    fn is_excluded(&self) -> bool {
+        self.excluded_by_env || self.excluded_by_setting.load(Ordering::Acquire) || self.policy.excluded.load(Ordering::Acquire)
+    }
+    /// Hay algún régimen activo: no está excluido y tiene consentimiento otorgado o régimen automático vivo.
     fn enabled(&self)->bool {
-        self.available && (Consent::load(&self.status)==Consent::Enabled || self.policy.live.load(Ordering::Acquire))
+        self.available && !self.is_excluded() && (Consent::load(&self.status)==Consent::Enabled || self.policy.live.load(Ordering::Acquire))
     }
     pub fn record(&self, event: Event) {
         if self.enabled() {
-            if let Some(tx) = &self.tx { let _ = tx.try_send(Command::Record(event)); }
+            if let Some(tx) = &self.tx { let _ = tx.try_send(Command::Record(utc_day(0), event)); }
         }
     }
     pub(crate) fn register_agent(&self, child:&tokio::process::Child) {
@@ -890,15 +1018,48 @@ impl Telemetry {
             else if automatic == Metrics::ALL { Mode::Automatic } else { Mode::Hybrid };
         let service = if !self.available { Service::Unconfigured }
             else if s.unreachable { Service::Unreachable } else { Service::Configured };
-        TelemetryStatus { decision: s.consent, available: self.available && s.consent != Consent::Unavailable,
-            service, mode, notice: s.notice, automatic: s.automatic, automatic_metrics: automatic.names(),
-            consent_metrics: Metrics::ALL.without(automatic).names(), notice_revision: NOTICE_REVISION }
+        let excluded_by_setting = self.excluded_by_setting.load(Ordering::Acquire);
+        let excluded = self.is_excluded();
+        TelemetryStatus {
+            decision: s.consent,
+            available: self.available && s.consent != Consent::Unavailable,
+            service,
+            mode,
+            notice: s.notice,
+            automatic: s.automatic,
+            automatic_metrics: automatic.names(),
+            consent_metrics: Metrics::ALL.without(automatic).names(),
+            notice_revision: NOTICE_REVISION,
+            excluded,
+            excluded_by_setting,
+            excluded_by_env: self.excluded_by_env,
+            pending_aggregates: if excluded { 0 } else { s.pending_aggregates },
+            pending_batches: if excluded { 0 } else { s.pending_batches },
+            pending_days: if excluded { 0 } else { s.pending_days },
+        }
     }
     pub async fn status(&self) -> TelemetryStatus {
         let Some(tx) = &self.tx else { return self.describe(Snapshot::UNAVAILABLE); };
         let (reply, rx) = oneshot::channel();
         if tx.send(Command::Status(reply)).await.is_err() { return self.describe(Snapshot::UNAVAILABLE); }
         self.describe(rx.await.unwrap_or(Snapshot::UNAVAILABLE))
+    }
+    /// Activa o desactiva la exclusión de este equipo y vacía cualquier agregado o lote pendiente.
+    pub async fn set_excluded(&self, excluded: bool) -> Result<TelemetryStatus, String> {
+        let _consent = self.consent_lock.lock().await;
+        self.excluded_by_setting.store(excluded, Ordering::Release);
+        let effective = self.excluded_by_env || excluded;
+        self.policy.excluded.store(effective, Ordering::Release);
+        if effective {
+            self.policy.live.store(false, Ordering::Release);
+            self.stop_sampling();
+        }
+        if let Some(tx) = &self.tx {
+            let (reply, rx) = oneshot::channel();
+            tx.send(Command::Exclude(effective, reply)).await.map_err(|_| "Telemetría no disponible.".to_owned())?;
+            rx.await.map_err(|_| "Telemetría no disponible.".to_owned())??;
+        }
+        Ok(self.status().await)
     }
     /// Detiene en el acto la observación de procesos de una participación que se retira.
     fn stop_sampling(&self) {
@@ -908,6 +1069,7 @@ impl Telemetry {
     }
     pub async fn set_consent(&self, enabled: bool) -> Result<TelemetryStatus,String> {
         let _consent=self.consent_lock.lock().await;
+        if enabled && self.is_excluded() {return Err("Telemetría excluida en este equipo.".into());}
         if enabled && !self.available {return Err("Telemetría no disponible.".into());}
         // Sin servicio configurado no hay consentimiento que pedir: rechazar desde un estado pendiente
         // no se guarda, para que la decisión se tome cuando exista Analytics y no quede un «no» ficticio.
@@ -929,6 +1091,7 @@ impl Telemetry {
     /// consentimiento y no existe sin régimen automático ni servicio configurado.
     pub async fn acknowledge_notice(&self) -> Result<TelemetryStatus,String> {
         let _consent=self.consent_lock.lock().await;
+        if self.is_excluded() { return Err("Telemetría excluida en este equipo.".into()); }
         if !self.available || self.policy.automatic.is_empty() { return Err("Aviso informativo no aplicable.".into()); }
         let tx = self.tx.as_ref().ok_or("Telemetría no disponible.")?;
         let (reply, rx) = oneshot::channel();
@@ -981,6 +1144,8 @@ fn run_worker_with(path: PathBuf, transport: Option<(Url,Client)>, mut rx: mpsc:
     // Sin transporte no hay régimen automático: ni aviso informativo ni identificador.
     let automatic = if transport.is_some() { policy.automatic } else { Metrics::default() };
     let live = policy.live;
+    let excluded_flag = policy.excluded;
+    let is_excluded = || excluded_flag.load(Ordering::Acquire);
     // Un marcador vacío y sin identificador permite que un fallo de SQLite al revocar
     // no reactive el consentimiento anterior al reiniciar. Solo se elimina tras opt-in.
     let revoked = path.with_extension("revoked");
@@ -1008,14 +1173,20 @@ fn run_worker_with(path: PathBuf, transport: Option<(Url,Client)>, mut rx: mpsc:
             if marker || (first && initial == Consent::Disabled) { let _ = s.set_objection(true); }
         }
     }
-    if initial == Consent::Enabled {
+    if is_excluded() {
+        if let Some(s) = store.as_mut() { let _ = s.clear_all(); }
+    } else if initial == Consent::Enabled {
         if store.as_ref().is_none_or(|s| s.prune().is_err()) { initial = Consent::Unavailable; }
     } else if let Some(s) = store.as_ref() {
         if s.automatic_active().unwrap_or(false) { let _ = s.prune(); }
     }
     status.store(initial as u8, Ordering::Release);
-    refresh_live(&live, &store);
-    let collecting = || Consent::load(&status) == Consent::Enabled || live.load(Ordering::Acquire);
+    if is_excluded() {
+        live.store(false, Ordering::Release);
+    } else {
+        refresh_live(&live, &store);
+    }
+    let collecting = || !is_excluded() && (Consent::load(&status) == Consent::Enabled || live.load(Ordering::Acquire));
     let mut session: Option<Instant> = None;
     let mut sampler = BackendSampler::default();
     let mut failures = 0u32;
@@ -1039,7 +1210,20 @@ fn run_worker_with(path: PathBuf, transport: Option<(Url,Client)>, mut rx: mpsc:
                         None => (Notice::Pending, Automatic::Inactive),
                     }
                 };
-                let _ = reply.send(Snapshot { consent, notice, automatic: automatic_state, unreachable: failures > 0 });
+                let (pending_aggregates, pending_batches, pending_days) = if is_excluded() {
+                    (0, 0, 0)
+                } else {
+                    store.as_ref().map_or((0, 0, 0), Store::queue_summary)
+                };
+                let _ = reply.send(Snapshot {
+                    consent,
+                    notice,
+                    automatic: automatic_state,
+                    unreachable: failures > 0,
+                    pending_aggregates,
+                    pending_batches,
+                    pending_days,
+                });
             }
             Command::Consent(enabled, reply) => {
                 if !enabled {
@@ -1079,7 +1263,7 @@ fn run_worker_with(path: PathBuf, transport: Option<(Url,Client)>, mut rx: mpsc:
                     if store.is_none() { store = Some(Store::open_with(&path, automatic)?); }
                     store.as_mut().unwrap().acknowledge_notice()
                 })();
-                refresh_live(&live, &store);
+                if !is_excluded() { refresh_live(&live, &store); }
                 let _ = reply.send(result.map_err(|_| "No se pudo registrar el aviso.".into()));
             }
             Command::Objection(objected, reply) => {
@@ -1098,8 +1282,26 @@ fn run_worker_with(path: PathBuf, transport: Option<(Url,Client)>, mut rx: mpsc:
                     if !objected { remove_revocation_marker(&objected_marker)?; }
                     Ok(())
                 })();
-                refresh_live(&live, &store);
+                if !is_excluded() { refresh_live(&live, &store); }
                 let _ = reply.send(result.map_err(|_| "No se pudo guardar la oposición.".into()));
+            }
+            Command::Exclude(excluded, reply) => {
+                excluded_flag.store(excluded, Ordering::Release);
+                let mut res = Ok(());
+                if excluded {
+                    session = None;
+                    sampler = BackendSampler::default();
+                    failures = 0;
+                    retry_after = Instant::now();
+                    if let Some((_, task)) = in_flight.take() { task.abort(); }
+                    live.store(false, Ordering::Release);
+                    if let Some(s) = store.as_mut() {
+                        res = s.clear_all().map_err(|_| "No se pudo limpiar la cola pendiente de telemetría.".to_owned());
+                    }
+                } else {
+                    refresh_live(&live, &store);
+                }
+                let _ = reply.send(res);
             }
             Command::Ready(locale, startup, reply) => {
                 let mut started=None;
@@ -1119,19 +1321,18 @@ fn run_worker_with(path: PathBuf, transport: Option<(Url,Client)>, mut rx: mpsc:
                 }
                 let _=reply.send(started);
             }
-            Command::Record(event) if collecting() && session.is_some() => {
-                // Agrupa ráfagas sin añadir espera: una sola transacción FULL por hasta
-                // 64 registros, sin adelantar un cambio de consentimiento u otro control.
-                let mut events = vec![event];
+            Command::Record(day, event) if collecting() && session.is_some() => {
+                // Agrupa ráfagas conservando el día UTC de captura de cada evento.
+                let mut events = vec![(day, event)];
                 while events.len() < 64 {
                     match rx.try_recv() {
-                        Ok(Command::Record(event)) => events.push(event),
+                        Ok(Command::Record(day, event)) => events.push((day, event)),
                         Ok(control) => { deferred = Some(control); break; }
                         Err(_) => break,
                     }
                 }
                 if let Some(store) = store.as_mut() {
-                    let _ = store.record_batch(&events);
+                    let _ = store.record_events_on(&events);
                 }
             }
             Command::Tick if collecting() && transport.is_some() => {
@@ -1213,6 +1414,14 @@ pub async fn telemetry_acknowledge_notice(state: State<'_, Telemetry>) -> Result
 #[tauri::command]
 pub async fn telemetry_set_objection(state: State<'_, Telemetry>, objected: bool) -> Result<TelemetryStatus,String> {
     state.set_objection(objected).await
+}
+#[tauri::command]
+pub async fn telemetry_set_excluded(app: tauri::AppHandle, state: State<'_, Telemetry>, excluded: bool) -> Result<TelemetryStatus,String> {
+    use tauri::Manager;
+    if let Some(studio) = app.try_state::<Arc<crate::agents::Studio>>() {
+        studio.db.set_setting("telemetry.excluded", &serde_json::json!(excluded)).map_err(|e| e.to_string())?;
+    }
+    state.set_excluded(excluded).await
 }
 #[tauri::command]
 pub async fn telemetry_ready(app:tauri::AppHandle,state: State<'_, Telemetry>, locale: Language, startup_ms: Option<u32>) -> Result<(),String> {
@@ -1999,7 +2208,7 @@ mod tests {
         let (tx,rx)=mpsc::channel(512);
         let weak=tx.downgrade();
         let status=Arc::new(AtomicU8::new(Consent::Pending as u8));
-        let policy=Policy{automatic:automatic_set(),live:Default::default()};
+        let policy=Policy{automatic:automatic_set(),live:Default::default(),excluded:Default::default()};
         let interval=Duration::from_millis(80);
         let (worker_status,worker_weak,worker_policy)=(status.clone(),weak.clone(),policy.clone());
         let worker=std::thread::spawn(move ||run_worker_with(path,transport,rx,worker_weak,worker_status,interval,worker_policy));
@@ -2097,5 +2306,124 @@ mod tests {
             assert_eq!(t.status().await.decision,Consent::Pending);
             t.shutdown().await;worker.join().unwrap();
         });
+    }
+    #[test]
+    fn official_release_gate_blocks_debug_candidate_qa_and_missing_release_flag() {
+        assert!(is_official_release_target(false, false, false, "dev.duovra.studio.beta", Some("1"), false));
+        assert!(!is_official_release_target(true, false, false, "dev.duovra.studio.beta", Some("1"), false));
+        assert!(!is_official_release_target(false, true, false, "dev.duovra.studio.beta", Some("1"), false));
+        assert!(!is_official_release_target(false, false, true, "dev.duovra.studio.beta", Some("1"), false));
+        assert!(!is_official_release_target(false, false, false, "dev.duovra.studio.candidate.1019", Some("1"), false));
+        assert!(!is_official_release_target(false, false, false, "dev.duovra.studio.rc1", Some("1"), false));
+        assert!(!is_official_release_target(false, false, false, "dev.duovra.studio.beta", None, false));
+        assert!(!is_official_release_target(false, false, false, "dev.duovra.studio.beta", Some("0"), false));
+        assert!(!is_official_release_target(false, false, false, "dev.duovra.studio.beta", Some("1"), true));
+        for val in ["1", "true", "TRUE", " yes ", "On"] {
+            assert!(parse_env_flag(Some(val)), "{val}");
+        }
+        for val in ["0", "false", "", "  ", "no", "off"] {
+            assert!(!parse_env_flag(Some(val)), "{val}");
+        }
+        assert!(!parse_env_flag(None));
+    }
+    #[test]
+    fn self_exclusion_purges_pending_queue_and_blocks_collection_and_sending() {
+        tauri::async_runtime::block_on(async {
+            let fixture = Fixture::new(0);
+            let temp = TempDb::new();
+            let day_prev = utc_day(-2);
+            {
+                let mut s = Store::open(&temp.path()).unwrap();
+                s.set_consent(true).unwrap();
+                s.record_batch_on(&day_prev, &[Event::MessageOutcome { outcome: MessageOutcome::Completed }]).unwrap();
+                assert_eq!(s.queue_summary(), (1, 0, 1));
+            }
+            let (t, worker) = test_worker(temp.path(), &fixture);
+            fixture.wait_for(1).await;
+            let sent_before = fixture.bodies.lock().len();
+            // Registrar actividad sin enviar todavía y luego excluir el equipo.
+            Store::add_at(&Store::open(&temp.path()).unwrap().0, &utc_day(0), "opens", "total", 1).unwrap();
+            let excluded = t.set_excluded(true).await.unwrap();
+            assert!(excluded.excluded && excluded.excluded_by_setting && !excluded.excluded_by_env);
+            assert_eq!((excluded.pending_aggregates, excluded.pending_batches, excluded.pending_days), (0, 0, 0));
+            assert!(t.set_consent(true).await.is_err());
+            assert_eq!(t.ready(Language::Es, Some(100)).await, None);
+            t.record(Event::Feature { feature: Feature::News });
+            tokio::time::sleep(Duration::from_millis(260)).await;
+            assert_eq!(fixture.bodies.lock().len(), sent_before, "excluido no envía paquetes");
+            t.shutdown().await;
+            worker.join().unwrap();
+            let s = Store::open(&temp.path()).unwrap();
+            for table in ["aggregates", "outbox", "session"] {
+                assert_eq!(count(&s, &format!("SELECT count(*) FROM {table}")), 0, "{table}");
+            }
+        });
+    }
+    #[test]
+    fn offline_multi_day_events_and_unclean_close_preserve_real_utc_day() {
+        let mut s = store();
+        s.set_consent(true).unwrap();
+        let d5 = utc_day(-5);
+        let d3 = utc_day(-3);
+        let d1 = utc_day(-1);
+        let today = utc_day(0);
+        // Simula sesión interrumpida hace 3 días en una versión anterior (1.0.17).
+        s.0.execute("INSERT INTO session(singleton,day,version,seconds) VALUES(1,?1,'1.0.17',240)", [&d3]).unwrap();
+        s.start_session(Language::Es, Some(500)).unwrap();
+        // Lotes acumulados offline en días pasados.
+        s.record_batch_on(&d5, &[Event::Feature { feature: Feature::Google }]).unwrap();
+        s.record_batch_on(&d3, &[Event::MessageOutcome { outcome: MessageOutcome::Completed }]).unwrap();
+        s.record_batch_on(&d1, &[Event::MessageOutcome { outcome: MessageOutcome::Failed }]).unwrap();
+        let close_day: String = s.0.query_row(
+            "SELECT day FROM aggregates WHERE metric='unexpected_closes' AND key='unclean'",
+            [], |r| r.get(0)).unwrap();
+        assert_eq!(close_day, d3, "el cierre inesperado debe imputarse al día real de la sesión interrumpida");
+        let (aggs, batches, days) = s.queue_summary();
+        assert!(aggs >= 6 && batches == 0 && days >= 3);
+        // Al reconectar: se empaquetan todos los días cerrados conservando versión y día UTC real, sin tocar today.
+        let mut batches = Vec::new();
+        while let Some(b) = s.batch_until(&d1).unwrap() {
+            assert!(b.valid());
+            s.acknowledge(&b.batch_id).unwrap();
+            batches.push(b);
+        }
+        let b_prev = batches.iter().find(|b| b.version == "1.0.17").expect("lote de sesión previa 1.0.17");
+        assert!(b_prev.events.iter().all(|e| e.day == d3));
+        assert!(b_prev.events.iter().any(|e| e.metric == "unexpected_closes" && e.key == "unclean"));
+        let b_cur = batches.iter().find(|b| b.version == VERSION).expect("lote de versión actual");
+        assert!(b_cur.events.iter().any(|e| e.day == d5 && e.metric == "features" && e.key == "google"));
+        assert!(b_cur.events.iter().any(|e| e.day == d3 && e.metric == "messages" && e.key == "completed"));
+        assert!(b_cur.events.iter().any(|e| e.day == d1 && e.metric == "messages" && e.key == "failed"));
+        assert!(!batches.iter().flat_map(|b| &b.events).any(|e| e.day == today), "el día en curso permanece en local");
+    }
+    #[test]
+    fn turn_outcomes_google_models_and_1019_features_validate_within_contract() {
+        let mut s = store();
+        s.set_consent(true).unwrap();
+        let day = utc_day(-1);
+        let events = [
+            Event::MessageOutcome { outcome: MessageOutcome::Completed },
+            Event::MessageOutcome { outcome: MessageOutcome::Failed },
+            Event::MessageOutcome { outcome: MessageOutcome::Cancelled },
+            Event::Model { model: Model::GoogleNeon },
+            Event::Model { model: Model::GoogleCarbon },
+            Event::Model { model: Model::GoogleHydrogen },
+            Event::Model { model: Model::GoogleOrchestrator },
+            Event::Model { model: Model::GoogleOther },
+            Event::Feature { feature: Feature::Google },
+            Event::Feature { feature: Feature::GoogleOrchestrator },
+            Event::Feature { feature: Feature::News },
+            Event::Feature { feature: Feature::AutoCompact },
+            Event::Feature { feature: Feature::QuotaExhausted },
+        ];
+        s.record_batch_on(&day, &events).unwrap();
+        Store::add_versioned(&s.0, &day, "opens", "total", 1, "1.0.19").unwrap();
+        let batch_cur = s.batch().unwrap().unwrap();
+        assert!(batch_cur.valid());
+        assert_eq!(batch_cur.events.len(), events.len());
+        s.acknowledge(&batch_cur.batch_id).unwrap();
+        let batch_19 = s.batch().unwrap().unwrap();
+        assert_eq!(batch_19.version, "1.0.19");
+        assert!(batch_19.valid());
     }
 }

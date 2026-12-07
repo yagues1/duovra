@@ -455,6 +455,9 @@ pub(super) fn rate_limit_snapshot(info: &Value, account_id: Option<&str>, accoun
 }
 
 fn record_rate_limits(studio: &Arc<Studio>, run: &Arc<Run>, info: &Value) {
+    if info["status"].as_str() == Some("rejected") {
+        studio.note_quota_exhausted(run);
+    }
     let label = run.account_id.as_ref().and_then(|id| studio.db.list_accounts().ok()?.into_iter().find(|a| &a.id == id).map(|a| a.label));
     let Some(snapshot) = rate_limit_snapshot(info, run.account_id.as_deref(), label.as_deref(), crate::util::now_ms()) else { return };
     let key = run.account_id.clone().unwrap_or_else(|| "default".into());
@@ -1671,6 +1674,7 @@ b
             persistence_pending: std::sync::atomic::AtomicBool::new(false),
             ready: std::sync::atomic::AtomicBool::new(false),
             steerable: std::sync::atomic::AtomicBool::new(false),
+            quota_exhausted: std::sync::atomic::AtomicBool::new(false),
         });
         let (tx, _rx) = mpsc::unbounded_channel();
         let mut parser = StreamParser { context_window: model_context_window("haiku"), ..Default::default() };

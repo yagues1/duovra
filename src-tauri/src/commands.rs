@@ -209,6 +209,13 @@ pub async fn set_setting(studio: S<'_>, key: String, value: Value) -> Res<()> {
     } else {
         studio.db.set_setting(&key, &value).map_err(e)?;
     }
+    if key == "telemetry.excluded" {
+        if let Some(t) = studio.app.try_state::<crate::telemetry::Telemetry>() {
+            t.set_excluded(value.as_bool().unwrap_or(false))
+                .await
+                .map_err(|err| e(anyhow::anyhow!(err)))?;
+        }
+    }
     if key.starts_with("agents.codex.") {
         studio.restart_codex().await;
     }

@@ -54,8 +54,7 @@ export default function App() {
   const layout = useLayout();
   useEffect(() => { if (ready && !bootError) void initTelemetry(qaMode); }, [ready, bootError, qaMode]);
   const collecting = telemetryCollecting(analytics);
-  // Novedades no forma parte del catálogo cerrado de funciones de la telemetría: no se registra.
-  useEffect(() => { if (collecting && view !== 'news') recordTelemetryFeature(view); }, [view, collecting]);
+  useEffect(() => { if (collecting) recordTelemetryFeature(view); }, [view, collecting]);
   useEffect(() => { recordTelemetryLanguage(locale); }, [locale, collecting]);
   useEffect(() => { if (settingsOpen) recordTelemetryFeature('settings'); }, [settingsOpen]);
   useEffect(() => { if (workbenchOpen) recordTelemetryFeature('workbench'); }, [workbenchOpen]);

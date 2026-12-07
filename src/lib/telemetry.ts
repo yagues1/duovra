@@ -21,13 +21,21 @@ export type TelemetryStatus = {
   automaticMetrics: TelemetryMetric[];
   consentMetrics: TelemetryMetric[];
   noticeRevision: number;
+  excluded: boolean;
+  excludedBySetting: boolean;
+  excludedByEnv: boolean;
+  pendingAggregates: number;
+  pendingBatches: number;
+  pendingDays: number;
 };
-export type TelemetryFeature = 'chat' | 'projects' | 'context' | 'activity' | 'workbench' | 'live_preview' | 'settings' | 'plans' | 'questions' | 'worktrees' | 'backup' | 'restore' | 'export';
+export type TelemetryFeature = 'chat' | 'projects' | 'context' | 'activity' | 'workbench' | 'live_preview' | 'settings' | 'plans' | 'questions' | 'worktrees' | 'backup' | 'restore' | 'export'
+  | 'news' | 'google' | 'google_orchestrator' | 'auto_compact' | 'quota_exhausted';
 /** Las 14 métricas que se agregan en el equipo (la 15.ª del catálogo, descargas de GitHub, es externa). */
 export const TELEMETRY_METRICS: TelemetryMetric[] = ['opens', 'new_installations', 'active_installations', 'messages', 'session_seconds', 'startup_ms',
   'unexpected_closes', 'models', 'features', 'language', 'errors', 'failed_operations', 'ram_mib', 'cpu_percent'];
 const unavailable: TelemetryStatus = { decision: 'unavailable', available: false, service: 'unconfigured', mode: 'consent',
-  notice: 'not_applicable', automatic: 'inactive', automaticMetrics: [], consentMetrics: TELEMETRY_METRICS, noticeRevision: 0 };
+  notice: 'not_applicable', automatic: 'inactive', automaticMetrics: [], consentMetrics: TELEMETRY_METRICS, noticeRevision: 0,
+  excluded: false, excludedBySetting: false, excludedByEnv: false, pendingAggregates: 0, pendingBatches: 0, pendingDays: 0 };
 let status: TelemetryStatus | null = null;
 let initializing: Promise<void> | undefined;
 let readySent = false;
@@ -53,7 +61,7 @@ export function useTelemetryStatus() {
  * sesión, sin decidir ni recopilar nada.
  */
 export function shouldShowTelemetryNotice(current: (Pick<TelemetryStatus, 'decision' | 'available'> & Partial<TelemetryStatus>) | null, dismissed: boolean): boolean {
-  if (!current || !current.available || dismissed) return false;
+  if (!current || !current.available || current.excluded || dismissed) return false;
   // Sin campos de régimen (backend anterior): régimen de consentimiento, pendiente solo sin decisión.
   const notice = current.notice ?? (current.decision === 'pending' ? 'pending' : 'shown');
   if (notice === 'pending') return true;
@@ -67,12 +75,13 @@ export function telemetryNoticeKind(current: TelemetryStatus | null): 'informati
 }
 /** Algún régimen está registrando: consentimiento otorgado o régimen automático activo. */
 export function telemetryCollecting(current: TelemetryStatus | null): boolean {
-  return !!current && current.available && (current.decision === 'enabled' || current.automatic === 'active');
+  return !!current && current.available && !current.excluded && (current.decision === 'enabled' || current.automatic === 'active');
 }
 
 /** Presentación compartida; nunca interpreta ausencia de estado como rechazo. */
 export function telemetryStateLabel(current: TelemetryStatus | null, branch?: 'consent' | 'automatic'): string {
   if (!current) return tr('Cargando…');
+  if (current.excluded && !branch) return tr('Excluido en este equipo');
   if (!current.available || current.decision === 'unavailable') return tr('No disponible');
   if (branch === 'automatic') return current.automatic === 'active' ? tr('Activadas') : current.automatic === 'inactive' && current.notice === 'pending' ? tr('Decisión pendiente') : tr('Desactivadas');
   if (!branch && current.mode === 'hybrid') return tr('Automáticas: {automatic} · Opcionales: {consent}', { automatic: telemetryStateLabel(current, 'automatic'), consent: telemetryStateLabel(current, 'consent') });
@@ -93,6 +102,8 @@ export function dismissTelemetryNoticeForSession() {
 }
 
 const oneOf = <T extends string>(value: unknown, allowed: readonly T[]): value is T => allowed.includes(value as T);
+const count = (value: unknown): number =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : 0;
 const metricList = (value: unknown): TelemetryMetric[] | null =>
   Array.isArray(value) && value.every(m => oneOf(m, TELEMETRY_METRICS)) ? value as TelemetryMetric[] : null;
 /**
@@ -114,8 +125,15 @@ export function normalizeTelemetryStatus(v: unknown): TelemetryStatus | null {
   if (!oneOf(mode, ['consent', 'automatic', 'hybrid'] as const) || !oneOf(service, ['unconfigured', 'configured', 'unreachable'] as const)
     || !oneOf(notice, ['not_applicable', 'pending', 'shown'] as const) || !oneOf(automatic, ['inactive', 'active', 'objected'] as const)
     || !automaticMetrics || !consentMetrics) return null;
+  const excludedBySetting = s.excludedBySetting === true;
+  const excludedByEnv = s.excludedByEnv === true;
+  const excluded = s.excluded === true || excludedBySetting || excludedByEnv;
   return { decision, available, service, mode, notice, automatic, automaticMetrics, consentMetrics,
-    noticeRevision: typeof s.noticeRevision === 'number' ? s.noticeRevision : 0 };
+    noticeRevision: typeof s.noticeRevision === 'number' ? s.noticeRevision : 0,
+    excluded, excludedBySetting, excludedByEnv,
+    pendingAggregates: count(s.pendingAggregates),
+    pendingBatches: count(s.pendingBatches),
+    pendingDays: count(s.pendingDays) };
 }
 
 async function announceReady(current: TelemetryStatus, startupMs: number | null) {
@@ -188,6 +206,10 @@ export async function completeTelemetryNotice(optional: boolean): Promise<void> 
 /** Oposición al régimen automático (RGPD art. 21) o su retirada. */
 export function setTelemetryObjection(objected: boolean): Promise<void> {
   return change('telemetry_set_objection', { objected }, objected);
+}
+/** Excluye por completo este equipo del registro y envío de telemetría (anti-contaminación). */
+export function setTelemetryExcluded(excluded: boolean): Promise<void> {
+  return change('telemetry_set_excluded', { excluded }, excluded);
 }
 
 export function recordTelemetryFeature(feature: TelemetryFeature) {

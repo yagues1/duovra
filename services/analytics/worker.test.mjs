@@ -91,7 +91,7 @@ test("contrato v2: campos cerrados, sin identificadores persistentes ni horas", 
     [b => { b.events[3].samples = 1; }, "forbidden_field"],
     [b => { b.prompt = "synthetic"; }, "shape"], [b => { b.events[0].path = "synthetic"; }, "event_shape"],
     [b => { delete b.schema; }, "shape"], [b => { b.schema = 1; }, "schema"], [b => { b.batchId = "synthetic"; }, "batch_id"],
-    [b => { b.version = "1.0.11"; }, "version"], [b => { b.version = "1.0.19"; }, "version"], [b => { b.scope = "mixed"; }, "scope"],
+    [b => { b.version = "1.0.11"; }, "version"], [b => { b.version = "1.0.20"; }, "version"], [b => { b.scope = "mixed"; }, "scope"],
     [b => { b.events = []; }, "events"], [b => { b.events = Array(101).fill(b.events[0]); }, "events"],
     [b => { b.events[0].key = "unknown"; }, "key"], [b => { b.events[0].metric = "__proto__"; }, "metric"],
     [b => { b.events[0].metric = "toString"; }, "metric"],
@@ -120,15 +120,51 @@ test("contrato v2: campos cerrados, sin identificadores persistentes ni horas", 
     events: [{ day: DAY, metric, key: METRICS[metric][0], ...(["session_seconds","startup_ms","ram_mib","cpu_percent"].includes(metric) ? { counts: [1,0,0,0,0,0,0,0,0] } : { value: 1 }) }] }, NOW), metric);
 });
 
-test("versiones admitidas: las publicadas (1.0.12 a 1.0.17) y la nueva (1.0.18), nada más", () => {
-  for (const version of ["1.0.12", "1.0.13", "1.0.14", "1.0.15", "1.0.16", "1.0.17", "1.0.18"]) {
+test("versiones admitidas: las publicadas (1.0.12 a 1.0.18) y la nueva (1.0.19), nada más", () => {
+  for (const version of ["1.0.12", "1.0.13", "1.0.14", "1.0.15", "1.0.16", "1.0.17", "1.0.18", "1.0.19"]) {
     assert.equal(batchProblem({ ...base(), version }, NOW), null, version);
     assert.equal(parseRange(new URL(`https://x.invalid/?from=${DAY}&to=${DAY}&version=${version}`), NOW)?.version, version);
   }
-  for (const version of ["1.0.11", "1.0.19", "1.0.18-beta", "1.0.17-beta", "1.0.16-beta", "1.0.15-beta", "1.0.14-beta", ""]) {
+  for (const version of ["1.0.11", "1.0.20", "1.0.19-beta", "1.0.18-beta", "1.0.17-beta", "1.0.16-beta", "1.0.15-beta", "1.0.14-beta", ""]) {
     assert.equal(batchProblem({ ...base(), version }, NOW), "version", version);
     assert.equal(parseRange(new URL(`https://x.invalid/?from=${DAY}&to=${DAY}&version=${version}`), NOW), null, version);
   }
+});
+
+test("1.0.19: desenlaces de turnos, modelos Google/Orchestrator, nuevas funciones y desglose por versión", async t => {
+  const { db } = dbFixture(t);
+  const events1019 = [
+    { day: DAY, metric: "active_installations", key: "day", value: 1 },
+    { day: DAY, metric: "opens", key: "total", value: 1 },
+    { day: DAY, metric: "messages", key: "total", value: 3 },
+    { day: DAY, metric: "messages", key: "completed", value: 2 },
+    { day: DAY, metric: "messages", key: "failed", value: 1 },
+    { day: DAY, metric: "models", key: "google_neon", value: 1 },
+    { day: DAY, metric: "models", key: "google_orchestrator", value: 2 },
+    { day: DAY, metric: "features", key: "google", value: 1 },
+    { day: DAY, metric: "features", key: "google_orchestrator", value: 1 },
+    { day: DAY, metric: "features", key: "news", value: 1 },
+    { day: DAY, metric: "features", key: "auto_compact", value: 1 },
+    { day: DAY, metric: "features", key: "quota_exhausted", value: 1 },
+  ];
+  assert.equal(batchProblem({ ...base(), version: "1.0.19", events: events1019 }, NOW), null);
+  assert.equal(batchProblem({ ...base(), version: "1.0.19", events: [{ day: DAY, metric: "messages", key: "invented", value: 1 }] }, NOW), "key");
+
+  for (let i = 0; i < 3; i++) {
+    await ingest(db, { ...base(), version: "1.0.19", events: events1019 }, NOW);
+  }
+  await ingest(db, { ...base(), version: "1.0.18", events: [{ day: DAY, metric: "opens", key: "total", value: 2 }] }, NOW);
+
+  const stats = await readStats(db, { from: DAY, to: DAY, version: "all" }, NOW);
+  assert.equal(stats.metrics.find(m => m.metric === "messages" && m.key === "completed")?.value, 6);
+  assert.equal(stats.metrics.find(m => m.metric === "messages" && m.key === "failed")?.value, 3);
+  assert.equal(stats.metrics.find(m => m.metric === "models" && m.key === "google_orchestrator")?.value, 6);
+  assert.equal(stats.metrics.find(m => m.metric === "features" && m.key === "auto_compact")?.value, 3);
+
+  const v19 = stats.versionBreakdown.find(v => v.version === "1.0.19");
+  const v18 = stats.versionBreakdown.find(v => v.version === "1.0.18");
+  assert.deepEqual(v19, { version: "1.0.19", activeDays: 3, opens: 3 });
+  assert.deepEqual(v18, { version: "1.0.18", activeDays: null, opens: null, suppressed: true });
 });
 
 test("rango de consulta: solo días UTC, sin granularidad horaria", () => {

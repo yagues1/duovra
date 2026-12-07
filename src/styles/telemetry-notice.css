@@ -178,6 +178,12 @@
 .telemetry-control-title { margin: 0; color: var(--text-strong); font-size: var(--fs-sm); font-weight: 600; }
 .telemetry-control-state { margin: 2px 0 0; color: var(--text-secondary); font-size: 12.5px; }
 .telemetry-control-list { margin: 4px 0 0; color: var(--text-tertiary); font-size: 12px; line-height: 1.45; }
+.telemetry-control-exclusion { border-color: color-mix(in srgb, var(--hairline) 70%, var(--accent-line)); }
+.telemetry-diagnostics { display: grid; gap: 6px; margin: 0; padding: 10px 12px; border: 1px solid var(--hairline); border-radius: 10px; background: var(--surface-sunken); font-size: 12px; line-height: 1.45; }
+.telemetry-diagnostics > div { display: grid; grid-template-columns: minmax(140px, 34%) minmax(0, 1fr); gap: 8px 12px; }
+.telemetry-diagnostics dt { color: var(--text-strong); font-weight: 600; }
+.telemetry-diagnostics dd { margin: 0; color: var(--text-secondary); overflow-wrap: anywhere; }
+@media (max-width: 560px) { .telemetry-diagnostics > div { grid-template-columns: 1fr; gap: 2px; } }
 .telemetry-service { margin: 0; color: var(--text-tertiary); font-size: 12px; }
 .telemetry-essentials { display: grid; gap: 6px; margin: 14px 0 0; padding: 0; list-style: none; color: var(--text-secondary); font-size: 12.5px; line-height: 1.45; }
 .telemetry-essentials li { display: flex; gap: 8px; }

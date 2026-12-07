@@ -1,8 +1,8 @@
 export const METRICS = Object.freeze({
   opens:['total'], new_installations:['total'], active_installations:['day','month'],
-  models:['claude_haiku','claude_sonnet','claude_opus','codex_gpt6','codex_gpt5','other'],
-  messages:['total'], session_seconds:['total'],
-  features:['chat','projects','context','activity','workbench','live_preview','settings','plans','questions','worktrees','backup','restore','export'],
+  models:['claude_haiku','claude_sonnet','claude_opus','codex_gpt6','codex_gpt5','google_neon','google_carbon','google_hydrogen','google_orchestrator','google_other','other'],
+  messages:['total','completed','failed','cancelled'], session_seconds:['total'],
+  features:['chat','projects','context','activity','workbench','live_preview','settings','plans','questions','worktrees','backup','restore','export','google','google_orchestrator','news','auto_compact','quota_exhausted'],
   language:['es','en'], startup_ms:['total'], ram_mib:['backend','webview','agents'],
   cpu_percent:['backend','webview','agents'], unexpected_closes:['unclean'],
   errors:['storage','provider','network','internal'],

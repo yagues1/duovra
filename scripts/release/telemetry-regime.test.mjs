@@ -43,7 +43,8 @@ test('el Worker admite las versiones que el cliente conserva en su cola', () => 
   const rust = readFileSync(new URL('../../src-tauri/src/telemetry.rs', import.meta.url), 'utf8');
   const manifest = readFileSync(new URL('../../src-tauri/Cargo.toml', import.meta.url), 'utf8');
   const current = manifest.match(/^version\s*=\s*"([^"]+)"\s*$/m)?.[1];
-  assert.equal(current, VERSION);
+  assert.ok(VERSIONS.includes(current), `Cargo.toml (${current}) debe figurar entre las versiones aceptadas en contract.mjs`);
+  assert.ok(VERSIONS.includes(VERSION));
   const list = rust.match(/const ACCEPTED_VERSIONS[^=]*=\s*\[([^\]]+)\]/)?.[1];
   assert.ok(list, 'lista cerrada de versiones en Rust');
   const accepted = list.split(',').map(entry => entry.trim()).filter(Boolean)

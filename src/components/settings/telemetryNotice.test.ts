@@ -82,4 +82,11 @@ describe('Ajustes: controles por régimen', () => {
     for (const row of ['Estado del servicio', 'Estadísticas opcionales', 'Finalidad', 'Conservación', 'Identificadores', 'Derechos', 'Contacto'])
       expect(card).toContain(`tr('${row}')`);
   });
+  it('incluye exclusión del equipo propio y diagnóstico transparente de cola', () => {
+    expect(card).toMatch(/setTelemetryExcluded\(/);
+    expect(card).toContain("tr('Excluir este equipo de las estadísticas')");
+    expect(card).toContain("tr('Envío desde este equipo')");
+    expect(card).toContain("tr('Bloques incluidos')");
+    expect(card).toContain("tr('Cola local pendiente')");
+  });
 });

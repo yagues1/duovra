@@ -97,9 +97,13 @@ export async function readStats(db, range, now = Date.now(), { threshold = MIN_R
     db.prepare(`SELECT version, SUM(reports) AS reports FROM analytics_totals WHERE day BETWEEN ? AND ?
       AND metric = 'active_installations' AND category = 'day' GROUP BY version ORDER BY version`).bind(from, to),
     db.prepare(`SELECT substr(day, 1, 7) AS month, SUM(value) AS value, SUM(reports) AS reports ${scope}
-      AND metric = 'active_installations' AND category = 'month' GROUP BY month ORDER BY month`).bind(...params)
+      AND metric = 'active_installations' AND category = 'month' GROUP BY month ORDER BY month`).bind(...params),
+    db.prepare(`SELECT version, metric, SUM(value) AS value, SUM(reports) AS reports
+      FROM analytics_totals WHERE day BETWEEN ? AND ?
+      AND ((metric = 'active_installations' AND category = 'day') OR (metric = 'opens' AND category = 'total'))
+      GROUP BY version, metric ORDER BY version, metric`).bind(from, to)
   ]);
-  if (result.length !== 4 || result.some(row => !row.success)) throw new Error("stats failed");
+  if (result.length !== 5 || result.some(row => !row.success)) throw new Error("stats failed");
   const publish = row => {
     const measure = MEASURES.includes(row.metric);
     const counts = BINS.map(i => row["c" + i] ?? 0);
@@ -125,8 +129,19 @@ export async function readStats(db, range, now = Date.now(), { threshold = MIN_R
     const complete = from <= first && (to >= last || (to === today && last > today)) && first >= cutoff;
     return { month: row.month, value: row.reports < threshold ? null : row.value, complete, ...(row.reports < threshold ? { suppressed: true } : {}) };
   });
+  const byVersion = new Map();
+  for (const row of result[4].results) {
+    let entry = byVersion.get(row.version);
+    if (!entry) { entry = { version: row.version, activeDays: null, opens: null }; byVersion.set(row.version, entry); }
+    if (row.metric === "active_installations" && row.reports >= threshold) entry.activeDays = row.value;
+    if (row.metric === "opens" && row.reports >= threshold) entry.opens = row.value;
+  }
+  const versionBreakdown = [...byVersion.values()].map(entry => ({
+    ...entry,
+    ...(entry.activeDays === null ? { suppressed: true } : {})
+  }));
   return {
-    metrics, series, activeInstallations, activeSeries, activeMonths,
+    metrics, series, activeInstallations, activeSeries, activeMonths, versionBreakdown,
     versions: result[2].results.filter(row => row.reports >= threshold).map(row => row.version)
   };
 }

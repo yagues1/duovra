@@ -2,12 +2,12 @@
 // Un lote solo lleva un UUID aleatorio propio (deduplicación de sus reintentos), la versión pública, su
 // categoría y agregados diarios: ningún identificador de instalación, usuario, sesión ni equipo, ni horas.
 export const SCHEMA = 2;
-export const VERSION = "1.0.18";
-// Versiones publicadas que pueden enviar lotes: 1.0.12, 1.0.13, 1.0.14, 1.0.15, 1.0.16, 1.0.17 y la nueva (las instalaciones
+export const VERSION = "1.0.19";
+// Versiones publicadas que pueden enviar lotes: 1.0.12 a 1.0.18 y la nueva (las instalaciones
 // antiguas siguen enviando hasta actualizarse y la nueva conserva los agregados pendientes con su
 // versión de origen).
 // Cualquier otra se rechaza con «version».
-export const VERSIONS = Object.freeze(["1.0.12", "1.0.13", "1.0.14", "1.0.15", "1.0.16", "1.0.17", VERSION]);
+export const VERSIONS = Object.freeze(["1.0.12", "1.0.13", "1.0.14", "1.0.15", "1.0.16", "1.0.17", "1.0.18", VERSION]);
 export const LIVE_DAYS = 82;
 export const MAX_EVENTS = 100;
 export const MAX_BODY_BYTES = 32_768;
@@ -18,9 +18,11 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{1
 const TOTAL = ["total"];
 export const METRICS = Object.freeze(Object.fromEntries(Object.entries({
   opens: TOTAL, new_installations: TOTAL, active_installations: ["day", "month"],
-  models: ["claude_haiku", "claude_sonnet", "claude_opus", "codex_gpt6", "codex_gpt5", "other"],
-  messages: TOTAL, session_seconds: TOTAL,
-  features: ["chat", "projects", "context", "activity", "workbench", "live_preview", "settings", "plans", "questions", "worktrees", "backup", "restore", "export"],
+  models: ["claude_haiku", "claude_sonnet", "claude_opus", "codex_gpt6", "codex_gpt5",
+    "google_neon", "google_carbon", "google_hydrogen", "google_orchestrator", "google_other", "other"],
+  messages: ["total", "completed", "failed", "cancelled"], session_seconds: TOTAL,
+  features: ["chat", "projects", "context", "activity", "workbench", "live_preview", "settings", "plans", "questions", "worktrees", "backup", "restore", "export",
+    "google", "google_orchestrator", "news", "auto_compact", "quota_exhausted"],
   language: ["es", "en"],
   startup_ms: TOTAL,
   ram_mib: ["backend", "webview", "agents"],

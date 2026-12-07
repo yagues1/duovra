@@ -480,6 +480,47 @@ export function install(native = false) {
         case 'set_setting':
           settings = { ...settings, [a.key as string]: a.value };
           return null;
+        case 'telemetry_status': {
+          const excluded = settings['telemetry.excluded'] === 'true' || settings['telemetry.excluded'] === '1';
+          return {
+            decision: 'pending',
+            available: false,
+            service: 'unconfigured',
+            mode: 'consent',
+            notice: 'not_applicable',
+            automatic: 'inactive',
+            automaticMetrics: [],
+            consentMetrics: ['opens', 'new_installations', 'active_installations', 'messages', 'session_seconds', 'startup_ms', 'unexpected_closes', 'models', 'features', 'language', 'errors', 'failed_operations', 'ram_mib', 'cpu_percent'],
+            noticeRevision: 1,
+            excluded,
+            excludedBySetting: excluded,
+            excludedByEnv: false,
+            pendingAggregates: 0,
+            pendingBatches: 0,
+            pendingDays: 0,
+          };
+        }
+        case 'telemetry_set_excluded': {
+          const next = Boolean(a.excluded);
+          settings = { ...settings, 'telemetry.excluded': next ? 'true' : 'false' };
+          return {
+            decision: 'pending',
+            available: false,
+            service: 'unconfigured',
+            mode: 'consent',
+            notice: 'not_applicable',
+            automatic: 'inactive',
+            automaticMetrics: [],
+            consentMetrics: ['opens', 'new_installations', 'active_installations', 'messages', 'session_seconds', 'startup_ms', 'unexpected_closes', 'models', 'features', 'language', 'errors', 'failed_operations', 'ram_mib', 'cpu_percent'],
+            noticeRevision: 1,
+            excluded: next,
+            excludedBySetting: next,
+            excludedByEnv: false,
+            pendingAggregates: 0,
+            pendingBatches: 0,
+            pendingDays: 0,
+          };
+        }
         case 'agent_account':
           return a.agent === 'codex' ? { account: { type: 'chatgpt', email: 'demo@example.com', planType: 'plus' } } : { status: { loggedIn: true, authMethod: 'claude.ai', email: 'demo@example.com' } };
         case 'codex_rate_limits':

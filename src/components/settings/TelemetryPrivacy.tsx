@@ -3,7 +3,7 @@ import { openUrl } from '@tauri-apps/plugin-opener';
 import { ChartColumn, ChevronLeft, ExternalLink, EyeOff, ShieldCheck } from 'lucide-react';
 import { getLocale, tr, type Locale } from '../../i18n';
 import {
-  completeTelemetryNotice, dismissTelemetryNoticeForSession, setTelemetryConsent, setTelemetryObjection,
+  completeTelemetryNotice, dismissTelemetryNoticeForSession, setTelemetryConsent, setTelemetryExcluded, setTelemetryObjection,
   telemetryNoticeKind, telemetryStateLabel, useTelemetryNoticeVisible, useTelemetryStatus, type TelemetryMetric, type TelemetryStatus,
 } from '../../lib/telemetry';
 import { Card } from '../ui/Controls';
@@ -151,10 +151,46 @@ export function TelemetryNotice() {
     onChoice={optional => void choose(optional)} onDismiss={dismissTelemetryNoticeForSession} />;
 }
 
-function serviceLabel(status: TelemetryStatus | null) {
-  if (!status?.available) return tr('Esta compilación no tiene el servicio de estadísticas activado.');
+function serviceLabel(status: TelemetryStatus | null): string {
+  if (!status) return tr('Cargando…');
+  if (status.excluded) return tr('Envío pausado manualmente o por configuración en este equipo.');
+  if (!status.available) return tr('Esta compilación no tiene el servicio de estadísticas activado.');
   if (status.service === 'unreachable') return tr('El servicio de estadísticas no responde ahora. Los datos esperan en el equipo y Duovra funciona con normalidad.');
   return tr('Servicio de estadísticas configurado.');
+}
+
+function exclusionStateLabel(status: TelemetryStatus | null): string {
+  if (!status) return tr('Cargando…');
+  if (status.excludedByEnv && status.excludedBySetting) return tr('Excluido por ajuste local y variable de entorno (DUOVRA_DISABLE_TELEMETRY=1)');
+  if (status.excludedByEnv) return tr('Excluido por variable de entorno (DUOVRA_DISABLE_TELEMETRY=1)');
+  if (status.excludedBySetting || status.excluded) return tr('Excluido en este equipo');
+  if (!status.available) return tr('Bloqueado en esta compilación (solo envían las versiones oficiales)');
+  if (status.automatic === 'active' || status.decision === 'enabled') return tr('Envío activo en este equipo');
+  return tr('Sin recopilación ni envío activos');
+}
+
+function includedBlocksLabel(status: TelemetryStatus | null): string {
+  if (!status || !status.available || status.excluded) return tr('Ninguno');
+  const blocks: string[] = [];
+  if (status.automatic === 'active' && status.automaticMetrics.length > 0) {
+    blocks.push(tr('Automáticas: {list}', { list: metricList(status.automaticMetrics) }));
+  }
+  if (status.decision === 'enabled' && status.consentMetrics.length > 0) {
+    blocks.push(tr('Opcionales: {list}', { list: metricList(status.consentMetrics) }));
+  }
+  return blocks.length > 0 ? blocks.join(' · ') : tr('Ninguno');
+}
+
+function queueStateLabel(status: TelemetryStatus | null): string {
+  if (!status) return tr('Cargando…');
+  if (status.excluded) return tr('Vacía (envío excluido en este equipo)');
+  if (!status.available && status.pendingAggregates === 0 && status.pendingBatches === 0) return tr('Vacía (compilación sin envío)');
+  if (status.pendingAggregates === 0 && status.pendingBatches === 0) return tr('Sin paquetes pendientes');
+  return tr('{aggregates} agregados ({days} días) · {batches} lotes pendientes', {
+    aggregates: status.pendingAggregates,
+    days: status.pendingDays,
+    batches: status.pendingBatches,
+  });
 }
 
 /** Ajustes → Privacidad: controles arriba, resumen esencial y la información completa plegada (1.0.14). */
@@ -190,6 +226,21 @@ export function TelemetryPrivacyCard() {
   // El detalle completo sigue aquí, plegado, para consultarlo sin conexión.
   return <Card title={tr('Privacidad y estadísticas')}>
     <div className="telemetry-controls">
+      <div className="telemetry-control telemetry-control-exclusion">
+        <div className="min-w-0">
+          <p className="telemetry-control-title">{tr('Excluir este equipo de las estadísticas')}</p>
+          <p className="telemetry-control-state" role="status">{exclusionStateLabel(status)}</p>
+          <p className="telemetry-control-list">{tr('Detiene por completo el registro y el envío a Cloudflare desde este equipo y vacía cualquier cola pendiente.')}</p>
+        </div>
+        <button
+          className="btn"
+          type="button"
+          disabled={busy || !status || status.excludedByEnv}
+          onClick={() => void run(() => setTelemetryExcluded(!(status?.excludedBySetting ?? false)))}
+        >
+          {status?.excludedBySetting ? tr('Reactivar envío en este equipo') : tr('Excluir este equipo')}
+        </button>
+      </div>
       {consent.length > 0 && <div className="telemetry-control">
         <div className="min-w-0">
           <p className="telemetry-control-title">{tr('Estadísticas opcionales')}</p>
@@ -201,7 +252,7 @@ export function TelemetryPrivacyCard() {
           ? <button className="btn" type="button" disabled={busy || !canWithdraw} onClick={() => void run(() => setTelemetryConsent(false))}>{tr('Retirar consentimiento')}</button>
           : <>
             {canWithdraw && <button className="btn" type="button" disabled={busy} onClick={() => void run(() => setTelemetryConsent(false))}>{tr('Retirar consentimiento')}</button>}
-            <button className="btn" type="button" disabled={busy || !status?.available} onClick={() => void run(() => setTelemetryConsent(true))}>{tr('Permitir estadísticas opcionales')}</button>
+            <button className="btn" type="button" disabled={busy || !status?.available || status?.excluded} onClick={() => void run(() => setTelemetryConsent(true))}>{tr('Permitir estadísticas opcionales')}</button>
           </>}
       </div>}
       {kind === 'informative' && status?.available && <div className="telemetry-control">
@@ -210,9 +261,14 @@ export function TelemetryPrivacyCard() {
           <p className="telemetry-control-state" role="status">{telemetryStateLabel(status, 'automatic')}</p>
         </div>
         {status.automatic === 'objected'
-          ? <button className="btn" type="button" disabled={busy} onClick={() => void run(() => setTelemetryObjection(false))}>{tr('Retirar la oposición')}</button>
-          : <button className="btn" type="button" disabled={busy} onClick={() => void run(() => setTelemetryObjection(true))}>{tr('Oponerme a las estadísticas automáticas')}</button>}
+          ? <button className="btn" type="button" disabled={busy || status.excluded} onClick={() => void run(() => setTelemetryObjection(false))}>{tr('Retirar la oposición')}</button>
+          : <button className="btn" type="button" disabled={busy || status.excluded} onClick={() => void run(() => setTelemetryObjection(true))}>{tr('Oponerme a las estadísticas automáticas')}</button>}
       </div>}
+      <dl className="telemetry-diagnostics" aria-label={tr('Diagnóstico de envío local')}>
+        <div><dt>{tr('Envío desde este equipo')}</dt><dd>{exclusionStateLabel(status)}</dd></div>
+        <div><dt>{tr('Bloques incluidos')}</dt><dd>{includedBlocksLabel(status)}</dd></div>
+        <div><dt>{tr('Cola local pendiente')}</dt><dd>{queueStateLabel(status)}</dd></div>
+      </dl>
       <p className="telemetry-service">{serviceLabel(status)}</p>
     </div>
     {failed && <p role="alert">{tr('No se pudo guardar la decisión. Vuelve a intentarlo.')}</p>}

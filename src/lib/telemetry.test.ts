@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock('./tauriTransport', () => ({ invoke }));
-vi.mock('../i18n', () => ({ getLocale: () => 'es' }));
+vi.mock('../i18n', () => ({ getLocale: () => 'es', tr: (key: string) => key }));
 
 beforeEach(() => {
   vi.resetModules();
@@ -142,11 +142,11 @@ describe('aviso de consentimiento: una sola vez por perfil', () => {
 describe('régimen automático: aviso informativo, no consentimiento', () => {
   const automaticMetrics = ['opens', 'new_installations', 'active_installations', 'messages', 'session_seconds', 'startup_ms', 'models', 'features'];
   const consentMetrics = ['unexpected_closes', 'language', 'errors', 'failed_operations', 'ram_mib', 'cpu_percent'];
-  type State = { decision: string; notice: string; automatic: string; service?: string };
+  type State = { decision: string; notice: string; automatic: string; service?: string; excluded?: boolean; excludedBySetting?: boolean; excludedByEnv?: boolean };
   const backend = (initial: State, opts: { failNotice?: boolean } = {}) => {
-    const state = { ...initial };
-    const snapshot = () => ({ ...state, available: true, service: state.service ?? 'configured', mode: 'hybrid', automaticMetrics, consentMetrics, noticeRevision: 2 });
-    invoke.mockImplementation(async (command: string, args?: { enabled?: boolean; objected?: boolean }) => {
+    const state = { excluded: false, excludedBySetting: false, excludedByEnv: false, ...initial };
+    const snapshot = () => ({ ...state, available: true, service: state.service ?? 'configured', mode: 'hybrid', automaticMetrics, consentMetrics, noticeRevision: 2, pendingAggregates: state.excluded ? 0 : 2, pendingBatches: 0, pendingDays: state.excluded ? 0 : 1 });
+    invoke.mockImplementation(async (command: string, args?: { enabled?: boolean; objected?: boolean; excluded?: boolean }) => {
       if (command === 'telemetry_status') return snapshot();
       if (command === 'telemetry_acknowledge_notice') {
         if (opts.failNotice) throw new Error('disk full');
@@ -156,6 +156,11 @@ describe('régimen automático: aviso informativo, no consentimiento', () => {
       }
       if (command === 'telemetry_set_objection') { state.automatic = args?.objected ? 'objected' : 'active'; return snapshot(); }
       if (command === 'telemetry_set_consent') { state.decision = args?.enabled ? 'enabled' : 'disabled'; return snapshot(); }
+      if (command === 'telemetry_set_excluded') {
+        state.excludedBySetting = Boolean(args?.excluded);
+        state.excluded = state.excludedBySetting || state.excludedByEnv;
+        return snapshot();
+      }
     });
     return state;
   };
@@ -272,5 +277,36 @@ describe('régimen automático: aviso informativo, no consentimiento', () => {
     expect(t.normalizeTelemetryStatus({ decision: 'pending', available: true })?.notice).toBe('pending');
     expect(t.TELEMETRY_METRICS).toHaveLength(14);
     expect([...automaticMetrics, ...consentMetrics].sort()).toEqual([...t.TELEMETRY_METRICS].sort());
+  });
+  it('excluir este equipo bloquea aviso, recopilación y cola, y se revierte si no hay variable de entorno', async () => {
+    backend({ decision: 'enabled', notice: 'shown', automatic: 'active' });
+    const t = await load();
+    expect(t.telemetryCollecting(t.__statusForTest())).toBe(true);
+    await t.setTelemetryExcluded(true);
+    expect(t.__statusForTest()?.excluded).toBe(true);
+    expect(t.__statusForTest()?.pendingAggregates).toBe(0);
+    expect(t.telemetryCollecting(t.__statusForTest())).toBe(false);
+    expect(t.shouldShowTelemetryNotice(t.__statusForTest(), false)).toBe(false);
+    expect(t.telemetryStateLabel(t.__statusForTest())).toBe('Excluido en este equipo');
+    t.recordTelemetryFeature('news');
+    expect(invoke.mock.calls.some(c => c[0] === 'telemetry_record')).toBe(false);
+    await t.setTelemetryExcluded(false);
+    expect(t.telemetryCollecting(t.__statusForTest())).toBe(true);
+    const normalized = t.normalizeTelemetryStatus({
+      decision: 'enabled',
+      available: true,
+      excludedByEnv: true,
+      pendingAggregates: 4,
+      pendingBatches: 1,
+      pendingDays: 2,
+    });
+    expect(normalized).toMatchObject({
+      excluded: true,
+      excludedByEnv: true,
+      excludedBySetting: false,
+      pendingAggregates: 4,
+      pendingBatches: 1,
+      pendingDays: 2,
+    });
   });
 });
