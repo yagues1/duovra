@@ -278,3 +278,36 @@ function sameModel(a: string, b: string): boolean {
   const norm = (m: string) => m.toLowerCase().replace(/\[.*\]$/, '').trim();
   return norm(a) === norm(b);
 }
+
+// ---------- Compactación automática configurable (1.0.19) ----------
+
+export const AUTO_COMPACT_ENABLED_KEY = 'context.autoCompact.enabled';
+export const AUTO_COMPACT_THRESHOLD_KEY = 'context.autoCompact.thresholdTokens';
+export const AUTO_COMPACT_MIN_TOKENS = 20_000;
+export const AUTO_COMPACT_MAX_TOKENS = 1_000_000;
+export const AUTO_COMPACT_DEFAULT_TOKENS = 120_000;
+export const AUTO_COMPACT_PRESETS = [60_000, 100_000, 120_000, 150_000, 200_000, 400_000] as const;
+
+export interface AutoCompactConfig {
+  enabled: boolean;
+  thresholdTokens: number;
+}
+
+/** Valida y acota el umbral de tokens para compactación automática dentro de límites seguros. */
+export function normalizeAutoCompactThreshold(value: unknown): number {
+  const n = typeof value === 'number'
+    ? value
+    : typeof value === 'string' && value.trim() !== ''
+      ? Number(value.trim())
+      : Number.NaN;
+  if (!Number.isFinite(n) || n <= 0) return AUTO_COMPACT_DEFAULT_TOKENS;
+  return Math.min(AUTO_COMPACT_MAX_TOKENS, Math.max(AUTO_COMPACT_MIN_TOKENS, Math.round(n)));
+}
+
+/** Lee la configuración global de compactación automática desde el mapa de preferencias `settings`. */
+export function readAutoCompactConfig(settings: Record<string, unknown> | undefined): AutoCompactConfig {
+  return {
+    enabled: settings?.[AUTO_COMPACT_ENABLED_KEY] === true,
+    thresholdTokens: normalizeAutoCompactThreshold(settings?.[AUTO_COMPACT_THRESHOLD_KEY]),
+  };
+}

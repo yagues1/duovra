@@ -1,5 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { liveContext, memoryRequestText, parseProposal, prefsOf, ringArc, type Memory } from './context';
+import {
+  AUTO_COMPACT_DEFAULT_TOKENS,
+  AUTO_COMPACT_ENABLED_KEY,
+  AUTO_COMPACT_MAX_TOKENS,
+  AUTO_COMPACT_MIN_TOKENS,
+  AUTO_COMPACT_THRESHOLD_KEY,
+  liveContext,
+  memoryRequestText,
+  normalizeAutoCompactThreshold,
+  parseProposal,
+  prefsOf,
+  readAutoCompactConfig,
+  ringArc,
+  type Memory,
+} from './context';
 
 const mem = (id: string, over: Partial<Memory> = {}): Memory => ({
   id, conversationId: 'c', scope: 'conversation', category: 'decision', content: `contenido ${id}`, priority: 0,
@@ -93,5 +107,26 @@ describe('contexto en vivo (1.0.14)', () => {
     expect(liveContext(null, 'x', null)).toBeNull();
     expect(liveContext({ contextTokens: 10 }, 'x', { contextWindow: null, model: 'x' })).toBeNull();
     expect(liveContext({ contextTokens: 0, contextWindow: 10 }, 'x', null)).toBeNull();
+  });
+});
+
+describe('umbral de compactación automática (1.0.19)', () => {
+  it('normaliza valores y aplica límites seguros', () => {
+    expect(normalizeAutoCompactThreshold(undefined)).toBe(AUTO_COMPACT_DEFAULT_TOKENS);
+    expect(normalizeAutoCompactThreshold(Number.NaN)).toBe(AUTO_COMPACT_DEFAULT_TOKENS);
+    expect(normalizeAutoCompactThreshold('abc')).toBe(AUTO_COMPACT_DEFAULT_TOKENS);
+    expect(normalizeAutoCompactThreshold(-100)).toBe(AUTO_COMPACT_DEFAULT_TOKENS);
+    expect(normalizeAutoCompactThreshold(5_000)).toBe(AUTO_COMPACT_MIN_TOKENS);
+    expect(normalizeAutoCompactThreshold(2_500_000)).toBe(AUTO_COMPACT_MAX_TOKENS);
+    expect(normalizeAutoCompactThreshold('95000')).toBe(95_000);
+    expect(normalizeAutoCompactThreshold(149_999.6)).toBe(150_000);
+  });
+
+  it('lee configuración global desde settings con valores por defecto seguros', () => {
+    expect(readAutoCompactConfig(undefined)).toEqual({ enabled: false, thresholdTokens: AUTO_COMPACT_DEFAULT_TOKENS });
+    expect(readAutoCompactConfig({
+      [AUTO_COMPACT_ENABLED_KEY]: true,
+      [AUTO_COMPACT_THRESHOLD_KEY]: 200_000,
+    })).toEqual({ enabled: true, thresholdTokens: 200_000 });
   });
 });

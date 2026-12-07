@@ -1319,7 +1319,26 @@ impl Studio {
             // El coordinador avanza fuera de lifecycle (lo necesitará para iniciar la fase siguiente).
             crate::duo::phase_finished(self.clone(), binding, run.message_id.clone(), status.to_owned());
         } else if status == "done" {
-            self.kick_queue(&run.conversation_id);
+            let context_tokens = msg.usage["contextTokens"].as_i64().filter(|n| *n > 0);
+            if self.should_auto_compact_after_turn(
+                &run.conversation_id,
+                &run.agent,
+                run.account_id.as_deref(),
+                context_tokens,
+                msg.created_at,
+            ) {
+                let studio = self.clone();
+                let cid = run.conversation_id.clone();
+                let agent = run.agent.clone();
+                tauri::async_runtime::spawn(async move {
+                    if studio.compact_native(&cid, &agent).await.is_err() {
+                        let _gate = studio.lifecycle.lock();
+                        studio.kick_queue(&cid);
+                    }
+                });
+            } else {
+                self.kick_queue(&run.conversation_id);
+            }
         }
         true
     }

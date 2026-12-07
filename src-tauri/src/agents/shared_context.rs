@@ -22,6 +22,52 @@ use crate::db::memory::{Delivery, Memory};
 use crate::db::{Conversation, Message, ProviderSession};
 use crate::util::now_ms;
 
+pub const AUTO_COMPACT_ENABLED_KEY: &str = "context.autoCompact.enabled";
+pub const AUTO_COMPACT_THRESHOLD_KEY: &str = "context.autoCompact.thresholdTokens";
+pub const AUTO_COMPACT_MIN_TOKENS: i64 = 20_000;
+pub const AUTO_COMPACT_MAX_TOKENS: i64 = 1_000_000;
+pub const AUTO_COMPACT_DEFAULT_TOKENS: i64 = 120_000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AutoCompactConfig {
+    pub enabled: bool,
+    pub threshold_tokens: i64,
+}
+
+/// Valida y acota el umbral de tokens configurado para compactación automática dentro de límites seguros.
+pub fn parse_auto_compact_threshold(value: Option<&Value>) -> i64 {
+    let parsed = value.and_then(|v| {
+        if let Some(n) = v.as_i64() {
+            Some(n as f64)
+        } else if let Some(n) = v.as_u64() {
+            Some(n as f64)
+        } else if let Some(n) = v.as_f64() {
+            Some(n)
+        } else {
+            v.as_str().and_then(|s| s.trim().parse::<f64>().ok())
+        }
+    });
+    let Some(n) = parsed.filter(|n| n.is_finite() && *n > 0.0) else {
+        return AUTO_COMPACT_DEFAULT_TOKENS;
+    };
+    (n.round() as i64).clamp(AUTO_COMPACT_MIN_TOKENS, AUTO_COMPACT_MAX_TOKENS)
+}
+
+/// Decide si procede lanzar compactación nativa automática tras completar un turno estándar.
+pub fn should_auto_compact(
+    config: AutoCompactConfig,
+    agent: &str,
+    context_tokens: Option<i64>,
+    has_session: bool,
+    compacted_in_turn: bool,
+) -> bool {
+    config.enabled
+        && matches!(agent, "claude" | "codex")
+        && has_session
+        && !compacted_in_turn
+        && context_tokens.is_some_and(|tokens| tokens >= config.threshold_tokens)
+}
+
 #[derive(Debug, Clone)]
 pub(super) struct CompactionOwner {
     agent: String,
@@ -189,6 +235,42 @@ impl Studio {
         self.setting_bool("context.resendAfterCompaction", true)
     }
 
+    pub fn auto_compact_config(&self) -> AutoCompactConfig {
+        AutoCompactConfig {
+            enabled: self.setting_bool(AUTO_COMPACT_ENABLED_KEY, false),
+            threshold_tokens: parse_auto_compact_threshold(
+                self.db.get_setting(AUTO_COMPACT_THRESHOLD_KEY).as_ref(),
+            ),
+        }
+    }
+
+    /// Evalúa si tras un turno estándar finalizado (`done`) procede compactar la sesión nativa.
+    pub(super) fn should_auto_compact_after_turn(
+        &self,
+        conversation_id: &str,
+        agent: &str,
+        account_id: Option<&str>,
+        context_tokens: Option<i64>,
+        turn_started_at: i64,
+    ) -> bool {
+        if self.shutting_down.load(std::sync::atomic::Ordering::SeqCst) || self.compacting(conversation_id) {
+            return false;
+        }
+        let session = self.db.get_provider_session(conversation_id, agent).ok().flatten()
+            .filter(|s| s.account_id.as_deref() == account_id);
+        let compacted_in_turn = session.as_ref().is_some_and(|s| {
+            s.native_context["compaction"]["state"] == "completed"
+                && s.native_context["compaction"]["at"].as_i64().is_some_and(|at| at >= turn_started_at)
+        });
+        should_auto_compact(
+            self.auto_compact_config(),
+            agent,
+            context_tokens,
+            session.is_some(),
+            compacted_in_turn,
+        )
+    }
+
     fn attachment_checker(&self, root: &str) -> impl Fn(&str) -> AttachmentStatus {
         let root = normalize(root);
         let cache = self.app.path().app_cache_dir().ok().map(|p| normalize(&p.to_string_lossy()));
@@ -311,12 +393,14 @@ impl Studio {
         self.emit(json!({ "type": "compaction", "conversationId": conversation_id, "agent": agent, "generation": generation, "state": state }));
     }
 
-    pub fn compaction_finished(&self, conversation_id: &str, agent: &str, session_id: &str, generation: &str, state: &str, error: Option<String>, detail: Value) {
-        let mut map = self.compactions.lock();
-        if !map.get(conversation_id).is_some_and(|entry| entry.agent == agent && entry.session_id == session_id && entry.generation == generation) {
-            return;
-        }
-        let owner = map.remove(conversation_id).expect("propietario comprobado");
+    pub fn compaction_finished(self: &Arc<Self>, conversation_id: &str, agent: &str, session_id: &str, generation: &str, state: &str, error: Option<String>, detail: Value) {
+        let owner = {
+            let mut map = self.compactions.lock();
+            if !map.get(conversation_id).is_some_and(|entry| entry.agent == agent && entry.session_id == session_id && entry.generation == generation) {
+                return;
+            }
+            map.remove(conversation_id).expect("propietario comprobado")
+        };
         let (record, error) = compaction_record(state, error.as_deref(), &detail, now_ms());
         if !session_id.is_empty() && self.db.get_provider_session(conversation_id, agent).ok().flatten()
             .is_some_and(|s| s.session_id == session_id && s.account_id == owner.account_id) {
@@ -329,6 +413,8 @@ impl Studio {
             "type": "compaction", "conversationId": conversation_id, "agent": agent, "generation": generation, "state": state,
             "error": error, "detail": detail,
         }));
+        let _gate = self.lifecycle.lock();
+        self.kick_queue(conversation_id);
     }
 
     pub fn compacting(&self, conversation_id: &str) -> bool {
@@ -529,5 +615,43 @@ mod tests {
         assert_eq!(record["error"].as_str(), Some(safe.as_str()));
         assert_eq!(record["preTokens"], 100);
         assert_eq!(compaction_record("completed", None, &json!({}), 2).1, None);
+    }
+
+    #[test]
+    fn auto_compact_threshold_normaliza_y_limita_rango() {
+        assert_eq!(parse_auto_compact_threshold(None), AUTO_COMPACT_DEFAULT_TOKENS);
+        assert_eq!(parse_auto_compact_threshold(Some(&json!(null))), AUTO_COMPACT_DEFAULT_TOKENS);
+        assert_eq!(parse_auto_compact_threshold(Some(&json!(-500))), AUTO_COMPACT_DEFAULT_TOKENS);
+        assert_eq!(parse_auto_compact_threshold(Some(&json!("no-num"))), AUTO_COMPACT_DEFAULT_TOKENS);
+        assert_eq!(parse_auto_compact_threshold(Some(&json!(5_000))), AUTO_COMPACT_MIN_TOKENS);
+        assert_eq!(parse_auto_compact_threshold(Some(&json!(2_500_000))), AUTO_COMPACT_MAX_TOKENS);
+        assert_eq!(parse_auto_compact_threshold(Some(&json!(150_000))), 150_000);
+        assert_eq!(parse_auto_compact_threshold(Some(&json!("95000"))), 95_000);
+    }
+
+    #[test]
+    fn auto_compact_evalua_agente_umbral_y_sesion() {
+        let cfg = AutoCompactConfig { enabled: true, threshold_tokens: 120_000 };
+        assert!(!should_auto_compact(AutoCompactConfig { enabled: false, ..cfg }, "claude", Some(150_000), true, false));
+        assert!(should_auto_compact(cfg, "claude", Some(120_000), true, false));
+        assert!(should_auto_compact(cfg, "codex", Some(180_000), true, false));
+        assert!(!should_auto_compact(cfg, "google", Some(180_000), true, false));
+        assert!(!should_auto_compact(cfg, "claude", Some(119_999), true, false));
+        assert!(!should_auto_compact(cfg, "claude", None, true, false));
+        assert!(!should_auto_compact(cfg, "claude", Some(180_000), false, false));
+        assert!(!should_auto_compact(cfg, "claude", Some(180_000), true, true));
+    }
+
+    #[test]
+    fn auto_compact_persiste_en_settings_sin_cambiar_schema_version() {
+        assert_eq!(crate::db::SCHEMA_VERSION, 2);
+        let db = crate::db::Db::open_memory().expect("db memoria");
+        db.set_setting(AUTO_COMPACT_ENABLED_KEY, &json!(true)).expect("guardar enabled");
+        db.set_setting(AUTO_COMPACT_THRESHOLD_KEY, &json!(95_000)).expect("guardar umbral");
+        assert_eq!(db.get_setting(AUTO_COMPACT_ENABLED_KEY), Some(json!(true)));
+        assert_eq!(
+            parse_auto_compact_threshold(db.get_setting(AUTO_COMPACT_THRESHOLD_KEY).as_ref()),
+            95_000
+        );
     }
 }
