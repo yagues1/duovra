@@ -533,3 +533,24 @@ Commits sobre `d105d3e` en `feat/duovra-1.0.19`: `2ee6682` (Bloque 1), `70ebbf7`
   - `cargo test --manifest-path src-tauri/Cargo.toml --lib -- agents::claude_quota agents::claude agents::google agents::insights db::insights`: `36` pruebas ejecutadas, `36` en verde (`0` fallos).
   - `SCHEMA_VERSION` en `src-tauri/src/db.rs`: sin cambios (`2`).
   - Candidato aislado recompilado (`--debug --no-bundle --config output/candidate-1.0.19/candidate.tauri.conf.json`) y actualizado en `output/candidate-1.0.19/duovra-1.0.19-candidato.exe`.
+
+---
+
+## Pulido final del candidato 1.0.19
+
+Commits sobre `dee753b` en `feat/duovra-1.0.19`: `144232f` (Bloque 1), `48e5edd` (Bloque 2) y `7a17452` (Bloque 3).
+
+- **Bloque 1 — Unificación del anillo radial discontinuo en esferas de cuota (`144232f`):**
+  - `src/components/shell/HaloQuota.tsx`, `src/styles/dock.css`, `src/components/shell/HaloQuota.test.tsx`: retirado el patrón SVG de rayas verticales (`#halo-stripes-*` de `70ebbf7`) y aplicado el mismo anillo discontinuo radial (`stroke-dasharray: 2 3.2`) sobre ambos anillos SVG (5 h y semanal) para `claude`, `codex` y `google` cuando están agotados (`0 %`), bloqueados o sin lectura disponible.
+- **Bloque 2 — Fluidez y rendimiento al enviar mensajes (`48e5edd`):**
+  - `src/state/store.ts`, `src/components/composer/Composer.tsx`, `src/components/chat/ChatView.tsx`: consolidación del `set(...)` al iniciar turno, escritura condicional de `effort` en `settings`, selección acotada con `useShallow` en `Composer` y memoización de `QuotaNotice` para eliminar re-renders redundantes.
+  - `src/components/mascot/MascotHost.tsx`, `src/lib/field/field.ts`, `src/lib/field/host.ts`, `src/lib/field/field.worker.ts`, `src/styles/tokens.css`, `src/styles/mascot.css`, `src/styles/conversation.css`, `src/styles/composer.css`, `src/components/mascot/Mascot.test.tsx`: retirada de `key={who}` y del reescalado SVG por React en `MascotHost` (escala GPU fija sobre `HERO_SIZE`), corrección de `dt` inicial en `Field.step()` para despertar sin salto brusco tras el reposo, `@property --mascot-tone` y sustitución de filtros SVG/blur dinámicos por propiedades compuestas/aceleradas por GPU (`transform`, `opacity`, colores y `stroke`).
+- **Bloque 3 — Umbral de tokens configurable para compactación automática (`7a17452`):**
+  - `src/lib/context.ts`, `src/components/settings/ContextSettings.tsx` (`AutoCompactionCard`), `src/styles/settings.css`, `src/i18n/en.ts`, `src/lib/context.test.ts`, `src/components/settings/ContextSettings.test.tsx`: interruptor bilingüe (`es`/`en`) y selector de umbral de tokens con valores predefinidos (`60 k`–`400 k`) y campo numérico personalizado acotado entre `20 k` y `1.0 M` tokens (`context.autoCompact.enabled`, `context.autoCompact.thresholdTokens` en tabla `settings`).
+  - `src-tauri/src/agents/shared_context.rs`, `src-tauri/src/agents/mod.rs`: lectura y normalización segura de preferencias en `Studio::auto_compact_config`, evaluación tras turnos `done` (`should_auto_compact_after_turn`) para `claude` y `codex` con sesión activa sin compactación previa en el turno, disparo asíncrono de `compact_native` y reanudación ordenada de cola en `compaction_finished(self: &Arc<Self>, ...)`.
+- **Verificación tras el pulido final:**
+  - `npm run typecheck`: OK (`0` errores).
+  - `npx vitest run`: `95` archivos, `629` pruebas en verde (incluye `HaloQuota.test.tsx`, `Mascot.test.tsx`, `context.test.ts`, `ContextSettings.test.tsx` e `i18n.test.ts`).
+  - `cargo test --manifest-path src-tauri/Cargo.toml --lib -- agents::shared_context agents::claude_quota agents::insights db::insights`: `22` pruebas ejecutadas, `22` en verde (`0` fallos).
+  - `SCHEMA_VERSION` en `src-tauri/src/db.rs`: sin cambios (`2`).
+  - Candidato aislado recompilado (`node scripts/tauri.mjs build --debug --no-bundle --config output/candidate-1.0.19/candidate.tauri.conf.json`) y copiado a `output/candidate-1.0.19/duovra-1.0.19-candidato.exe` (`445 574 160` bytes).
