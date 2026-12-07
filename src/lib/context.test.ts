@@ -78,8 +78,10 @@ describe('preferencias de transferencia', () => {
 });
 
 describe('contexto en vivo (1.0.14)', () => {
-  it('usa la ventana del propio turno (Codex)', () => {
+  it('usa la ventana del propio turno en vivo (Codex, Claude y Google)', () => {
     expect(liveContext({ contextTokens: 47_500, contextWindow: 475_000 }, 'gpt-6-luna', null)).toEqual({ tokens: 47_500, window: 475_000, percent: 10 });
+    expect(liveContext({ contextTokens: 20_000, contextWindow: 200_000 }, 'claude-haiku-5-5', null)).toEqual({ tokens: 20_000, window: 200_000, percent: 10 });
+    expect(liveContext({ contextTokens: 150_000, contextWindow: 1_000_000 }, 'gemini-4-neon', null)).toEqual({ tokens: 150_000, window: 1_000_000, percent: 15 });
   });
   it('con Claude, toma la última ventana conocida solo si es del mismo modelo', () => {
     const known = { contextWindow: 1_000_000, model: 'claude-opus-5-5' };

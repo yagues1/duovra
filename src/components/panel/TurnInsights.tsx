@@ -233,7 +233,7 @@ function TurnSummary({ turn, messages }: { turn: Message; messages: Message[] })
         <summary><ChevronRight size={13} aria-hidden /> {tr('Detalles')}</summary>
         {!insights ? <p role="status" className="insight-note">{tr('Cargando información del turno…')}</p>
           : insights.error ? <p role="status" className="insight-note">{insights.error}</p>
-          : <ContextDetails data={insights.data} turn={turn} messages={messages} />}
+          : <ContextDetails data={insights.data} turn={turn} messages={messages} liveUsage={run?.usage} />}
         <button type="button" className="btn ap-stats-link" onClick={() => {
           const store = useStore.getState();
           store.closePanel();
@@ -414,10 +414,10 @@ function TechnicalDetails({ label, children }: { label: string; children: ReactN
   </details>;
 }
 
-function ContextDetails({ data, turn, messages }: { data: RunInsights | null; turn: Message; messages: Message[] }) {
+function ContextDetails({ data, turn, messages, liveUsage }: { data: RunInsights | null; turn: Message; messages: Message[]; liveUsage?: Message['usage'] | null }) {
   const details = data?.details;
-  const u = data?.legacy ? turn.usage : data?.metrics;
-  const measured = data?.metrics;
+  const measured = liveUsage ? { ...data?.metrics, ...liveUsage } : data?.metrics;
+  const u = data?.legacy ? turn.usage : measured;
   const source = details?.userMessageId ? messages.find((m) => m.id === details.userMessageId)
     : messages.find((m) => m.seq === turn.seq - 1 && m.role === 'user');
   const note = source?.contextNote;

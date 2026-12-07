@@ -203,7 +203,10 @@ function scriptedRun(conversationId: string, agent: string, model: string, effor
       ev({ type: 'output', itemId: 'x1', delta: `> vitest run composer${NL}` });
     },
     () => item({ id: 'x1', kind: 'command', status: fail ? 'failed' : 'completed', exitCode: fail ? 1 : 0, durationMs: 2400, output: fail ? ['> vitest run composer', '✕ 1 test falló', '  expected true to be false'].join(NL) : ['> vitest run composer', '✓ 3 tests'].join(NL) }),
-    () => { if (agent === 'codex') ev({ type: 'usage', usage: { contextTokens: 61_000, contextWindow: 258_400 } }); },
+    () => {
+      const contextWindow = agent === 'codex' ? 258_400 : agent === 'google' ? 1_000_000 : 200_000;
+      ev({ type: 'usage', usage: { contextTokens: 61_000, contextWindow, freshInputTokens: 61_000, outputTokens: 120, totalTokens: 61_120 } });
+    },
     ...(many ? [() => new Promise<void>((resolve) => {
       const ids = ['a', 'b', 'c'].map((k) => `${approvalId}-${k}`);
       let left = ids.length;
@@ -216,7 +219,10 @@ function scriptedRun(conversationId: string, agent: string, model: string, effor
         });
       });
     })] : []),
-    () => { if (agent === 'codex') ev({ type: 'usage', usage: { contextTokens: 97_000, contextWindow: 258_400 } }); },
+    () => {
+      const contextWindow = agent === 'codex' ? 258_400 : agent === 'google' ? 1_000_000 : 200_000;
+      ev({ type: 'usage', usage: { contextTokens: 97_000, contextWindow, freshInputTokens: 97_000, outputTokens: 240, totalTokens: 97_240 } });
+    },
     () => new Promise<void>((resolve) => {
       ev({ type: 'approval', approvalId, approval: { agent, kind: 'command', command: 'npm install --save-dev @testing-library/user-event', cwd: P, reason: 'Modifica package.json y package-lock.json.', options: agent === 'claude' ? ['accept', 'decline'] : ['accept', 'acceptForSession', 'decline'] } });
       const done = (decision: string) => {

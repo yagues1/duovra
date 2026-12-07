@@ -45,6 +45,16 @@ pub fn is_orchestrator(model: &str) -> bool {
     model.contains("orchestrator")
 }
 
+pub fn model_context_window(model: &str) -> Option<i64> {
+    let m = model.trim().to_ascii_lowercase();
+    if m.is_empty() { return None; }
+    if m.starts_with("gemini-") { return Some(1_000_000); }
+    if m.starts_with("claude-") {
+        return Some(if m.contains("[1m]") { 1_000_000 } else { 200_000 });
+    }
+    None
+}
+
 // ---------- Catálogo ----------
 
 /// Agrupa las filas `id<TAB>etiqueta` de `agy models` en modelos con niveles de esfuerzo.
@@ -252,9 +262,50 @@ fn denied(info: &Value) -> bool {
     text.contains("denied") || text.contains("deny") || text.contains("not allowed") || text.contains("permission")
 }
 
+fn first_num(v: &Value, keys: &[&str]) -> Option<i64> {
+    keys.iter().find_map(|k| super::insights::number(&v[*k]))
+}
+
+fn extract_usage_payload(sources: &[&Value], fallback_window: Option<i64>) -> Option<Value> {
+    let mut found: Option<Value> = None;
+    for src in sources {
+        for key in ["usage", "token_usage", "usage_metadata", "metrics"] {
+            if src[key].is_object() {
+                found = Some(src[key].clone());
+                break;
+            }
+        }
+        if found.is_some() { break; }
+    }
+    let mut u = found?;
+    let has_token = first_num(&u, &[
+        "input_tokens", "prompt_token_count", "inputTokens",
+        "output_tokens", "candidates_token_count", "outputTokens",
+        "total_tokens", "total_token_count", "totalTokens",
+        "context_tokens", "last_input_tokens", "contextTokens",
+    ]).is_some();
+    if !has_token { return None; }
+    if first_num(&u, &["context_window", "model_context_window", "max_context_tokens", "contextWindow"]).is_none() {
+        for src in sources {
+            if let Some(w) = first_num(src, &["context_window", "model_context_window", "max_context_tokens", "contextWindow"]).filter(|n| *n > 0) {
+                u["context_window"] = json!(w);
+                break;
+            }
+        }
+    }
+    if first_num(&u, &["context_window", "model_context_window", "max_context_tokens", "contextWindow"]).is_none() {
+        if let Some(w) = fallback_window.filter(|n| *n > 0) {
+            u["context_window"] = json!(w);
+        }
+    }
+    Some(u)
+}
+
 #[derive(Default)]
 pub struct StreamParser {
     executor: Option<String>,
+    model: Option<String>,
+    context_window: Option<i64>,
     pub got_result: bool,
 }
 
@@ -265,13 +316,34 @@ impl StreamParser {
         match msg["event"].as_str() {
             Some("init") => {
                 let init = &msg["init"];
+                let model = str_field(init, &["model"]).map(str::to_owned);
+                self.model = model.clone();
+                self.context_window = first_num(init, &["context_window", "model_context_window", "max_context_tokens", "contextWindow"])
+                    .filter(|n| *n > 0)
+                    .or_else(|| model.as_deref().and_then(model_context_window));
                 out.push(Effect::Init {
                     session: str_field(msg, &["conversation_id"]).or(str_field(init, &["conversation_id"])).map(str::to_owned),
-                    model: str_field(init, &["model"]).map(str::to_owned),
+                    model,
                     permission_mode: str_field(init, &["permission_mode"]).map(str::to_owned),
                 });
+                if let Some(u) = extract_usage_payload(&[msg, init], self.context_window) {
+                    out.push(Effect::Usage(u));
+                }
             }
-            Some("step_update") => self.step(&msg["step_update"], &mut out),
+            Some("step_update") => {
+                let su = &msg["step_update"];
+                self.step(su, &mut out);
+                if let Some(u) = extract_usage_payload(&[su, &su["tool_info"], &su["checkpoint"], msg], self.context_window) {
+                    out.push(Effect::Usage(u));
+                }
+            }
+            Some("usage" | "token_usage") => {
+                if let Some(u) = extract_usage_payload(&[msg], self.context_window).or_else(|| {
+                    first_num(msg, &["input_tokens", "prompt_token_count", "output_tokens", "total_tokens", "context_tokens"]).map(|_| msg.clone())
+                }) {
+                    out.push(Effect::Usage(u));
+                }
+            }
             Some("result") => {
                 self.got_result = true;
                 out.push(Effect::Result(msg["result"].clone()));
@@ -336,24 +408,67 @@ pub enum Effect {
     Close { id: String, status: &'static str },
     Item(Value),
     Executor(String),
+    Usage(Value),
     Result(Value),
+}
+
+fn build_usage_metrics(
+    u: &Value,
+    session: Option<&str>,
+    model: Option<&str>,
+    fallback_window: Option<i64>,
+    duration_ms: Option<i64>,
+    turns: Value,
+    partial: bool,
+) -> Value {
+    let input = first_num(u, &["input_tokens", "prompt_token_count", "inputTokens"]);
+    let read = first_num(u, &["cache_read_tokens", "cached_content_token_count", "cachedInputTokens"]);
+    let output = first_num(u, &["output_tokens", "candidates_token_count", "outputTokens"]);
+    let thinking = first_num(u, &["thinking_tokens", "thoughts_token_count", "reasoningTokens"]);
+    let total = first_num(u, &["total_tokens", "total_token_count", "totalTokens"])
+        .or_else(|| input.zip(output).and_then(|(i, o)| i.checked_add(o)));
+    let context_tokens = first_num(u, &["context_tokens", "last_input_tokens", "contextTokens"])
+        .filter(|n| *n > 0)
+        .or_else(|| input.filter(|n| *n > 0));
+    let context_window = first_num(u, &["context_window", "model_context_window", "max_context_tokens", "contextWindow"])
+        .filter(|n| *n > 0)
+        .or(fallback_window)
+        .or_else(|| model.and_then(model_context_window));
+    let fresh = input.and_then(|i| i.checked_sub(read.unwrap_or(0)).filter(|x| *x >= 0));
+    json!({
+        "accountingVersion": 1, "source": "google", "sessionId": session,
+        "inputTokens": input, "cachedInputTokens": read, "cacheWriteInputTokens": 0,
+        "freshInputTokens": fresh,
+        "outputTokens": output, "reasoningTokens": thinking, "totalTokens": total,
+        "contextTokens": context_tokens, "contextWindow": context_window,
+        "durationMs": duration_ms,
+        "turns": turns,
+        "partial": partial,
+    })
+}
+
+pub fn live_usage_metrics(raw: &Value, session: Option<&str>, model: Option<&str>, fallback_window: Option<i64>) -> Option<Value> {
+    let u = if raw["usage"].is_object() { &raw["usage"] } else { raw };
+    let metrics = build_usage_metrics(u, session, model, fallback_window, None, Value::Null, true);
+    if metrics["contextTokens"].is_null() && metrics["outputTokens"].is_null() && metrics["totalTokens"].is_null() {
+        return None;
+    }
+    Some(metrics)
 }
 
 /// Métricas normalizadas del `result` (mismo formato que Claude y Codex). `cache_read_tokens` se
 /// considera incluida en `input_tokens` (`total = input + output` en la respuesta real de la Fase 2B).
-pub fn usage_metrics(result: &Value, session: Option<&str>) -> Value {
+pub fn usage_metrics_for(result: &Value, session: Option<&str>, model: Option<&str>, fallback_window: Option<i64>) -> Value {
     let u = &result["usage"];
-    let n = |k: &str| super::insights::number(&u[k]);
-    let (input, read, output) = (n("input_tokens"), n("cache_read_tokens"), n("output_tokens"));
-    json!({
-        "accountingVersion": 1, "source": "google", "sessionId": session,
-        "inputTokens": input, "cachedInputTokens": read, "cacheWriteInputTokens": 0,
-        "freshInputTokens": input.zip(read).and_then(|(i, r)| i.checked_sub(r).filter(|x| *x >= 0)),
-        "outputTokens": output, "reasoningTokens": n("thinking_tokens"), "totalTokens": n("total_tokens"),
-        "durationMs": result["duration_seconds"].as_f64().map(|s| (s * 1000.0).round() as i64),
-        "turns": result["num_turns"].clone(),
-        "partial": input.is_none() || output.is_none() || result["status"] != "SUCCESS",
-    })
+    let input = first_num(u, &["input_tokens", "prompt_token_count", "inputTokens"]);
+    let output = first_num(u, &["output_tokens", "candidates_token_count", "outputTokens"]);
+    let duration_ms = result["duration_seconds"].as_f64().map(|s| (s * 1000.0).round() as i64);
+    let partial = input.is_none() || output.is_none() || result["status"] != "SUCCESS";
+    build_usage_metrics(u, session, model, fallback_window, duration_ms, result["num_turns"].clone(), partial)
+}
+
+pub fn usage_metrics(result: &Value, session: Option<&str>) -> Value {
+    usage_metrics_for(result, session, None, None)
 }
 
 // ---------- Ejecución ----------
@@ -494,9 +609,31 @@ fn apply(studio: &Arc<Studio>, run: &Arc<Run>, effect: Effect) {
             studio.item(run, json!({ "id": "orchestrator-executor", "kind": "notice", "status": "completed",
                 "text": format!("Orchestrator delega en el ejecutor {executor}.") }));
         }
+        Effect::Usage(raw) => {
+            let (session, model) = {
+                let st = run.state.lock();
+                (st.session_id.clone(), st.resolved_model.clone().unwrap_or_else(|| run.model.clone()))
+            };
+            if let Some(usage) = live_usage_metrics(&raw, session.as_deref(), Some(&model), None) {
+                let ctx = usage["contextTokens"].clone();
+                studio.set_usage(run, usage);
+                if !ctx.is_null() {
+                    studio.update_insights(run, json!({ "lastInputTokens": ctx }));
+                }
+            }
+        }
         Effect::Result(result) => {
-            let session = result["conversation_id"].as_str().map(str::to_owned).or_else(|| run.state.lock().session_id.clone());
-            studio.set_usage(run, usage_metrics(&result, session.as_deref()));
+            let (session, model) = {
+                let st = run.state.lock();
+                (result["conversation_id"].as_str().map(str::to_owned).or_else(|| st.session_id.clone()),
+                 st.resolved_model.clone().unwrap_or_else(|| run.model.clone()))
+            };
+            let usage = usage_metrics_for(&result, session.as_deref(), Some(&model), None);
+            let ctx = usage["contextTokens"].clone();
+            studio.set_usage(run, usage);
+            if !ctx.is_null() {
+                studio.update_insights(run, json!({ "lastInputTokens": ctx }));
+            }
             let ok = result["status"] == "SUCCESS";
             if ok && super::insights::number(&result["num_turns"]).is_some_and(|n| n > 0) {
                 studio.context_confirmed(run);
@@ -530,7 +667,7 @@ pub fn normalize_usage(raw: &Value, now_ms: i64) -> Option<Value> {
             let remaining = b["remaining_fraction"].as_f64()?.clamp(0.0, 1.0) * 100.0;
             let mins = match b["window"].as_str()? { "5h" => 300, "weekly" => 10080, _ => return None };
             let resets = b["reset_time"].as_str().and_then(super::claude_quota::iso_seconds).filter(|s| *s > 0);
-            Some(json!({ "id": b["id"], "windowDurationMins": mins, "remainingPercent": (remaining * 10.0).round() / 10.0, "resetsAt": resets }))
+            Some(json!({ "id": b["id"], "windowDurationMins": mins, "remainingPercent": remaining.round() as i64, "resetsAt": resets }))
         }).collect();
         if !windows.is_empty() {
             out.push(json!({ "name": name, "general": general, "windows": windows }));
@@ -549,6 +686,7 @@ pub async fn quota(studio: &Arc<Studio>) -> Result<Value> {
     }
     let data = normalize_usage(&raw, crate::util::now_ms())
         .ok_or_else(|| anyhow!("Antigravity CLI no informó ventanas de cuota."))?;
+    let _ = studio.db.set_setting("quota.google", &data);
     studio.emit(json!({ "type": "rateLimits", "agent": "google", "data": data }));
     Ok(data)
 }
@@ -670,13 +808,39 @@ mod tests {
         let gemini = &q["groups"][0];
         assert_eq!(gemini["general"], true);
         assert_eq!(gemini["windows"][0]["windowDurationMins"], 10080);
-        assert_eq!(gemini["windows"][0]["remainingPercent"], 72.9);
+        assert_eq!(gemini["windows"][0]["remainingPercent"], 73);
         assert_eq!(gemini["windows"][1]["windowDurationMins"], 300);
+        assert_eq!(gemini["windows"][1]["remainingPercent"], 41);
         assert_eq!(gemini["windows"][1]["resetsAt"], 1_796_656_986);
         let third = &q["groups"][1];
         assert_eq!(third["general"], false);
+        assert_eq!(third["windows"][0]["remainingPercent"], 79);
         assert_eq!(third["windows"][1]["resetsAt"], Value::Null);
-        assert_eq!(third["windows"][1]["remainingPercent"], 100.0);
+        assert_eq!(third["windows"][1]["remainingPercent"], 100);
         assert!(normalize_usage(&json!({"status":"SUCCESS"}), 1).is_none());
+    }
+
+    #[test]
+    fn contexto_en_vivo_y_metricas_finales_de_google() {
+        let mut p = StreamParser::default();
+        let _ = p.parse(&line(r#"{"event":"init","conversation_id":"g1","init":{"model":"gemini-4-neon-high","permission_mode":"accept-edits"}}"#));
+        let inc = p.parse(&line(r#"{"event":"step_update","step_update":{"step_index":2,"state":"ACTIVE","step_type":"agent_response","text_delta":"Avance","usage":{"input_tokens":42000,"cache_read_tokens":12000,"output_tokens":310,"total_tokens":42310}}}"#));
+        let Effect::Usage(raw) = inc.iter().find(|e| matches!(e, Effect::Usage(_))).unwrap() else { panic!() };
+        let live = live_usage_metrics(raw, Some("g1"), Some("gemini-4-neon-high"), None).unwrap();
+        assert_eq!(live["contextTokens"], 42000);
+        assert_eq!(live["contextWindow"], 1_000_000);
+        assert_eq!(live["freshInputTokens"], 30000);
+        assert_eq!(live["cachedInputTokens"], 12000);
+        assert_eq!(live["outputTokens"], 310);
+        assert_eq!(live["partial"], true);
+
+        let res = p.parse(&line(r#"{"event":"result","result":{"conversation_id":"g1","status":"SUCCESS","duration_seconds":1.5,"num_turns":1,"usage":{"input_tokens":50000,"cache_read_tokens":10000,"output_tokens":400,"thinking_tokens":80,"total_tokens":50400}}}"#));
+        let Effect::Result(r) = &res[0] else { panic!() };
+        let final_m = usage_metrics_for(r, Some("g1"), Some("gemini-4-neon-high"), None);
+        assert_eq!(final_m["contextTokens"], 50000);
+        assert_eq!(final_m["contextWindow"], 1_000_000);
+        assert_eq!(final_m["freshInputTokens"], 40000);
+        assert_eq!(final_m["partial"], false);
+        assert_eq!(model_context_window("claude-sonnet-5-5-high"), Some(200_000));
     }
 }

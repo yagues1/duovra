@@ -120,6 +120,10 @@ function ContextCard({ conv, agent, busy, close }: { conv: Conversation; agent: 
     if (capability === undefined) void refreshCapabilities(agent);
   }, []);
 
+  const usage = useStore((s) => {
+    const run = s.runs[conv.id];
+    return run && run.agent === agent && !run.persistencePending ? run.usage : null;
+  });
   const native = status?.native;
   const live = useLiveContext(conv.id, agent, native);
   const percent = live?.percent ?? native?.percent ?? null;
@@ -155,16 +159,16 @@ function ContextCard({ conv, agent, busy, close }: { conv: Conversation; agent: 
           <span className="ctx-card-pct">{percent != null ? `${fmtPercent(percent)} %` : '—'}</span>
         </div>
         <div className="ctx-card-text">
-          {percent != null && native ? (
+          {percent != null && (live || native) ? (
             <>
               <span className="ctx-card-main">{tr('{percent} % ocupado', { percent: fmtPercent(percent) })}</span>
-              <span className="ctx-card-sub">{tr('{used} de {total} tokens', { used: fmtTokens(live?.tokens ?? native.contextTokens), total: fmtTokens(live?.window ?? native.contextWindow) })}</span>
+              <span className="ctx-card-sub">{tr('{used} de {total} tokens', { used: fmtTokens(live?.tokens ?? native?.contextTokens), total: fmtTokens(live?.window ?? native?.contextWindow) })}</span>
               {live && <span className="ctx-card-sub">{tr('Actualizado durante la respuesta')}</span>}
             </>
           ) : (
             <span className="ctx-card-sub">
-              {!status ? tr('Cargando…') : native?.contextTokens != null
-                ? tr('{used} tokens en uso', { used: fmtTokens(native.contextTokens) })
+              {!status && usage?.contextTokens == null ? tr('Cargando…') : (usage?.contextTokens ?? native?.contextTokens) != null
+                ? tr('{used} tokens en uso', { used: fmtTokens(usage?.contextTokens ?? native?.contextTokens) })
                 : tr('{agent} todavía no ha informado de la ocupación.', { agent: AGENT_NAME[agent] })}
             </span>
           )}

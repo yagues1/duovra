@@ -106,6 +106,7 @@ const CLAUDE_INPUT: [&str; 3] = ["input_tokens", "cache_read_input_tokens", "cac
 #[derive(Default)]
 pub struct ClaudeUsage {
     requests: HashMap<String, [Option<i64>; 3]>,
+    outputs: HashMap<String, i64>,
 }
 
 impl ClaudeUsage {
@@ -116,6 +117,15 @@ impl ClaudeUsage {
         if id.is_empty() || !usage.is_object() || self.requests.contains_key(id) { return false; }
         self.requests.insert(id.to_owned(), CLAUDE_INPUT.map(|key| number(&usage[key])));
         true
+    }
+    pub fn record_output(&mut self, id: &str, usage: &Value) -> bool {
+        let Some(out) = number(&usage["output_tokens"]) else { return false };
+        if id.is_empty() { return false; }
+        match self.outputs.get_mut(id) {
+            Some(prev) if out > *prev => { *prev = out; true }
+            Some(_) => false,
+            None => { self.outputs.insert(id.to_owned(), out); true }
+        }
     }
 
     pub fn metrics(&self, result: Option<&Value>) -> Value {
@@ -133,7 +143,13 @@ impl ClaudeUsage {
             })
         });
         let input = sum(&[fresh, read, write]);
-        let output = usage.and_then(|u| number(&u["output_tokens"]));
+        let output = if result.is_some() {
+            usage.and_then(|u| number(&u["output_tokens"]))
+        } else if self.outputs.is_empty() {
+            None
+        } else {
+            self.outputs.values().try_fold(0i64, |acc, v| acc.checked_add(*v))
+        };
         json!({
             "accountingVersion": 1, "source": "claude", "scope": "main",
             "inputTokens": input, "freshInputTokens": fresh, "cachedInputTokens": read,
