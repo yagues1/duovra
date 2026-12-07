@@ -1050,6 +1050,6 @@ pub async fn tool_artifact_read(studio: S<'_>, id: String, conversation_id: Stri
 }
 
 #[tauri::command]
-pub async fn claude_quota_refresh(studio: S<'_>) -> Res<Value> {
-    crate::agents::claude_quota::refresh(studio.inner().clone()).await.map_err(e)
+pub async fn claude_quota_refresh(studio: S<'_>, manual: Option<bool>) -> Res<Value> {
+    crate::agents::claude_quota::refresh(studio.inner().clone(), manual.unwrap_or(false)).await.map_err(e)
 }

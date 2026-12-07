@@ -145,12 +145,16 @@
 /* ── Panel de cuota ── */
 .halo-panel-body { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px 10px; }
 .halo-panel-head { display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; min-height: 28px; margin-bottom: 4px; }
-.halo-panel-title { flex: 1; min-width: 0; color: var(--text-strong); font-size: var(--fs-md); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.halo-panel-title { flex: 1 0 auto; min-width: 0; color: var(--text-strong); font-size: var(--fs-md); font-weight: 600; white-space: nowrap; }
 .halo-badge { flex: none; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 560; background: rgb(238 240 236 / .06); color: var(--text-secondary); white-space: nowrap; }
 .halo-badge[data-tone='ok'] { color: var(--success); background: color-mix(in srgb, var(--success) 12%, transparent); }
 .halo-badge[data-tone='warn'] { color: var(--warning); background: color-mix(in srgb, var(--warning) 12%, transparent); }
 .halo-badge[data-tone='danger'] { color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent); }
-.halo-refresh { width: 26px; height: 26px; border-radius: 50%; }
+.halo-refresh { display: inline-grid; place-items: center; flex: none; width: 26px; height: 26px; margin-left: auto; border-radius: 50%; }
+.quota-card { min-width: 0; }
+.quota-card .halo-bar > span { transition: transform 420ms var(--p-ease-out), background-color var(--motion-quick) var(--motion-ease); }
+.quota-card .halo-row-pct { transition: color var(--motion-quick) var(--motion-ease); }
+@media (prefers-reduced-motion: reduce) { .quota-card .halo-bar > span, .quota-card .halo-row-pct { transition: none; } }
 .halo-row { padding: 7px 0; }
 .halo-row + .halo-row { border-top: 1px solid var(--hairline); }
 .halo-row-top { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; font-size: var(--fs-sm); color: var(--text-primary); }

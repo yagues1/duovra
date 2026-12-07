@@ -5,13 +5,14 @@ import { claudeWindows, summarize, type ClaudeSnapshot } from '../lib/quota';
 import { tr } from '../i18n';
 
 export function claudeProbeNote(status: string | null): string | null {
-  if (status === 'validationRequired') return tr('Refresco automático pendiente de validar con una cuenta autorizada en Windows. Se conservan las lecturas de los turnos.');
+  // `validationRequired` (sistemas sin la sonda) y `busy` no son avisos: la lectura de los turnos se conserva.
   if (status === 'incompatible') return tr('Esta cuenta, plan o versión de Claude Code no admite la consulta de cuota.');
   if (status === 'unknown') return tr('Claude Code no devolvió ventanas de cuota. El uso restante es desconocido.');
   if (status === 'failed') return tr('La consulta falló. La última cuota válida puede estar desactualizada.');
-  if (status === 'busy') return tr('El refresco esperará a que no haya turnos activos.');
   return null;
 }
+
+export const AUTO_REFRESH_MS = 5 * 60_000;
 
 /** Solo Halo programa el sondeo; Ajustes reutiliza exactamente el mismo estado y acción. */
 export function useClaudeQuota(poll = false) {
@@ -24,10 +25,12 @@ export function useClaudeQuota(poll = false) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     if (!poll || !ready || switching) return;
-    // El sondeo experimental está desactivado hasta validarse con una cuenta real: solo se
-    // actualiza el reloj local para recalcular antigüedad y fechas de renovación sin invocar CLI.
-    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
-    return () => window.clearInterval(timer);
+    // Lectura automática independiente de los turnos (sin mensajes de chat): al abrir, al cambiar de cuenta
+    // y cada AUTO_REFRESH_MS. El backend aplica backoff si falla y la omite mientras haya turnos activos.
+    void useQuota.getState().refreshClaude(false);
+    const clock = window.setInterval(() => setNow(Date.now()), 60_000);
+    const auto = window.setInterval(() => void useQuota.getState().refreshClaude(false), AUTO_REFRESH_MS);
+    return () => { window.clearInterval(clock); window.clearInterval(auto); };
   }, [poll, ready, active, switching]);
   const snapshot = switching ? undefined : stored?.[active ?? 'default'];
   const status = query.accountId === active ? query.status : null;

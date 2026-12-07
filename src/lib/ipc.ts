@@ -102,7 +102,7 @@ export const api = {
   agentModels: (agent: AgentId, refresh = false, accountId: string | null = null) => invoke<ModelCatalog>('agent_models', { agent, refresh, accountSelection: { accountId } }),
   agentCapabilities: (agent: AgentId, refresh = false, accountId: string | null = null) => invoke<AgentCapabilities>('agent_capabilities', { agent, refresh, accountSelection: { accountId } }),
   agentAccount: (agent: AgentId, accountId: string | null) => invoke<Record<string, unknown>>('agent_account', { agent, accountSelection: { accountId } }),
-  claudeQuotaRefresh: () => invoke<{ status: string }>('claude_quota_refresh'),
+  claudeQuotaRefresh: (manual = false) => invoke<{ status: string }>('claude_quota_refresh', { manual }),
   codexRateLimits: (accountId: string | null = null) => invoke<Record<string, unknown>>('codex_rate_limits', { accountSelection: { accountId } }),
   startLogin: (agent: AgentId, accountId: string | null) => invoke<Record<string, unknown>>('start_login', { agent, accountSelection: { accountId } }),
   usageSummary: (days = 30) => invoke<{ days: number; rows: UsageRow[] }>('usage_summary', { days }),

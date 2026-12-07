@@ -6,7 +6,7 @@ import { claudeWindows, codexWindows, summarize } from '../../lib/quota';
 import { useStore } from '../../state/store';
 import { useQuota } from '../../state/quota';
 import { QuotaOrbs } from './HaloQuota';
-import { QuotaBar } from '../settings/QuotaBar';
+import { QuotaBar } from '../quota/QuotaBar';
 import type { Conversation, Message } from '../../lib/types';
 
 vi.mock('../../state/store', async (importOriginal) => {

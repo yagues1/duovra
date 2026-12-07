@@ -29,7 +29,7 @@ import { accountSelectionPending, catalogModels, useStore, type SettingsSection 
 import { RequestEpoch } from '../../lib/requestEpoch';
 import { api, errorText } from '../../lib/ipc';
 import { useQuota } from '../../state/quota';
-import { codexPlan, summarize, quotaReadingLabel, windowLabel } from '../../lib/quota';
+import { codexPlan, summarize, windowLabel } from '../../lib/quota';
 import type { AgentId, Intensity } from '../../lib/types';
 import { DEFAULT_BACKGROUND } from '../../lib/background';
 import { saveBackgroundPreferences } from '../../state/backgroundPreferences';
@@ -51,7 +51,7 @@ import { AgentCapabilities } from './AgentCapabilities';
 import { ContextSettings } from './ContextSettings';
 import { readingOptions, type MascotMotion, type ReadingSize } from '../../lib/appearance';
 import { BackgroundSettings } from './BackgroundSettings';
-import { QuotaBar } from './QuotaBar';
+import { QuotaCard } from '../quota/QuotaCard';
 import { restoreConfirmBody } from '../../lib/backups';
 import { useClaudeQuota } from '../../hooks/useClaudeQuota';
 import { useTelemetryStatus, telemetryStateLabel } from '../../lib/telemetry';
@@ -846,59 +846,30 @@ function CodexQuota() {
   const summary = summarize(windows, { now: Date.now(), loading: switching || quota.loading, error: quota.accountId === active && !!quota.error });
   return (
     <div className="settings-provider-quota">
-      <div className="settings-quota-heading">
-        <h4>{tr('Cuota de Codex')}</h4>
-        <div className="settings-quota-actions">
-          <QuotaStateBadge state={summary.state} exhausted={summary.remaining === 0} refreshing={quota.loading} />
-          <button type="button" className="btn-icon quota-refresh-btn" aria-label={tr('Actualizar cuota')} data-tip={tr('Actualizar cuota')}
-            aria-busy={quota.loading || undefined} disabled={quota.loading || switching} onClick={() => void refresh(active)}>
-            <RefreshCw size={13} aria-hidden className="quota-refresh-icon" />
-          </button>
-        </div>
-      </div>
-      {summary.windows.map((w) => <QuotaBar key={w.key} w={w} stale={!!summary.reasons?.[w.key]} readingNote={quotaReadingLabel(summary, w.key)} blocked={!!summary.weeklyBlocked && w.scope !== 'specific'} />)}
-      {summary.state === 'loading' && <p className="text-[13px] muted">{tr('Consultando a Codex App Server…')}</p>}
-      {quota.error && quota.accountId === active && <p className="selectable text-[13px]" role="alert" style={{ color: 'var(--danger)' }}>{quota.error}</p>}
-      {!windows.length && data && <p className="text-[13px] muted">{tr('Codex no informa ventanas de uso para esta cuenta.')}</p>}
-      {plan.credits && <p className="mb-1 mt-1 text-[12px] faint">
-        {tr('créditos {value}', { value: plan.credits.hasCredits ? (plan.credits.balance ?? tr('sí')) : tr('no') })}
-      </p>}
+      <QuotaCard agent="codex" summary={summary} refreshing={quota.loading} refreshDisabled={switching} onRefresh={() => void refresh(active)}
+        error={quota.accountId === active ? quota.error : null}
+        note={!windows.length && data ? tr('Codex no informa ventanas de uso para esta cuenta.') : null}>
+        {plan.credits && <p className="halo-note">
+          {tr('créditos {value}', { value: plan.credits.hasCredits ? (plan.credits.balance ?? tr('sí')) : tr('no') })}
+        </p>}
+      </QuotaCard>
     </div>
   );
 }
 
-function QuotaStateBadge({ state, exhausted, refreshing = false }: { state: ReturnType<typeof summarize>['state']; exhausted: boolean; refreshing?: boolean }) {
-  return <Badge tone={state === 'stale' ? 'warn' : state === 'error' ? 'error' : state === 'fresh' && !exhausted ? 'ok' : 'neutral'}>
-    {refreshing || state === 'loading' ? tr('Consultando…') : state === 'stale' ? tr('Desactualizado') : state === 'error' ? tr('No se pudo consultar') : state === 'fresh' ? tr(exhausted ? 'Límite alcanzado' : 'Dato oficial') : tr('Sin datos todavía')}
-  </Badge>;
-}
-
-/** Última instantánea oficial de la cuenta activa; no hace consultas ni estimaciones. */
+/** Última instantánea oficial de la cuenta activa; se actualiza sola y a demanda, sin enviar mensajes. */
 function ClaudeQuota() {
   const { snapshot, stored, active: activeId, windows, summary, refresh, loading, note } = useClaudeQuota();
   const others = Object.entries(stored ?? {}).filter(([key]) => key !== (activeId ?? 'default'));
   return (
     <div className="settings-provider-quota">
-      <div className="settings-quota-heading">
-        <h4>{tr('Cuota de Claude Code')}</h4>
-        <div className="settings-quota-actions">
-          {summary.remaining == null && windows.length ? <Badge tone="neutral">{tr('Cuota global desconocida')}</Badge> : <QuotaStateBadge state={summary.state} exhausted={summary.remaining === 0} refreshing={loading} />}
-          <button type="button" className="btn-icon quota-refresh-btn" aria-label={tr('Actualizar cuota')} data-tip={tr('Actualizar cuota')}
-            aria-busy={loading || undefined} disabled={loading} onClick={() => void refresh()}>
-            <RefreshCw size={13} aria-hidden className="quota-refresh-icon" />
-          </button>
-        </div>
-      </div>
-      {note && <p className="text-[12px] faint" role="status">{note}</p>}
-      {!snapshot ? (
-        <p className="text-[13px] leading-relaxed muted">
+      <QuotaCard agent="claude" summary={summary} refreshing={loading} onRefresh={() => void refresh(true)} note={note}>
+        {!snapshot && <p className="halo-note">
           {tr('Claude Code comunica el uso de la suscripción al terminar cada respuesta. Aparecerá aquí después del primer turno con esta cuenta. Con una API key o un proveedor en la nube puede no comunicarse.')}
-        </p>
-      ) : <>
-        {summary.windows.map((w) => <QuotaBar key={w.key} w={w} stale={!!summary.reasons?.[w.key]} readingNote={quotaReadingLabel(summary, w.key)} blocked={!!summary.weeklyBlocked && w.scope !== 'specific'} />)}
-        {!windows.length && <p className="text-[13px] muted">{tr('El último evento no incluía porcentajes de uso (estado: {status}).', { status: snapshot.status ?? tr('desconocido') })}</p>}
-      </>}
-      {!windows.length && others.length > 0 && <p className="mb-1 text-[12px] faint">{others.length === 1 ? tr('También hay datos de otra cuenta; se muestran al activarla.') : tr('También hay datos de {n} otras cuentas; se muestran al activarlas.', { n: others.length })}</p>}
+        </p>}
+        {!!snapshot && !windows.length && <p className="halo-note">{tr('El último evento no incluía porcentajes de uso (estado: {status}).', { status: snapshot.status ?? tr('desconocido') })}</p>}
+        {!windows.length && others.length > 0 && <p className="halo-note">{others.length === 1 ? tr('También hay datos de otra cuenta; se muestran al activarla.') : tr('También hay datos de {n} otras cuentas; se muestran al activarlas.', { n: others.length })}</p>}
+      </QuotaCard>
     </div>
   );
 }

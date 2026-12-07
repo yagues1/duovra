@@ -14,8 +14,6 @@ crate-type = ["rlib"]
 [features]
 qa-loopback = []
 qa-isolation = []
-# Desactivado hasta acreditar get_usage autenticado en Windows con autorización específica.
-claude-quota-probe = []
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
