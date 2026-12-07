@@ -141,14 +141,14 @@ export async function phase3Steps({step,page,invoke,until,result,out,evidence,he
   await step('Fase 3 · diff de 8.000 líneas, virtualización y scroll en WebView2',async()=>{
     await page.evaluate(()=>document.querySelector('#workbench-toggle').click());
     await until(()=>click('#workbench [role="tab"]','Cambios'),'Cambios',8000);
-    await until(()=>page.evaluate(()=>document.querySelectorAll('.wb-change').length>0),'archivos del agente',10000);
+    await until(()=>page.evaluate(()=>[...document.querySelectorAll('.wb-change')].some(e=>e.getClientRects().length>0)),'archivos del agente',10000);
     assert.equal(await page.evaluate(()=>document.querySelectorAll('.wb-diff .diff-line').length),0);
     const samples=[];
     for(let i=0;i<5;i++) {
       await click('.wb-change','agent-01.txt');
       await until(()=>page.evaluate(()=>document.querySelector('.wb-diff')?.getAttribute('aria-label')?.includes('agent-01')),'diff pequeño',8000);
       samples.push(await page.evaluate(async()=>{
-        const start=performance.now();[...document.querySelectorAll('.wb-change')].find(e=>e.textContent.includes('agent-00.txt')).click();
+        const start=performance.now();[...document.querySelectorAll('.wb-change')].find(e=>e.getClientRects().length>0&&e.textContent.includes('agent-00.txt')).click();
         while(!document.querySelector('.wb-diff')?.getAttribute('aria-label')?.includes('agent-00'))await new Promise(requestAnimationFrame);
         document.querySelector('.wb-diff').scrollIntoView({block:'start',behavior:'instant'});
         await new Promise(requestAnimationFrame);
@@ -185,7 +185,7 @@ export async function phase3Steps({step,page,invoke,until,result,out,evidence,he
     assert(combined.includes('agent-00.txt')&&combined.includes('agent-25.txt')&&combined.includes('new 3999'));
     assert(!combined.includes('+mid'));
     const copied = await page.evaluate(async () => {
-      const button = document.querySelector('#workbench button[aria-label="Copiar resumen de cambios"]');
+      const button = [...document.querySelectorAll('#workbench button[aria-label="Copiar resumen de cambios"]')].find(e => e.getClientRects().length > 0);
       if (!button) return null;
       let text;
       const write = navigator.clipboard.writeText;
@@ -217,7 +217,7 @@ export async function phase3Steps({step,page,invoke,until,result,out,evidence,he
     assert.equal(collapsed,0,'Sin seguimiento debe iniciar plegado en 1.0.18');
     await page.evaluate(()=>document.querySelector('.git-section-toggle')?.click());
     await until(()=>page.evaluate(()=>document.querySelectorAll('.git-section[data-untracked] .workspace-row').length>0),'filas sin seguimiento al desplegar',8000);
-    const measure=await page.evaluate(()=>({text:document.querySelector('.workspace-view').textContent,rows:document.querySelectorAll('.git-section[data-untracked] .workspace-row').length,calls:window.__DUOVRA_NATIVE_QA_IPC__.events.filter(e=>e.phase==='settled'&&e.command.startsWith('workspace_'))}));
+    const measure=await page.evaluate(()=>({text:[...document.querySelectorAll('.workspace-view')].find(e=>e.getClientRects().length>0).textContent,rows:document.querySelectorAll('.git-section[data-untracked] .workspace-row').length,calls:window.__DUOVRA_NATIVE_QA_IPC__.events.filter(e=>e.phase==='settled'&&e.command.startsWith('workspace_'))}));
     assert(measure.text.includes('Cambios en Git')&&measure.text.includes('Sin seguimiento'));
     assert(measure.rows>0&&measure.rows<50);
     assert(measure.calls.some(c=>c.command==='workspace_git_status'&&!c.args.untracked));
