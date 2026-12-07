@@ -338,3 +338,136 @@ Dependencias entre bloques:
 - No se ha invocado ningún modelo ni se ha leído ningún dato de `%APPDATA%\dev.duovra.studio.beta`, `%LOCALAPPDATA%\Duovra` ni de `~/.gemini`.
 - No se ha instalado Gemini CLI ni Antigravity CLI.
 - Lo marcado [H] (parpadeo como reflujo, fallo del sondeo con 2.1.325, reasoning dentro de output) y todo lo [D] de Google queda por comprobar en la Fase 3.
+
+## Verificación real en equipo (Phase 2B)
+
+7 de diciembre de 2026, Windows 11 Pro. Punto de partida `d9ae3b3` en `feat/duovra-1.0.19`. Pruebas en directorios temporales, sin builds ni acceso a los directorios personales de Duovra.
+
+### Claude Code 2.1.325
+
+Ejecutable `C:\Users\Javier\.local\bin\claude.exe`. `claude --version` confirmó `2.1.325`. `claude auth status` confirmó `loggedIn: true`, `authMethod: claude.ai` y `apiProvider: firstParty`. Se comparó la identidad antes y después en memoria. `node scripts/qa/check-test-models.mjs` confirmó Haiku 5.5 y el nivel `medium`.
+
+`src-tauri/src/agents/claude_quota.rs` abre una sesión de control por stdin/stdout con `initialize` seguido de `get_usage`, sin mensaje de usuario. `commands.rs` delega `claude_quota_refresh` a esa sonda. La lista de versiones admitidas exige literalmente `2.1.309`, por lo que `2.1.325` devuelve `incompatible` antes de enviar `get_usage`. Si se retira solo esa comprobación, `normalize` tampoco encuentra las ventanas de `2.1.325`: busca `usage` o la raíz, mientras la respuesta real las anida en `rate_limits`.
+
+Sonda externa con estos argumentos (los argumentos vacíos se pasaron explícitamente a Windows mediante `subprocess.Popen`):
+
+```text
+claude -p --input-format stream-json --output-format stream-json --verbose --permission-prompts host --no-session-persistence --strict-mcp-config --mcp-config "{\"mcpServers\":{}}" --tools "" --setting-sources "" --settings "{\"disableAllHooks\":true}" --model haiku --effort medium
+```
+
+Se escribió una línea por solicitud, esperando la respuesta de `initialize` antes de enviar `get_usage`.
+
+```jsonl
+{"type":"control_request","request_id":"duovra-quota-init","request":{"subtype":"initialize","skip_behaviors":true}}
+{"type":"control_request","request_id":"duovra-quota-usage","request":{"subtype":"get_usage"}}
+```
+
+`initialize` devolvió `type: control_response`, `response.subtype: success`, `response.request_id: duovra-quota-init` y `response.response.claude_code_version: 2.1.325`. Extracto de la respuesta real de cuota con las ventanas de interés:
+
+```json
+{
+  "type": "control_response",
+  "response": {
+    "subtype": "success",
+    "request_id": "duovra-quota-usage",
+    "response": {
+      "session": {"total_cost_usd": 0, "total_api_duration_ms": 0, "total_duration_ms": 3371, "total_lines_added": 0, "total_lines_removed": 0, "model_usage": {}},
+      "subscription_type": "pro",
+      "rate_limits_available": true,
+      "rate_limits": {
+        "five_hour": {"utilization": 42, "utilization_precise": 41.4, "resets_at": "2026-12-07T15:40:00.276277+00:00", "limit_dollars": null, "used_dollars": null, "remaining_dollars": null, "locked_reason": null},
+        "seven_day": {"utilization": 11, "utilization_precise": 10.8, "resets_at": "2026-12-13T14:00:00.276297+00:00", "limit_dollars": null, "used_dollars": null, "remaining_dollars": null, "locked_reason": null},
+        "seven_day_opus": null,
+        "seven_day_sonnet": null,
+        "seven_day_oauth_apps": null,
+        "seven_day_cowork": null,
+        "limits": [
+          {"kind": "session", "group": "session", "percent": 42, "severity": "normal", "resets_at": "2026-12-07T15:40:00.276277+00:00", "scope": null, "is_active": true, "percent_precise": 41.4},
+          {"kind": "weekly_all", "group": "weekly", "percent": 11, "severity": "normal", "resets_at": "2026-12-13T14:00:00.276297+00:00", "scope": null, "is_active": false, "percent_precise": 10.8}
+        ]
+      }
+    }
+  }
+}
+```
+
+La respuesta incluyó también `behaviors` pese a `skip_behaviors: true` en `initialize`, además de campos auxiliares de cuota. El extracto omite esos datos. Al cerrar stdin, la CLI salió con código `0` y solo dos eventos `control_response`, sin stderr. Tras `initialize`, `CTRL_BREAK_EVENT` cerró el grupo de procesos con código `0` y sin stderr. En otra ejecución, al enviar la señal 75 ms después de `get_usage`, la CLI también salió con `0` y emitió las dos respuestas de control. Esto verifica el cierre del proceso, pero deja sin confirmar si la señal llegó a interrumpir la consulta HTTP. El hash de `history.jsonl` y la lista, tamaños y fechas de modificación de los 57 archivos `projects/**/*.jsonl` coincidieron en las comprobaciones antes y después. Los directorios temporales quedaron vacíos. El Job Object de Duovra queda pendiente de prueba integrada.
+
+**Fase 3.** Viable con un adaptador versionado que lea `response.response.rate_limits` en 2.1.325, compruebe `rate_limits_available` y conserve el formato anterior si se mantiene el soporte para 2.1.309. Los porcentajes precisos y las renovaciones UTC vienen de la CLI. El transporte sigue siendo experimental y la prueba cubre esta versión y la cuenta OAuth comprobada.
+
+### Google Antigravity CLI 1.5.25
+
+`Get-Command agy -All` no encontró la CLI al inicio. La búsqueda de `agy.exe` con `rg --files --hidden --no-ignore` en `C:\Users\Javier\AppData\Local\Programs\antigravity` y `C:\Users\Javier\AppData\Local\Programs\Antigravity IDE` solo encontró `Antigravity.exe` como ejecutable del IDE buscado. Tampoco existía `C:\Users\Javier\AppData\Local\agy\bin\agy.exe`.
+
+Se descargó con `curl.exe -fsSL` y se ejecutó en PowerShell el [instalador oficial de Windows](https://antigravity.google/cli/install.ps1). Instaló `C:\Users\Javier\AppData\Local\agy\bin\agy.exe` y dejó esa carpeta en el `PATH` de usuario. Para la terminal ya abierta se añadió al `PATH` del proceso. `Get-Command agy` resolvió esa ruta y `agy --version` devolvió `1.5.25`. [Instalación oficial](https://antigravity.google/docs/cli/tutorial/).
+
+`agy --help` expone `usage`, `models`, `acp`, `agents`/`agent`, `changelog`, `conversations`, `help`, `install`, `mcp`, `mic-serve`, `plugin`/`plugins`, `remote-control` y `update`. Flags comprobados en la ayuda para integración: `-p`/`--print`, `--input-format text|stream-json`, `--output-format text|json|stream-json`, `--model`, `--effort`, `--mode accept-edits|auto|plan`, `--settings`, `--print-timeout`, `--disable-slash-commands`, `--sandbox`, `--continue`, `--conversation` y `--json-schema`. También se ejecutaron `agy usage --help`, `agy models --help`, `agy install --help` y `agy acp --help`.
+
+**Autenticación y cuota.** `agy usage --json` y `agy models` funcionaron directamente con las credenciales presentes en el equipo, sin abrir sesión nueva ni proporcionar claves. El catálogo, los dos turnos y la consulta de cuota confirmaron acceso real. La ayuda de `usage` confirma que `--json` equivale a `--output-format json`. La consulta devolvió código `0`, una línea JSON en stdout, stderr vacío y cero turnos/tokens. Extracto con los valores reales y sin las descripciones largas de grupos y ventanas:
+
+```json
+{
+  "conversation_id": "",
+  "status": "SUCCESS",
+  "response": "Gemini Models\tWeekly Limit Remaining\t73%\t2026-12-13T20:08:10Z\nGemini Models\tFive Hour Limit Remaining\t41%\t2026-12-07T15:23:06Z\nClaude and GPT models\tWeekly Limit Remaining\t79%\t2026-12-13T20:05:27Z\nClaude and GPT models\tFive Hour Limit Remaining\t100%\t1970-01-01T00:00:00Z\n",
+  "duration_seconds": 0,
+  "num_turns": 0,
+  "usage": {"input_tokens": 0, "output_tokens": 0, "thinking_tokens": 0, "cache_read_tokens": 0, "total_tokens": 0},
+  "command": {
+    "name": "usage",
+    "data": {
+      "groups": [
+        {"name": "Gemini Models", "buckets": [
+          {"id": "gemini-weekly", "name": "Weekly Limit Remaining", "window": "weekly", "remaining_fraction": 0.7289744019508362, "reset_time": "2026-12-13T20:08:10Z"},
+          {"id": "gemini-5h", "name": "Five Hour Limit Remaining", "window": "5h", "remaining_fraction": 0.4132077991962433, "reset_time": "2026-12-07T15:23:06Z"}
+        ]},
+        {"name": "Claude and GPT models", "buckets": [
+          {"id": "3p-weekly", "name": "Weekly Limit Remaining", "window": "weekly", "remaining_fraction": 0.7887226343154907, "reset_time": "2026-12-13T20:05:27Z"},
+          {"id": "3p-5h", "name": "Five Hour Limit Remaining", "window": "5h", "remaining_fraction": 1, "reset_time": "1970-01-01T00:00:00Z"}
+        ]}
+      ]
+    }
+  }
+}
+```
+
+`command.data`, cada grupo y las tres ventanas con consumo incluyeron `description` de tipo string. `remaining_fraction` expresa cuota restante de 0 a 1. El `reset_time` de 1970 llegó junto con cuota del 100 % y debe tratarse como ausencia de renovación utilizable. `response` es una tabla TSV de presentación. La cuota del grupo de terceros pertenece a Antigravity.
+
+**Catálogo y selección.** `agy models` devolvió filas `id<TAB>etiqueta`. Variantes observadas por prefijo:
+
+| ID o prefijo | Sufijos disponibles |
+|---|---|
+| `gemini-4-neon-` | `low`, `medium`, `high`, `xhigh` |
+| `gemini-4-carbon-` | `low`, `medium`, `high` |
+| `gemini-4-hydrogen-` | `low`, `medium`, `high`, `xhigh` |
+| `gemini-pro-orchestrator-neon`, `gemini-pro-orchestrator`, `gemini-pro-orchestrator-argon` | IDs completos de Orchestrator Neon, Carbon y Argon |
+| `claude-opus-5-5-`, `claude-sonnet-5-5-` | `low`, `medium`, `high` para ambos |
+
+`--model gemini-pro-orchestrator-neon` seleccionó el preset Neon en la prueba local. Según Google, en `/model` se selecciona la fila Orchestrator y se ajusta el planificador con las flechas. Desde 1.5.14, `Tab` permite elegir ejecutor y configurar los esfuerzos de los roles en los planes compatibles. El ejecutor predeterminado documentado es Gemini 4 Hydrogen. El `--effort` general no ajusta los esfuerzos de Orchestrator. El stream local identificó el preset, pero no incluyó el ID interno del ejecutor. [Modelos y configuración de Orchestrator](https://antigravity.google/docs/models/).
+
+**Streaming.** Para un turno, la ayuda documenta `agy -p "<prompt>" --output-format stream-json`. Se verificó el transporte bidireccional con un turno por proceso y los siguientes argumentos. `$settings` representa un único argumento JSON que se pasó con `subprocess.Popen`.
+
+```text
+agy --model gemini-4-hydrogen-medium --settings $settings --disable-slash-commands --input-format stream-json --output-format stream-json --print-timeout 45s
+agy --model gemini-pro-orchestrator-neon --settings $settings --disable-slash-commands --input-format stream-json --output-format stream-json --print-timeout 45s --mode plan
+```
+
+```json
+{"toolPermission":"request-review","allowNonWorkspaceAccess":false,"useG1Credits":false,"permissions":{"deny":["write_file(*)","command(*)","mcp(*)","read_url(*)"]}}
+```
+
+Stdin acepta una línea `{"event":"user","message":{"content":"<prompt>"}}`. Stdout devolvió `init`, `step_update` y `result` como NDJSON. Ejemplos reales con ID y ruta anonimizados y lista `tools` abreviada:
+
+```jsonl
+{"event":"init","conversation_id":"<id>","init":{"model":"gemini-4-hydrogen-medium","cwd":"<temporal>","tools":["run_command","view_file"],"permission_mode":"request-review"}}
+{"event":"step_update","step_update":{"conversation_id":"<id>","step_index":1,"state":"ACTIVE","step_type":"agent_response","text_delta":"DUOVRA_LIGHT"}}
+{"event":"result","result":{"conversation_id":"<id>","status":"SUCCESS","response":"DUOVRA_LIGHT_OK\n","duration_seconds":2.520871,"num_turns":1,"usage":{"input_tokens":16928,"output_tokens":36,"thinking_tokens":28,"cache_read_tokens":0,"total_tokens":16964}}}
+```
+
+Hydrogen devolvió el marcador pedido y salió con `0` al cerrar stdin. Orchestrator emitió `init.model: gemini-pro-orchestrator-neon`, `exit_plan_mode`, `run_command` con estado `ERROR` y `tool_info.error.type: TOOL_ERROR` por la regla de denegación, luego `read_file` con estado `DONE`. El `result` fue `SUCCESS` y devolvió `DUOVRA_READ_OK` y la denegación del shell. La CLI avisó en stderr que `--mode plan` no tiene efecto con `--disable-slash-commands`. La restricción de comandos la aplicó la política de sesión. El directorio solo contenía el archivo temporal de prueba y no aparecieron eventos de escritura. La comparación de sus bytes con LF fue inválida porque el arnés lo creó con CRLF en Windows.
+
+Con stdin aún abierto tras el resultado de Orchestrator, `CTRL_BREAK_EVENT` produjo un segundo `result` con `status: ERROR`, `finished_reason: interrupted` y `error: stream input cancelled: context canceled`, además de salida `1`. Esto verifica la interrupción de la espera de entrada. La interrupción durante inferencia queda sin verificar para respetar el límite de un turno por modelo. [Headless y NDJSON](https://antigravity.google/docs/cli/headless/) · [Política de permisos](https://antigravity.google/docs/agent-permissions/).
+
+Como alternativa a NDJSON de chat, `agy acp --stdio --disable-telemetry --log-file <temporal>\acp.log` contestó a `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}` con `protocolVersion: 1`, `agentInfo.name: Antigravity ACP Server`, `agentInfo.version: 1.5.25` y `sessionCapabilities` con `resume`, `close`, `load`, `list`, `additionalDirectories` y `fork`. Cerró con `0` al finalizar stdin. Solo se verificó la inicialización de ACP. [Protocolo ACP de Antigravity](https://antigravity.google/docs/ide/extensions/acp/).
+
+**Fase 3.** Viables la cuota por `command.data.groups[].buckets[]`, el catálogo dinámico y el streaming headless con `--model` para Hydrogen y el preset de Orchestrator verificado. El adaptador necesita distinguir resultado del turno e interrupción de la sesión y comprobar el control de permisos y la cancelación en vuelo desde Duovra. La selección independiente de roles a través de un cliente programático y el ciclo de prompt/permisos/cancelación de ACP quedan pendientes de validación.
