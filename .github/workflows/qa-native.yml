@@ -64,7 +64,7 @@ jobs:
             Start-Sleep -Seconds 20
           }
           exit $code
-      - name: Recorrido nativo (humo 1.0.12 y Duo Mode)
+      - name: Recorrido nativo focalizado (Workbench)
         shell: pwsh
         run: |
           # Tras el build, la E/S del disco del runner puede dar lecturas de página puntuales que el
@@ -72,16 +72,6 @@ jobs:
           $code = 2
           for ($i = 1; $i -le 6 -and $code -eq 2; $i++) {
             Start-Sleep -Seconds 45
-            powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/qa/native-isolated/launch.ps1 -Mode Run
-            $code = $LASTEXITCODE
-          }
-          exit $code
-      - name: Recorrido nativo focalizado (Workbench)
-        shell: pwsh
-        run: |
-          $code = 2
-          for ($i = 1; $i -le 6 -and $code -eq 2; $i++) {
-            Start-Sleep -Seconds 30
             powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/qa/native-isolated/launch.ps1 -Mode Run -Workbench
             $code = $LASTEXITCODE
           }

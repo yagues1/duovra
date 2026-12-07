@@ -28,14 +28,16 @@ export async function phase3Steps({step,page,invoke,until,result,out,evidence,he
   await until(()=>page.evaluate(()=>document.documentElement.lang==='es'&&!!document.querySelector('.composer-input')),'perfil Workbench preparado',20000);
   execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-File',join(here,'window.ps1'),'-TargetPid',String(result.pid),'-Action','Size','-Width','760','-Height','520'],{windowsHide:true,timeout:20000});
   await step('Fase 3 · Datos y diagnóstico y selector Duo en ventana pequeña',async()=>{
+    assert.equal(await page.evaluate(()=>!!document.querySelector('.duo-btn')),false,'Modo Duo debe iniciar oculto por defecto');
     await page.keyboard.press('Control+Comma');
     await until(()=>click('.settings-nav-list button','Datos y diagnóstico'),'Datos',8000);
     await until(()=>page.evaluate(()=>document.querySelector('.settings-scroll')?.textContent.includes('Copias de seguridad')),'contenido de Datos tras la transición',5000);
     const data=await page.evaluate(()=>({text:document.querySelector('.settings-dialog').textContent,overflow:document.querySelector('.settings-dialog').scrollWidth-document.querySelector('.settings-dialog').clientWidth}));
     assert(data.text.includes('Copias de seguridad')&&data.text.includes('Diagnóstico'));assert(data.overflow<=2);
+    await until(()=>click('.settings-nav-list button','Funciones experimentales'),'Funciones experimentales',8000);
+    await until(()=>page.evaluate(()=>{const s=document.querySelector('.settings-dialog [role="switch"][aria-label="Habilitar Modo Duo"]');if(!s)return false;if(s.getAttribute('aria-checked')!=='true')s.click();return s.getAttribute('aria-checked')==='true';}),'Modo Duo experimental habilitado',5000);
+    assert.equal((await invoke('bootstrap')).settings['experimental.duo'],true,'persistencia de experimental.duo');
     await page.keyboard.press('Escape');
-    assert.equal(await page.evaluate(()=>!!document.querySelector('.duo-btn')),false,'Modo Duo debe iniciar oculto por defecto');
-    await invoke('set_setting',{key:'experimental.duo',value:true});
     await until(()=>page.evaluate(()=>{if(document.querySelector('.duo-menu'))return true;const b=document.querySelector('.duo-btn');if(!b)return false;b.click();return false;}),'selector Duo',8000);
     const selector=await page.evaluate(()=>({roles:document.querySelectorAll('.duo-menu .duo-phase').length,text:document.querySelector('.duo-menu').textContent}));
     assert.equal(selector.roles,3);v.settings={data,selector};await shot('datos-selector');

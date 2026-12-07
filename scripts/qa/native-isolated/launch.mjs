@@ -421,15 +421,11 @@ try {
         await page.keyboard.press('Escape');await page.evaluate(()=>{if(document.querySelector('#workbench[open]'))document.querySelector('#workbench-toggle')?.click();});return false;},'cierre del Workbench',8000);
       // El runner usa el idioma de Windows (inglés): el recorrido fija el español desde Ajustes y al final
       // comprueba el cambio a inglés. Así también se ejercita el cambio de idioma en ambos sentidos.
-      assert.equal(await page.evaluate(()=>!!document.querySelector('.duo-btn')),false,'Modo Duo debe iniciar oculto por defecto');
       await page.keyboard.press('Control+Comma');
       await until(()=>page.evaluate(()=>!!document.querySelector('.settings-dialog[open]')),'ajustes',8000);
       await until(()=>clickText('.settings-dialog button, .settings-dialog [role="tab"], .settings-dialog a',/^(Apariencia|Appearance)$/),'Apariencia',5000);
       await until(()=>clickText('.settings-dialog [role="radio"]',/^Español$/),'Español',5000);
       await until(()=>page.evaluate(()=>/Idioma de la interfaz/.test(document.querySelector('.settings-dialog').innerText)),'interfaz en español',5000);
-      await until(()=>clickText('.settings-dialog button, .settings-dialog [role="tab"], .settings-dialog a',/^Funciones experimentales$/),'Funciones experimentales',5000);
-      await until(()=>page.evaluate(()=>{const s=document.querySelector('.settings-dialog [role="switch"][aria-label="Habilitar Modo Duo"]');if(!s)return false;if(s.getAttribute('aria-checked')!=='true')s.click();return s.getAttribute('aria-checked')==='true';}),'Modo Duo experimental habilitado',5000);
-      assert.equal((await invoke('bootstrap')).settings['experimental.duo'],true,'persistencia de experimental.duo');
       await page.keyboard.press('Escape');
       await until(()=>page.evaluate(()=>!document.querySelector('.settings-dialog[open]')),'cierre de ajustes',5000);
       await newDuoChat();
