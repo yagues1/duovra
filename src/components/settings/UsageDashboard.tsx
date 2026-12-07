@@ -85,7 +85,7 @@ export function UsageDashboard() {
   );
 }
 
-function StatsBody({ period, buckets, grain, sums, models }: {
+export function StatsBody({ period, buckets, grain, sums, models }: {
   period: Period; buckets: Bucket[]; grain: Grain; sums: Record<AgentId | 'all', Agg>; models: InsightUsageRow[];
 }) {
   const all = sums.all;
@@ -93,7 +93,7 @@ function StatsBody({ period, buckets, grain, sums, models }: {
   if (!all.runs) {
     return <div className="stats-empty" role="status">
       <strong>{periodEmpty(period)}</strong>
-      <p>{tr('Las ejecuciones de Claude Code y Codex aparecerán aquí en cuanto terminen.')}</p>
+      <p>{tr('Las ejecuciones de Claude Code, Codex y Google aparecerán aquí en cuanto terminen.')}</p>
     </div>;
   }
   // 1.0.14: cuatro cifras que responden a «¿cuánto y qué tal?»: turnos con su tasa de éxito, tiempo
@@ -119,7 +119,7 @@ function StatsBody({ period, buckets, grain, sums, models }: {
     </section>
 
     <section className="stats-card" aria-labelledby="stats-agents">
-      <div className="stats-card-head"><h3 id="stats-agents">{tr('Claude Code y Codex')}</h3></div>
+      <div className="stats-card-head"><h3 id="stats-agents">{tr('Por proveedor')}</h3></div>
       <AgentComparison sums={sums} />
     </section>
 
@@ -175,7 +175,8 @@ function Legend({ items }: { items: { key: string; label: string }[] }) {
 /** Columnas apiladas por agente; cada intervalo existe aunque esté vacío. Hover y tabla accesible. */
 function ActivityChart({ buckets, grain }: { buckets: Bucket[]; grain: Grain }) {
   const [hover, setHover] = useState<number | null>(null);
-  const max = Math.max(1, ...buckets.map((b) => b.agents.claude.runs + b.agents.codex.runs));
+  const totalRuns = (b: Bucket) => AGENTS.reduce((sum, a) => sum + b.agents[a].runs, 0);
+  const max = Math.max(1, ...buckets.map(totalRuns));
   const top = niceMax(max);
   const every = Math.max(1, Math.ceil(buckets.length / (grain === 'hour' ? 8 : 10)));
   const active = hover === null ? null : buckets[hover];
@@ -186,16 +187,15 @@ function ActivityChart({ buckets, grain }: { buckets: Bucket[]; grain: Grain }) 
       </div>
       <div className="stats-plot" role="img" aria-label={grain === 'hour' ? tr('Turnos por hora') : grain === 'day' ? tr('Turnos por día') : grain === 'week' ? tr('Turnos por semana') : tr('Turnos por mes')}>
         {[1, 0.5].map((tick) => <span key={tick} className="stats-grid-line" style={{ bottom: `calc(20px + (100% - 20px) * ${tick})` }} aria-hidden />)}
-        {buckets.map((bucket, i) => {
-          const { claude, codex } = bucket.agents;
-          return <div key={bucket.start} className="stats-col" data-hover={hover === i || undefined} onPointerEnter={() => setHover(i)}>
-            <div className="stats-stack" style={{ height: `${((claude.runs + codex.runs) / top) * 100}%` }}>
-              {codex.runs > 0 && <span data-series="codex" style={{ flexGrow: codex.runs }} />}
-              {claude.runs > 0 && <span data-series="claude" style={{ flexGrow: claude.runs }} />}
+        {buckets.map((bucket, i) => (
+          <div key={bucket.start} className="stats-col" data-hover={hover === i || undefined} onPointerEnter={() => setHover(i)}>
+            <div className="stats-stack" style={{ height: `${(totalRuns(bucket) / top) * 100}%` }}>
+              {[...AGENTS].reverse().map((agent) =>
+                bucket.agents[agent].runs > 0 ? <span key={agent} data-series={agent} style={{ flexGrow: bucket.agents[agent].runs }} /> : null)}
             </div>
             <span className="stats-x" aria-hidden>{i % every === 0 ? shortLabel(bucket.start, grain) : ''}</span>
-          </div>;
-        })}
+          </div>
+        ))}
       </div>
       {active && hover !== null && (
         <div className="stats-tip surface-popup" role="status" style={{ left: `calc(${((hover + 0.5) / buckets.length) * 100}% )` }}>
@@ -210,10 +210,11 @@ function ActivityChart({ buckets, grain }: { buckets: Bucket[]; grain: Grain }) 
       <summary>{tr('Ver como tabla')}</summary>
       <div className="table-scroll usage-scroll" tabIndex={0} role="region" aria-label={tr('Actividad por intervalo')}>
         <table className="usage-table">
-          <thead><tr><th scope="col">Intervalo</th><th scope="col">Claude Code</th><th scope="col">Codex</th><th scope="col">Tiempo</th></tr></thead>
-          <tbody>{buckets.filter((b) => b.agents.claude.runs + b.agents.codex.runs > 0).map((b) => <tr key={b.start}>
-            <th scope="row">{bucketLabel(b.start, grain)}</th><td>{b.agents.claude.runs}</td><td>{b.agents.codex.runs}</td>
-            <td>{fmtDuration(b.agents.claude.duration.value + b.agents.codex.duration.value) || '—'}</td>
+          <thead><tr><th scope="col">Intervalo</th>{AGENTS.map((a) => <th key={a} scope="col">{AGENT_NAME[a]}</th>)}<th scope="col">Tiempo</th></tr></thead>
+          <tbody>{buckets.filter((b) => totalRuns(b) > 0).map((b) => <tr key={b.start}>
+            <th scope="row">{bucketLabel(b.start, grain)}</th>
+            {AGENTS.map((a) => <td key={a}>{b.agents[a].runs}</td>)}
+            <td>{fmtDuration(AGENTS.reduce((sum, a) => sum + b.agents[a].duration.value, 0)) || '—'}</td>
           </tr>)}</tbody>
         </table>
       </div>

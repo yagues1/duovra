@@ -8,48 +8,78 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 pub(super) fn migrate(conn: &Connection) -> Result<()> {
-    if conn.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? >= 1 {
-        return Ok(());
+    if conn.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? < 1 {
+        conn.execute_batch(
+            "CREATE TABLE run_insights (
+               message_id TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+               conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+               started_at INTEGER NOT NULL,
+               details TEXT NOT NULL DEFAULT '{}',
+               metrics TEXT NOT NULL DEFAULT '{}',
+               provider_key TEXT UNIQUE,
+               duplicate INTEGER NOT NULL DEFAULT 0,
+               observed_end INTEGER,
+               legacy INTEGER NOT NULL DEFAULT 0,
+               input INTEGER GENERATED ALWAYS AS (json_extract(metrics,'$.inputTokens')) STORED,
+               fresh INTEGER GENERATED ALWAYS AS (json_extract(metrics,'$.freshInputTokens')) STORED,
+               cache_read INTEGER GENERATED ALWAYS AS (json_extract(metrics,'$.cachedInputTokens')) STORED,
+               cache_write INTEGER GENERATED ALWAYS AS (json_extract(metrics,'$.cacheWriteInputTokens')) STORED,
+               output INTEGER GENERATED ALWAYS AS (json_extract(metrics,'$.outputTokens')) STORED,
+               cost_estimated REAL GENERATED ALWAYS AS (CASE WHEN json_extract(metrics,'$.costKind')='estimate' THEN json_extract(metrics,'$.costUsd') END) STORED,
+               cost_reported REAL GENERATED ALWAYS AS (CASE WHEN json_extract(metrics,'$.costKind')='reported' THEN json_extract(metrics,'$.costUsd') END) STORED,
+               partial INTEGER GENERATED ALWAYS AS (coalesce(json_extract(metrics,'$.partial'),0)) STORED
+             );
+             CREATE INDEX run_insights_time ON run_insights(started_at);
+             CREATE INDEX run_insights_conversation ON run_insights(conversation_id,started_at);
+             CREATE TABLE insight_claude_requests (
+               session_id TEXT NOT NULL, request_id TEXT NOT NULL,
+               message_id TEXT NOT NULL REFERENCES run_insights(message_id) ON DELETE CASCADE,
+               PRIMARY KEY(session_id,request_id)
+             );
+             CREATE INDEX insight_claude_requests_message ON insight_claude_requests(message_id);
+             INSERT OR IGNORE INTO run_insights(message_id,conversation_id,started_at,legacy,observed_end)
+               SELECT id,conversation_id,created_at,1,
+                      CASE WHEN status IN ('done','failed','cancelled') THEN completed_at END
+               FROM messages WHERE role='assistant' AND agent IN ('claude','codex','google');
+             CREATE TRIGGER run_insights_insert AFTER INSERT ON messages
+               WHEN NEW.role='assistant' AND NEW.agent IN ('claude','codex','google')
+             BEGIN
+               INSERT OR IGNORE INTO run_insights(message_id,conversation_id,started_at)
+               VALUES(NEW.id,NEW.conversation_id,NEW.created_at);
+             END;
+             PRAGMA user_version = 1;",
+        )?;
+    }
+    ensure_google_insights(conn)?;
+    Ok(())
+}
+
+/// Actualiza bases existentes (sin subir `SCHEMA_VERSION`) para que el trigger `run_insights_insert`
+/// incluya `google` y recupera los turnos de Google previos que quedaron sin fila en `run_insights`.
+fn ensure_google_insights(conn: &Connection) -> Result<()> {
+    let sql: Option<String> = conn.query_row(
+        "SELECT sql FROM sqlite_schema WHERE type='trigger' AND name='run_insights_insert'",
+        [], |r| r.get(0),
+    ).optional()?;
+    if sql.as_deref().is_none_or(|s| !s.contains("'google'")) {
+        conn.execute_batch(
+            "DROP TRIGGER IF EXISTS run_insights_insert;
+             CREATE TRIGGER run_insights_insert AFTER INSERT ON messages
+               WHEN NEW.role='assistant' AND NEW.agent IN ('claude','codex','google')
+             BEGIN
+               INSERT OR IGNORE INTO run_insights(message_id,conversation_id,started_at)
+               VALUES(NEW.id,NEW.conversation_id,NEW.created_at);
+             END;",
+        )?;
     }
     conn.execute_batch(
-        "CREATE TABLE run_insights (
-           message_id TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
-           conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
-           started_at INTEGER NOT NULL,
-           details TEXT NOT NULL DEFAULT '{}',
-           metrics TEXT NOT NULL DEFAULT '{}',
-           provider_key TEXT UNIQUE,
-           duplicate INTEGER NOT NULL DEFAULT 0,
-           observed_end INTEGER,
-           legacy INTEGER NOT NULL DEFAULT 0,
-           input INTEGER GENERATED ALWAYS AS (json_extract(metrics,'$.inputTokens')) STORED,
-           fresh INTEGER GENERATED ALWAYS AS (json_extract(metrics,'$.freshInputTokens')) STORED,
-           cache_read INTEGER GENERATED ALWAYS AS (json_extract(metrics,'$.cachedInputTokens')) STORED,
-           cache_write INTEGER GENERATED ALWAYS AS (json_extract(metrics,'$.cacheWriteInputTokens')) STORED,
-           output INTEGER GENERATED ALWAYS AS (json_extract(metrics,'$.outputTokens')) STORED,
-           cost_estimated REAL GENERATED ALWAYS AS (CASE WHEN json_extract(metrics,'$.costKind')='estimate' THEN json_extract(metrics,'$.costUsd') END) STORED,
-           cost_reported REAL GENERATED ALWAYS AS (CASE WHEN json_extract(metrics,'$.costKind')='reported' THEN json_extract(metrics,'$.costUsd') END) STORED,
-           partial INTEGER GENERATED ALWAYS AS (coalesce(json_extract(metrics,'$.partial'),0)) STORED
-         );
-         CREATE INDEX run_insights_time ON run_insights(started_at);
-         CREATE INDEX run_insights_conversation ON run_insights(conversation_id,started_at);
-         CREATE TABLE insight_claude_requests (
-           session_id TEXT NOT NULL, request_id TEXT NOT NULL,
-           message_id TEXT NOT NULL REFERENCES run_insights(message_id) ON DELETE CASCADE,
-           PRIMARY KEY(session_id,request_id)
-         );
-         CREATE INDEX insight_claude_requests_message ON insight_claude_requests(message_id);
-         INSERT INTO run_insights(message_id,conversation_id,started_at,legacy,observed_end)
-           SELECT id,conversation_id,created_at,1,
-                  CASE WHEN status IN ('done','failed','cancelled') THEN completed_at END
-           FROM messages WHERE role='assistant' AND agent IN ('claude','codex');
-         CREATE TRIGGER run_insights_insert AFTER INSERT ON messages
-           WHEN NEW.role='assistant' AND NEW.agent IN ('claude','codex')
-         BEGIN
-           INSERT INTO run_insights(message_id,conversation_id,started_at)
-           VALUES(NEW.id,NEW.conversation_id,NEW.created_at);
-         END;
-         PRAGMA user_version = 1;",
+        "INSERT OR IGNORE INTO run_insights(message_id,conversation_id,started_at,metrics,observed_end)
+         SELECT id,conversation_id,created_at,
+                CASE WHEN json_valid(usage) AND json_extract(usage,'$.accountingVersion')=1 THEN usage ELSE '{}' END,
+                CASE WHEN status IN ('done','failed','cancelled','interrupted') THEN completed_at END
+         FROM messages
+         WHERE role='assistant' AND agent='google'
+           AND NOT EXISTS (SELECT 1 FROM run_insights r WHERE r.message_id=messages.id);",
     )?;
     Ok(())
 }
@@ -300,5 +330,63 @@ mod tests {
             assert_eq!(codex[0]["runs"], 1);
             assert_eq!(codex[0]["bucket"].as_i64().unwrap() % 900_000, 0);
         }
+    }
+
+    #[test]
+    fn google_se_registra_en_run_insights_y_se_recuperan_turnos_previos() {
+        let db = Db::open_memory().unwrap();
+        let p = db.create_project("p-google", "Proyecto Google", "C:/qa").unwrap();
+        let c = db.create_conversation("c-google", &p.id, Some("Google")).unwrap();
+        let req = SendRequest {
+            conversation_id: c.id.clone(), agent: "google".into(), model: "gemini-4-neon-high".into(), effort: Some("high".into()),
+            text: "Hola".into(), attachments: vec![], speed: None, permissions: None, purpose: None, work_mode: None,
+            approved_plan: None, review: None, provider_command: false, ahead_of_queue: false, duo: None,
+        };
+        let (_u, asst) = db.start_messages(&req, None, &Value::Null, &[]).unwrap().unwrap();
+        let result = json!({
+            "conversation_id": "g-sess-1", "status": "SUCCESS", "duration_seconds": 2.0, "num_turns": 1,
+            "usage": { "input_tokens": 1200, "cache_read_tokens": 800, "output_tokens": 90, "thinking_tokens": 15, "total_tokens": 1290 }
+        });
+        let usage = crate::agents::google::usage_metrics_for(&result, Some("g-sess-1"), Some("gemini-4-neon-high"), None);
+        assert!(db.checkpoint_metrics(&asst.id, &usage).unwrap());
+        db.finish_run(&c.id, &asst.id, None, "Listo", &json!([]), "done", None, &usage, None).unwrap();
+
+        let rows = db.insights_usage(&UsageScope { conversation_id: Some(c.id.clone()), project_id: None, days: None }, i64::MAX).unwrap();
+        let g = rows.iter().find(|r| r["agent"] == "google").expect("fila de Google en insights_usage");
+        assert_eq!(g["runs"], 1);
+        assert_eq!(g["inputTokens"], 1200);
+        assert_eq!(g["freshInputTokens"], 400);
+        assert_eq!(g["cachedInputTokens"], 800);
+        assert_eq!(g["cacheWriteInputTokens"], 0);
+        assert_eq!(g["outputTokens"], 90);
+        assert_eq!(g["partial"], 0);
+
+        let timeline = db.insights_timeline(&TimelineScope { since: 0, bucket_ms: 86_400_000, offset_ms: 0 }).unwrap();
+        let tg = timeline.iter().find(|r| r["agent"] == "google").expect("fila de Google en insights_timeline");
+        assert_eq!(tg["freshInputTokens"], 400);
+        assert_eq!(tg["cachedInputTokens"], 800);
+        assert_eq!(tg["outputTokens"], 90);
+
+        // Simula una base de datos 1.0.19 previa con user_version = 2 y trigger sin 'google' + turno ya guardado.
+        {
+            let conn = db.conn.lock();
+            conn.execute_batch(
+                "DROP TRIGGER run_insights_insert;
+                 CREATE TRIGGER run_insights_insert AFTER INSERT ON messages
+                   WHEN NEW.role='assistant' AND NEW.agent IN ('claude','codex')
+                 BEGIN
+                   INSERT INTO run_insights(message_id,conversation_id,started_at)
+                   VALUES(NEW.id,NEW.conversation_id,NEW.created_at);
+                 END;
+                 DELETE FROM run_insights WHERE message_id = (SELECT id FROM messages WHERE agent='google' LIMIT 1);
+                 PRAGMA user_version = 2;"
+            ).unwrap();
+            crate::db::migrate(&conn).unwrap();
+            assert_eq!(conn.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), 2);
+        }
+        let recovered = db.insights_usage(&UsageScope { conversation_id: Some(c.id), project_id: None, days: None }, i64::MAX).unwrap();
+        let rg = recovered.iter().find(|r| r["agent"] == "google").expect("turno previo recuperado");
+        assert_eq!(rg["freshInputTokens"], 400);
+        assert_eq!(rg["outputTokens"], 90);
     }
 }
