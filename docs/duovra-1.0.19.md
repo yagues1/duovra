@@ -1,0 +1,340 @@
+# Duovra 1.0.19 — Preparación e investigación técnica (Fases 1 y 2)
+
+Estado: **investigación cerrada; sin código de producto modificado.** Pendiente de aprobación de Javier antes de la Fase 3.
+Fecha: 7 de diciembre de 2026.
+
+Convención: **[V]** = verificado en el código o en este equipo (con evidencia `ruta:línea` o comando ejecutado). **[D]** = documentación oficial externa leída, no comprobada localmente. **[H]** = hipótesis o inferencia pendiente de comprobar.
+
+Las rutas son relativas a la raíz del worktree salvo que se indique otra cosa.
+
+---
+
+## 1. Git y procedencia
+
+| Comprobación | Resultado |
+|---|---|
+| Tag `v1.0.18` (anotado) → commit | `aa06f0235b1b80f6ba698678060fc316e5bdfb18` [V] |
+| `public/main` en GitHub (`git ls-remote public refs/heads/main`) | `aa06f0235b1b80f6ba698678060fc316e5bdfb18` [V] |
+| `v1.0.18^{}` en remoto | `aa06f0235b1b80f6ba698678060fc316e5bdfb18` [V] |
+| Worktree | `C:\Users\Javier\Desktop\Claude-Codex-Studio\Duovra-1.0.19` [V] |
+| Rama | `feat/duovra-1.0.19`, creada con `git worktree add -b` desde `aa06f02` [V] |
+| Estado tras crear | limpio, 0 cambios [V] |
+
+Observaciones:
+
+- El remoto se llama `public` (no `origin`). `git fetch origin` falla; no afecta.
+- La rama local `main` del checkout principal apunta a `a7c00fc` (Duovra 0.2.0), sin relación con `public/main`. No se ha tocado. Conviene no usar `main` local como referencia en la Fase 3.
+- No se ha tocado ningún otro worktree (`Duovra-1.0.14` … `Duovra-1.0.18`, Analytics).
+- `package.json`, `tauri.conf.json` y `Cargo.toml` siguen en `1.0.18`; el cambio de versión pertenece a la Fase 3.
+- El `AGENTS.md` de este worktree fija el estilo «Duovra, propuesta B: superficies oscuras estables, conversación central y fondo campo de luz localizado» (no Liquid Glass). Rige para 1.0.19.
+
+---
+
+## 2. Estado real de las CLIs en este equipo
+
+Comprobado solo con `--version`, `--help` y `where.exe`; ningún mensaje enviado, ninguna cuota consumida.
+
+| Herramienta | Estado | Evidencia |
+|---|---|---|
+| Claude Code | `2.1.325`, en `C:\Users\Javier\.local\bin\claude.exe` | `claude --version` [V] |
+| Codex | `codex-cli 0.173.0` en `…\Programs\OpenAI\Codex\bin\codex.exe`; además `@openai/codex@0.169.0` global de npm (dos instalaciones en el PATH) | `codex --version`, `npm ls -g` [V] |
+| Gemini CLI (`gemini`) | **No instalada.** Última versión en npm: `@google/gemini-cli` 0.72.1, binario `gemini`, Node ≥ 20 | `where.exe gemini`, `npm view` [V] |
+| Antigravity CLI (`agy`) | **No instalada** (no está en el PATH) | `where.exe agy` [V] |
+| Google Cloud SDK (`gcloud`) | No instalado | `where.exe gcloud` [V] |
+| Antigravity IDE | Instalado en `%LOCALAPPDATA%\Programs\antigravity` (Electron); existe `~/.gemini/antigravity/` | listado de carpetas [V] |
+| `language_server.exe agentapi` (del IDE) | Subcomandos `get-conversation-metadata`, `new-conversation [--model=flash_lite|flash|pro|id]`, `send-message`. Interno del IDE, sin documentación pública ni salida estructurada declarada | `agentapi --help` [V] |
+| Node | `v22.15.0` | [V] |
+
+Nota: el lanzador `~/.gemini/antigravity/bin/agentapi.bat` es del IDE. No se ha leído ningún dato de conversación ni credencial de `~/.gemini`.
+
+---
+
+## 3. Bloque 1 — Google como tercer proveedor, Orchestrator y mascota
+
+### 3.1 Qué CLI de Google usar
+
+Hechos de la documentación oficial [D]:
+
+- El README de `google-gemini/gemini-cli` y el anuncio del Google Developers Blog (19/05/2026) indican que **desde el 18/06/2026 Gemini CLI deja de atender a las cuentas gratuitas individuales, Google AI Pro/Ultra y Code Assist for individuals**, que pasan a **Antigravity CLI (`agy`)**. Gemini CLI se queda para Code Assist Standard/Enterprise y claves de API/Vertex.
+  - https://github.com/google-gemini/gemini-cli
+  - https://developers.googleblog.com/an-important-update-transitioning-gemini-cli-to-antigravity-cli/
+- Antigravity CLI se instala aparte del IDE (`irm https://antigravity.google/cli/install.ps1 | iex`). Binario `agy`. https://antigravity.google/download
+
+Comparativa para integrarla en Duovra:
+
+| Capacidad | Antigravity CLI `agy` [D] | Gemini CLI `gemini` [D] |
+|---|---|---|
+| Planes individuales (Free, AI Pro, AI Ultra) | Sí | No desde 18/06/2026 |
+| No interactivo | `-p`, `--output-format text\|json\|stream-json`, `--input-format stream-json` (sesión persistente por stdin) | `-p`, `-o json\|stream-json` |
+| Eventos stream-json | `init`, `step_update` (`step_type`: `user_input`, `agent_response`, `tool`, `checkpoint`), `result` | `init`, `message`, `tool_use`, `tool_result`, `error`, `result` |
+| Tokens | `input_tokens`, `output_tokens`, `thinking_tokens`, `cache_read_tokens`, `total_tokens` (sin escritura de caché) | Campos no documentados |
+| Sesiones | `--continue`, `--conversation <id>`, `agy conversations list` | `--resume`, `--list-sessions` |
+| Aprobación | `--mode default\|accept-edits\|auto\|plan`, `--dangerously-skip-permissions`; en headless lo no aprobable se **deniega en silencio** (sale con 0 y avisa por stderr) | `--approval-mode default\|auto_edit\|yolo\|plan`; `ask_user` = deny |
+| Sandbox Windows | AppContainer; requiere Windows 11 24H2 + actualización de agosto 2026 | Nativo con `icacls` |
+| Modelos | `agy models`; slugs como `gemini-4-neon-xhigh`, `gemini-4-carbon-high`, `gemini-4-hydrogen-medium`, `gemini-3.8-flash-high`; `--effort` | alias `auto`, `pro`, `flash`, `flash-lite` |
+| Cuota sin prompt | **`agy usage --json`** (desde v1.5.22; no funciona con API key) | No documentado |
+| Orchestrator | **Sí**: selector de modelo «Orchestrator» (planificador + ejecutor), p. ej. `--model "Orchestrator (Neon)"`; Enterprise: `gemini-pro-orchestrator` | No |
+| Autenticación | OAuth de Google en el Windows Credential Manager; API key con `modelProvider: "gemini"` en `~/.gemini/antigravity-cli/settings.json` | OAuth en caché, `GEMINI_API_KEY`, Vertex |
+
+Avisos de la propia documentación [D]: la página de descarga muestra `agy` v1.5.16, pero la documentación describe funciones de v1.5.22–1.5.23 (p. ej. `agy usage`); Google advierte que no hay paridad 1:1 con Gemini CLI. Ambas herramientas comparten `~/.gemini`.
+
+**Recomendación:** integrar **Antigravity CLI (`agy`)** como proveedor «Google». Es la única vía oficial para planes individuales, trae Orchestrator y lectura de cuota sin prompt. Requiere instalarla (decisión D1) y verificar en local todo lo marcado [D] antes de escribir el adaptador.
+
+Descartado: `language_server.exe agentapi` del IDE. Es una interfaz interna, sin contrato público ni salida estructurada declarada.
+
+### 3.2 Orchestrator frente a Duo
+
+- **Duo** [V]: pipeline propio de Duovra con papeles `architect`/`builder`/`reviewer` (`src-tauri/src/duo/mod.rs:73-76`), fases `plan/build/review/fix` (`duo/state.rs:86-89`), modalidades cerradas `QUICK, VERIFIED, AUTONOMOUS` (`duo/state.rs:83`), validación de proveedor contra `["claude","codex"]` (`duo/mod.rs:126`). `check_models` exige los catálogos de **los dos** proveedores aunque un papel no los use (`duo/mod.rs:243-249`).
+- **Orchestrator de Google** [D]: lo resuelve la CLI dentro de una sola tarea; para Duovra es **un modelo más** del catálogo de Google (https://antigravity.google/docs/models). Con Orchestrator, `--effort` no aplica.
+
+**Propuesta:** exponerlo **dentro del selector de modelo de Google** como un grupo propio «Orchestrator (planificador + ejecutor)», con una ficha que muestre ambos modelos y sin control de esfuerzo. No crear un modo de Duovra ni tocar Duo. Así no se confunde con Duo (que es multiproveedor y lo orquesta Duovra). Incluir Google en Duo queda fuera de 1.0.19 salvo decisión expresa (D3).
+
+### 3.3 Puntos que asumen exactamente dos proveedores
+
+No hay enum ni trait de proveedor: en Rust es un `String` libre y en TS `AgentId = 'claude' | 'codex'` (`src/lib/types.ts:4`) [V]. SQLite no tiene `CHECK` sobre `agent` (`db.rs:184, 200, 213, 221`; `db/duo.rs:63`) [V], así que **no hace falta migrar para el valor `google`**.
+
+Riesgos de **fallo silencioso** (los más graves) [V]:
+
+| # | Punto | Efecto si se añade `google` sin tocarlo |
+|---|---|---|
+| 1 | `src-tauri/src/agents/mod.rs:867-871` (`if agent == "codex" {codex} else {claude}`); igual en `queue.rs:93-112`, `shared_context.rs:367-378`, `capabilities.rs:108-112`, `importer.rs:84` | Un envío a Google **ejecutaría la CLI de Claude** |
+| 2 | `src-tauri/src/detect.rs:10-15` (`_ => "codex"`) y `candidates()` `:23-40` | Google resolvería el **binario de Codex** |
+| 3 | `mod.rs:566-574` (`freeze_permissions`) | Google recibiría permisos con forma de Codex |
+| 4 | `src/lib/stats.ts:172` (`row.agent === 'claude' \|\| 'codex'`) | Las filas de Google **desaparecen** de Estadísticas |
+| 5 | `src/components/chat/Messages.tsx:116`, `AgentGlyph.tsx:15`, `mascot/engine/characters.ts:228`, `conversation.css:58` (`--agent: var(--agent-codex)` por defecto) | Google se mostraría como Codex/Claude |
+| 6 | `capabilities.rs:56` (`gates: [Mutex; 2]` indexado con `usize::from(agent=="codex")`) | Google compartiría el cerrojo de Claude |
+| 7 | `notify.rs:43-48` (`_ => return None`) | Sin notificaciones para Google |
+| 8 | `src/lib/duo.ts:43` (ciclo binario), `duo.ts:316-318` | Ciclo erróneo en Duo |
+
+Guardas que sí fallan ruidosamente (bien, pero hay que ampliarlas): `AGENTS` (`agents/mod.rs:53`), `SendRequest::validate` (`:158-160`), `Permissions::validate` (`:133-153`), `commands.rs:216-230, 254-282`, `telemetry.rs:126` (enum `Model` cerrado).
+
+Escala aproximada (grep, sin tests) [V]: ~40 puntos en Rust, ~328 coincidencias de `claude`/`codex` en 53 archivos de frontend (≈15 tipos/mapas, ≈60-80 ternarios/listas), ~100 cadenas i18n con nombre de proveedor (`src/i18n/en.ts`, `backend.ts`), `src/state/quota.ts:24-25` con campos fijos `codex`/`claude`.
+
+**Propuesta técnica:** antes de añadir Google, una fase de **registro de proveedores** sin cambio funcional:
+- Rust: `enum Provider { Claude, Codex, Google }` con `FromStr`/serde y `match` exhaustivos (el compilador obliga a cubrir cada despacho), en lugar de `if agent == "codex" … else`.
+- TS: `AgentId` ampliado + un `PROVIDERS: Record<AgentId, {name, tokens, logo, mascot, quota, permissions}>`; sustituir ternarios por consultas al registro; `--agent` neutro por defecto.
+- Tests de humo que recorren `AGENTS` y fallan si algún despacho no está cubierto.
+
+### 3.4 Identidad cromática y mascota
+
+Estado actual [V]:
+- Un solo tema oscuro (Graphite), 9 matices de acento (`src/lib/hues.ts:18, 31-45`); los tintes de agente no dependen del matiz (`hues.ts:11-13`).
+- Colores de proveedor **en cinco sitios que no coinciden**: `tokens.css:45-46` (`--agent-claude: #eba37e`, `--agent-codex: #83d4e1`); RGB fijos en `conversation.css:59,64` y `panel.css:164,168` (`244 176 143` / `98 224 240`, otros colores); `dock.css:127-128` (`#d97757`, `#eef0ec`); `settings.css:310-312` (`--series-claude: #d0703f`, `--series-codex: #2b9fb8`); `mascot/engine/states.ts:56-59` (`AGENT_COLORS` duplicado en TS).
+- Logos: `src/components/ui/ProviderLogo.tsx:9-12` (Simple Icons, CC0). Glifos neutros: `AgentGlyph.tsx`, `DuoGlyph.tsx`.
+- Mascotas: procedurales en JS (sin `@keyframes`), `viewBox 0 0 120 120`, un bucle `requestAnimationFrame` único (`engine/loop.ts:138-165`), 16 estados (`states.ts:10-13`) con prioridades, modos `full|reduced|still` que respetan `prefers-reduced-motion` (`loop.ts:33-40`). Asociación fija por agente: `characters.ts:227-229` (`claude ? createAura() : createFlujo()`). Aura = blob de 32 vértices con Catmull-Rom; Flujo = superelipse con anillos y banda de lectura. Ajustes solo regula la intensidad (`full|subtle|off`), no el personaje.
+
+Especificación propuesta (a validar visualmente en la Fase 3):
+- **Token único por proveedor** `--agent-<id>` + `--agent-<id>-rgb` + `--series-<id>` en `tokens.css`; `AGENT_COLORS` derivado de esos valores; eliminar los RGB fijos. Unificar a la vez los colores actuales de Claude y Codex (corrige la incoherencia existente).
+- **Color de Google:** un tono distinto de ámbar (Claude) y cian (Codex) que no compita con los estados `--success/--warning/--danger`. Candidato: violeta azulado. Decisión D6.
+- **Tercera mascota** (`createX()` en `characters.ts`): misma raíz SVG, capas `shadow/halo/body/shade/core/spec/eyes/glints/mouth` y gradientes `m2g*`; silueta diferenciada (propuesta: forma facetada o de cuatro puntas, coherente con la estrella de Gemini sin copiar el logo); comportamiento propio en `brain.ts` (`PERSONALITY`, `:28`); revisar `brain.ts:283`. Para Orchestrator, un gesto de «dos núcleos» en los estados `thinking`/`editing` (planificador → ejecutor). Nombre de la mascota: D6.
+- Logo de Google: comprobar la licencia del icono antes de añadirlo a `ProviderLogo.tsx` y `THIRD_PARTY_NOTICES.md`.
+
+---
+
+## 4. Bloque 2 — Paridad visual del chat
+
+Hallazgo central [V]: la ruta de render de un turno **no tiene ramas por proveedor** (`ChatView`, `TurnActivity`, `TimelineItems`, `ToolImages`, `Markdown`). Las diferencias salen de **los datos que rellena cada adaptador**. Los nombres de `kind`/`status`/eventos sí están normalizados (`src/lib/types.ts:61-119`); la forma de los campos no.
+
+Diferencias concretas verificadas:
+
+| Bloque | Claude | Codex | Consecuencia visible |
+|---|---|---|---|
+| Razonamiento | texto completo de `thinking` (`claude.rs:630-685`) | solo resumen (`codex.rs:1001-1013`) | Claude aparece con el título «Resumen del razonamiento» (`TimelineItems.tsx:229-237`), incorrecto |
+| Comando | sin `exitCode`, `durationMs` ni salida en vivo (`claude.rs:1151-1156, 1122`) | con todo (`codex.rs:795-803, 1015-1018`) | Comando fallido de Claude muestra «código ?» (`TimelineItems.tsx:254`); nunca «correcto»; «Esperando salida…» hasta el final |
+| Lectura/búsqueda | `Read/Grep/Glob` → `tool` | `commandActions` → `command` | Misma acción, distinto bloque |
+| Edición | `oldText/newText`, `kind: update\|write` (`claude.rs:1157-1182`) | diff unificado, `add\|delete\|update` (`codex.rs:804-810`) + diff de turno (`:1020-1024`) | **`Write` de Claude no muestra líneas ni recuento** (`src/lib/changes.ts:175-179`) |
+| Herramientas desconocidas | nombre MCP crudo | `normalize_item` → `tool` por defecto (`codex.rs:828`) | Nombres de protocolo crudos en la cronología |
+| `WebFetch` | llega como `web_search` (`claude.rs:1183-1192`) | — | Caso `WebFetch` de `toolSummary` muerto (`TimelineItems.tsx:176-177`) |
+| Permisos | vista previa normalizada, `planMode` | `command/file_change/permissions` con diff | Opciones distintas («para la sesión») |
+| Color | `.turn[data-agent=claude]` | por defecto | Cualquier proveedor nuevo hereda el cian de Codex |
+
+Tipos: un `TimelineItem` con casi todo opcional; el backend construye `serde_json::Value` a mano (`agents/mod.rs:889-914`); `RunEvent.delta.kind` declara `'text'|'reasoning'` pero Codex emite `plan`/`plan_proposal` (`store.ts:236`, `codex.rs:993`) [V]. No hay esquema compartido Rust↔TS.
+
+**Esquema unificado propuesto** (contrato de bloques visuales, emitido por los adaptadores):
+`thinking {text, isSummary}`, `command {command, cwd?, output?, outputLive, exitCode: number|null, durationMs?, intent: exec|read|search|list}`, `tool {name, label, category: read|search|web|subagent|mcp|plan|other}`, `fileChange {files[{path, op: create|modify|delete|overwrite|unknown, unifiedDiff?|oldText?/newText?, stats?}]}`, `permission {subject, options: allow_once|allow_session|deny|cancel, planMode?}`, `summary`, `error {errorKind}`, `image {provenance}`, `decision`. Color e icono desde el registro de proveedores; los componentes no consultan el proveedor.
+
+Normalizaciones necesarias: `exitCode: null` → insignia neutra; `Write` de Claude como `overwrite` mostrando el contenido nuevo; filtrar tipos de protocolo no visibles en Codex; `thinking.isSummary`; textos de backend como `notice` con código traducible (hoy frases en español en `claude.rs:589`, `codex.rs:824`); corregir el tipo de `delta.kind`. Fixtures compartidos: la misma secuencia de eventos debe producir el mismo DOM con cualquier proveedor.
+
+---
+
+## 5. Bloque 3 — Tarjetas de cuota
+
+Aclaración [V]: `QuotaNotice.tsx` es el aviso del chat y **no tiene botón de refresco**. Los botones están en el panel del orbe del Dock (`src/components/shell/HaloQuota.tsx:153-200`) y en Ajustes (`SettingsView.tsx:836-904`).
+
+### Causa del parpadeo de Claude al refrescar
+
+Secuencia verificada en código [V]:
+1. `refreshClaude` pone `status: null` (`src/state/quota.ts:81`).
+2. `useClaudeQuota` deriva `note = claudeProbeNote(status)` (`src/hooks/useClaudeQuota.ts:33-36`); con `status: null` la nota desaparece y `HaloQuota.tsx:196` deja de pintar `.halo-note`.
+3. El backend responde **al instante** `validationRequired` porque la feature está desactivada (`claude_quota.rs:129`).
+4. `status` vuelve (`quota.ts:86`) y la nota de dos líneas reaparece.
+5. El `Popover` observa su tamaño con `ResizeObserver` y se reposiciona (`src/components/ui/Popover.tsx:67`).
+
+Resultado: el panel encoge y crece en milisegundos; el giro del icono apenas dura un frame. No hay ningún camino de código que cierre el panel (`open` solo cambia en `HaloQuota.tsx:123` y `onClose`) [V]; el «cierre y reapertura» percibido es, con alta probabilidad, este reflujo [H, confirmar con captura en WebView2]. Codex no lo sufre porque conserva `windows` y solo alterna `loading`/`error` (`quota.ts:91-112`) y la consulta real dura lo bastante para ver el giro.
+
+### Textos redundantes inventariados [V]
+
+- Título `Cuota de {agent}` con `AGENT_NAME.claude = 'Claude Code'`; se trunca con elipsis (`dock.css:148`) al competir con el badge (`flex:none`) y el botón en 288 px.
+- «Última lectura» una vez **por ventana** (`HaloQuota.tsx:179`, `QuotaBar.tsx:16`); convive con «Lectura desactualizada» (`src/lib/quota.ts:41, 181`).
+- «Límite alcanzado» en badge, fila, etiqueta del orbe y tooltip; «Desactualizado» en badge, orbe y `halo-flag`.
+- Nota técnica permanente: «Refresco automático pendiente de validar con una cuenta autorizada en Windows. Se conservan las lecturas de los turnos.» (`useClaudeQuota.ts:8`; EN en `en.ts:2291`).
+- Porcentaje: Halo solo «restante»; Ajustes «restante» y «usado».
+
+### Cambios propuestos
+
+- Un único componente `QuotaCard` para los tres proveedores (Halo y Ajustes lo reutilizan), alimentado por un `QuotaView` normalizado por proveedor (hoy `src/state/quota.ts:24-25` tiene campos fijos).
+- Título sin truncar: `Cuota de Claude` / `Codex` / `Google` (nombre corto, no `AGENT_NAME`), con el badge en una segunda línea o como punto de color.
+- Una sola marca temporal por tarjeta («Actualizado hace 3 min»), no por ventana; badge solo para estados excepcionales; sin duplicar «Límite alcanzado».
+- Sin nota técnica permanente; como máximo una línea breve y útil por ventana (renovación).
+- **Altura reservada:** el estado de refresco no debe cambiar el layout (la nota/mensaje ocupa un hueco fijo o se superpone); `status` no se vacía al iniciar el refresco; giro mínimo visible (~600 ms) y centrado.
+- Porcentaje restante en la barra; detalle (usado/restante y renovación) al posar el ratón.
+- Añadir tests de `QuotaNotice` (no existen) y de estabilidad de altura.
+
+---
+
+## 6. Bloque 4 — Cuota de Claude independiente y automática
+
+### Qué está desactivado en 1.0.18 y por qué [V]
+
+- `src-tauri/src/agents/claude_quota.rs` implementa un sondeo: `claude auth status` antes y después (identidad estable), y un proceso `claude -p --input-format stream-json --output-format stream-json --verbose … --tools "" --no-session-persistence --strict-mcp-config` que envía solo `control_request` `initialize` (con `skip_behaviors`) y `get_usage` (`:84-126`). Aborta si recibe cualquier evento `user`/`assistant`/`stream_event` (`:106, :122`), limita la salida a 512 KiB, tiempo máximo 15 s, cancelación por generación y `TreeKiller`, directorio temporal vacío como `cwd`, y backoff de 5 min a 60 min.
+- Está apagado de dos formas: la feature Cargo `claude-quota-probe` no está en los valores por defecto (`Cargo.toml:17-18`, comentario: «Desactivado hasta acreditar get_usage autenticado en Windows con autorización específica») y la guarda `cfg!(all(windows, feature="claude-quota-probe"))` devuelve `validationRequired` (`claude_quota.rs:129`).
+- **Allowlist de versión exacta `2.1.309`** (`claude_quota.rs:112`). La CLI instalada es **2.1.325** [V], así que aunque se activara la feature, el sondeo devolvería `incompatible` [H por inferencia; no ejecutado].
+- El autosondeo del frontend también está retirado (`src/hooks/useClaudeQuota.ts:27-29`).
+- Documentado en `CHANGELOG.md:13,22` y `docs/duovra-1.0.18.md:31,138`. Tensión documental: `docs/agent-integration.md:78` afirma «No hay consultas propias…», lo que choca con el código del sondeo (aunque esté apagado).
+
+### Fuente activa hoy [V]
+
+Solo pasiva: el evento `rate_limit_event` de stream-json durante los turnos (`claude.rs:422-452, 605`), fusionado en `settings['quota.claude']` (`db.rs:1124-1154`). Codex, en cambio, tiene lectura explícita sin turnos: `account/rateLimits/read` del App Server (`codex.rs:1298-1300`) y push `account/rateLimits/updated` (`codex.rs:917-923`).
+
+### Mecanismos legítimos en la CLI instalada (2.1.325) [V]
+
+- `claude --help` no tiene ningún subcomando de uso/cuota. `claude auth status [--json|--text]` solo informa de autenticación.
+- El protocolo de control stream-json (`control_request` → `get_usage`) es el que usa el sondeo; **no figura en `claude --help`** y no he podido confirmar desde este equipo, sin una ejecución autenticada, que la 2.1.325 lo siga aceptando. El comando interactivo `/usage` no es invocable sin sesión.
+
+### Evaluación
+
+| Opción | Riesgo | Fiabilidad |
+|---|---|---|
+| A. Solo pasiva (estado actual) + mejor presentación de la antigüedad | Nulo | Datos solo tras cada turno |
+| B. Reactivar `get_usage` con allowlist por rango (`>=2.1.309`), validado antes con una cuenta autorizada, refresco al abrir el panel y periódico con backoff, nunca con ejecuciones activas (ya lo garantiza `:133`) | Medio: protocolo no documentado públicamente; cambia entre versiones; lanza dos `auth status` + un proceso por lectura | Alta si la validación pasa; degrada a `incompatible` sin romper nada |
+| C. Leer credenciales y llamar a un endpoint HTTP | Alto (credenciales, términos de uso) | — Descartada |
+
+**Recomendación:** B, condicionada a una prueba real autorizada (D4) con la política de modelos (no envía prompts, pero sí usa la cuenta). Mantener A como respaldo y eliminar la nota técnica de la interfaz en cualquier caso.
+
+---
+
+## 7. Bloque 5 — Pestaña Actividad del Workbench
+
+Qué es [V]: `RightPanel.tsx:140` (`kind: 'activity'`) → `ActivityPanel` en `src/components/panel/TurnInsights.tsx:31`. **Solo muestra el último turno del asistente** de la conversación activa (`TurnInsights.tsx:77`), no mezcla conversaciones. (El «Activity Center» de la barra lateral es otra superficie: `src/components/activity/ActivityCenter.tsx`.)
+
+Causas de saturación y desorden [V]:
+1. La línea de tiempo usa una lista plana `items.filter(operationKind)` (`TurnInsights.tsx:98`) e ignora la agrupación que ya hace `layoutTurn` (`src/lib/turnActivity.ts:103-148`). Sin límite, sin «ver más», sin virtualizar.
+2. Cada `TodoWrite` crea un ítem `plan`: todas las revisiones del plan entran en la línea de tiempo y en el recuento de herramientas (`turnActivity.ts:41-42, 117-121`; `TurnInsights.tsx:254`).
+3. Los errores se pintan dos veces (sección propia y línea de tiempo).
+4. Herramientas sin mapear muestran el nombre crudo (`TimelineItems.tsx:181`).
+5. Los arrays de insights (`plans`, `subagents`) crecen sin tope en SQLite (`src-tauri/src/db/insights.rs:76-97`) y se relee y reparsea el JSON completo en cada evento (debounce 100 ms, `TurnInsights.tsx:47-70`).
+6. **Conversaciones antiguas/importadas:** se importan **sin `items`** (`db/sessions.rs:384-389`; el importador de Claude descarta `tool_use`/`tool_result`, `importer.rs:288-307`) y se marcan `legacy=1`. El panel dice «Este turno no registró operaciones: el agente solo respondió.» (`TurnInsights.tsx:216-218`), lo cual es **falso** para ese historial.
+7. **Bug del importador:** `out.truncate(MAX_MESSAGES)` con `MAX_MESSAGES = 2000` (`importer.rs:27, 266, 431`) conserva los **2000 primeros** mensajes (lectura ascendente en Claude y `sortDirection: "asc"` en Codex, `importer.rs:248`); en sesiones largas se pierde el final, incluido el último turno.
+
+Estructura propuesta: Cabecera (agente, modelo, estado, duración) → «Requiere atención» (aprobaciones, fallos; una vez) → Resumen (composición y contadores) → Archivos → Plan (solo la última versión; revisiones bajo demanda) → Subagentes (activos + últimos N) → Línea de tiempo agrupada con `layoutTurn`, primeras ~50 y «ver más» → Detalles. Para importados: «Historial importado: sin registro de operaciones». Backend: tope de revisiones de plan y subagentes con contador; importador conservando los más recientes.
+
+---
+
+## 8. Bloque 6 — Estadísticas: caché fuera del recuento y coste API
+
+### Datos [V]
+
+- La vista lee `run_insights` (`src-tauri/src/db/insights.rs:15-33`), con columnas generadas sobre `metrics`: `input`, `fresh`, `cache_read`, `cache_write`, `output`, `cost_estimated`, `cost_reported`, `partial`. `usage_log` (`db.rs:218-227`) es legado sin escritor de producción, aunque la UI la muestra como «Registro anterior» (`UsageDashboard.tsx:318-347`).
+- **El desglose ya se guarda:** Claude caché aditiva `input = fresh + read + write` (`agents/insights.rs:104, 118-143`); Codex `fresh = input − cached` (`insights.rs:94`), `cacheWriteInputTokens` siempre `null`, `reasoningTokens` solo en el JSON.
+- **La caché sí cuenta hoy:** `usedTokens = input + output` (`src/lib/stats.ts:200-202`); `TokenBars` apila fresca + lectura + escritura + salida (`UsageDashboard.tsx:18-23, 256-283`). También `ActivityCenter.tsx:215` y `DuoCard.tsx:422`.
+- Coste: no hay tabla de tarifas. Solo `total_cost_usd` de la CLI de Claude como `costKind: "estimate"` (`claude.rs:999-1002`, `insights.rs:147-155`). Codex sin coste. `costKind: "reported"` nunca se escribe.
+- Migraciones: `SCHEMA_VERSION = 2` y `init_schema` **rechaza** bases con versión superior (`db.rs:378-382`). Precedente seguro: añadir columnas/tablas con `migrate()` + `has()` sin subir `user_version` (`db.rs:297-359, 401`).
+
+### Diseño
+
+(a) **Excluir caché, sin migración:** `usedTokens = fresh + output` (con cobertura de ambos); barras con fresca + salida y la caché como línea informativa aparte («+ X de caché, no contada»); mismo criterio en `ActivityCenter` y `DuoCard`; texto explicativo en la tarjeta (los totales de Claude bajarán mucho). Filas antiguas sin `fresh` → «sin desglose», no sumar `input`.
+
+(b) **Coste API estimado, en lectura:** tabla versionada `src/lib/pricing.ts` `{proveedor, patrón de modelo, input, cachedInput, cacheWrite, output, vigente desde, fuente}` en USD/MTok; coste = `fresh·in + read·cachedIn + write·cacheWrite + output·out` por fila (`insights_usage` ya agrupa por agente y modelo, `db/insights.rs:165-199`). Etiquetarlo como «Equivalente en tarifa API (orientativo)», separado del coste que informa la CLI de Claude. Google: `cache_read_tokens` y `thinking_tokens` [D]; Codex: escritura de caché = 0. Filas `partial`, `legacy` o sin modelo → excluidas del coste y contadas aparte. **Las tarifas no se inventan:** se cargarán de las páginas oficiales de precios en la Fase 3 con fecha y URL (D5).
+
+Hipótesis a comprobar: si `reasoning` de Codex ya va dentro de `outputTokens` (el fixture `insights.rs:162-170` lo sugiere); TTL de escritura de caché de Claude (5 min/1 h) no capturado.
+
+---
+
+## 9. Bloque 7 — Notas de actualización y vista Novedades
+
+Flujo actual [V]:
+- `CHANGELOG.md` (`## x.y.z`, subtítulo en negrita, `### Español`, `### English`) → `scripts/release/updater-signature.mjs:41-47` (`releaseNotes`) recorta la sección tal cual → `latest.json.notes` (`build-windows.mjs:161-172`, `sign-windows.mjs:40,53`).
+- Backend: `src-tauri/src/distribution.rs:145` pasa `update.body` truncado a 12 000 caracteres.
+- Frontend: `src/components/distribution/Distribution.tsx:245-267`, modal «Novedades de Duovra»; `:256` pinta el texto crudo en un `div` con `white-space: pre-wrap` (`src/styles/distribution.css:45`). **Por eso se ven `###`, `**` y los dos idiomas a la vez.**
+- i18n propio sin librería (`src/i18n/index.ts`); `en.ts` con claves = texto español; tests que exigen traducción de todo `tr()` (`src/i18n/i18n.test.ts:24-61`).
+- Navegación: `View = 'chat' | 'projects'` (`src/state/store.ts:46`), render en `App.tsx:174-177`; secciones de Ajustes en `store.ts:62-63` y `SettingsView.tsx:67-75`; Dock en `src/components/shell/Dock.tsx:48-65`. Existe `react-markdown` + `remark-gfm` (`src/components/chat/Markdown.tsx`).
+
+Diseño propuesto:
+- **Fuente única estructurada** `src/content/releases/<versión>.json`: `{version, date, title{es,en}, highlights[{es,en}], sections[{id, items[{title{es,en}, body{es,en}}]}]}`.
+- Un script `scripts/release/` genera desde ese JSON la sección de `CHANGELOG.md` y `notes.md`/`latest.json` (fuente única; el CHANGELOG pasa a ser artefacto). Test que exige la entrada de la versión publicada.
+- Diálogo de actualización: título + 3-4 highlights en el idioma activo + «Ver todas las novedades». Para versiones cuya entrada no esté empaquetada (la app vieja recibe el `latest.json` nuevo), **fallback**: separar el bloque del idioma activo por `### Español/### English` y renderizarlo con el componente Markdown existente, nunca en crudo.
+- Vista **Novedades**: historial por versión con las entradas empaquetadas, acceso desde el menú Ayuda del Dock y desde el diálogo; opcional marca de «nuevo» tras actualizar (ya existe `updates.pending`). Ubicación: D7.
+- Compatibilidad: los `latest.json` ya publicados no cambian; 1.0.18 seguirá mostrando las notas de 1.0.19 en crudo porque el renderizado está en el cliente viejo. Para minimizarlo, las `notes` de 1.0.19 en `latest.json` deberían ser texto corto y limpio en ambos idiomas (D7).
+
+---
+
+## 10. Riesgos y dependencias
+
+Riesgos principales:
+1. **Despacho silencioso a Claude/Codex** al añadir Google (§3.3, puntos 1-2). Mitigación: enum de proveedor en Rust y `match` exhaustivos antes de añadir el valor.
+2. **CLI de Google sin verificar localmente:** todo lo de `agy` es [D]; la documentación va por delante de la versión publicada. El esquema stream-json `step_update` es distinto del de Claude/Codex.
+3. **Denegación silenciosa de permisos en `agy -p`:** sin un canal de aprobación interactivo (como el `control_request` de Claude o `requestApproval` de Codex), Duovra no podría preguntar al usuario. Hay que comprobar si `--input-format stream-json` ofrece aprobación por mensajes; si no, el adaptador debe limitarse a modos sin aprobación (`plan`, `accept-edits`) y decirlo en la interfaz.
+4. **Sandbox de `agy` en Windows** exige 24H2 + actualización de agosto 2026; hay que comprobar la versión de Windows del equipo (26300 reportado) y tratarlo como capacidad detectada.
+5. **Sondeo de cuota de Claude** dependiente de un protocolo no documentado públicamente y de la versión de la CLI.
+6. **Compatibilidad de la base de datos:** no subir `SCHEMA_VERSION` (1.0.18 rechazaría la base tras un retroceso).
+7. **Cambio de semántica en Estadísticas** (totales mucho menores en Claude): comunicarlo en la interfaz y en las novedades.
+8. **Política de pruebas:** `AGENTS.md` y `docs/qa/test-model-policy.md` solo autorizan Luna 6.0/Alto y Haiku 5.5/Medio. No existe modelo autorizado para Google; sin decisión, toda prueba real de Google es NOT TESTED.
+9. **Equipo de 8 GB:** sin `cargo build`/`tauri build` concurrentes; `cargo check` y tests por módulo, uno cada vez.
+
+Dependencias entre bloques:
+- Registro de proveedores (§3.3) → prerequisito de B1, y facilita B2, B3 y B6.
+- B2 (esquema de bloques) → antes del adaptador de Google, para que nazca normalizado.
+- B3 (tarjeta unificada) ↔ B4 (fuente de Claude): mismo `QuotaView`; B1 aporta la cuota de Google (`agy usage --json`).
+- B6 depende del registro (filtro `stats.ts:172`) y de los tokens de Google.
+- B7 al final: su contenido resume los demás bloques.
+- B5 es independiente (salvo el bug del importador, que también afecta al historial).
+
+---
+
+## 11. Decisiones pendientes de aprobación de Javier
+
+| Id | Decisión | Recomendación |
+|---|---|---|
+| D1 | CLI de Google e instalación en el equipo (`irm https://antigravity.google/cli/install.ps1 \| iex` modifica el PATH del usuario) | Antigravity CLI `agy`; instalarla con tu autorización y verificar `--help`, `models`, `usage --json` y stream-json antes del adaptador |
+| D2 | Plan/cuenta de Google con la que se probará y modelo/nivel autorizado para pruebas reales (ampliar la política) | Un único modelo ligero (p. ej. Hydrogen/Flash en esfuerzo medio) y una prueba con Orchestrator explícitamente autorizada |
+| D3 | Alcance de Orchestrator y de Duo | Orchestrator como grupo del selector de modelos de Google; Google **fuera de Duo** en 1.0.19 |
+| D4 | Cuota de Claude | Opción B con validación real autorizada; si no se autoriza, opción A sin nota técnica |
+| D5 | Estadísticas: confirmar que el total excluye caché; fuente y versión de tarifas; mostrar o no el coste informado por la CLI de Claude junto al calculado | Excluir caché; tarifas oficiales con fecha; mostrar solo el «equivalente API» y el de la CLI en el detalle |
+| D6 | Identidad de Google: color, nombre de la mascota, forma, uso de logo | Violeta azulado; silueta facetada propia; logo solo si la licencia lo permite |
+| D7 | Novedades: ubicación (Dock/Ayuda, sección de Ajustes o vista propia), fuente JSON como verdad única y formato de `notes` en `latest.json` | Acceso desde Ayuda del Dock + diálogo; JSON como fuente; `notes` cortas y limpias |
+| D8 | Corregir el truncado del importador (conservar los más recientes) dentro de 1.0.19 | Sí, junto con B5 |
+
+---
+
+## 12. Orden de ejecución propuesto para la Fase 3
+
+| Paso | Contenido | Motivo |
+|---|---|---|
+| 0 | **Registro de proveedores** sin cambio funcional (enum Rust, `PROVIDERS` en TS, tokens de color unificados, `--agent` neutro, tests de cobertura de despachos) | Elimina los fallos silenciosos antes de que exista un tercer valor |
+| 1 | **B3 + B4** cuota: `QuotaView`/`QuotaCard` comunes, altura estable, textos limpios; fuente de Claude según D4 | Bug visible y acotado; prepara la tarjeta de Google |
+| 2 | **B5** Actividad + bug del importador | Independiente, bajo riesgo |
+| 3 | **B6** estadísticas: caché fuera del total; tabla de tarifas y coste equivalente | Sin migración; usa el registro |
+| 4 | **B2** contrato de bloques visuales y normalización de Claude/Codex con fixtures | Base para que Google nazca normalizado |
+| 5 | **B1** Google: adaptador `agy`, detección, permisos, catálogo con Orchestrator, cuota `agy usage`, color y mascota | Requiere D1-D3 y D6, y la CLI instalada y verificada |
+| 6 | **B7** fuente bilingüe de novedades, diálogo y vista Novedades; contenido de 1.0.19 | Cierra la versión con su propio contenido |
+| 7 | QA (tests por módulo, `cargo check`, Playwright sobre la interfaz), versión 1.0.19, CHANGELOG generado | Sin builds pesados concurrentes |
+
+---
+
+## 13. Qué no se ha hecho en esta misión
+
+- No se ha modificado código de producto ni configuraciones; solo este documento.
+- No se ha ejecutado la app, `npm test`, `cargo` ni builds.
+- No se ha invocado ningún modelo ni se ha leído ningún dato de `%APPDATA%\dev.duovra.studio.beta`, `%LOCALAPPDATA%\Duovra` ni de `~/.gemini`.
+- No se ha instalado Gemini CLI ni Antigravity CLI.
+- Lo marcado [H] (parpadeo como reflujo, fallo del sondeo con 2.1.325, reasoning dentro de output) y todo lo [D] de Google queda por comprobar en la Fase 3.
