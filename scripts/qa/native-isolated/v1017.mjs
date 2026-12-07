@@ -267,7 +267,13 @@ export async function v1017Steps({ step, page, invoke, until, result, out, evide
   await step('DX-03 · preferencias Duo por proveedor desde los controles nativos',async()=>{
     await page.evaluate(()=>document.querySelector('[aria-label="Cerrar Workbench"]')?.click());
     assert.equal(await page.evaluate(()=>!!document.querySelector('.duo-btn')),false,'Modo Duo debe iniciar oculto por defecto');
-    await invoke('set_setting',{key:'experimental.duo',value:true});
+    await page.keyboard.press('Control+Comma');
+    await until(()=>page.evaluate(()=>!!document.querySelector('.settings-dialog[open]')),'ajustes',8000);
+    await until(()=>click('.settings-nav-list button','Funciones experimentales'),'Funciones experimentales',8000);
+    await until(()=>page.evaluate(()=>{const s=document.querySelector('.settings-dialog [role="switch"][aria-label="Habilitar Modo Duo"]');if(!s)return false;if(s.getAttribute('aria-checked')!=='true')s.click();return s.getAttribute('aria-checked')==='true';}),'Modo Duo experimental habilitado',5000);
+    assert.equal((await invoke('bootstrap')).settings['experimental.duo'],true,'persistencia de experimental.duo');
+    await page.keyboard.press('Escape');
+    await until(()=>page.evaluate(()=>!document.querySelector('.settings-dialog[open]')),'cierre de ajustes',5000);
     await until(()=>page.evaluate(()=>{const b=document.querySelector('.duo-btn');if(!b)return false;if(b.getAttribute('aria-pressed')==='false')b.click();return true;}),'botón Duo visible',8000);
     await until(()=>page.evaluate(()=>{const b=document.querySelector('.duo-btn');if(!b?.hasAttribute('data-on'))return false;b.click();return true;}),'abrir configuración Duo',8000);
     await until(()=>page.evaluate(()=>document.querySelectorAll('.duo-menu .duo-phase').length >= 2),'fases Duo',8000);
