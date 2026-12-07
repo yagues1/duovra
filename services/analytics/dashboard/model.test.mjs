@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {rangeFor,estimatedSum,previousRange,validateRange,normalizeStats,metricDisplayValue,categoryValues,countTotal,dailyPoints,chartState,statsUrl,utcDay,percentileRange,growth} from './model.mjs';
+import {
+  rangeFor, estimatedSum, previousRange, validateRange, normalizeStats, metricDisplayValue,
+  categoryValues, countTotal, dailyPoints, chartState, statsUrl, utcDay, percentileRange, growth,
+  messagesSummary, messagesPerActiveInstallation, providerBreakdown, histogramSummary,
+} from './model.mjs';
 import {dictionaries} from './i18n.mjs';
 import {parseRange,METRICS as serverMetrics} from '../contract.mjs';
 import {METRICS as clientMetrics} from './model.mjs';
@@ -115,5 +119,57 @@ test('session duration comes from a histogram of sessions',()=>{
   assert.equal(metricDisplayValue(observed,'session_seconds'),180.5);
   assert.equal(observed.metrics[0].samples,2);
   assert.equal(normalizeStats({...raw,metrics:[{metric:'session_seconds',key:'total',value:300,samples:2}]},range).metrics[0].value,null,'una suma exacta sin histograma no se admite');
+});
+test('derived metrics: turn outcomes, messages per active install, provider share, histograms and version sorting',()=>{
+  const rich=normalizeStats({
+    range,
+    versions:['1.0.12','1.0.19','1.0.18'],
+    versionBreakdown:[
+      {version:'1.0.12',activeDays:5,opens:10},
+      {version:'1.0.19',activeDays:20,opens:42},
+      {version:'1.0.18',activeDays:null,opens:null,suppressed:true},
+    ],
+    metrics:[
+      {metric:'messages',key:'total',value:100},
+      {metric:'messages',key:'completed',value:85},
+      {metric:'messages',key:'failed',value:10},
+      {metric:'messages',key:'cancelled',value:5},
+      {metric:'models',key:'claude_sonnet',value:40},
+      {metric:'models',key:'codex_gpt6',value:35},
+      {metric:'models',key:'google_neon',value:15},
+      {metric:'models',key:'google_orchestrator',value:10},
+      {metric:'startup_ms',key:'total',value:null,samples:20,counts:[4,10,4,1,1,0,0,0,0]},
+    ],
+    series:[],
+    activeInstallations:5,
+    activeSeries:[{day:'2026-11-26',value:4},{day:'2026-11-28',value:6}],
+    githubDownloads:120,
+    retention:{liveDays:82,earliestDay:'2026-09-08'},
+  },range);
+  assert.deepEqual(rich.versions,['1.0.19','1.0.18','1.0.12']);
+  assert.equal(rich.versionBreakdown[0].version,'1.0.19');
+  assert.equal(rich.versionBreakdown[1].suppressed,true);
+  assert.equal(rich.versionBreakdown[1].activeDays,null);
+  const msg=messagesSummary(rich);
+  assert.equal(msg.displayCompleted,85);
+  assert.equal(msg.successRate,85);
+  assert.equal(msg.errorRate,10);
+  assert.equal(msg.cancelledRate,5);
+  assert.equal(messagesPerActiveInstallation(rich),10,'100 mensajes / 10 días-instalación observados');
+  const legacy=normalizeStats({...raw,metrics:[{metric:'messages',key:'total',value:24}],activeSeries:[{day:'2026-11-26',value:6}]},range);
+  assert.equal(messagesSummary(legacy).hasBreakdown,false);
+  assert.equal(messagesSummary(legacy).displayCompleted,24);
+  const prov=providerBreakdown(rich);
+  assert.equal(prov.total,100);
+  assert.equal(prov.providers.find(p=>p.id==='claude').share,40);
+  assert.equal(prov.providers.find(p=>p.id==='codex').share,35);
+  const google=prov.providers.find(p=>p.id==='google');
+  assert.equal(google.share,25);
+  assert.equal(google.orchestratorValue,10);
+  const hist=histogramSummary(rich,'startup_ms','total');
+  assert.deepEqual(hist.median,{lower:251,upper:500});
+  assert.deepEqual(hist.p95,{lower:1001,upper:2000});
+  assert.equal(hist.bins.length,9);
+  assert.equal(hist.bins[1].count,10);
 });
 

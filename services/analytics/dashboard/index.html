@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta name="theme-color" content="#151716">
+  <meta name="theme-color" content="#090e17">
   <meta name="referrer" content="no-referrer">
   <meta name="robots" content="noindex,nofollow,noarchive">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'">
@@ -17,7 +17,10 @@
 <body>
   <a class="skip" href="#main" data-i18n="skip">Saltar al contenido</a>
   <header class="top">
-    <div class="brand"><img src="./icon.svg" width="38" height="38" alt=""><div><strong>Duovra</strong><span>Analytics · Private</span></div></div>
+    <div class="brand">
+      <img src="./icon.svg" width="36" height="36" alt="">
+      <div><strong>Duovra</strong><span>Analytics · Private</span></div>
+    </div>
     <div class="top-actions">
       <label class="sr-only" for="language" data-i18n="interfaceLanguage">Idioma de la interfaz</label>
       <select id="language"><option value="es">ES</option><option value="en">EN</option></select>
@@ -25,8 +28,15 @@
     </div>
   </header>
   <main id="main" tabindex="-1">
-    <div class="heading"><div><p class="eyebrow" data-i18n="privateAnalytics">TELEMETRÍA PRIVADA</p><h1 data-i18n="title">Panel de estadísticas</h1><p class="muted" data-i18n="subtitle">Datos agregados de instalaciones que aceptaron compartir telemetría.</p></div><button id="refresh" type="button" data-i18n="refresh">Actualizar</button></div>
-    <form id="filters" class="filters">
+    <div class="heading">
+      <div>
+        <p class="eyebrow" data-i18n="privateAnalytics">TELEMETRÍA PRIVADA</p>
+        <h1 data-i18n="title">Panel de estadísticas</h1>
+        <p class="muted" data-i18n="subtitle">Agregados diarios sin identificadores de instalación, usuario ni equipo.</p>
+      </div>
+      <button id="refresh" type="button" data-i18n="refresh">Actualizar</button>
+    </div>
+    <form id="filters" class="filters glass">
       <label><span data-i18n="period">Periodo</span><select id="period"><option value="7" data-i18n="days7">Últimos 7 días</option><option value="30" selected data-i18n="days30">Últimos 30 días</option><option value="90" data-i18n="days90">Últimos 90 días</option><option value="custom" data-i18n="custom">Personalizado</option></select></label>
       <label><span data-i18n="from">Desde (UTC)</span><input id="from" type="date" required></label>
       <label><span data-i18n="to">Hasta (UTC)</span><input id="to" type="date" required></label>
@@ -35,29 +45,63 @@
       <button type="submit" data-i18n="apply">Aplicar</button>
     </form>
     <p id="status" role="status" aria-live="polite" class="status"></p>
-    <section id="auth" class="panel" hidden><h2 data-i18n="authTitle">Sesión necesaria</h2><p data-i18n="authBody">Inicia sesión en el servicio privado para consultar las estadísticas.</p><button id="login" type="button" data-i18n="login">Iniciar sesión</button></section>
+    <section id="auth" class="panel glass" hidden>
+      <h2 data-i18n="authTitle">Sesión necesaria</h2>
+      <p data-i18n="authBody">Inicia sesión con tu cuenta de Google autorizada para consultar las estadísticas privadas.</p>
+      <button id="login" type="button" data-i18n="login">Iniciar sesión</button>
+    </section>
     <div id="dashboard" hidden>
-      <div class="tabs" role="tablist" aria-label="Analytics">
-        <button role="tab" id="tab-overview" aria-controls="content" aria-selected="true" data-tab="overview" data-i18n="overview">Resumen</button>
-        <button role="tab" id="tab-usage" aria-controls="content" aria-selected="false" data-tab="usage" tabindex="-1" data-i18n="usage">Uso</button>
-        <button role="tab" id="tab-performance" aria-controls="content" aria-selected="false" data-tab="performance" tabindex="-1" data-i18n="performance">Rendimiento</button>
-        <button role="tab" id="tab-stability" aria-controls="content" aria-selected="false" data-tab="stability" tabindex="-1" data-i18n="stability">Estabilidad</button>
-      </div>
+      <nav class="tabs" role="tablist" aria-label="Analytics">
+        <button role="tab" id="tab-overview" aria-controls="content" aria-selected="true" data-tab="overview">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="5" rx="2"/><rect x="13" y="10" width="8" height="11" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/></svg>
+          <span data-i18n="overview">Resumen</span>
+        </button>
+        <button role="tab" id="tab-adoption" aria-controls="content" aria-selected="false" data-tab="adoption" tabindex="-1">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17l5-5 4 3 7-8"/><path d="M16 7h4v4"/></svg>
+          <span data-i18n="adoption">Adopción</span>
+        </button>
+        <button role="tab" id="tab-providers" aria-controls="content" aria-selected="false" data-tab="providers" tabindex="-1">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3v9l6.5 6.5"/></svg>
+          <span data-i18n="providers">Proveedores</span>
+        </button>
+        <button role="tab" id="tab-performance" aria-controls="content" aria-selected="false" data-tab="performance" tabindex="-1">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg>
+          <span data-i18n="performance">Rendimiento</span>
+        </button>
+        <button role="tab" id="tab-health" aria-controls="content" aria-selected="false" data-tab="health" tabindex="-1">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>
+          <span data-i18n="health">Salud</span>
+        </button>
+      </nav>
       <section id="content" role="tabpanel" aria-labelledby="tab-overview" tabindex="0">
-        <p id="updated" class="muted"></p>
-        <p id="comparison-status" class="muted"></p>
+        <div class="meta-bar">
+          <p id="updated" class="muted"></p>
+          <p id="comparison-status" class="muted"></p>
+        </div>
+        <div id="section-banner"></div>
         <div id="cards" class="cards"></div>
-        <div id="chart-panel" class="panel">
-          <div class="panel-heading"><h2 data-i18n="trend">Evolución diaria</h2><label><span data-i18n="metric">Métrica</span><select id="chart-metric"></select></label></div>
+        <div id="highlights" class="highlights"></div>
+        <div id="chart-panel" class="panel glass">
+          <div class="panel-heading">
+            <h2 data-i18n="trend">Evolución temporal</h2>
+            <label><span data-i18n="metric">Métrica</span><select id="chart-metric"></select></label>
+          </div>
           <p id="chart-state" class="muted"></p>
           <div id="chart"></div>
           <p id="chart-detail" aria-live="polite" class="chart-detail"></p>
-          <details id="data-details"><summary data-i18n="chartTable">Ver tabla de datos</summary><table><caption id="chart-caption" class="sr-only"></caption><thead><tr><th scope="col" data-i18n="day">Día (UTC)</th><th scope="col" data-i18n="value">Valor</th></tr></thead><tbody id="chart-rows"></tbody></table></details>
+          <details id="data-details">
+            <summary data-i18n="chartTable">Ver tabla de datos</summary>
+            <table>
+              <caption id="chart-caption" class="sr-only"></caption>
+              <thead><tr><th scope="col" data-i18n="day">Periodo (UTC)</th><th scope="col" data-i18n="value">Valor</th></tr></thead>
+              <tbody id="chart-rows"></tbody>
+            </table>
+          </details>
         </div>
         <div id="breakdowns" class="breakdowns"></div>
       </section>
     </div>
-    <footer data-i18n="privacy">Retención: 90 días. Las descargas de GitHub son una fuente distinta de la telemetría.</footer>
+    <footer data-i18n="privacy">Retención máxima: 90 días; cobertura viva de 82 días. Resolución diaria UTC. Las cifras aportadas por menos de 3 lotes no se muestran. Descargas: fuente GitHub independiente.</footer>
   </main>
 </body>
 </html>

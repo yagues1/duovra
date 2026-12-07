@@ -27,6 +27,11 @@ export const utcDay=(date=new Date())=>date.toISOString().slice(0,10);
 export const offsetDay=(day,offset)=>utcDay(new Date(Date.parse(day+'T00:00:00Z')+offset*DAY_MS));
 export const validDay=day=>typeof day==='string' && /^\d{4}-\d{2}-\d{2}$/.test(day) && Number.isFinite(Date.parse(day+'T00:00:00Z')) && utcDay(new Date(day+'T00:00:00Z'))===day;
 export const validVersion=value=>typeof value==='string' && /^\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(value);
+export function compareVersionsDesc(a,b){
+  const pa=a.split('.').map(Number),pb=b.split('.').map(Number);
+  for(let i=0;i<3;i++){if(pa[i]!==pb[i])return pb[i]-pa[i];}
+  return 0;
+}
 export function rangeFor(days,today=utcDay()){
   return {from:offsetDay(today,1-days),to:today};
 }
@@ -80,9 +85,22 @@ export function normalizeStats(raw,requested){
     if(!row||typeof row.month!=='string'||!/^\d{4}-(0[1-9]|1[0-2])$/.test(row.month))continue;
     months.set(row.month,{month:row.month,value:months.has(row.month)?null:number(row.value),complete:row.complete===true});
   }
+  const versionMap=new Map();
+  for(const row of Array.isArray(raw.versionBreakdown)?raw.versionBreakdown:[]){
+    if(!row||!validVersion(row.version))continue;
+    const suppressed=row.suppressed===true;
+    const duplicate=versionMap.has(row.version);
+    versionMap.set(row.version,{
+      version:row.version,
+      activeDays:duplicate||suppressed?null:number(row.activeDays),
+      opens:duplicate||suppressed?null:number(row.opens),
+      ...(suppressed?{suppressed:true}:{})
+    });
+  }
   return {
     range,
-    versions:[...new Set(Array.isArray(raw.versions)?raw.versions.filter(validVersion):[])].sort().reverse(),
+    versions:[...new Set(Array.isArray(raw.versions)?raw.versions.filter(validVersion):[])].sort(compareVersionsDesc),
+    versionBreakdown:[...versionMap.values()].sort((a,b)=>compareVersionsDesc(a.version,b.version)),
     metrics:rows(raw.metrics),series:rows(raw.series,range),
     activeInstallations:number(raw.activeInstallations),githubDownloads:number(raw.githubDownloads),
     activeSeries:[...active.values()],activeMonths:[...months.values()].sort((a,b)=>a.month<b.month?-1:1),
@@ -141,4 +159,82 @@ export const chartState=points=>{
   const observed=points.filter(point=>point.value!==null);
   return observed.length===0?'unavailable':observed.length<2?'insufficient':observed.every(point=>point.value===0)?'zero':'available';
 };
+export function messagesSummary(data){
+  const completed=metricValue(data,'messages','completed');
+  const failed=metricValue(data,'messages','failed');
+  const cancelled=metricValue(data,'messages','cancelled');
+  const outcomeValues=[completed,failed,cancelled].filter(v=>v!==null);
+  const outcomesTotal=outcomeValues.length?outcomeValues.reduce((a,b)=>a+b,0):null;
+  const rawTotal=metricValue(data,'messages','total');
+  const total=rawTotal!==null?rawTotal:outcomesTotal;
+  const hasBreakdown=outcomeValues.length>0;
+  return {
+    total,completed,failed,cancelled,outcomesTotal,hasBreakdown,
+    displayCompleted:completed!==null?completed:total,
+    successRate:completed!==null&&outcomesTotal>0?100*completed/outcomesTotal:null,
+    errorRate:failed!==null&&outcomesTotal>0?100*failed/outcomesTotal:null,
+    cancelledRate:cancelled!==null&&outcomesTotal>0?100*cancelled/outcomesTotal:null
+  };
+}
+export function messagesPerActiveInstallation(data){
+  const total=messagesSummary(data).total;
+  if(total===null)return null;
+  const series=data.activeSeries??[];
+  const activeDaysSum=series.reduce((sum,row)=>sum+(row.value??0),0);
+  if(activeDaysSum>0)return total/activeDaysSum;
+  if(series.length===0&&data.activeInstallations>0&&data.range.from===data.range.to)return total/data.activeInstallations;
+  return null;
+}
+const PROVIDER_GROUPS=[
+  {id:'claude',keys:['claude_haiku','claude_sonnet','claude_opus']},
+  {id:'codex',keys:['codex_gpt6','codex_gpt5']},
+  {id:'google',keys:['google_neon','google_carbon','google_hydrogen','google_orchestrator','google_other']},
+  {id:'other',keys:['other']}
+];
+export function providerBreakdown(data){
+  const raw=PROVIDER_GROUPS.map(group=>{
+    const items=group.keys.map(key=>({key,value:metricDisplayValue(data,'models',key)}));
+    const observed=items.filter(item=>item.value!==null);
+    const value=observed.length?observed.reduce((sum,item)=>sum+item.value,0):null;
+    const orchestratorValue=group.id==='google'?metricDisplayValue(data,'models','google_orchestrator'):null;
+    return {id:group.id,value,items,orchestratorValue};
+  });
+  const totalObserved=raw.filter(p=>p.value!==null);
+  const total=totalObserved.length?totalObserved.reduce((sum,p)=>sum+p.value,0):null;
+  const providers=raw.map(p=>({
+    id:p.id,
+    value:p.value,
+    share:total>0&&p.value!==null?100*p.value/total:null,
+    orchestratorValue:p.orchestratorValue,
+    models:p.items.map(item=>({
+      key:item.key,
+      value:item.value,
+      shareOfTotal:total>0&&item.value!==null?100*item.value/total:null,
+      shareOfProvider:p.value>0&&item.value!==null?100*item.value/p.value:null
+    }))
+  }));
+  return {total,providers};
+}
+export function histogramSummary(data,metric,key='total'){
+  const row=data.metrics.find(item=>item.metric===metric&&item.key===key)??null;
+  const edges=HISTOGRAM_EDGES[metric];
+  if(!row||!edges)return {row:null,mean:null,samples:null,median:null,p95:null,bins:[],suppressed:false};
+  const bins=Array.isArray(row.counts)?row.counts.map((count,index)=>({
+    index,
+    lower:index===0?0:edges[index-1]+1,
+    upper:index===8?MAX_SAMPLE[metric]:edges[index],
+    openEnded:index===8,
+    count,
+    share:row.samples>0?100*count/row.samples:0
+  })):[];
+  return {
+    row,
+    mean:displayValue(row,metric),
+    samples:row.samples,
+    median:percentileRange(row,metric,.5),
+    p95:percentileRange(row,metric,.95),
+    bins,
+    suppressed:row.suppressed===true
+  };
+}
 

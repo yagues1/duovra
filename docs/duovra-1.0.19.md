@@ -576,3 +576,35 @@ Realizado sobre `37708f1` en `feat/duovra-1.0.19`:
   - `npx vitest run`: `95` archivos, `637` pruebas en verde (incluye `src/lib/stats.test.ts` con `13` pruebas, `src/components/settings/UsageDashboard.test.tsx` con `5` pruebas e `src/i18n/i18n.test.ts` con `11` pruebas).
   - `SCHEMA_VERSION` en `src-tauri/src/db.rs`: sin cambios (`2`).
   - Candidato aislado recompilado (`node scripts/tauri.mjs build --debug --no-bundle --config output/candidate-1.0.19/candidate.tauri.conf.json`) y actualizado en `output/candidate-1.0.19/duovra-1.0.19-candidato.exe` (`445 578 768` bytes).
+
+---
+
+## Mejora estadística, exclusión de equipo propio y rediseño de Analytics (1.0.19)
+
+Realizado sobre `a98bdaa` en `feat/duovra-1.0.19` sin desplegar Workers en Cloudflare (despliegue reservado a la Fase 8 de publicación) ni modificar `SCHEMA_VERSION` (`2`).
+
+### Bloque 1 — Calidad estadística, exclusión del equipo propio y contratos (`6fe5fa2`)
+
+- **Exclusión total del equipo propio (anti-contaminación):**
+  - `src-tauri/src/telemetry.rs`, `src-tauri/src/commands.rs`, `src-tauri/src/lib.rs`: nuevo ajuste persistido `telemetry.excluded` (`telemetry_set_excluded` e integración con `set_setting`), respaldado por la variable de entorno `DUOVRA_DISABLE_TELEMETRY=1`. Al activarse bloquea el registro, anula los avisos, detiene envíos y vacía `aggregates`, `outbox` y `session` en local.
+  - Blindaje en origen mediante `is_official_release_target`: solo compilaciones release sin `debug_assertions`, sin `qa-isolation`, con identificador `dev.duovra.studio.beta` y `DUOVRA_RELEASE_BUILD=1` pueden transmitir al endpoint real (cualquier build de depuración, entorno QA o candidato como `candidate-1.0.19` queda bloqueada en origen).
+  - `src/lib/telemetry.ts`, `src/components/settings/TelemetryPrivacy.tsx`, `src/styles/telemetry-notice.css`, `src/i18n/en.ts`, `src/dev/mockTauri.ts`: control bilingüe **Excluir este equipo de las estadísticas** en **Ajustes → Datos y privacidad** junto con un bloque de diagnóstico transparente (estado del envío en el equipo, bloques incluidos y estado de la cola local pendiente).
+- **Calidad estadística y señal en 1.0.19:**
+  - **Fecha UTC real:** `Store::start_session` atribuye `unexpected_closes` al día UTC real de la sesión interrumpida (`&day`) en lugar de al día del siguiente arranque; `Store::record_batch_on` e ingestión offline conservan la fecha UTC original dentro de la ventana de retención.
+  - **Señal frente a ruido:** `src-tauri/src/agents/mod.rs` y `claude.rs` emiten `messages` por desenlace al finalizar el turno (`completed`, `failed`, `cancelled`) además de `total`; clasifican modelos Google/Orchestrator (`google_neon`, `google_carbon`, `google_hydrogen`, `google_orchestrator`, `google_other`) y añaden al catálogo cerrado de `features` las áreas `google`, `google_orchestrator`, `news` (retirada la exclusión en `src/App.tsx`), `auto_compact` y `quota_exhausted`.
+- **Contratos y D1 (`1.0.12`–`1.0.19`):**
+  - `services/analytics/contract.mjs`: ampliado a `VERSION = "1.0.19"`, manteniendo compatibilidad íntegra con lotes de `1.0.12`–`1.0.18` y sin convertir ninguna métrica opcional en automática.
+  - `services/analytics/database.mjs`: añadida consulta `versionBreakdown` en `readStats` con supresión por umbral (`MIN_REPORTS = 3`).
+
+### Bloque 2 — Rediseño analítico del panel privado (`services/analytics/dashboard/`)
+
+- **Métricas derivadas y robustez estadística (`model.mjs`):**
+  - `messagesSummary` (total, completados, fallidos, cancelados y tasas porcentuales de éxito/error/cancelación), `messagesPerActiveInstallation` (turnos medios por instalación activa y día observado), `providerBreakdown` (cuota real entre Claude, Codex y Google con visibilidad separada de Orchestrator), `histogramSummary` (cálculo y visualización de mediana `p50`, `p95` e histogramas de 9 intervalos) y normalización/ordenación semver numérica de `versionBreakdown`.
+- **Reorganización en 5 bloques y experiencia PWA / iPhone (`index.html`, `styles.css`, `app.mjs`, `i18n.mjs`, `manifest.webmanifest`, `dist/`):**
+  1. **Resumen:** KPIs ejecutivos (instalaciones activas, nuevas aportaciones, aperturas, turnos completados con tasas de éxito/error y mensajes/instalación activa), barra segmentada de desenlaces y evolución temporal.
+  2. **Adopción:** distribución proporcional por versión de Duovra (`1.0.12`–`1.0.19`) con marcado explícito de versiones suprimidas (`< 3` lotes) y tarjeta separada de descargas acumuladas de GitHub (`Fuente: GitHub`).
+  3. **Proveedores:** comparativa visual Claude vs Codex vs Google (incluyendo Orchestrator) con iconos SVG propios, barra segmentada y familias de modelos.
+  4. **Rendimiento:** histogramas SVG de arranque y duración de sesión centrados en `p50` y `p95`, más adopción real de funcionalidades (`1.0.19` y áreas clave).
+  5. **Salud:** banner destacado que delimita el bloque como **muestra parcial opcional con consentimiento** (idioma de la aplicación, RAM/CPU por componente con `p50`/`p95`, cierres no limpios, errores y operaciones fallidas).
+  - Estética Liquid Glass oscura azulada (`#080d16` / paneles translúcidos, compatible con CSP estricta sin `style` inline), bilingüe (`es`/`en`), barra inferior fija de 5 pestañas en móvil con `safe-area-inset-*`, `prefers-reduced-motion` y verificación visual sintética en escritorio (`1280×860`) y móvil (`390×844`) sin desbordamiento horizontal ni errores en consola.
+  - **Despliegue pendiente:** los cambios en `services/analytics/` quedan listos en el repositorio para desplegar el Worker de ingestión y el Worker del dashboard en Cloudflare durante la Fase 8 de publicación.
