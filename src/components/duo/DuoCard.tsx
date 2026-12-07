@@ -13,6 +13,7 @@ import { AgentGlyph } from '../ui/AgentGlyph';
 import { tr, useTr } from '../../i18n';
 import { trBackend } from '../../i18n/backend';
 import { effortLabel, fmtDuration, fmtTokens } from '../../lib/format';
+import { freshInput } from '../../lib/stats';
 import { useDuo } from '../../state/duo';
 import { useStore } from '../../state/store';
 import {
@@ -419,7 +420,7 @@ function Details({ view }: { view: DuoView }) {
   const lastReview = reviews.at(-1)?.contract as DuoReview | undefined;
   const lastBuild = [...phases].reverse().find((p) => (p.kind === 'build' || p.kind === 'fix') && p.status === 'done');
   const s = run.summary;
-  const tokens = s?.usage.reduce((n, u) => n + (u.inputTokens ?? 0) + (u.outputTokens ?? 0), 0) ?? 0;
+  const tokens = s?.usage.reduce((n, u) => n + freshInput(u.inputTokens, u.cachedInputTokens) + (u.outputTokens ?? 0), 0) ?? 0;
   const measured = !!s?.usage.some((u) => u.inputTokens != null || u.outputTokens != null);
   return (
     <>

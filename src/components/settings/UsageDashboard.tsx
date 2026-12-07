@@ -5,10 +5,11 @@ import { groupBy, insightCost, insightNumber, totalUsage, type InsightUsageRow, 
 import { api, errorText } from '../../lib/ipc';
 import type { AgentId, UsageRow } from '../../lib/types';
 import { PROVIDER_IDS, perProvider } from '../../lib/providers';
+import { apiCost, PRICING_AS_OF, PRICING_SOURCES } from '../../lib/pricing';
 import { useStore } from '../../state/store';
 import { Segmented } from '../ui/Controls';
 import {
-  bucketLabel, buildSeries, PERIODS, timelineQuery, totals as sumTotals, usedTokens,
+  bucketLabel, buildSeries, cacheTokens, PERIODS, timelineQuery, totals as sumTotals, usedTokens,
   type Agg, type Bucket, type Grain, type Measure, type Period, type TimelineRow,
 } from '../../lib/stats';
 import { fmt, tr } from '../../i18n';
@@ -18,10 +19,9 @@ const AGENTS: AgentId[] = ['claude', 'codex'];
 const visibleAgents = (sums: Record<AgentId | 'all', Agg>): AgentId[] => PROVIDER_IDS.filter((id) => AGENTS.includes(id) || sums[id].runs > 0);
 const PERIOD_DAYS: Record<Period, UsageScope['days'] | 1> = { '24h': 1, '7d': 7, '30d': 30, all: null };
 const periodEmpty = (p: Period) => ({ '24h': tr('Sin actividad en las últimas 24 horas'), '7d': tr('Sin actividad en los últimos 7 días'), '30d': tr('Sin actividad en los últimos 30 días'), all: tr('Sin actividad en todo el historial') })[p];
+/** Partidas que cuentan en el total y en las barras: la caché queda fuera (se informa aparte). */
 const TOKEN_PARTS = [
   { key: 'fresh', get label() { return tr('Entrada fresca'); } },
-  { key: 'cacheRead', get label() { return tr('Lectura de caché'); } },
-  { key: 'cacheWrite', get label() { return tr('Escritura de caché'); } },
   { key: 'output', get label() { return tr('Salida'); } },
 ] as const;
 
@@ -137,6 +137,7 @@ function StatsBody({ period, buckets, grain, sums, models }: {
         <CostTile label={tr('Sin dato de coste')} value={insightNumber(Math.max(0, all.runs - Math.max(all.reported.count, all.estimated.count)))} runs={null} />
       </div>
       <p className="insight-note">{tr('Una estimación no es un cargo real: con suscripción, el coste que calcula la CLI a precios de API no se factura.')}</p>
+      <ApiEquivalent models={models} />
     </section>
 
     <ModelBreakdown rows={models} />
@@ -256,6 +257,25 @@ function AgentComparison({ sums }: { sums: Record<AgentId | 'all', Agg> }) {
   </div>;
 }
 
+/**
+ * Equivalente a tarifa API: lo que costaría el uso del periodo con las tarifas de entrada, salida y caché
+ * de cada proveedor. Orientativo: con suscripción no se factura y las tarifas pueden cambiar.
+ */
+function ApiEquivalent({ models }: { models: InsightUsageRow[] }) {
+  const cost = useMemo(() => apiCost(models), [models]);
+  return <div className="stats-api-cost">
+    <div className="stats-costs">
+      <CostTile label={tr('Equivalente en tarifa API (orientativo)')} value={cost.priced ? '≈ ' + insightCost(cost.usd) : '—'} runs={cost.priced} />
+      {PROVIDER_IDS.filter((id) => cost.byAgent[id] != null).map((id) =>
+        <CostTile key={id} label={AGENT_NAME[id]} value={'≈ ' + insightCost(cost.byAgent[id]!)} runs={null} />)}
+    </div>
+    <p className="insight-note">
+      {tr('Calculado con las tarifas de API de entrada, salida y caché de cada modelo (vigentes el {date}), sin descuentos ni suscripción. {n} turnos quedan fuera: modelo sin tarifa o sin desglose de tokens.', { date: PRICING_AS_OF, n: cost.excluded })}
+      {' '}{PROVIDER_IDS.map((id) => <a key={id} className="notice-link" href={PRICING_SOURCES[id]} target="_blank" rel="noreferrer">{AGENT_NAME[id]}</a>).reduce<React.ReactNode[]>((acc, link, i) => i ? [...acc, ' · ', link] : [link], [])}
+    </p>
+  </div>;
+}
+
 /** Desglose de tokens por agente: cuatro partidas con leyenda y cifras; la entrada no se duplica. */
 function TokenBars({ sums }: { sums: Record<AgentId | 'all', Agg> }) {
   const partsTotal = (agg: Agg) => TOKEN_PARTS.reduce((sum, part) => sum + agg[part.key].value, 0);
@@ -283,7 +303,9 @@ function TokenBars({ sums }: { sums: Record<AgentId | 'all', Agg> }) {
           <span>{part.label}</span><strong>{measure.count ? fmtTokens(measure.value) : '—'}</strong></li>;
       })}
     </ul>
-    <p className="insight-note">{tr('La entrada fresca, la lectura y la escritura de caché forman la entrada total; Claude Code informa los tokens del agente principal.')}</p>
+    <p className="insight-note">{cacheTokens(sums.all).count
+      ? tr('La caché no cuenta en el total ni en las barras: {read} de lectura y {write} de escritura reutilizados.', { read: fmtTokens(sums.all.cacheRead.value), write: fmtTokens(sums.all.cacheWrite.value) })
+      : tr('La caché no cuenta en el total ni en las barras; los proveedores no comunicaron tokens de caché.')}</p>
   </div>;
 }
 

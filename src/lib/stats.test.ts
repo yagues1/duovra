@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import { buildSeries, QUERY_BUCKET, timelineQuery, totals, usedTokens, type TimelineRow } from './stats';
+import { buildSeries, QUERY_BUCKET, timelineQuery, totals, usedTokens, cacheTokens, freshInput, type TimelineRow } from './stats';
 
-const row = (bucket: number, agent: 'claude' | 'codex', patch: Partial<TimelineRow> = {}): TimelineRow => ({
+const row = (bucket: number, agent: 'claude' | 'codex' | 'google', patch: Partial<TimelineRow> = {}): TimelineRow => ({
   bucket, agent, runs: 1, completed: 1, failed: 0,
   durationMs: 1000, durationCount: 1, inputTokens: 100, inputCount: 1, freshInputTokens: 40, freshCount: 1,
   cachedInputTokens: 60, cacheReadCount: 1, cacheWriteInputTokens: null, cacheWriteCount: 0,
@@ -27,9 +27,11 @@ describe('estadísticas', () => {
     expect(totals(all.buckets).all.runs).toBe(2);
   });
 
-  it('no duplica tokens: entrada total más salida, y distingue medidas sin dato', () => {
+  it('no cuenta la caché: entrada fresca más salida, y distingue medidas sin dato', () => {
     const t = totals(buildSeries([row(now, 'claude'), row(now, 'codex', { inputTokens: null, inputCount: 0 })], '24h', now).buckets);
-    expect(usedTokens(t.all)).toEqual({ value: 120, count: 2 });
+    // 2 turnos × (40 frescos + 10 de salida); los 60 de caché de cada uno quedan fuera.
+    expect(usedTokens(t.all)).toEqual({ value: 100, count: 2 });
+    expect(cacheTokens(t.all)).toEqual({ value: 120, count: 2 });
     expect(t.all.cacheWrite).toEqual({ value: 0, count: 0 });
     expect(t.all.estimated.count).toBe(2);
     expect(t.all.reported.count).toBe(0);
@@ -69,5 +71,24 @@ describe('estadísticas con cambio de horario (DUO-AUD-0061)', () => {
     const now = Date.UTC(2026, 10, 20);
     const rows = Array.from({ length: 150_000 }, (_, i) => row(now - i * QUERY_BUCKET, 'claude'));
     expect(() => buildSeries(rows, 'all', now)).not.toThrow();
+  });
+});
+
+describe('tokens sin caché (1.0.19)', () => {
+  const now = Date.UTC(2026, 11, 7, 12);
+  it('las filas antiguas sin desglose no suman la entrada total', () => {
+    const legacy = row(now, 'claude', { freshInputTokens: null, freshCount: 0, cachedInputTokens: null, cacheReadCount: 0, inputTokens: 5000, outputTokens: 10 });
+    const t = totals(buildSeries([legacy], '24h', now).buckets);
+    expect(usedTokens(t.claude)).toEqual({ value: 10, count: 1 });
+  });
+  it('Google se cuenta igual que Claude y Codex', () => {
+    const t = totals(buildSeries([row(now, 'google', { freshInputTokens: 30, outputTokens: 5, cachedInputTokens: 900 })], '24h', now).buckets);
+    expect(usedTokens(t.google).value).toBe(35);
+    expect(usedTokens(t.all).value).toBe(35);
+  });
+  it('freshInput resta la parte en caché de la entrada total (Duo)', () => {
+    expect(freshInput(1000, 900)).toBe(100);
+    expect(freshInput(1000, null)).toBe(1000);
+    expect(freshInput(100, 900)).toBe(0);
   });
 });

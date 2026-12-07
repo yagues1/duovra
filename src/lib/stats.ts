@@ -198,7 +198,18 @@ export function bucketLabel(start: number, grain: Grain): string {
   return grain === 'week' ? tr('Semana del {date}', { date: text }) : text;
 }
 
-/** Tokens utilizados: entrada total (incluye caché) más salida. No se suman las partidas de entrada. */
+/**
+ * Tokens utilizados: entrada fresca más salida. La caché (lectura y escritura) NO cuenta: se reutiliza
+ * en cada turno y desproporciona el total. Los turnos sin desglose de entrada fresca no suman entrada.
+ */
 export function usedTokens(agg: Agg): Measure {
-  return { value: agg.input.value + agg.output.value, count: Math.max(agg.input.count, agg.output.count) };
+  return { value: agg.fresh.value + agg.output.value, count: Math.max(agg.fresh.count, agg.output.count) };
 }
+
+/** Tokens de caché (lectura + escritura): se muestran aparte, nunca dentro del total. */
+export function cacheTokens(agg: Agg): Measure {
+  return { value: agg.cacheRead.value + agg.cacheWrite.value, count: Math.max(agg.cacheRead.count, agg.cacheWrite.count) };
+}
+
+/** Entrada fresca de un turno cuando solo se conoce la entrada total y la parte en caché. */
+export const freshInput = (input: number | null | undefined, cached: number | null | undefined) => Math.max(0, (input ?? 0) - (cached ?? 0));

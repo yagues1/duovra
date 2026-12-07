@@ -3,6 +3,7 @@ import { useDuo } from '../../state/duo';
 import { isTerminal, phaseLabel, stateLabel, type DuoView } from '../../lib/duo';
 import { DuoGlyph } from '../duo/DuoGlyph';
 import { fmtTokens } from '../../lib/format';
+import { freshInput } from '../../lib/stats';
 import { memo, useEffect, useMemo, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { activityLabel, deriveActivity } from '../../lib/activity';
@@ -212,7 +213,7 @@ function DuoLine({ view }: { view: DuoView }) {
   const tr = useTr();
   const { run, phases } = view;
   const current = phases.find((p) => p.id === run.currentPhase) ?? phases.at(-1);
-  const tokens = run.summary?.usage.reduce((n, u) => n + (u.inputTokens ?? 0) + (u.outputTokens ?? 0), 0) ?? 0;
+  const tokens = run.summary?.usage.reduce((n, u) => n + freshInput(u.inputTokens, u.cachedInputTokens) + (u.outputTokens ?? 0), 0) ?? 0;
   const parts = [
     `${tr('Modo Duo')} · ${stateLabel(run.state)}`,
     current && !isTerminal(run.state) ? phaseLabel(current.kind, current.cycle) : '',
