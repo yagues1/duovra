@@ -1,6 +1,6 @@
 # Duovra 1.0.19 — Preparación e investigación técnica (Fases 1 y 2)
 
-Estado: **investigación cerrada; sin código de producto modificado.** Pendiente de aprobación de Javier antes de la Fase 3.
+Estado: **Fase 3 completada en `feat/duovra-1.0.19`.** Pendiente de validación manual en el candidato aislado `1.0.19`.
 Fecha: 7 de diciembre de 2026.
 
 Convención: **[V]** = verificado en el código o en este equipo (con evidencia `ruta:línea` o comando ejecutado). **[D]** = documentación oficial externa leída, no comprobada localmente. **[H]** = hipótesis o inferencia pendiente de comprobar.
@@ -474,7 +474,7 @@ Como alternativa a NDJSON de chat, `agy acp --stdio --disable-telemetry --log-fi
 
 ## Fase 3 · Bloque A (implementado)
 
-Commits: registro de proveedores `9124ce6`, cuota `cd5295f`, importador y Actividad `6d04f2a`, Estadísticas (este bloque).
+Commits: registro de proveedores `9124ce6`, cuota `cd5295f`, importador y Actividad `6d04f2a`, Estadísticas `2b83837`.
 
 - **Registro de proveedores.** `src-tauri/src/provider.rs` (`Provider::{Claude, Codex, Google}`, `runnable()`, `binary()`) y `src/lib/providers.ts` (`PROVIDERS`, `perProvider`). `AGENTS` en Rust sigue siendo la lista de proveedores con adaptador (Claude, Codex): un envío, permiso, importación o cuenta de `google` falla con «Google todavía no tiene adaptador», nunca cae en la CLI de otro proveedor. `detect.rs` resuelve `agy` solo para `google`. Duo no cambia; `SCHEMA_VERSION` no cambia.
 - **Cuota de Claude.** Allowlist por rango (`2.x ≥ 2.1.309`), esquema `rate_limits` (`utilization_precise`, `resets_at`, `rate_limits_available`), cierre con espera de 5 s y terminación del árbol de procesos al agotarse el tiempo o cancelar; feature Cargo `claude-quota-probe` retirada. Lectura al abrir, cada 5 min y manual (la manual ignora el backoff). Verificado con simulador y con la respuesta real de 2.1.325 de la Fase 2B; no se ha repetido contra la cuenta real en esta fase.
@@ -483,3 +483,24 @@ Commits: registro de proveedores `9124ce6`, cuota `cd5295f`, importador y Activi
 - **Estadísticas.** El total y las barras usan entrada fresca + salida (la caché se informa aparte). `src/lib/pricing.ts` calcula el equivalente a tarifa API (orientativo). Tarifas leídas el 07/12/2026 de las páginas oficiales de Anthropic, OpenAI y Google (Haiku 5.5 con el nivel de ≤100 000 tokens; Claude con escritura de caché de 5 min). La lectura de la página de Google se resumió parcialmente por tamaño; las filas Gemini 4 conviene revalidarlas. Los totales de Claude bajan respecto a 1.0.18 por el cambio de criterio.
 
 Para el Bloque B: el adaptador `agy` debe implementar los `match` de `Provider` sin `_ =>`; `AGENTS`/`RUNNABLE_IDS` y `PROVIDERS.google.runnable` pasan a `true` al conectarlo; la mascota y el logotipo de Google son provisionales (reutiliza Flujo, estrella de cuatro puntas propia); falta la cuota de Google (`agy usage --json`) en `QuotaCard` y la licencia/identidad definitiva (D6).
+
+## Fase 3 · Bloque B y cierre (implementado)
+
+Commits de cierre en `feat/duovra-1.0.19`: `009b75c` (Google `agy 1.5.25`, Orchestrator, cuota e identidad Nexo), `ba546b5` (paridad visual del chat), `2de281c` (notas de versión bilingües, diálogo de actualización y vista Novedades).
+
+- **Google (`agy 1.5.25`), Orchestrator, cuota e identidad (`009b75c`):**
+  - Adaptador `src-tauri/src/agents/google.rs` con streaming NDJSON (`init`/`step_update`/`result`), continuidad de sesión con `--conversation`, catálogo dinámico desde `agy models` con grupo separado para Orchestrator (sin esfuerzo) y perfiles de permisos mediante `--settings` (`deny`) y `--mode`, mostrando las denegaciones en la cronología y con cancelación limpia del árbol de procesos.
+  - Lectura de cuota con `agy usage --json` (ventanas de 5 h y semanal por grupo) integrada en `QuotaCard`, Halo del Dock y Ajustes.
+  - `PROVIDERS.google.runnable = true`, `AGENTS`/`RUNNABLE_IDS` con `google` y `match` exhaustivos de `Provider` sin comodines (Duo sigue limitado a Claude y Codex); identidad visual violeta azulado unificada (`--agent-google[-rgb]`, `AGENT_COLORS`), glifo propio y mascota Nexo con núcleos de planificador/ejecutor; tarifas de Gemini 4 revalidadas.
+- **Paridad visual del chat (`ba546b5`):**
+  - Bloques de actividad compartidos entre Claude, Codex y Google; el turno aporta únicamente identidad (`TurnAgent`).
+  - Comandos de Claude con código de salida real (`0` en éxito, duración; «falló» sin código informado en lugar de «código ?»); `Write` de Claude como archivo creado o sobrescrito con sus líneas y recuento; etiqueta correcta de «Razonamiento» frente a «Resumen del razonamiento» (`isSummary`); nombres legibles de herramientas MCP/protocolo, etiqueta del ejecutor de Orchestrator y conteo exacto de líneas en el diff local sin el salto final.
+- **Notas de versión, aviso de actualización y vista `Novedades` (`2de281c`):**
+  - Fuente única bilingüe en `src/content/release-notes.json` y generador `scripts/release/release-notes.mjs` que sincroniza `CHANGELOG.md` (`scripts/release/release-notes.test.mjs`).
+  - Rediseño de `UpdateNotes` en `Distribution.tsx` (muestra la tarjeta estructurada en el idioma activo y respaldo Markdown por bloque `### Español` / `### English` para versiones no empaquetadas, sin Markdown crudo ni mezcla de idiomas).
+  - Nueva vista `Novedades` (`NewsView` / `NewsPage`) accesible desde el menú Ayuda del Dock y desde «Ver todas las novedades» en el diálogo de actualización, más soporte dev-mock en `src/dev/mockTauri.ts` para Google y `google_quota_refresh`.
+- **Verificación registrada al cierre de la Fase 3 (`2de281c`):**
+  - `npm run typecheck`: OK (`0` errores).
+  - `npx vitest run`: `93` archivos, `617` pruebas en verde.
+  - `node scripts/release/release-notes.mjs check`: `CHANGELOG.md sincronizado (9 versiones bilingües)`.
+  - `node --test scripts/release/release-notes.test.mjs`: `5/5` en verde.
