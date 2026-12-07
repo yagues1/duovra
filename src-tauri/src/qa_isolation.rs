@@ -379,6 +379,7 @@ fn setting_allowed(key: &str, value: &Value) -> bool {
         // después contra el catálogo de los fixtures; ninguna clave toca rutas, cuentas ni permisos.
         "duo.modality" | "duo.approval" => value.is_null() || value.is_string(),
         "duo.maxCycles" | "duo.maxMinutes" | "duo.maxRetries" | "duo.tokenBudget" => value.is_null() || value.is_number(),
+        "experimental.duo" => value.is_null() || value.is_boolean(),
         // Live Preview recuerda dirección y recientes por espacio: solo el servidor loopback del
         // lanzador y nunca un comando de desarrollo (en QA no se ejecuta ninguno).
         "ui.livePreview" => value.is_null() || value.as_object().is_some_and(|spaces| spaces.len() <= 8 && spaces.values().all(lp_space)),
@@ -791,6 +792,8 @@ mod tests {
         assert!(!setting_allowed("report.draft", &json!({ "title": "t", "consent": true })));
         assert!(!setting_allowed("report.draft", &json!({ "title": { "x": 1 } })));
         assert!(setting_allowed("duo.maxCycles", &json!(3)) && setting_allowed("duo.modality", &json!("autonomous")));
+        assert!(setting_allowed("experimental.duo", &json!(true)) && setting_allowed("experimental.duo", &json!(false)));
+        assert!(!setting_allowed("experimental.duo", &json!("true")));
         for (key, value) in [("duo.architect", json!({ "model": "haiku", "path": "x.exe" })), ("duo.architect", json!("haiku")),
             ("duo.builder", json!({ "effort": "high" })), ("duo.fallback", json!({ "other": { "model": "x" } })),
             ("duo.maxCycles", json!("3")), ("duo.unknown", json!(1))] {

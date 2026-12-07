@@ -40,6 +40,7 @@ import { displayTitle } from '../lib/format';
 import { useActivityCenter } from './activityCenter';
 import { useQuota } from './quota';
 import { capLiveOutput } from '../lib/liveOutput';
+import { isDuoExperimentalEnabled } from '../lib/duo';
 
 /** Vista principal. Ajustes ya no es una vista: se superpone a la actual (`settingsOpen`). */
 export type View = 'chat' | 'projects';
@@ -58,8 +59,8 @@ export interface SendOptions {
   providerCommand?: boolean;
 }
 
-export type SettingsSection = 'appearance' | 'conversations' | 'agents' | 'duo' | 'context' | 'accounts' | 'statistics' | 'updates' | 'data';
-export const SETTINGS_SECTIONS: readonly SettingsSection[] = ['appearance', 'conversations', 'agents', 'duo', 'context', 'accounts', 'statistics', 'updates', 'data'];
+export type SettingsSection = 'appearance' | 'conversations' | 'agents' | 'duo' | 'context' | 'accounts' | 'statistics' | 'updates' | 'data' | 'experimental';
+export const SETTINGS_SECTIONS: readonly SettingsSection[] = ['appearance', 'conversations', 'agents', 'duo', 'context', 'accounts', 'statistics', 'updates', 'data', 'experimental'];
 /** Secciones de 0.5.1 que se fusionaron: los enlaces antiguos llevan a su nueva sección. */
 const LEGACY_SECTION: Record<string, SettingsSection> = { general: 'conversations', models: 'agents', usage: 'accounts', background: 'appearance' };
 
@@ -586,7 +587,10 @@ export const useStore = create<State>((set, get) => ({
   },
 
   setView(view, section) {
-    const nextSection = section ? asSection(section) : get().settingsSection;
+    const rawSection = section ? asSection(section) : get().settingsSection;
+    const nextSection = view === 'settings' && rawSection === 'duo' && !isDuoExperimentalEnabled(get().settings)
+      ? 'experimental'
+      : rawSection;
     if (view === 'settings') {
       // Abrir Ajustes no toca la vista: la conversación y su desplazamiento siguen detrás.
       const navigate = () => set({ settingsOpen: true, settingsSection: nextSection, navDrawer: false });

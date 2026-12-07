@@ -15,17 +15,19 @@ import { api } from '../../lib/ipc';
 import { duoRoles, useDuo } from '../../state/duo';
 import { useAgentCatalog } from '../../hooks/useAgentCatalog';
 import {
-  duoModality, modalityLabel, roleAgent, shortModel,
+  duoModality, isDuoExperimentalEnabled, modalityLabel, roleAgent, shortModel,
   type DuoModality, type DuoRole, type RoleResolution,
 } from '../../lib/duo';
 import type { Conversation } from '../../lib/types';
 
 export function useDuoEnabled(conv: Conversation): boolean {
-  return conv.workModes?.duo === 'on';
+  const experimental = useStore((s) => isDuoExperimentalEnabled(s.settings));
+  return experimental && conv.workModes?.duo === 'on';
 }
 
 export function setDuoEnabled(conv: Conversation, enabled: boolean) {
   const store = useStore.getState();
+  if (enabled && !isDuoExperimentalEnabled(store.settings)) return;
   useStore.setState({ conversations: store.conversations.map((c) => c.id === conv.id ? { ...c, workModes: { ...c.workModes, duo: enabled ? 'on' : 'off' } } : c) });
   void api.setConversationDuo(conv.id, enabled).catch((err) => store.toast(String(err), 'error'));
 }
@@ -39,6 +41,12 @@ export function duoChain(roles: Record<DuoRole, RoleResolution>, modality: DuoMo
 }
 
 export function DuoComposerControl({ conv, onFocus }: { conv: Conversation; onFocus: () => void }) {
+  const experimental = useStore((s) => isDuoExperimentalEnabled(s.settings));
+  if (!experimental) return null;
+  return <DuoComposerControlInner conv={conv} onFocus={onFocus} />;
+}
+
+function DuoComposerControlInner({ conv, onFocus }: { conv: Conversation; onFocus: () => void }) {
   useTr();
   const enabled = useDuoEnabled(conv);
   const settings = useStore((s) => s.settings);

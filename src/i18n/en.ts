@@ -2296,4 +2296,14 @@ export const EN: Record<string, string> = {
   'Claude Code no devolvió ventanas de cuota. El uso restante es desconocido.': 'Claude Code returned no quota windows. Remaining usage is unknown.',
   'Configurar': 'Configure',
   'No se pudo guardar la imagen de la herramienta.': 'Could not save the tool image.',
+  // 1.0.18 · Funciones experimentales (Modo Duo)
+  'Funciones experimentales': 'Experimental features',
+  'Activa funciones en evolución que permanecen desactivadas por defecto. Desactivarlas oculta sus controles sin borrar tus conversaciones, resultados ni ajustes guardados.': 'Enable evolving features that are off by default. Turning them off hides their controls without deleting your saved conversations, results, or settings.',
+  'Funciones disponibles': 'Available features',
+  'Coordina dos agentes por fases (planificación, construcción y revisión) dentro de una misma conversación. Cuando está activo aparece en el compositor y en Ajustes.': 'Coordinates two agents in phases (planning, building, and review) within a single conversation. When enabled, it appears in the composer and in Settings.',
+  'Habilitar Modo Duo': 'Enable Duo Mode',
+  'Configuración de Modo Duo': 'Duo Mode configuration',
+  'Elige la modalidad predeterminada y el proveedor, modelo y esfuerzo de cada fase.': 'Choose the default mode and the provider, model, and effort for each phase.',
+  'Abrir Duo Mode': 'Open Duo Mode',
+  'Activa Modo Duo en Ajustes → Funciones experimentales para iniciar una ejecución Duo.': 'Enable Duo Mode in Settings → Experimental features to start a Duo run.',
 };

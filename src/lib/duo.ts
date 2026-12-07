@@ -261,7 +261,14 @@ export const hasReviewer = (run: Pick<DuoRun, 'modality' | 'config'>) => run.mod
 
 // ---------- Ajustes ----------
 
+export const DUO_EXPERIMENTAL_KEY = 'experimental.duo' as const;
+
+export function isDuoExperimentalEnabled(settings: Settings): boolean {
+  return settings[DUO_EXPERIMENTAL_KEY] === true;
+}
+
 export const DUO_KEYS = {
+  experimental: DUO_EXPERIMENTAL_KEY,
   modality: 'duo.modality',
   approval: 'duo.approval',
   maxCycles: 'duo.maxCycles',

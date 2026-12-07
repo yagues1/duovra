@@ -10,6 +10,7 @@ import {
   Database,
   Download,
   ExternalLink,
+  FlaskConical,
   FolderOpen,
   KeyRound,
   MessagesSquare,
@@ -56,7 +57,9 @@ import { useClaudeQuota } from '../../hooks/useClaudeQuota';
 import { useTelemetryStatus, telemetryStateLabel } from '../../lib/telemetry';
 import { TelemetryPrivacyCard } from './TelemetryPrivacy';
 import { DuoSettings } from './DuoSettings';
+import { ExperimentalSettings } from './ExperimentalSettings';
 import { DuoGlyph } from '../duo/DuoGlyph';
+import { isDuoExperimentalEnabled } from '../../lib/duo';
 
 const REPO = 'https://github.com/yagues1/duovra';
 
@@ -71,6 +74,7 @@ const SECTIONS: { id: SettingsSection; label: string; group: string; icon: (size
   { id: 'statistics', get label() { return tr('Estadísticas'); }, get group() { return tr('Agentes'); }, icon: (n) => <Activity size={n} /> },
   { id: 'updates', get label() { return tr('Actualizaciones y avisos'); }, get group() { return tr('Sistema'); }, icon: (n) => <BellRing size={n} /> },
   { id: 'data', get label() { return tr('Datos y diagnóstico'); }, get group() { return tr('Sistema'); }, icon: (n) => <Database size={n} /> },
+  { id: 'experimental', get label() { return tr('Funciones experimentales'); }, get group() { return tr('Sistema'); }, icon: (n) => <FlaskConical size={n} /> },
 ];
 
 const FOCUSABLE = 'button:not(:disabled), [href], input:not(:disabled):not([type="hidden"]), select:not(:disabled), textarea:not(:disabled), summary, [tabindex]:not([tabindex="-1"])';
@@ -99,6 +103,9 @@ export function SettingsDialog({ intensity }: { intensity: Intensity }) {
 
 function SettingsFrame({ open, intensity }: { open: boolean; intensity: Intensity }) {
   const section = useStore((s) => s.settingsSection);
+  const duoExperimental = useStore((s) => isDuoExperimentalEnabled(s.settings));
+  const visibleSections = useMemo(() => SECTIONS.filter((s) => s.id !== 'duo' || duoExperimental), [duoExperimental]);
+  const activeSection: SettingsSection = section === 'duo' && !duoExperimental ? 'experimental' : section;
   const setView = useStore((s) => s.setView);
   const closeSettings = useStore((s) => s.closeSettings);
   const pulse = useStore((s) => s.savedPulse);
@@ -117,7 +124,7 @@ function SettingsFrame({ open, intensity }: { open: boolean; intensity: Intensit
     // Lo que queda detrás no debe gastar: las mascotas pausan su animación (mascot.css).
     document.documentElement.dataset.settingsOpen = '';
     el.showModal();
-    navRefs.current[useStore.getState().settingsSection]?.focus({ preventScroll: true });
+    navRefs.current[activeSection]?.focus({ preventScroll: true });
     return () => {
       delete document.documentElement.dataset.settingsOpen;
       if (el.open) el.close();
@@ -167,7 +174,7 @@ function SettingsFrame({ open, intensity }: { open: boolean; intensity: Intensit
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         if (!el.open || el.contains(document.activeElement)) return;
-        (body.current ?? navRefs.current[useStore.getState().settingsSection])?.focus({ preventScroll: true });
+        (body.current ?? navRefs.current[activeSection])?.focus({ preventScroll: true });
       });
     };
     el.addEventListener('focusout', onFocusOut);
@@ -179,20 +186,20 @@ function SettingsFrame({ open, intensity }: { open: boolean; intensity: Intensit
 
   useEffect(() => {
     body.current?.scrollTo({ top: 0 });
-  }, [section]);
+  }, [activeSection]);
 
   const go = (id: SettingsSection, focus = false) => {
     setView('settings', id);
     if (focus) navRefs.current[id]?.focus();
   };
   const onNavKey = (event: ReactKeyboardEvent) => {
-    const i = SECTIONS.findIndex((s) => s.id === section);
-    const next = event.key === 'ArrowDown' ? (i + 1) % SECTIONS.length
-      : event.key === 'ArrowUp' ? (i - 1 + SECTIONS.length) % SECTIONS.length
-      : event.key === 'Home' ? 0 : event.key === 'End' ? SECTIONS.length - 1 : -1;
+    const i = visibleSections.findIndex((s) => s.id === activeSection);
+    const next = event.key === 'ArrowDown' ? (i + 1) % visibleSections.length
+      : event.key === 'ArrowUp' ? (i - 1 + visibleSections.length) % visibleSections.length
+      : event.key === 'Home' ? 0 : event.key === 'End' ? visibleSections.length - 1 : -1;
     if (next < 0) return;
     event.preventDefault();
-    go(SECTIONS[next].id, true);
+    go(visibleSections[next].id, true);
   };
 
   // El <dialog> modal deja salir el foco tras el último control (en WebView2 acaba en el body), y una
@@ -221,7 +228,7 @@ function SettingsFrame({ open, intensity }: { open: boolean; intensity: Intensit
       }}
       className="settings-dialog"
       data-state={open ? 'open' : 'closed'}
-      data-section={section}
+      data-section={activeSection}
       data-peek={peek || undefined}
       aria-labelledby={peek ? undefined : `${uid}-title`}
       aria-label={peek ? tr('Vista previa del fondo') : undefined}
@@ -244,10 +251,10 @@ function SettingsFrame({ open, intensity }: { open: boolean; intensity: Intensit
         <nav className="settings-nav-col" aria-label={tr('Secciones de ajustes')}>
           <h1 id={`${uid}-title`} className="settings-nav-title">{tr('Ajustes')}</h1>
           <div className="settings-nav-list" role="tablist" aria-orientation="vertical" onKeyDown={onNavKey}>
-            {SECTIONS.map((s) => {
+            {visibleSections.map((s) => {
               const group = s.group !== lastGroup ? s.group : null;
               lastGroup = s.group;
-              const active = section === s.id;
+              const active = activeSection === s.id;
               return (
                 <div key={s.id} className="contents">
                   {group && <p className="settings-nav-group" aria-hidden>{group}</p>}
@@ -281,30 +288,31 @@ function SettingsFrame({ open, intensity }: { open: boolean; intensity: Intensit
             <X size={16} strokeWidth={1.8} />
           </button>
           <ActiveWork />
-          <div ref={body} className="settings-scroll" id={`${uid}-panel`} role="tabpanel" aria-labelledby={`${uid}-tab-${section}`} tabIndex={-1}>
+          <div ref={body} className="settings-scroll" id={`${uid}-panel`} role="tabpanel" aria-labelledby={`${uid}-tab-${activeSection}`} tabIndex={-1}>
             <AnimatePresence mode="wait" initial={false}>
               <motion.div
-                key={section}
+                key={activeSection}
                 className="settings-content"
                 initial={{ opacity: 0, y: 6 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -4 }}
                 transition={{ duration: 0.16 }}
               >
-                <ErrorBoundary area={SECTIONS.find((x) => x.id === section)?.label ?? tr('esta sección')} resetKey={section} compact>
-                  {section === 'appearance' && <Appearance effectiveIntensity={intensity} onPeek={showPreview} />}
-                  {section === 'conversations' && <Conversations />}
-                  {section === 'agents' && <Agents />}
-                  {section === 'duo' && <DuoSettings header={<Header title={tr('Duo Mode')} text={tr('Una solicitud, dos agentes. Elige quién planifica, construye y revisa; Duovra coordina cada fase en tu conversación.')} />} />}
-                  {section === 'context' && <ContextSettings header={<Header title={tr('Contexto y memoria')} text={tr('Cómo comparten Claude Code y Codex lo que ya sabe cada uno. Duovra decide el resto automáticamente.')} />} />}
-                  {section === 'accounts' && (
+                <ErrorBoundary area={visibleSections.find((x) => x.id === activeSection)?.label ?? tr('esta sección')} resetKey={activeSection} compact>
+                  {activeSection === 'appearance' && <Appearance effectiveIntensity={intensity} onPeek={showPreview} />}
+                  {activeSection === 'conversations' && <Conversations />}
+                  {activeSection === 'agents' && <Agents />}
+                  {activeSection === 'duo' && duoExperimental && <DuoSettings header={<Header title={tr('Duo Mode')} text={tr('Una solicitud, dos agentes. Elige quién planifica, construye y revisa; Duovra coordina cada fase en tu conversación.')} />} />}
+                  {activeSection === 'context' && <ContextSettings header={<Header title={tr('Contexto y memoria')} text={tr('Cómo comparten Claude Code y Codex lo que ya sabe cada uno. Duovra decide el resto automáticamente.')} />} />}
+                  {activeSection === 'accounts' && (
                     <>
                       <Accounts />
                     </>
                   )}
-                  {section === 'statistics' && <UsageDashboard />}
-                  {section === 'updates' && <Updates />}
-                  {section === 'data' && <DataSection />}
+                  {activeSection === 'statistics' && <UsageDashboard />}
+                  {activeSection === 'updates' && <Updates />}
+                  {activeSection === 'data' && <DataSection />}
+                  {activeSection === 'experimental' && <ExperimentalSettings header={<Header title={tr('Funciones experimentales')} text={tr('Activa funciones en evolución que permanecen desactivadas por defecto. Desactivarlas oculta sus controles sin borrar tus conversaciones, resultados ni ajustes guardados.')} />} />}
                 </ErrorBoundary>
               </motion.div>
             </AnimatePresence>

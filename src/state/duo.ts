@@ -10,7 +10,7 @@ import { trBackend } from '../i18n/backend';
 import { catalogModels, useStore } from './store';
 import { permissionsFor } from '../lib/permissions';
 import {
-  duoLimits, duoModality, isTerminal, resolveRole, roleAgent,
+  duoLimits, duoModality, isDuoExperimentalEnabled, isTerminal, resolveRole, roleAgent,
   type DuoAction, type DuoConfig, type DuoModality, type DuoRole, type DuoView, type RoleResolution,
 } from '../lib/duo';
 
@@ -87,6 +87,10 @@ export const useDuo = create<DuoStore>((set, get) => ({
 
   async start(conversationId, text, attachments) {
     const state = useStore.getState();
+    if (!isDuoExperimentalEnabled(state.settings)) {
+      state.toast(tr('Activa Modo Duo en Ajustes → Funciones experimentales para iniciar una ejecución Duo.'), 'error');
+      return false;
+    }
     const conv = state.conversations.find((c) => c.id === conversationId);
     if (!conv) return false;
     if (attachments.length) {

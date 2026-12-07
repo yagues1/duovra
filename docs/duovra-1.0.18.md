@@ -150,3 +150,14 @@ Nota técnica: en la primera medición se detectó que `content-visibility: auto
 - **Candidato nativo aislado para revisión manual:**
   - Carpeta: `Duovra-1.0.18/output/candidate-1.0.18/` (perfil `%APPDATA%\dev.duovra.studio.candidate.1018` y `%LOCALAPPDATA%\dev.duovra.studio.candidate.1018`, actualizador y telemetría inertes).
   - Artefactos verificados: `duovra-1.0.18-candidato.exe` (`ProductVersion=1.0.18`), `WebView2Loader.dll` (`sha256: 86545b66cdb0603bc26b626fb9ad610cb6e71f28d468f5ea66df23b03dda96d5`) y lanzador `abrir-candidato-1.0.18.ps1` (`alive=True`, apertura aislada de `studio.sqlite3` verificada).
+
+## Cierre de alcance y Modo Duo experimental (`experimental.duo`)
+
+- **Configuración experimental en Ajustes:** añadida la sección **Funciones experimentales** (`src/components/settings/ExperimentalSettings.tsx`, `src/components/settings/SettingsView.tsx`, `src/state/store.ts`) con interruptor para **Modo Duo** (`experimental.duo`, deshabilitado por defecto).
+- **Comportamiento deshabilitado/habilitado:** cuando está deshabilitado se ocultan el selector Duo en el compositor (`DuoComposerControl.tsx`), la pestaña **Duo Mode** en Ajustes (redirigiendo `settingsSection='duo'` a `'experimental'`) y los accesos para iniciar o relanzar ejecuciones Duo (`src/state/duo.ts`, `DuoCard.tsx`), manteniendo intactos Claude y Codex individuales, las configuraciones guardadas (`duo.*`, `workModes.duo`), las ejecuciones históricas consultables y los controles para pausar, terminar o detener ejecuciones activas (`Composer.tsx`, `DuoCard.tsx`, `ActivityCenter.tsx`).
+- **Validación focalizada y completa:**
+  - `npm --prefix Duovra-1.0.18 run typecheck`: OK (código 0).
+  - `npx vitest run` focalizado (`duoExperimental.test.tsx`, `duoStart.test.ts`, `duo.test.ts`, `i18n.test.ts`, `settingsSection.test.ts`, `dailyCorrections.test.tsx`, `composerSelection.test.ts`): **7 archivos, 64 pruebas en verde**.
+  - `npm --prefix Duovra-1.0.18 test`: **86 archivos, 562 pruebas en verde**.
+  - `cargo test --manifest-path Duovra-1.0.18/src-tauri/Cargo.toml --lib --locked qa_isolation`: **9 passed; 0 failed**.
+- **Candidato nativo aislado actualizado:** compilado en modo `--debug --no-bundle` con `output/candidate-1.0.18/candidate.tauri.conf.json` (`dev.duovra.studio.candidate.1018`); actualizado `Duovra-1.0.18/output/candidate-1.0.18/duovra-1.0.18-candidato.exe` (`ProductVersion=1.0.18`, `442297124` bytes, `sha256: 8339f66498bf1c441af4f9cc978707408b9bd1678de6980e83c91194e3b482fc`) junto a `WebView2Loader.dll` (`sha256: 86545b66cdb0603bc26b626fb9ad610cb6e71f28d468f5ea66df23b03dda96d5`).

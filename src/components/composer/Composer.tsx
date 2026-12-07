@@ -411,7 +411,7 @@ export const Composer = memo(function Composer({ conv, attachments, setAttachmen
     : primaryAction({ running: busy, queuePending, hasDraft, canSend, stopping });
   // Menú del botón principal durante una ejecución con borrador: intervenir, encolar o interrumpir y continuar.
   const primaryLabel = persistencePending ? tr('Guardando resultado…') : primary.action === 'cancel'
-    ? stopping ? tr('Cancelando…') : duoOn && duoActive ? tr('Detener Duo') : tr('Cancelar ejecución')
+    ? stopping ? tr('Cancelando…') : duoActive ? tr('Detener Duo') : tr('Cancelar ejecución')
     : duoOn && !armed && duoActive ? tr('Añadir instrucción a Duo') : duoOn && !armed ? tr('Iniciar Duo')
     : armed ? tr('Ejecutar {command}', { command: armed.name })
     : primary.action === 'queue' ? tr('Añadir a la cola') : replying ? tr('Enviar los cambios del plan') : tr('Enviar mensaje');
@@ -422,7 +422,7 @@ export const Composer = memo(function Composer({ conv, attachments, setAttachmen
     if (primary.disabled || cancelling.current || Date.now() - lastSubmit.current < CANCEL_ARM_MS) return;
     cancelling.current = true;
     // Con Duo, detener afecta a toda la ejecución (y a su fase activa), no solo al turno.
-    const stop = duoOn && duoActive ? useDuo.getState().act(duoActive.run.id, { kind: 'cancel' }) : cancel(conv.id);
+    const stop = duoActive ? useDuo.getState().act(duoActive.run.id, { kind: 'cancel' }) : cancel(conv.id);
     void stop.finally(() => { cancelling.current = false; });
   };
 

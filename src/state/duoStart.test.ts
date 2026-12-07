@@ -29,7 +29,7 @@ describe('Inicio de Duo en un chat provisional', () => {
     useStore.setState({
       projects: [{ id: 'p1', name: 'Demo', path: 'C:\\demo', createdAt: 1, updatedAt: 1 }],
       conversations: [conv('c1')], activeProjectId: 'p1', activeConversationId: 'c1', view: 'chat', settingsOpen: false,
-      messages: {}, runs: {}, queues: {}, prefs: {}, settings: {},
+      messages: {}, runs: {}, queues: {}, prefs: {}, settings: { 'experimental.duo': true },
       catalogs: {
         claude: { models: [model('opus', 'Opus 5.5')] } as never,
         codex: { models: [model('gpt-6.2-sol', 'GPT-6.2-Sol', { isDefault: true })] } as never,
@@ -51,7 +51,7 @@ describe('Inicio de Duo en un chat provisional', () => {
 
   it('si el backend rechaza el inicio, el chat sigue provisional', async () => {
     useStore.setState({
-      conversations: [conv('c1')], activeConversationId: 'c1', settings: {},
+      conversations: [conv('c1')], activeConversationId: 'c1', settings: { 'experimental.duo': true },
       catalogs: {
         claude: { models: [model('opus', 'Opus 5.5')] } as never,
         codex: { models: [model('gpt-6.2-sol', 'GPT-6.2-Sol', { isDefault: true })] } as never,
@@ -60,6 +60,25 @@ describe('Inicio de Duo en un chat provisional', () => {
     vi.spyOn(api, 'duoStart').mockRejectedValue(new Error('no'));
     vi.spyOn(useStore.getState(), 'toast').mockImplementation(() => undefined);
     expect(await useDuo.getState().start('c1', 'x', [])).toBe(false);
+    expect(useStore.getState().conversations[0].started).toBe(false);
+  });
+
+  it('con Duo experimental desactivado no inicia ejecuciones y conserva el chat provisional', async () => {
+    useStore.setState({
+      projects: [{ id: 'p1', name: 'Demo', path: 'C:\\demo', createdAt: 1, updatedAt: 1 }],
+      conversations: [conv('c1')], activeProjectId: 'p1', activeConversationId: 'c1',
+      settings: {},
+      catalogs: {
+        claude: { models: [model('opus', 'Opus 5.5')] } as never,
+        codex: { models: [model('gpt-6.2-sol', 'GPT-6.2-Sol', { isDefault: true })] } as never,
+      },
+    });
+    const duoStart = vi.spyOn(api, 'duoStart');
+    const toast = vi.spyOn(useStore.getState(), 'toast').mockImplementation(() => undefined);
+
+    expect(await useDuo.getState().start('c1', 'Crea hola.txt', [])).toBe(false);
+    expect(duoStart).not.toHaveBeenCalled();
+    expect(toast).toHaveBeenCalledOnce();
     expect(useStore.getState().conversations[0].started).toBe(false);
   });
 });

@@ -14,8 +14,9 @@ import { tr, useTr } from '../../i18n';
 import { trBackend } from '../../i18n/backend';
 import { effortLabel, fmtDuration, fmtTokens } from '../../lib/format';
 import { useDuo } from '../../state/duo';
+import { useStore } from '../../state/store';
 import {
-  canContinue, hasReviewer, duoReviewStatus, duoVerification, goalCounts, goalLabel, goalOf, isRunning, isTerminal, levelLabel, modalityLabel, phaseLabel, severityLabel, stages, stateLabel, stateTone,
+  canContinue, hasReviewer, duoReviewStatus, duoVerification, goalCounts, goalLabel, goalOf, isDuoExperimentalEnabled, isRunning, isTerminal, levelLabel, modalityLabel, phaseLabel, severityLabel, stages, stateLabel, stateTone,
   testResultLabel,
   type DuoPhase, type DuoReview, type DuoView,
 } from '../../lib/duo';
@@ -55,6 +56,7 @@ export const DuoCard = memo(function DuoCard({ view }: { view: DuoView }) {
   useTr();
   const { run, phases } = view;
   const act = useDuo((s) => s.act);
+  const duoExperimental = useStore((s) => isDuoExperimentalEnabled(s.settings));
   const [busy, setBusy] = useState(false);
   const [details, setDetails] = useState<'plan' | 'result' | null>(null);
   const [changes, setChanges] = useState<string | null>(null);
@@ -85,8 +87,8 @@ export const DuoCard = memo(function DuoCard({ view }: { view: DuoView }) {
     }
   };
   const built = phases.some((p) => (p.kind === 'build' || p.kind === 'fix') && p.status === 'done');
-  const canRereview = hasReviewer(run) && (run.state === 'incomplete' || run.state === 'completedWithNotes' || run.state === 'awaitingIntervention' || run.state === 'paused') && built;
-  const continuable = built && canContinue(run.summary, run.state);
+  const canRereview = (duoExperimental || active) && hasReviewer(run) && (run.state === 'incomplete' || run.state === 'completedWithNotes' || run.state === 'awaitingIntervention' || run.state === 'paused') && built;
+  const continuable = duoExperimental && built && canContinue(run.summary, run.state);
   const objective = run.plan?.objective || run.summary?.objective || run.request;
   const verification = duoReviewStatus(view);
   const goal = run.summary ? (goalOf(run.summary) === 'met' && duoVerification(view).tone !== 'ok' ? 'pending' : goalOf(run.summary)) : null;
