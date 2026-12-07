@@ -82,6 +82,11 @@
 
 }
 .mp-list { display: flex; flex-direction: column; gap: 1px; }
+/* Orchestrator de Google: grupo propio del selector, separado por un filete con el tono del proveedor. */
+.mp-group { display: flex; flex-direction: column; gap: 1px; margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--line-subtle, rgb(255 255 255 / .06)); }
+.mp-subhead { display: flex; align-items: center; gap: 6px; padding: 6px 10px 3px; color: var(--text-tertiary); font-size: 11px; font-weight: 550; }
+.mp-subhead::before { content: ''; width: 6px; height: 6px; border-radius: 2px; transform: rotate(45deg); background: var(--agent-google); box-shadow: 0 0 8px rgb(var(--agent-google-rgb) / .45); }
+.mp-orchestrator { color: rgb(var(--agent-google-rgb) / .9); }
 .mp-scroll { max-height: min(46vh, 360px); overflow-y: auto; }
 .mp-model,
 .mp-more,

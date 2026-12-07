@@ -28,9 +28,10 @@ type Personality = {
 const PERSONALITY: Record<AgentId, Personality> = {
   // Curiosidad: muelles blandos, mirada errante, inclinación de cabeza.
   claude: { k: 115, c: 15, gazeK: 300, gazeC: 19, breath: 3.9, breathAmp: 1, sway: 1.25, tilt: 1.3, wander: 1.35, blink: [2.4, 5.6], double: .22, saccade: [.7, 2.2] },
+  // Coordinación (Nexo): muelles intermedios, respiración pausada y mirada que alterna entre dos
+  // puntos (planificador y ejecutor) en lugar de errar o ir a rejilla.
+  google: { k: 160, c: 20, gazeK: 420, gazeC: 25, breath: 3.6, breathAmp: .85, sway: .8, tilt: .95, wander: 1, blink: [2.8, 6], double: .14, saccade: [.6, 1.9] },
   // Precisión: muelles firmes, sacádicos rápidos, mirada «a rejilla».
-  // Provisional hasta que exista la mascota de Google (Bloque B): reutiliza el temperamento de Codex.
-  google: { k: 210, c: 25, gazeK: 520, gazeC: 30, breath: 3.2, breathAmp: .75, sway: .55, tilt: .7, wander: .8, blink: [3, 6.4], double: .1, saccade: [.45, 1.5] },
   codex: { k: 210, c: 25, gazeK: 520, gazeC: 30, breath: 3.2, breathAmp: .75, sway: .55, tilt: .7, wander: .8, blink: [3, 6.4], double: .1, saccade: [.45, 1.5] },
 };
 
@@ -283,6 +284,8 @@ export class Brain {
         const w = P.wander * iw;
         let x = rand(-.7, .7) * w, y = rand(-.45, .35) * w;
         if (this.agent === 'codex') { x = Math.round(x * 3) / 3; y = Math.round(y * 3) / 3; }
+        // Nexo alterna la mirada entre dos focos, a izquierda y derecha, como sus dos núcleos.
+        else if (this.agent === 'google') { x = (x >= 0 ? .45 : -.45) * w; y = y * .5; }
         this.wander = { x, y };
       }
       this.micro = { x: rand(-.05, .05), y: rand(-.04, .04) };

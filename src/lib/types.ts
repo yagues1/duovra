@@ -293,7 +293,13 @@ export interface ModelInfo {
   /** Ventana de contexto, solo si el proveedor la informa en el catálogo. */
   contextWindow?: number | null;
   /** Rasgos declarados por el proveedor; ausentes cuando no los comunica. */
-  traits?: Partial<Record<'effort' | 'adaptiveThinking' | 'autoMode' | 'thinkingOff', boolean>> & { multiAgent?: string | null };
+  traits?: Partial<Record<'effort' | 'adaptiveThinking' | 'autoMode' | 'thinkingOff', boolean>> & {
+    multiAgent?: string | null;
+    /** Google Orchestrator: planificador (preset) y ejecutor predeterminado documentado. */
+    orchestrator?: { planner?: string | null; executor?: string | null };
+  };
+  /** Grupo del catálogo de Google: `gemini`, `orchestrator` o `partner` (modelos de terceros vía agy). */
+  group?: 'gemini' | 'orchestrator' | 'partner' | null;
 }
 
 export interface ModelCatalog {

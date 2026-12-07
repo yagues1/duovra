@@ -20,8 +20,14 @@ interface CodexQuota {
   generation: number;
 }
 
+/** Cuota de Google (`agy usage --json`): lectura explícita, sin turnos. Se conserva durante el refresco. */
+interface GoogleQuota { data: Record<string, unknown> | null; error: string | null; loading: boolean }
+
 interface QuotaStore {
   codex: CodexQuota;
+  google: GoogleQuota;
+  refreshGoogle: (manual?: boolean) => Promise<void>;
+  publishGoogle: (data: unknown) => void;
   claude: { accountId: string | null; loading: boolean; status: string | null; epoch: number };
   /** `manual` (botón) ignora el backoff del backend y muestra el giro; la lectura automática no. */
   refreshClaude: (manual?: boolean) => Promise<void>;
@@ -67,8 +73,32 @@ function codexReading(current: CodexQuota, data: Record<string, unknown>, offici
   };
 }
 
+let googlePending: Promise<void> | null = null;
+
 export const useQuota = create<QuotaStore>((set, get) => ({
   codex: EMPTY,
+  google: { data: null, error: null, loading: false },
+  refreshGoogle(manual = false) {
+    if (googlePending) return googlePending;
+    // In-place: los datos anteriores siguen visibles mientras se consulta (tarjeta de tamaño estable).
+    set((s) => ({ google: { ...s.google, loading: true, error: null } }));
+    const started = Date.now();
+    googlePending = (async () => {
+      try {
+        const data = await api.googleQuotaRefresh();
+        if (manual) await new Promise((resolve) => setTimeout(resolve, Math.max(0, MIN_SPIN_MS - (Date.now() - started))));
+        set({ google: { data, error: null, loading: false } });
+      } catch (e) {
+        set((s) => ({ google: { ...s.google, loading: false, error: errorText(e) } }));
+      } finally {
+        googlePending = null;
+      }
+    })();
+    return googlePending;
+  },
+  publishGoogle(data) {
+    if (data && typeof data === 'object') set((s) => ({ google: { ...s.google, data: data as Record<string, unknown>, error: null } }));
+  },
   claude: { accountId: null, loading: false, status: null, epoch: 0 },
   async refreshClaude(manual = false) {
     const { useStore } = await import('./store');

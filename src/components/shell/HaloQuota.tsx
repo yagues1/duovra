@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useStore, accountSelectionPending } from '../../state/store';
 import { useClaudeQuota as useSharedClaudeQuota } from '../../hooks/useClaudeQuota';
 import { useQuota } from '../../state/quota';
-import { codexWindows, summarize, quotaTone, windowLabel, formatQuotaPercent, type QuotaSummary, type QuotaWindowView } from '../../lib/quota';
+import { codexWindows, googleWindows, summarize, quotaTone, windowLabel, formatQuotaPercent, type QuotaSummary, type QuotaWindowView } from '../../lib/quota';
 import type { AgentId } from '../../lib/types';
 import { PROVIDERS } from '../../lib/providers';
 import { besideDock } from '../activity/ActivityCenter';
@@ -21,10 +21,13 @@ export function QuotaOrbs() {
   useTr();
   const claude = useClaudeQuota();
   const codex = useCodexQuota();
+  const google = useGoogleQuota();
+  const googleInstalled = useStore((s) => !!s.detection?.find((d) => d.agent === 'google')?.installed);
   return (
     <div className="dock-quota" role="group" aria-label={tr('Cuota restante')}>
       <HaloOrb agent="claude" summary={claude.summary} detail={claude} />
       <HaloOrb agent="codex" summary={codex.summary} detail={codex} />
+      {googleInstalled && <HaloOrb agent="google" summary={google.summary} detail={google} />}
     </div>
   );
 }
@@ -70,6 +73,32 @@ function useCodexQuota(): Detail {
       refreshing: codex.loading,
     };
   }, [codex, active, switching, refreshCodex, locale]);
+}
+
+/** Google: una lectura al iniciar si la CLI está instalada; después, manual o al abrir Ajustes. */
+export function useGoogleQuota(): Detail {
+  const ready = useStore((s) => s.ready);
+  const installed = useStore((s) => !!s.detection?.find((d) => d.agent === 'google')?.installed);
+  const google = useQuota((s) => s.google);
+  const refreshGoogle = useQuota((s) => s.refreshGoogle);
+  useEffect(() => {
+    if (!ready || !installed) return;
+    const current = useQuota.getState().google;
+    if (current.data || current.loading) return;
+    void refreshGoogle();
+  }, [ready, installed, refreshGoogle]);
+  const locale = useLocale();
+  return useMemo(() => {
+    const windows = googleWindows(google.data);
+    return {
+      summary: summarize(windows, { loading: google.loading && !google.data, error: !!google.error, now: Date.now() }),
+      error: google.error,
+      note: google.data && !windows.length ? tr('Google no informa ventanas de uso para esta sesión.') : null,
+      refresh: () => void refreshGoogle(true),
+      refreshing: google.loading,
+    };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [google, refreshGoogle, locale]);
 }
 
 const fmtPct = formatQuotaPercent;

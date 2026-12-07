@@ -72,7 +72,9 @@ pub fn iso_ms(text: &str) -> Option<i64> {
 
 impl Studio {
     fn import_config_dir(&self, target: &ImportTarget) -> Result<Option<String>> {
-        crate::provider::Provider::runnable(&target.agent)?;
+        if crate::provider::Provider::runnable(&target.agent)? == crate::provider::Provider::Google {
+            anyhow::bail!("La importación de conversaciones de Google no está disponible en esta versión.");
+        }
         match &target.account_id {
             None => Ok(None),
             Some(id) => {

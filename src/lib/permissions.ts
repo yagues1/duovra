@@ -30,6 +30,16 @@ export const CLAUDE_MODES = ['manual', 'dontAsk', 'acceptEdits', 'auto', 'bypass
 /** `SandboxMode` y `AskForApproval` (simple) del protocolo app-server de Codex (0.169). */
 export const CODEX_SANDBOXES = ['read-only', 'workspace-write', 'danger-full-access'] as const;
 export const CODEX_APPROVALS = ['untrusted', 'on-request', 'never'] as const;
+/** Perfiles de Google (Antigravity CLI): reglas `deny` y `--mode` por turno; sin aprobaciones interactivas. */
+export const GOOGLE_MODES = ['readOnly', 'acceptEdits', 'auto'] as const;
+
+export function googleModes(): PermissionOption[] {
+  return [
+    { value: 'readOnly', label: tr('Solo lectura'), description: tr('Lee el proyecto; Antigravity deniega escrituras, comandos, MCP y URLs.'), risk: 'safe' },
+    { value: 'acceptEdits', label: tr('Aceptar ediciones'), description: tr('Edita archivos del proyecto; los comandos y MCP se deniegan.'), risk: 'reduced' },
+    { value: 'auto', label: tr('Automático'), description: tr('Antigravity decide qué acciones aprueba, incluidos comandos.'), risk: 'danger', confirm: true },
+  ];
+}
 
 export function claudeModes(): PermissionOption[] {
   return [
@@ -62,12 +72,14 @@ const pick = <T extends readonly string[]>(allowed: T, ...values: unknown[]): T[
 
 /** Ajustes globales de Duovra como valores iniciales (nunca la configuración de las CLIs). */
 export function globalPermissions(agent: AgentId, settings: Settings): Permissions {
-  return agent === 'claude'
-    ? { mode: pick(CLAUDE_MODES, settings['claude.permissionMode']) ?? 'manual' }
-    : {
-        sandbox: pick(CODEX_SANDBOXES, settings['codex.sandbox']) ?? 'workspace-write',
-        approval: pick(CODEX_APPROVALS, settings['codex.approvalPolicy']) ?? 'on-request',
-      };
+  switch (agent) {
+    case 'claude': return { mode: pick(CLAUDE_MODES, settings['claude.permissionMode']) ?? 'manual' };
+    case 'google': return { mode: pick(GOOGLE_MODES, settings['google.permissionMode']) ?? 'acceptEdits' };
+    case 'codex': return {
+      sandbox: pick(CODEX_SANDBOXES, settings['codex.sandbox']) ?? 'workspace-write',
+      approval: pick(CODEX_APPROVALS, settings['codex.approvalPolicy']) ?? 'on-request',
+    };
+  }
 }
 
 /** Permisos de la conversación para un agente: los suyos guardados o, si no hay, los globales. */
@@ -75,9 +87,11 @@ export function permissionsFor(conv: Conversation | undefined, agent: AgentId, s
   const base = globalPermissions(agent, settings);
   const saved = conv?.permissionPrefs?.[agent];
   if (!saved) return base;
-  return agent === 'claude'
-    ? { mode: pick(CLAUDE_MODES, saved.mode) ?? base.mode }
-    : { sandbox: pick(CODEX_SANDBOXES, saved.sandbox) ?? base.sandbox, approval: pick(CODEX_APPROVALS, saved.approval) ?? base.approval };
+  switch (agent) {
+    case 'claude': return { mode: pick(CLAUDE_MODES, saved.mode) ?? base.mode };
+    case 'google': return { mode: pick(GOOGLE_MODES, saved.mode) ?? base.mode };
+    case 'codex': return { sandbox: pick(CODEX_SANDBOXES, saved.sandbox) ?? base.sandbox, approval: pick(CODEX_APPROVALS, saved.approval) ?? base.approval };
+  }
 }
 
 const order: Risk[] = ['safe', 'reduced', 'danger'];
@@ -85,6 +99,7 @@ const max = (a: Risk, b: Risk): Risk => (order.indexOf(a) >= order.indexOf(b) ? 
 
 export function riskOf(agent: AgentId, p: Permissions): Risk {
   if (agent === 'claude') return claudeModes().find((o) => o.value === p.mode)?.risk ?? 'safe';
+  if (agent === 'google') return googleModes().find((o) => o.value === p.mode)?.risk ?? 'safe';
   const sandbox = codexSandboxes().find((o) => o.value === p.sandbox)?.risk ?? 'safe';
   const approval = codexApprovals().find((o) => o.value === p.approval)?.risk ?? 'safe';
   return max(sandbox, approval);
@@ -92,12 +107,17 @@ export function riskOf(agent: AgentId, p: Permissions): Risk {
 
 /** Más restrictivo que el predeterminado (solo lectura, planificar, no preguntar). */
 export function isRestricted(agent: AgentId, p: Permissions): boolean {
-  return agent === 'claude' ? p.mode === 'plan' || p.mode === 'dontAsk' : p.sandbox === 'read-only' || p.approval === 'untrusted';
+  switch (agent) {
+    case 'claude': return p.mode === 'plan' || p.mode === 'dontAsk';
+    case 'google': return p.mode === 'readOnly';
+    case 'codex': return p.sandbox === 'read-only' || p.approval === 'untrusted';
+  }
 }
 
 /** Texto corto del estado activo, para tooltip, lector de pantalla y la cola. */
 export function permissionSummary(agent: AgentId, p: Permissions): string {
   if (agent === 'claude') return claudeModes().find((o) => o.value === p.mode)?.label ?? tr('Manual');
+  if (agent === 'google') return googleModes().find((o) => o.value === p.mode)?.label ?? tr('Aceptar ediciones');
   const sandbox = codexSandboxes().find((o) => o.value === p.sandbox)?.label ?? '';
   const approval = codexApprovals().find((o) => o.value === p.approval)?.label ?? '';
   return `${sandbox} · ${approval}`;

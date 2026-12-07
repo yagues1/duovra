@@ -42,9 +42,20 @@
   --success: #94d6ad;
   --danger: #f39ca7;
   --warning: #e8bf7f;
+  /* Identidad de proveedor (1.0.19): un único origen para acentos, brillos, insignias, mascotas y
+     series. `-rgb` alimenta los resplandores; `AGENT_COLORS` (mascotas) replica estos valores y un
+     test comprueba que coinciden. Google: violeta azulado, lejos del ámbar de Claude, del cian de
+     Codex y de los estados éxito/aviso/peligro. Los matices de acento no cambian estos tonos. */
   --agent-claude: #eba37e;
+  --agent-claude-rgb: 244 176 143;
   --agent-codex: #83d4e1;
-  --agent-google: #9ea8f0;
+  --agent-codex-rgb: 98 224 240;
+  --agent-google: #a79ff6;
+  --agent-google-rgb: 167 159 246;
+  --agent-google-deep: #6c62cf;
+  --series-claude: #d0703f;
+  --series-codex: #2b9fb8;
+  --series-google: #8b7fe6;
   --focus-outline-width: 2px;
   --shadow-pop: 0 14px 34px -10px rgb(0 0 0 / .8), 0 2px 6px -2px rgb(0 0 0 / .6);
   --shadow-float: var(--shadow-pop);

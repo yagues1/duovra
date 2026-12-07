@@ -7,6 +7,7 @@ import type { AgentId } from '../../lib/types';
  *
  * - Claude Code: indicador de terminal «›_» (es una CLI), en tono cálido.
  * - Codex: llaves «{ }», en tono aguamarina.
+ * - Google: rombo facetado con nodo (geometría de Nexo), en violeta azulado.
  */
 export function AgentGlyph({ agent, size = 26, active = false }: { agent: AgentId; size?: number; active?: boolean }) {
   return (
@@ -16,6 +17,12 @@ export function AgentGlyph({ agent, size = 26, active = false }: { agent: AgentI
           <>
             <path d="M5 7.5l4.5 4.5L5 16.5" />
             <path d="M12.5 17h6.5" />
+          </>
+        ) : agent === 'google' ? (
+          <>
+            {/* Nexo: rombo facetado con un nodo central (propio, no es el logotipo de Google). */}
+            <path d="M12 3.5l7 8.5-7 8.5-7-8.5z" />
+            <path d="M12 8.5v7M9 12h6" />
           </>
         ) : (
           <>

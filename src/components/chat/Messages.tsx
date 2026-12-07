@@ -26,6 +26,7 @@ import { openSessionDialog } from '../sessions/SessionDialogHost';
 import { DuoGlyph } from '../duo/DuoGlyph';
 import { phaseLabel, roleLabel } from '../../lib/duo';
 import { useDuo } from '../../state/duo';
+import { PROVIDERS } from '../../lib/providers';
 
 /**
  * Entrada de un mensaje nuevo: sube 8 px y aparece. Solo los mensajes recién creados se animan: al
@@ -113,7 +114,7 @@ function DuoTransfer({ m, root }: { m: Message; root: string }) {
   // Las transferencias internas se consultan desde «Contexto transferido» en Ver resultado.
   // La solicitud y las respuestas de los agentes permanecen visibles.
   if (!original && !shown) return null;
-  const to = m.agent === 'codex' ? 'Codex' : 'Claude Code';
+  const to = PROVIDERS[m.agent ?? 'claude'].name;
   const sent = (
     <>
       <button type="button" className="duo-link" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>

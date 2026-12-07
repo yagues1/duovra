@@ -11,6 +11,7 @@ pub mod claude;
 pub mod claude_quota;
 mod protocol;
 pub mod codex;
+pub mod google;
 pub mod context;
 mod insights;
 pub mod interact;
@@ -51,8 +52,8 @@ fn analytics_model(agent: &str, model: &str) -> AnalyticsModel {
     AnalyticsModel::Other
 }
 
-/// Proveedores con adaptador (ver `crate::provider`). Google se añade al registro en el Bloque B.
-pub const AGENTS: [&str; 2] = crate::provider::RUNNABLE_IDS;
+/// Proveedores con adaptador (ver `crate::provider`): Claude Code, Codex y Google (Antigravity CLI).
+pub const AGENTS: [&str; 3] = crate::provider::RUNNABLE_IDS;
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -151,6 +152,12 @@ impl Permissions {
                 check(&self.sandbox, &CODEX_SANDBOXES, "Sandbox de Codex")?;
                 check(&self.approval, &CODEX_APPROVALS, "Política de aprobación de Codex")
             }
+            "google" => {
+                if self.sandbox.is_some() || self.approval.is_some() {
+                    bail!("Google no usa sandbox ni política de aprobación de Codex.");
+                }
+                check(&self.mode, &google::GOOGLE_PERMISSION_MODES, "Perfil de permisos de Google")
+            }
             other => crate::provider::Provider::runnable(other).map(|_| ()),
         }
     }
@@ -234,8 +241,8 @@ impl SendRequest {
         if self.purpose.is_none() { return; }
         self.permissions = Some(match self.agent.as_str() {
             "claude" => Permissions { mode: Some("manual".into()), ..Default::default() },
-            // Google no tiene adaptador: `validate` ya lo rechaza; no se inventan permisos de Codex.
-            "google" => Permissions::default(),
+            // Solo lectura de Google: reglas `deny` para escritura, comandos, MCP y URLs.
+            "google" => Permissions { mode: Some("readOnly".into()), ..Default::default() },
             _ => Permissions { sandbox: Some("read-only".into()), approval: Some("never".into()), ..Default::default() },
         });
     }
@@ -348,6 +355,10 @@ pub enum Control {
     },
     Claude {
         stdin: UnboundedSender<String>,
+        kill: Option<tokio::sync::oneshot::Sender<()>>,
+    },
+    /// Antigravity CLI: sin interrupción por protocolo verificada en inferencia; se termina el árbol.
+    Google {
         kill: Option<tokio::sync::oneshot::Sender<()>>,
     },
 }
@@ -572,7 +583,7 @@ impl Studio {
                 approval: Some(self.permission(chosen.approval.as_ref(), "codex.approvalPolicy", "on-request")),
                 ..Default::default()
             },
-            Provider::Google => unreachable!("runnable() rechaza Google"),
+            Provider::Google => Permissions { mode: Some(self.permission(chosen.mode.as_ref(), "google.permissionMode", google::GOOGLE_DEFAULT_PERMISSION)), ..Default::default() },
         };
         effective.validate(&request.agent)?;
         request.permissions = Some(effective);
@@ -869,7 +880,7 @@ impl Studio {
             let result = match Provider::runnable(&agent) {
                 Ok(Provider::Codex) => codex::execute(studio.clone(), job).await,
                 Ok(Provider::Claude) => claude::execute(studio.clone(), job).await,
-                Ok(Provider::Google) => unreachable!("runnable() rechaza Google"),
+                Ok(Provider::Google) => google::execute(studio.clone(), job).await,
                 Err(e) => Err(e),
             };
             if let Err(e) = result {
@@ -1140,11 +1151,13 @@ impl Studio {
         enum Action {
             Codex(Arc<codex::CodexServer>, String, Option<String>),
             Claude(UnboundedSender<String>),
+            Google,
             None,
         }
         let action = match &*run.control.lock() {
             Control::Codex { server, thread_id, turn_id } => Action::Codex(server.clone(), thread_id.clone(), turn_id.clone()),
             Control::Claude { stdin, .. } => Action::Claude(stdin.clone()),
+            Control::Google { .. } => Action::Google,
             Control::None => Action::None,
         };
         match action {
@@ -1153,6 +1166,13 @@ impl Studio {
             }
             Action::Codex(_, _, None) | Action::None => {
                 // Todavía no hay turno: el adaptador comprobará la bandera antes de empezarlo.
+            }
+            Action::Google => {
+                // Cancelación limpia: se termina el árbol de procesos de `agy` (Job Object) y el
+                // adaptador cierra el turno como interrumpido.
+                if let Control::Google { kill } = &mut *run.control.lock() {
+                    if let Some(k) = kill.take() { let _ = k.send(()); }
+                }
             }
             Action::Claude(stdin) => {
                 let req = json!({ "type": "control_request", "request_id": new_id(), "request": { "subtype": "interrupt" } });
@@ -1343,10 +1363,13 @@ impl Studio {
         self.claude_quota.invalidate();
         let runs: Vec<Arc<Run>> = self.runs.lock().values().cloned().collect();
         for run in runs {
-            if let Control::Claude { kill, .. } = &mut *run.control.lock() {
-                if let Some(k) = kill.take() {
-                    let _ = k.send(());
+            match &mut *run.control.lock() {
+                Control::Claude { kill, .. } | Control::Google { kill } => {
+                    if let Some(k) = kill.take() {
+                        let _ = k.send(());
+                    }
                 }
+                Control::Codex { .. } | Control::None => {}
             }
         }
     }

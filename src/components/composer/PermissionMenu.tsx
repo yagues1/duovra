@@ -5,9 +5,10 @@ import {
 } from 'lucide-react';
 import type { AgentId } from '../../lib/types';
 import {
-  claudeModes, codexApprovals, codexSandboxes, isRestricted, permissionSummary, riskOf, type PermissionOption, type Permissions, type Risk,
+  claudeModes, codexApprovals, codexSandboxes, googleModes, isRestricted, permissionSummary, riskOf, type PermissionOption, type Permissions, type Risk,
 } from '../../lib/permissions';
 import { tr } from '../../i18n';
+import { PROVIDERS } from '../../lib/providers';
 
 const OPTION_ICON: Record<string, LucideIcon> = {
   manual: Hand,
@@ -17,6 +18,7 @@ const OPTION_ICON: Record<string, LucideIcon> = {
   auto: Sparkles,
   bypassPermissions: ShieldOff,
   'read-only': Eye,
+  readOnly: Eye,
   'workspace-write': FolderPen,
   'danger-full-access': HardDrive,
   untrusted: ShieldCheck,
@@ -77,7 +79,7 @@ export function PermissionMenu({ agent, value, suggested, busy, open, onChange }
           <strong>{pending.option.label}</strong>: {pending.option.description}
           {' '}{fullAuto
             ? tr('Combinado con la otra opción, Codex actuará sin sandbox y sin pedir aprobación.')
-            : tr('Solo afecta a esta conversación con {agent}, desde el próximo mensaje.', { agent: agent === 'claude' ? 'Claude Code' : 'Codex' })}
+            : tr('Solo afecta a esta conversación con {agent}, desde el próximo mensaje.', { agent: PROVIDERS[agent].name })}
         </p>
         <div className="perm-confirm-actions">
           <button type="button" role="menuitem" tabIndex={-1} className="btn" onClick={() => setPending(null)}>{tr('Cancelar')}</button>
@@ -141,6 +143,8 @@ export function PermissionMenu({ agent, value, suggested, busy, open, onChange }
       ))}
       {agent === 'claude'
         ? group(tr('Permisos de Claude Code'), 'mode', claudeModes())
+        : agent === 'google'
+        ? group(tr('Permisos de Google'), 'mode', googleModes())
         : (
           <>
             {group(tr('Sandbox · qué puede tocar'), 'sandbox', codexSandboxes())}
@@ -150,6 +154,8 @@ export function PermissionMenu({ agent, value, suggested, busy, open, onChange }
       <div className="perm-foot" role="note">
         {busy
           ? tr('La ejecución en curso conserva sus permisos. El cambio se aplica al próximo mensaje.')
+          : agent === 'google'
+          ? tr('Solo para esta conversación. Antigravity CLI no pregunta en Duovra: lo que el perfil no permite se deniega y se muestra en el chat.')
           : tr('Solo para esta conversación. Las solicitudes de aprobación aparecen en el chat.')}
       </div>
     </div>

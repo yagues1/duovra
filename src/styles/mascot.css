@@ -71,6 +71,7 @@
 .mascot-bubble span { font: 10.5px/1.4 var(--font-mono); color: var(--text-tertiary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mascot-host[data-agent='claude'] { --mascot-tone: var(--agent-claude); }
 .mascot-host[data-agent='codex'] { --mascot-tone: var(--agent-codex); }
+.mascot-host[data-agent='google'] { --mascot-tone: var(--agent-google); }
 .mascot-host[data-tone='warn'] { --mascot-tone: var(--warning); }
 .mascot-host[data-tone='danger'] { --mascot-tone: var(--danger); }
 .mascot-host[data-tone='success'] { --mascot-tone: var(--success); }

@@ -52,17 +52,18 @@ button.bubble-file:hover { background: var(--surface-hover); }
   background: var(--agent-codex);
 }
 .msg-user-to[data-agent='claude']::before { background: var(--agent-claude); }
+.msg-user-to[data-agent='google']::before { background: var(--agent-google); }
 
 /* ── Turno del agente ── */
 .turn {
   --agent: var(--agent-codex);
-  --agent-rgb: 98 224 240;
+  --agent-rgb: var(--agent-codex-rgb);
   display: grid;
   grid-template-columns: 34px minmax(0, 1fr);
   column-gap: 14px;
 }
-.turn[data-agent='claude'] { --agent: var(--agent-claude); --agent-rgb: 244 176 143; }
-.turn[data-agent='google'] { --agent: var(--agent-google); --agent-rgb: 158 168 240; }
+.turn[data-agent='claude'] { --agent: var(--agent-claude); --agent-rgb: var(--agent-claude-rgb); }
+.turn[data-agent='google'] { --agent: var(--agent-google); --agent-rgb: var(--agent-google-rgb); }
 .turn-gutter {
   grid-column: 1;
   grid-row: 1 / 3;

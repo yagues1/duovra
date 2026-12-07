@@ -3,10 +3,10 @@ import {
   buildCommandRegistry, classifyClaudeCommand, commandAvailability, isImmediate, LOCAL_COMMANDS, localId, mayRunWithoutConfirmation,
   parseArgumentHint, providerCommandText, slashEntries, slashToken, type CommandContext,
 } from './commands';
-import type { AgentCapabilities, Capability, CapabilityStatus } from './types';
+import type { AgentCapabilities, AgentId, Capability, CapabilityStatus } from './types';
 
-const cap = (id: Capability['id'], status: CapabilityStatus): Capability => ({ id, status, level: 'installation', integrated: 'no', source: 'test' });
-const report = (agent: 'claude' | 'codex', caps: Capability[], commands: AgentCapabilities['commands'] = []): AgentCapabilities => ({
+const cap = (id: Capability['id'], status: CapabilityStatus, integrated: Capability['integrated'] = 'yes'): Capability => ({ id, status, level: 'installation', integrated, source: 'test' });
+const report = (agent: AgentId, caps: Capability[], commands: AgentCapabilities['commands'] = []): AgentCapabilities => ({
   agent, checkedAt: 1, stale: false, error: null, models: [], capabilities: caps, commands,
   installation: { agent, path: null, available: true, auth: { state: 'unknown' } },
 });
@@ -78,6 +78,9 @@ describe('Command Registry', () => {
     expect(running).not.toContain('/compact');
     expect(slashEntries(list, 'fork', ctx({ agent: 'codex', report: r, hasMessages: false })).filter((e) => e.available)).toHaveLength(0);
     expect(slashEntries(list, 'fast', ctx({ agent: 'codex', report: r, hasFast: false }))[0]).toMatchObject({ available: false, reason: 'context' });
+    // Un comando de Duovra no se ofrece si Duovra no integra la capacidad con ese proveedor (Google, 1.0.19).
+    const g = report('google', [cap('compact', 'supported', 'no')]);
+    expect(slashEntries(buildCommandRegistry('google', g), 'compact', ctx({ agent: 'google', report: g }))[0]).toMatchObject({ available: false, reason: 'capability' });
     // Codex no publica comandos propios.
     expect(list.filter((c) => c.origin === 'custom')).toHaveLength(0);
   });

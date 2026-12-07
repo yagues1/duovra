@@ -27,6 +27,17 @@ const BACKEND_EN: Record<string, string> = {
   'Codex repitió la paginación del catálogo de modelos. Vuelve a intentarlo más tarde.': 'Codex repeated the model catalog pagination. Try again later.',
   'El catálogo de modelos de Codex supera el máximo de páginas admitido.': 'The Codex model catalog exceeds the maximum number of pages allowed.',
   'Codex App Server no está en ejecución': 'Codex App Server is not running',
+  // 1.0.19 · Google (Antigravity CLI)
+  'Google usa la sesión de Antigravity CLI del usuario: no admite perfiles de cuenta en Duovra.': 'Google uses your Antigravity CLI session: Duovra does not support account profiles for it.',
+  'Inicia sesión ejecutando «agy» en una terminal: Duovra usa la sesión de Antigravity CLI.': 'Sign in by running “agy” in a terminal: Duovra uses the Antigravity CLI session.',
+  'La importación de conversaciones de Google no está disponible en esta versión.': 'Importing Google conversations is not available in this version.',
+  'Antigravity CLI terminó sin devolver un resultado. Revisa la ejecución antes de reintentar.': 'Antigravity CLI ended without returning a result. Review the run before retrying.',
+  'Antigravity CLI no pudo completar el turno. Revisa la ejecución antes de reintentar.': 'Antigravity CLI could not complete the turn. Review the run before retrying.',
+  'Antigravity CLI no devolvió modelos. Revisa el inicio de sesión de Google.': 'Antigravity CLI returned no models. Check your Google sign-in.',
+  'Antigravity CLI no devolvió una lectura de cuota válida.': 'Antigravity CLI did not return a valid quota reading.',
+  'Antigravity CLI no pudo leer la cuota (¿sesión con clave de API?).': 'Antigravity CLI could not read the quota (API key session?).',
+  'Antigravity CLI no informó ventanas de cuota.': 'Antigravity CLI reported no quota windows.',
+  'Google no usa sandbox ni política de aprobación de Codex.': 'Google does not use Codex sandbox or approval policy.',
   // Exportación (export.rs)
   'La conversación ya no existe.': 'The conversation no longer exists.',
   // Actualizaciones y reportes (distribution.rs)
@@ -270,6 +281,8 @@ const BACKEND_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
   [/^La fase no tuvo actividad del proveedor durante (\d+) min y Duovra la detuvo\. Se conservan todos los avances: puedes repetirla o terminar aquí\.$/, 'The phase had no provider activity for $1 min and Duovra stopped it. All progress is kept: you can repeat it or finish here.'],
   // Duo Mode (1.0.13)
   [/^La fase falló: ([\s\S]+)$/, 'The phase failed: $1'],
+  [/^Orchestrator delega en el ejecutor (.+)\.$/, 'Orchestrator delegates to the $1 executor.'],
+  [/^Perfil de permisos de Google no admitido: (.+)$/, 'Unsupported Google permission profile: $1'],
   [/^No se pudo iniciar la fase: ([\s\S]+)$/, 'The phase could not start: $1'],
   [/^Codex pide tu autorización antes de seguir: ([\s\S]+)\. Duovra no la concede por ti\.$/, 'Codex asks for your authorization before continuing: $1. Duovra does not grant it for you.'],
   [/^El plan propone operaciones que no pediste: ([\s\S]+)\. Revisa antes de aprobar\.$/, 'The plan proposes operations you did not ask for: $1. Review before approving.'],

@@ -120,6 +120,39 @@ export function codexWindows(data: unknown, strict = false): QuotaWindowView[] {
   return out;
 }
 
+interface GoogleWindow { id?: unknown; windowDurationMins?: unknown; remainingPercent?: unknown; resetsAt?: unknown }
+interface GoogleGroup { name?: unknown; general?: unknown; windows?: GoogleWindow[] }
+
+/**
+ * Lectura normalizada de `agy usage --json` (backend `google::normalize_usage`). El grupo de modelos
+ * Gemini alimenta los anillos (5 h y semanal); los modelos de terceros de Antigravity (Claude y GPT)
+ * se muestran como ventanas específicas, igual que las ventanas por modelo de Claude.
+ */
+export function googleWindows(data: unknown): QuotaWindowView[] {
+  if (!data || typeof data !== 'object') return [];
+  const raw = data as { groups?: GoogleGroup[]; receivedAt?: unknown };
+  const receivedAt = num(raw.receivedAt) ?? undefined;
+  const out: QuotaWindowView[] = [];
+  for (const g of Array.isArray(raw.groups) ? raw.groups : []) {
+    const general = g.general === true;
+    const name = typeof g.name === 'string' ? g.name : '';
+    for (const w of Array.isArray(g.windows) ? g.windows : []) {
+      const remaining = num(w.remainingPercent);
+      const mins = num(w.windowDurationMins);
+      if (remaining == null || remaining < 0 || remaining > 100) continue;
+      const base = mins === 300 ? tr('Ventana de 5 h') : mins === 10080 ? tr('Ventana semanal') : windowLabel(mins);
+      const key = typeof w.id === 'string' && w.id ? w.id : `${name}-${mins}`;
+      out.push({
+        ...view(key, general ? base : `${base} · ${name}`, 100 - remaining, w.resetsAt, mins),
+        receivedAt,
+        ...(general ? {} : { scope: 'specific' as const }),
+      });
+    }
+  }
+  // Ventana corta antes que la semanal, y las generales antes que las específicas.
+  return out.sort((a, b) => Number(!!a.scope) - Number(!!b.scope) || (a.windowDurationMins ?? 0) - (b.windowDurationMins ?? 0));
+}
+
 /** Detalles de plan y créditos que Codex devuelve junto a las ventanas. */
 export function codexPlan(data: unknown): { planType?: string; credits?: { hasCredits: boolean; balance?: string } } {
   const raw = (data && typeof data === 'object' ? (data as Record<string, unknown>).rateLimits ?? data : null) as Record<string, unknown> | null;

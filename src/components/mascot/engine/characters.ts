@@ -4,6 +4,7 @@
  *    suelta que flota sobre la cabeza y motas que orbitan solo con actividad real.
  *  · Flujo (Codex): superelipse de vidrio frío que se cuadra al trabajar, con giroscopio interior,
  *    ondas de señal y una banda de lectura.
+ *  · Nexo (Google): gema facetada de aristas rectas con dos núcleos, planificador y ejecutor.
  * El contorno se recalcula por fotograma (32 vértices, Catmull-Rom). Por debajo de 44 px se retiran
  * los detalles finos y los ojos crecen para seguir siendo legibles.
  */
@@ -224,9 +225,112 @@ function createFlujo(): Character {
   return { svg, render, setLOD: (px) => { lod = px; svg.classList.toggle('m2-small', px < 44); }, center: [.5, .58], radius: .34 };
 }
 
+/**
+ * Nexo (Google, 1.0.19): gema facetada de ocho vértices con aristas rectas (no usa Catmull-Rom, a
+ * diferencia de Aura y Flujo). La arista central se desplaza al «girar», lo que da volumen sin motor
+ * 3D. Dentro viven dos núcleos —planificador y ejecutor— que evocan Orchestrator: se separan al
+ * pensar, se enlazan con un pulso al trabajar y se funden al terminar.
+ */
+function createNexo(): Character {
+  const agent = 'google', c = AGENT_COLORS.google, id = nextId('m2n');
+  const svg = root(agent);
+  const defs = el('defs', {}, svg);
+  gradient(defs, 'linearGradient', id + 'b', [[0, '#e6e2ff'], [.32, c.light], [.7, c.main], [1, c.deep]], { x1: .2, y1: 0, x2: .7, y2: 1 });
+  gradient(defs, 'radialGradient', id + 'c', [[0, '#f6f4ff', .85], [1, '#f6f4ff', 0]], {});
+  const U = (n: string) => `url(#${id}${n})`;
+
+  const shadow = el('ellipse', { cx: 60, cy: 109, rx: 22, ry: 3.2, fill: '#000', opacity: .5 }, svg);
+  const halo = el('path', { fill: 'none', 'stroke-width': 1.5, 'stroke-linejoin': 'round', opacity: 0, class: 'm2-detail' }, svg);
+  const body = el('path', { fill: U('b'), stroke: c.main, 'stroke-width': 2.6, 'stroke-linejoin': 'round' }, svg);
+  const lit = el('path', { fill: '#ffffff', opacity: .14 }, svg);
+  const dim = el('path', { fill: '#140f3a', opacity: .22 }, svg);
+  const girdle = el('path', { fill: 'none', stroke: '#f3f1ff', 'stroke-width': 1, 'stroke-linecap': 'round', opacity: .35, class: 'm2-detail' }, svg);
+  const ridge = el('path', { fill: 'none', stroke: '#f3f1ff', 'stroke-width': 1, 'stroke-linecap': 'round', opacity: .3, class: 'm2-detail' }, svg);
+  const link = el('path', { fill: 'none', 'stroke-width': 1.4, 'stroke-linecap': 'round', 'stroke-dasharray': '2 3', opacity: 0, class: 'm2-detail' }, svg);
+  const glow = el('ellipse', { rx: 13, ry: 10, fill: U('c') }, svg);
+  const planner = el('path', {}, svg);
+  const executor = el('circle', { r: 2.6 }, svg);
+  const eyeL = el('path', { fill: '#16123a' }, svg), eyeR = el('path', { fill: '#16123a' }, svg);
+  const glints = [0, 1].map(() => el('rect', { width: 1.5, height: 2.4, rx: .75, fill: '#fff', class: 'm2-detail' }, svg));
+  const mouth = el('path', { fill: '#16123a', stroke: '#16123a', 'stroke-width': 1.7, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }, svg);
+
+  const mix = toneMixer(c.main);
+  const F = { spin: new Follow(0, 30, 8), split: new Follow(0, 40, 8), link: new Follow(0, 30, 8), px: new Follow(60, 45, 8), py: new Follow(40, 45, 8) };
+  let lastT = 0, lod = 120, turn = 0, first = true;
+
+  function render(p: Frame) {
+    const dt = Math.min(.05, Math.max(.001, p.t - lastT)); lastT = p.t;
+    const tone = mix(toneOf(p.state, agent), dt);
+    const { state: st, t, work } = p;
+    const working = st === 'reading' || st === 'editing' || st === 'command' || st === 'streaming';
+    // Giro de la gema: lento en reposo, más vivo al trabajar, quieto al esperar permiso o al dormir.
+    turn += dt * (p.sleeping || st === 'permission' ? 0 : st === 'command' ? 1.6 : work > .3 ? 1 : .35);
+    const spin = F.spin.to(Math.sin(turn), dt);
+    const cx = 60 + p.x * .55, cy = 70 + p.y;
+    const W = 31 * (1 + p.sx), H = 33 * (1 + p.sy);
+    const rot = (p.rot + p.tilt * .3) * Math.PI / 180;
+    const R = (x: number, y: number): Pt => [cx + x * Math.cos(rot) - y * Math.sin(rot), cy + x * Math.sin(rot) + y * Math.cos(rot)];
+    const base = Math.min(H * .86, 106 - cy);
+    const v: Pt[] = [
+      R(0, -H), R(W * .7, -H * .46), R(W, H * .06), R(W * .62, base * .78),
+      R(0, base), R(-W * .62, base * .78), R(-W, H * .06), R(-W * .7, -H * .46),
+    ];
+    const poly = (pts: Pt[]) => 'M' + pts.map((q) => `${f(q[0])} ${f(q[1])}`).join('L') + 'Z';
+    const d = poly(v);
+    body.setAttribute('d', d);
+    // Arista central desplazada por el giro: separa la cara iluminada de la sombreada.
+    const rx = spin * W * .34;
+    const top = v[0], bottom = v[4], mid = R(rx, H * .06), crown = R(rx * .8, -H * .46);
+    lit.setAttribute('d', poly([top, v[7], v[6], v[5], bottom, mid, crown]));
+    dim.setAttribute('d', poly([top, crown, mid, bottom, v[3], v[2], v[1]]));
+    set(lit, { opacity: f(.1 + Math.max(0, -spin) * .1) });
+    set(dim, { opacity: f(.16 + Math.max(0, spin) * .12) });
+    girdle.setAttribute('d', `M${f(v[7][0])} ${f(v[7][1])}L${f(crown[0])} ${f(crown[1])}L${f(v[1][0])} ${f(v[1][1])}`);
+    ridge.setAttribute('d', `M${f(top[0])} ${f(top[1])}L${f(crown[0])} ${f(crown[1])}L${f(mid[0])} ${f(mid[1])}L${f(bottom[0])} ${f(bottom[1])}`);
+    shadow.setAttribute('rx', f(22 * (1 + p.sx) - p.y * .4));
+    const big = (pts: Pt[], k: number) => poly(pts.map(([x, y]) => [cx + (x - cx) * k, cy + (y - cy) * k] as Pt));
+    set(halo, { d: big(v, 1.14), stroke: tone, opacity: f(st === 'permission' ? .35 + p.alertPulse * .55 : st === 'error' ? .7 : 0) });
+
+    // Dos núcleos: planificador (rombo) y ejecutor (punto). Juntos en reposo; separados al pensar.
+    const split = F.split.to(p.sleeping ? 0 : st === 'thinking' || st === 'preparing' ? 1 : working ? .75 : st === 'done' ? 0 : .12, dt);
+    const lk = F.link.to(working || st === 'thinking' || st === 'preparing' ? 1 : 0, dt);
+    const ex = cx + p.gx * 6, ey = cy + 14 + p.gy * 3;
+    let gx = cx + p.gx * 4 + Math.cos(t * 1.4) * 9 * split, gy = cy - H - 9 * split + Math.sin(t * 2) * 1.4 * split;
+    if (split < .2) { gx = cx + p.gx * 4; gy = cy - H * .55; }
+    if (first) { first = false; F.px.v = gx; F.py.v = gy; }
+    const kx = F.px.to(gx, dt), ky = F.py.to(gy, dt);
+    const k = (3.6 + (st === 'done' ? Math.sin(Math.min(1, p.lt / .9) * Math.PI) * 2.4 : 0)) * (lod < 44 ? 1.35 : 1);
+    set(planner, {
+      d: `M${f(kx)} ${f(ky - k)}L${f(kx + k * .78)} ${f(ky)}L${f(kx)} ${f(ky + k)}L${f(kx - k * .78)} ${f(ky)}Z`,
+      fill: tone, opacity: f(p.sleeping ? .4 : .95),
+    });
+    set(executor, { cx: f(ex), cy: f(ey), r: f(2.4 + (working ? (Math.sin(t * 6) + 1) * .7 : 0)), fill: tone, opacity: f(.35 + lk * .55) });
+    set(link, {
+      d: `M${f(kx)} ${f(ky + k)}Q${f((kx + ex) / 2 + 6 * split)} ${f((ky + ey) / 2)} ${f(ex)} ${f(ey)}`,
+      stroke: tone, opacity: f(lk * .55), 'stroke-dashoffset': f(-t * 14),
+    });
+    set(glow, { cx: f(cx + p.gx * 7), cy: f(cy - 2 + p.gy * 5), opacity: f(.2 + p.glow * .5) });
+
+    const gx2 = p.gx * 7, gy2 = p.gy * 5;
+    const eyeK = lod < 44 ? 1.3 : lod < 80 ? 1.14 : 1;
+    const eyX = cx + gx2, eyY = cy - 4 + gy2;
+    eyeL.setAttribute('d', eyePath(eyX - 9.5, eyY, 6.4 * eyeK, 8.8 * eyeK, p.open, p.smile, p.squint, p.browIn * 1.4 - p.brow * .7));
+    eyeR.setAttribute('d', eyePath(eyX + 9.5, eyY, 6.4 * eyeK, 8.8 * eyeK, p.open, p.smile, p.squint, -p.browIn * 1.4 - p.brow * .7));
+    const gl = p.open > .5 && p.smile < .5 ? .85 : 0;
+    set(glints[0], { x: f(eyX - 10.4), y: f(eyY - 5), opacity: gl });
+    set(glints[1], { x: f(eyX + 8.6), y: f(eyY - 5), opacity: gl });
+    mouth.setAttribute('d', mouthPath(eyX - gx2 * .4, eyY + 11, 4.6 + p.mouthW * 6, p.mouth, p.mouthOpen));
+  }
+
+  return { svg, render, setLOD: (px) => { lod = px; svg.classList.toggle('m2-small', px < 44); }, center: [.5, .58], radius: .34 };
+}
+
 export function createCharacter(agent: AgentId): Character {
-  // Google reutiliza Flujo hasta que el Bloque B aporte su mascota propia.
-  return agent === 'claude' ? createAura() : createFlujo();
+  switch (agent) {
+    case 'claude': return createAura();
+    case 'codex': return createFlujo();
+    case 'google': return createNexo();
+  }
 }
 
 export function renderStill(char: Character, brain: Brain) {

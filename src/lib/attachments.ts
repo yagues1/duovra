@@ -5,6 +5,7 @@
 // - Cualquier otro archivo o carpeta: solo se envía su ruta en el texto del mensaje
 //   (`with_attachment_note`). El agente tiene que abrirlo con sus herramientas, lo que puede
 //   requerir permiso según el modo configurado.
+import { PROVIDERS } from './providers';
 import type { AgentId, ModelInfo } from './types';
 import { basename } from './format';
 import { tr } from '../i18n';
@@ -46,7 +47,7 @@ function mb(n: number) {
 export function classifyAttachment(meta: AttachmentMeta | undefined, path: string, agent: AgentId, model?: ModelInfo): Classified {
   const name = basename(path);
   const base = { path, name };
-  const agentName = agent === 'claude' ? 'Claude Code' : 'Codex';
+  const agentName = PROVIDERS[agent].name;
   if (meta && !meta.exists)
     return { ...base, treatment: 'unsupported', short: tr('No encontrado'), detail: tr('No existe {path}. Si lo envías, el agente solo recibirá una ruta que no puede abrir.', { path }) };
   if (meta?.isDir)

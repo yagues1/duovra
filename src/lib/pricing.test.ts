@@ -20,6 +20,12 @@ describe('tarifas de referencia', () => {
     expect(rateFor('claude', 'claude-opus-5-5')?.output).toBe(20);
     expect(rateFor('codex', 'gpt-6-luna')?.cachedInput).toBe(0.01);
     expect(rateFor('google', 'gemini-4-hydrogen-medium')?.input).toBe(1.5);
+    // Revalidadas en la Fase 3 · Bloque B (aistudio.google.com/docs/pricing, 07/12/2026).
+    expect(rateFor('google', 'gemini-4-hydrogen-high')).toMatchObject({ input: 1.5, cachedInput: 0.075, output: 7.5 });
+    expect(rateFor('google', 'gemini-4-neon-xhigh')).toMatchObject({ input: 3, cachedInput: 0.15, output: 15 });
+    expect(rateFor('google', 'gemini-4-carbon-low')).toMatchObject({ input: 4, cachedInput: 0.2, output: 20 });
+    expect(rateFor('google', 'gemini-4-argon')).toMatchObject({ input: 4, cachedInput: 0.2, output: 20 });
+    expect(rateFor('google', 'gemini-pro-orchestrator-neon')).toBeNull();
     expect(rateFor('claude', 'claude-opus-4-1')).toBeNull();
     expect(rateFor('codex', null)).toBeNull();
     expect(rateFor('google', 'claude-haiku-5-5')).toBeNull(); // el proveedor también cuenta

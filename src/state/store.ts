@@ -41,6 +41,7 @@ import { useActivityCenter } from './activityCenter';
 import { useQuota } from './quota';
 import { capLiveOutput } from '../lib/liveOutput';
 import { isDuoExperimentalEnabled } from '../lib/duo';
+import { PROVIDERS, RUNNABLE_IDS } from '../lib/providers';
 
 /** Vista principal. Ajustes ya no es una vista: se superpone a la actual (`settingsOpen`). */
 export type View = 'chat' | 'projects';
@@ -793,12 +794,12 @@ export const useStore = create<State>((set, get) => ({
             const resolved = resolvePrefs(reusable, get());
             set((s) => ({ prefs: { ...s.prefs, [reusable.id]: resolved } }));
           }
-          for (const agent of ['claude', 'codex'] as const) {
+          for (const agent of RUNNABLE_IDS) {
             if (reusable.permissionPrefs?.[agent]) continue;
             const habitual = habitualPermission(get().settings, agent);
             if (!habitual) continue;
             // Las opciones que requieren confirmación se proponen en el compositor.
-            if (habitual.mode === 'bypassPermissions' || habitual.sandbox === 'danger-full-access' || habitual.approval === 'never') continue;
+            if (habitual.mode === 'bypassPermissions' || habitual.mode === 'auto' && agent === 'google' || habitual.sandbox === 'danger-full-access' || habitual.approval === 'never') continue;
             try {
               await api.setConversationPermissions(reusable.id, agent, habitual);
               set((s) => ({ conversations: s.conversations.map((c) => c.id === reusable.id
@@ -814,11 +815,11 @@ export const useStore = create<State>((set, get) => ({
       }
       const conv = await api.createConversation(pid, undefined, wid);
       set((s) => ({ conversations: [{ ...conv, started: conv.started ?? false, worktreeId: conv.worktreeId ?? wid }, ...s.conversations], messages: { ...s.messages, [conv.id]: [] } }));
-      for (const agent of ['claude', 'codex'] as const) {
+      for (const agent of RUNNABLE_IDS) {
         const habitual = habitualPermission(get().settings, agent);
         if (!habitual) continue;
         // Las opciones que requieren confirmación se proponen en el compositor.
-        if (habitual.mode === 'bypassPermissions' || habitual.sandbox === 'danger-full-access' || habitual.approval === 'never') continue;
+        if (habitual.mode === 'bypassPermissions' || habitual.mode === 'auto' && agent === 'google' || habitual.sandbox === 'danger-full-access' || habitual.approval === 'never') continue;
         try {
           await api.setConversationPermissions(conv.id, agent, habitual);
         } catch (error) {
@@ -1581,6 +1582,8 @@ export const useStore = create<State>((set, get) => ({
         // Codex (account/rateLimits/updated): actualiza el orbe del Dock si es la cuenta activa.
         else if (ev.agent === 'codex' && !accountSelectionPending('codex') && ev.accountId === selectedAccountId(state.settings, 'codex'))
           useQuota.getState().applyCodexEvent(ev.accountId, ev.data);
+        // Google (agy usage --json): la lectura ya normalizada por el backend.
+        else if (ev.agent === 'google') useQuota.getState().publishGoogle(ev.data);
         return;
       }
       case 'artifactVisibility': {
@@ -1727,7 +1730,7 @@ function planRequest(conv: Conversation, agent: AgentId, text: string, workMode:
   const prefs = current?.agent === agent ? current : resolvePrefs(conv, state, agent);
   if (!canDispatch(prefs, state.catalogs[agent])) {
     ensureCatalog(agent);
-    state.toast(tr('Elige un modelo de {agent} antes de continuar.', { agent: agent === 'claude' ? 'Claude Code' : 'Codex' }), 'error');
+    state.toast(tr('Elige un modelo de {agent} antes de continuar.', { agent: PROVIDERS[agent].name }), 'error');
     return null;
   }
   if (!text.trim()) {

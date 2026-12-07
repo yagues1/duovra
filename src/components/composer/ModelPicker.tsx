@@ -28,6 +28,8 @@ export function ModelPicker({ conv, onDone }: { conv: Conversation; onDone: () =
   const [query, setQuery] = useState('');
   const groups = useMemo(() => groupModels(models, prefs?.model), [models, prefs?.model]);
   const found = useMemo(() => (query.trim() ? searchModels(models, query) : null), [models, query]);
+  const primary = useMemo(() => groups.primary.filter((m) => m.group !== 'orchestrator'), [groups]);
+  const orchestrators = useMemo(() => groups.primary.filter((m) => m.group === 'orchestrator'), [groups]);
   const showMoreModels = more && groups.more.length > 0 && !found;
   const focusNext = useRef(false);
   const inner = useRef<HTMLDivElement>(null);
@@ -92,6 +94,12 @@ export function ModelPicker({ conv, onDone }: { conv: Conversation; onDone: () =
             {legacy && <span className="mp-legacy">{tr('Versión anterior')}</span>}
           </span>
           {m.description && <span className="mp-model-desc">{m.description}</span>}
+          {m.traits?.orchestrator && (
+            <span className="mp-model-meta mp-orchestrator">
+              <span>{tr('Planificador: {planner}', { planner: m.traits.orchestrator.planner ?? m.label })}</span>
+              {m.traits.orchestrator.executor && <span>{tr('Ejecutor: {executor}', { executor: m.traits.orchestrator.executor })}</span>}
+            </span>
+          )}
           {(efforts || m.fast || m.alias) && (
             <span className="mp-model-meta">
               {efforts && <span data-tip={m.efforts.map((e) => effortLabel(e)).join(' · ')}>{efforts}</span>}
@@ -135,7 +143,16 @@ export function ModelPicker({ conv, onDone }: { conv: Conversation; onDone: () =
                 {found.length ? found.map((m) => row(m)) : <div className="px-2.5 py-2 text-[12.5px] muted">{tr('Ningún modelo coincide.')}</div>}
               </div>
             ) : (
-              <div className="mp-list mp-scroll">{groups.primary.map((m, i) => row(m, m.id === groups.legacy, firstFocus && (groups.primary.some((entry) => entry.id === prefs.model) ? m.id === prefs.model : i === 0)))}</div>
+              <div className="mp-list mp-scroll">
+                {primary.map((m, i) => row(m, m.id === groups.legacy, firstFocus && (primary.some((entry) => entry.id === prefs.model) ? m.id === prefs.model : i === 0)))}
+                {/* Orchestrator de Google: un grupo propio del selector, distinto de Duo (que orquesta Duovra). */}
+                {orchestrators.length > 0 && (
+                  <div className="mp-group" role="group" aria-label={tr('Orchestrator · planificador + ejecutor')}>
+                    <div className="mp-subhead">{tr('Orchestrator · planificador + ejecutor')}</div>
+                    {orchestrators.map((m) => row(m))}
+                  </div>
+                )}
+              </div>
             )}
             {groups.more.length > 0 && !found && (
               <button className="mp-more" onClick={() => showMore(true)}>

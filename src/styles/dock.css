@@ -126,6 +126,7 @@
 .halo-glyph { color: var(--text-strong); }
 .halo-orb[data-agent='claude'] .halo-glyph { color: #d97757; }
 .halo-orb[data-agent='codex'] .halo-glyph { color: #eef0ec; }
+.halo-orb[data-agent='google'] .halo-glyph { color: var(--agent-google); }
 
 /* Sin datos, consultando o con error: anillos punteados y glifo apagado. */
 .halo-orb:is([data-state='empty'], [data-state='loading'], [data-state='error']) .halo-track { stroke-dasharray: 2 3.2; stroke: rgb(238 240 236 / .16); }

@@ -230,6 +230,7 @@ pub fn run() {
             commands::agent_account,
             commands::codex_rate_limits,
             commands::claude_quota_refresh,
+            commands::google_quota_refresh,
             commands::tool_artifact_read,
             commands::start_login,
             commands::usage_summary,

@@ -13,7 +13,8 @@ export const PRICING_AS_OF = '2026-12-07';
 export const PRICING_SOURCES: Record<AgentId, string> = {
   claude: 'https://platform.claude.com/docs/en/about-claude/pricing',
   codex: 'https://developers.openai.com/api/docs/pricing',
-  google: 'https://ai.google.dev/gemini-api/docs/pricing',
+  // ai.google.dev/gemini-api/docs/pricing redirige (301) aquí desde diciembre de 2026.
+  google: 'https://aistudio.google.com/docs/pricing',
 };
 
 export interface Rate {
@@ -46,6 +47,10 @@ export const RATES: readonly Rate[] = [
   r('codex', /^gpt-5\.6-luna\b/, 'GPT-5.6 Luna', 0.20, 0.02, 0, 1.20),
   r('codex', /^gpt-5\.6-terra\b/, 'GPT-5.6 Terra', 2, 0.20, 0, 12),
   r('codex', /^gpt-5\.6-sol\b/, 'GPT-5.6 Sol', 5, 0.50, 0, 30),
+  // Gemini 4 (nivel estándar de pago, sin tramos por tamaño de prompt; caché implícita). Revalidadas el
+  // 07/12/2026 en la Fase 3 · Bloque B. Argon está obsoleto y desde el 15/12/2026 se atiende con Carbon a
+  // tarifa de Carbon (mismos precios). Orchestrator y los modelos de terceros de Antigravity no tienen
+  // tarifa API publicada: quedan fuera del cálculo.
   r('google', /^gemini-4-hydrogen\b/, 'Gemini 4 Hydrogen', 1.50, 0.075, 0, 7.50),
   r('google', /^gemini-4-neon\b/, 'Gemini 4 Neon', 3, 0.15, 0, 15),
   r('google', /^gemini-4-(carbon|argon)\b/, 'Gemini 4 Carbon', 4, 0.20, 0, 20),

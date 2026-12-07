@@ -29,6 +29,8 @@ import { accountSelectionPending, catalogModels, useStore, type SettingsSection 
 import { RequestEpoch } from '../../lib/requestEpoch';
 import { api, errorText } from '../../lib/ipc';
 import { useQuota } from '../../state/quota';
+import { PROVIDERS, PROVIDER_IDS, RUNNABLE_IDS } from '../../lib/providers';
+import { useGoogleQuota } from '../shell/HaloQuota';
 import { codexPlan, summarize, windowLabel } from '../../lib/quota';
 import type { AgentId, Intensity } from '../../lib/types';
 import { DEFAULT_BACKGROUND } from '../../lib/background';
@@ -469,16 +471,18 @@ function Agents() {
   const [sandbox, setSandbox] = useSetting('codex.sandbox', 'workspace-write');
   const [perm, setPerm] = useSetting('claude.permissionMode', 'manual');
   const [summaries, setSummaries] = useSetting('claude.thinkingSummaries', true);
+  const [googlePerm, setGooglePerm] = useSetting('google.permissionMode', 'acceptEdits');
   const [agent, setAgent] = useSetting<AgentId>('defaults.agent', 'codex');
   return (
     <>
       <Header title={tr('Agentes y modelos')} text={tr('Duovra usa las CLIs oficiales instaladas en este equipo, con su propia configuración. No guarda ni reutiliza credenciales. Cada conversación recuerda su propio agente, modelo y razonamiento.')} />
       <Card title={tr('Conversaciones nuevas')}>
         <Field label={tr('Agente predeterminado')} hint={tr('Siempre puedes cambiarlo en el cuadro de escritura, mensaje a mensaje.')}>
-          <Segmented id="def-agent" value={agent} onChange={setAgent} options={[{ value: 'claude', label: 'Claude Code' }, { value: 'codex', label: 'Codex' }]} />
+          <Segmented id="def-agent" value={agent} onChange={setAgent} options={RUNNABLE_IDS.map((value) => ({ value, label: PROVIDERS[value].name }))} />
         </Field>
         <DefaultModel agent="claude" />
         <DefaultModel agent="codex" />
+        <DefaultModel agent="google" />
       </Card>
       <Card
         title={tr('Instalaciones detectadas')}
@@ -488,7 +492,7 @@ function Agents() {
           </button>
         }
       >
-        {(['claude', 'codex'] as AgentId[]).map((a) => {
+        {PROVIDER_IDS.map((a) => {
           const d = detection?.find((x) => x.agent === a);
           return (
             <AgentPath key={a} agent={a} detected={d?.path ?? null} version={d?.version ?? null} installed={d?.installed} />
@@ -528,9 +532,18 @@ function Agents() {
           <Switch label={tr('Resúmenes de razonamiento')} checked={summaries} onChange={setSummaries} />
         </Field>
       </Card>
+      <Card title={PROVIDERS.google.name}>
+        <Field label={tr('Perfil de permisos')} hint={tr('Antigravity CLI no pregunta en Duovra: lo que el perfil no permite se deniega y se muestra en la conversación.')}>
+          <Select label={tr('Perfil de permisos')} value={googlePerm} onChange={setGooglePerm} options={[
+            { value: 'readOnly', label: tr('Solo lectura') },
+            { value: 'acceptEdits', label: tr('Aceptar ediciones (sin comandos)') },
+            { value: 'auto', label: tr('Automático de Antigravity (peligroso)') },
+          ]} />
+        </Field>
+      </Card>
       <Fold title={tr('Avanzado · Catálogo de modelos')} hint={tr('Todos los modelos que informa cada agente para la cuenta activa.')}>
         <p className="mb-1 mt-1 text-[12.5px] faint">{tr('Que un modelo aparezca aquí no garantiza que tu plan pueda usarlo: si el proveedor lo rechaza, verás el error en la conversación.')}</p>
-        {(['claude', 'codex'] as AgentId[]).map((a) => (
+        {RUNNABLE_IDS.map((a) => (
           <ErrorBoundary key={a} area={tr('los modelos de {agent}', { agent: AGENT_NAME[a] })} compact>
             <AgentModels agent={a} />
           </ErrorBoundary>
@@ -635,6 +648,7 @@ function Accounts() {
       <Header title={tr('Cuentas')} text={tr('El inicio de sesión lo hace siempre la CLI oficial; Duovra no ve ni guarda tus credenciales.')} />
       <AccountCard agent="claude" />
       <AccountCard agent="codex" />
+      <GoogleAccountCard />
     </>
   );
 }
@@ -828,7 +842,33 @@ function AccountStatus({ agent, status }: { agent: AgentId; status: Record<strin
   );
 }
 
+/** Google usa la sesión de Antigravity CLI del usuario: sin perfiles; solo estado y cuota. */
+function GoogleAccountCard() {
+  return (
+    <Card title={<span className="flex items-center gap-2"><Mascot agent="google" state="idle" size={24} animated={false} />{AGENT_NAME.google}</span>}>
+      <div className="account-active" role="group" aria-label={tr('Cuenta activa de {agent}: {account}', { agent: AGENT_NAME.google, account: tr('Sesión de Antigravity CLI') })}>
+        <span className="account-active-label">{tr('Cuenta activa')}</span>
+        <div className="account-active-identity">
+          <strong>{tr('Sesión de Antigravity CLI')}</strong>
+          <span>{tr('Inicia sesión ejecutando «agy» en una terminal.')}</span>
+        </div>
+      </div>
+      <GoogleQuota />
+    </Card>
+  );
+}
+
 // ---------- Uso y cuotas ----------
+
+function GoogleQuota() {
+  const q = useGoogleQuota();
+  const summary = summarize(q.summary.windows, { now: Date.now(), loading: q.refreshing && !q.summary.windows.length, error: !!q.error });
+  return (
+    <div className="settings-provider-quota">
+      <QuotaCard agent="google" summary={summary} refreshing={q.refreshing} onRefresh={q.refresh} error={q.error} note={q.note} />
+    </div>
+  );
+}
 
 function CodexQuota() {
   const active = useStore(s => (s.settings['accounts.active.codex'] as string | null | undefined) || null);
@@ -1119,7 +1159,7 @@ function DataSection() {
       .then(setDataDir, () => setDataDir(undefined));
   }, []);
   const webview = /Edg\/([\d.]+)/.exec(navigator.userAgent)?.[1];
-  const agents = (['claude', 'codex'] as AgentId[]).map((a) => {
+  const agents = PROVIDER_IDS.map((a) => {
     const d = detection?.find((x) => x.agent === a);
     return { agent: a, state: !detection ? tr('Comprobando') : d?.installed && d.version ? d.version : d?.installed ? tr('No responde') : tr('No encontrado'), ok: !!(d?.installed && d.version) };
   });

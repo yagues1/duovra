@@ -161,11 +161,12 @@
 
 /* ── Actividad ── */
 .activity-panel {
-  --agent: var(--agent-codex); --agent-rgb: 98 224 240;
+  --agent: var(--agent-codex); --agent-rgb: var(--agent-codex-rgb);
   --k-command: #b7a6f5; --k-read: #7fc4dc; --k-search: #d7b97a; --k-edit: #94d6ad; --k-web: #e59cc0; --k-tool: #8f948d;
   display: flex; flex-direction: column; gap: 14px; height: 100%; min-height: 0; overflow: hidden; padding: 10px 10px 0;
 }
-.activity-panel[data-agent='claude'] { --agent: var(--agent-claude); --agent-rgb: 244 176 143; }
+.activity-panel[data-agent='claude'] { --agent: var(--agent-claude); --agent-rgb: var(--agent-claude-rgb); }
+.activity-panel[data-agent='google'] { --agent: var(--agent-google); --agent-rgb: var(--agent-google-rgb); }
 .ap-empty { margin: 18px 4px; color: var(--text-secondary); font-size: var(--fs-sm); line-height: 1.55; }
 
 /* Encabezado: tarjeta del turno teñida por el agente, con una franja de datos abajo. */

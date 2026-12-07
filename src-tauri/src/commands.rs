@@ -213,7 +213,7 @@ pub async fn set_setting(studio: S<'_>, key: String, value: Value) -> Res<()> {
         studio.restart_codex().await;
     }
     // El registro ya distingue ejecutable, versión y cuenta; esto solo obliga a confirmar de nuevo.
-    for agent in ["claude", "codex"] {
+    for agent in AGENTS {
         if key.starts_with(&format!("agents.{agent}.")) || key == format!("accounts.active.{agent}") {
             studio.registry.expire(agent);
         }
@@ -225,11 +225,12 @@ pub async fn set_setting(studio: S<'_>, key: String, value: Value) -> Res<()> {
 
 #[tauri::command]
 pub async fn detect_agents(studio: S<'_>) -> Res<Value> {
-    let (claude, codex) = tokio::join!(
+    let (claude, codex, google) = tokio::join!(
         crate::detect::detect("claude", studio.db.get_setting_str("agents.claude.path")),
         crate::detect::detect("codex", studio.db.get_setting_str("agents.codex.path")),
+        crate::detect::detect("google", studio.db.get_setting_str("agents.google.path")),
     );
-    Ok(json!([claude, codex]))
+    Ok(json!([claude, codex, google]))
 }
 
 #[tauri::command]
@@ -257,6 +258,8 @@ pub async fn agent_account(studio: S<'_>, agent: String, account_id: Option<Stri
             let status = claude::auth_status_for(&studio, target.config_dir.as_deref()).await.map_err(e)?;
             Ok(json!({ "status": status }))
         }
+        // Sin lectura de identidad: la sesión se comprueba al listar modelos (`agy models`).
+        "google" => Ok(json!({ "status": { "loggedIn": null, "authMethod": "google" } })),
         other => crate::provider::Provider::runnable(other).map(|_| json!(null)).map_err(e),
     }
 }
@@ -278,6 +281,7 @@ pub async fn start_login(studio: S<'_>, agent: String, account_id: Option<String
             claude::open_login_terminal(&studio, target.config_dir.as_deref()).map_err(e)?;
             Ok(json!({ "terminal": true }))
         }
+        "google" => Err("Inicia sesión ejecutando «agy» en una terminal: Duovra usa la sesión de Antigravity CLI.".into()),
         other => crate::provider::Provider::runnable(other).map(|_| json!(null)).map_err(e),
     }
 }
@@ -343,6 +347,9 @@ fn account_dir(grants: &crate::grants::AccountDirs, dir: &str) -> Res<PathBuf> {
 pub fn add_account(studio: S<'_>, grants: State<'_, crate::grants::AccountDirs>, agent: String, label: String, config_dir: Option<String>) -> Res<Value> {
     if !AGENTS.contains(&agent.as_str()) {
         return Err("Agente desconocido".into());
+    }
+    if agent == "google" {
+        return Err("Google usa la sesión de Antigravity CLI del usuario: no admite perfiles de cuenta en Duovra.".into());
     }
     let dir = config_dir.filter(|d| !d.trim().is_empty());
     if let Some(d) = &dir {
@@ -1047,6 +1054,12 @@ pub async fn tool_artifact_read(studio: S<'_>, id: String, conversation_id: Stri
     let db = studio.db.clone();
     let result = tauri::async_runtime::spawn_blocking(move || { let _permit = permit; db.read_tool_artifact_kind(&id, &conversation_id, &message_id, &space, thumbnail.unwrap_or(false)) }).await.map_err(e)?.map_err(e);
     result
+}
+
+/// Cuota de Google (`agy usage --json`): solo lectura, sin turnos ni prompts.
+#[tauri::command]
+pub async fn google_quota_refresh(studio: S<'_>) -> Res<Value> {
+    crate::agents::google::quota(studio.inner()).await.map_err(e)
 }
 
 #[tauri::command]

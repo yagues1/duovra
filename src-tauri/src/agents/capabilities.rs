@@ -26,7 +26,7 @@ use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::{claude, codex, Studio};
+use super::{claude, codex, google, Studio};
 use crate::util::{hidden_command, new_id, now_ms};
 
 /// Vigencia de un catálogo o informe confirmado.
@@ -88,9 +88,7 @@ fn binary_fingerprint(exe: &Path) -> String {
 }
 
 fn fingerprint(studio: &Studio, agent: &str, target: super::queue::ProviderTarget) -> Result<Fingerprint> {
-    if !matches!(agent, "claude" | "codex") {
-        return Err(anyhow!("Agente desconocido"));
-    }
+    crate::provider::Provider::runnable(agent)?;
     let exe = studio.executable(agent)?;
     let config_dir = target.config_dir;
     let binary = format!("{agent}\u{1f}{}", binary_fingerprint(&exe));
@@ -112,7 +110,8 @@ async fn fetch_catalog(studio: &Arc<Studio>, agent: &str, fp: &Fingerprint) -> R
             let server = studio.codex_server_for(fp.config_dir.clone()).await?;
             codex::models_on(&server).await
         }
-        _ => claude::cli_info_for(studio, fp.config_dir.as_deref()).await,
+        crate::provider::Provider::Claude => claude::cli_info_for(studio, fp.config_dir.as_deref()).await,
+        crate::provider::Provider::Google => google::cli_info_for(studio).await,
     }
 }
 
@@ -197,9 +196,15 @@ pub async fn report(studio: &Arc<Studio>, agent: &str, refresh: bool, target: su
         }
     }
     let binary = binary_info(studio, agent, &fp, refresh).await;
-    let mut report = match agent {
-        "codex" => codex_report(studio, &entry, &fp, &binary, stale).await,
-        _ => claude_report(&entry, &binary),
+    let mut report = match crate::provider::Provider::runnable(agent) {
+        Ok(crate::provider::Provider::Codex) => codex_report(studio, &entry, &fp, &binary, stale).await,
+        Ok(crate::provider::Provider::Google) => json!({
+            // `agy models` solo responde con una sesión de Google válida.
+            "installation": { "protocol": "agy · stream-json (stdio)", "auth": { "state": "signedIn", "method": "google" } },
+            "capabilities": google_capabilities(), "commands": [],
+            "limitations": [{ "id": "noInteractiveApprovals", "detail": "En modo headless, Antigravity CLI deniega lo que la política del turno no permite: Duovra no puede preguntar." }],
+        }),
+        Ok(crate::provider::Provider::Claude) | Err(_) => claude_report(&entry, &binary),
     };
     let installation = &mut report["installation"];
     installation["agent"] = json!(agent);
@@ -240,6 +245,7 @@ async fn binary_info(studio: &Arc<Studio>, agent: &str, fp: &Fingerprint, refres
             Err(error) => json!({ "error": super::redact_secrets(&error.to_string()) }),
         }
     } else {
+        // `--help` de Claude Code o de Antigravity CLI (solo informativo).
         match claude_help(&fp.exe).await {
             Ok(help) => json!({ "help": help }),
             Err(error) => json!({ "error": super::redact_secrets(&error.to_string()) }),
@@ -324,8 +330,42 @@ const CAPABILITIES: &[(&str, &str, &str, &str)] = &[
 
 fn capability(agent: &str, id: &str, status: &str, source: &str, note: Option<&str>) -> Value {
     let (level, integrated) = CAPABILITIES.iter().find(|c| c.0 == id)
-        .map(|c| (c.1, if agent == "codex" { c.3 } else { c.2 })).unwrap_or(("installation", "no"));
+        .map(|c| (c.1, match agent { "codex" => c.3, "google" => google_integrated(id), _ => c.2 })).unwrap_or(("installation", "no"));
     json!({ "id": id, "level": level, "status": status, "integrated": integrated, "source": source, "note": note })
+}
+
+/// Qué integra Duovra de Antigravity CLI en 1.0.19 (verificado en la Fase 2B salvo lo indicado).
+fn google_integrated(id: &str) -> &'static str {
+    match id {
+        "streaming" | "resume" | "interrupt" | "usageInfo" | "rateLimits" => "yes",
+        "planning" => "partial",
+        _ => "no",
+    }
+}
+
+pub(super) fn google_capabilities() -> Vec<Value> {
+    let a = "google";
+    vec![
+        capability(a, "streaming", "supported", "agy --output-format stream-json (Fase 2B)", None),
+        capability(a, "imageInput", "unknown", "Sin verificar con agy 1.5.25", None),
+        capability(a, "resume", "supported", "agy --conversation <id>", None),
+        capability(a, "fork", "unknown", "Sin método equivalente verificado", None),
+        capability(a, "sessionList", "supported", "agy conversations list", Some("Duovra todavía no importa conversaciones de Google.")),
+        capability(a, "sessionRead", "unknown", "Sin método equivalente verificado", None),
+        capability(a, "compact", "supported", "agy conversations compact", Some("No integrado en 1.0.19.")),
+        capability(a, "planning", "supported", "Reglas deny de solo lectura (--settings)",
+            Some("--mode plan no tiene efecto con --disable-slash-commands; Duovra planifica en solo lectura.")),
+        capability(a, "interactiveQuestions", "unsupported", "Modo headless sin canal de aprobación", None),
+        capability(a, "steering", "unknown", "Sin mecanismo verificado", None),
+        capability(a, "interrupt", "supported", "Terminación del árbol de procesos (Job Object)", None),
+        capability(a, "quickCommands", "unsupported", "--disable-slash-commands", None),
+        capability(a, "tasks", "unknown", "Se confirma con eventos de la ejecución", None),
+        capability(a, "subagents", "unknown", "Orchestrator no expone su ejecutor en el stream (1.5.25)", None),
+        capability(a, "codeReview", "unsupported", "Sin método equivalente", None),
+        capability(a, "goals", "unsupported", "Sin método equivalente", None),
+        capability(a, "usageInfo", "supported", "Evento result de stream-json", None),
+        capability(a, "rateLimits", "supported", "agy usage --json", None),
+    ]
 }
 
 fn unknown_all(agent: &str, note: &str) -> Vec<Value> {

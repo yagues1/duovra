@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Mascot } from './Mascot';
 import { Brain } from './engine/brain';
+import { createCharacter } from './engine/characters';
 import { fromActivity, STATES, type MascotState } from './engine/states';
 import { ACTIVITIES } from '../../lib/activity';
 
@@ -73,5 +74,91 @@ describe('componente', () => {
     expect(html).toContain('data-s="typing"');
     expect(html).toContain('role="img"');
     expect(html).toContain('aria-label="Aura"');
+  });
+});
+
+/** DOM SVG mínimo: el entorno de tests es node y el motor solo crea elementos y fija atributos. */
+interface FakeEl { tag: string; attrs: Map<string, string>; children: FakeEl[]; classes: Set<string> }
+function fakeDocument() {
+  const make = (tag: string): FakeEl & Record<string, unknown> => {
+    const n: FakeEl & Record<string, unknown> = { tag, attrs: new Map(), children: [], classes: new Set() };
+    n.setAttribute = (k: string, v: string) => { n.attrs.set(k, String(v)); if (k === 'class') String(v).split(/\s+/).forEach((c) => n.classes.add(c)); };
+    n.getAttribute = (k: string) => n.attrs.get(k) ?? null;
+    n.appendChild = (c: FakeEl) => { n.children.push(c); return c; };
+    n.insertBefore = (c: FakeEl, ref: FakeEl) => { n.children.splice(Math.max(0, n.children.indexOf(ref)), 0, c); return c; };
+    n.classList = { toggle: (c: string, on: boolean) => (on ? n.classes.add(c) : n.classes.delete(c)), contains: (c: string) => n.classes.has(c) };
+    return n;
+  };
+  return { createElementNS: (_: string, tag: string) => make(tag) };
+}
+const walk = (n: FakeEl): FakeEl[] => [n, ...n.children.flatMap(walk)];
+
+describe('Nexo (Google)', () => {
+  beforeAll(() => { (globalThis as Record<string, unknown>).document = fakeDocument(); });
+  afterAll(() => { delete (globalThis as Record<string, unknown>).document; });
+  const nodes = (c: ReturnType<typeof createCharacter>) => walk(c.svg as unknown as FakeEl);
+  const frames = (state: MascotState, seconds = 1.5) => {
+    const b = new Brain('google', { autoSleep: false });
+    b.setState(state);
+    let f = b.update(0);
+    for (let t = 0; t < seconds; t += 1 / 60) f = b.update(1 / 60);
+    return f;
+  };
+  const drawn = (state: MascotState) => {
+    const c = createCharacter('google');
+    const b = new Brain('google', { autoSleep: false });
+    b.setState(state);
+    for (let t = 0; t < 1.5; t += 1 / 60) c.render(b.update(1 / 60));
+    return c;
+  };
+  const dashed = (c: ReturnType<typeof createCharacter>) => Number(nodes(c).find((n) => n.attrs.has('stroke-dasharray'))?.attrs.get('opacity'));
+  const paths = (c: ReturnType<typeof createCharacter>) => nodes(c).filter((n) => n.tag === 'path');
+
+  it('es un personaje propio, no reutiliza Flujo', () => {
+    const c = createCharacter('google');
+    expect(c.svg.getAttribute('data-agent')).toBe('google');
+    const ids = nodes(c).map((n) => n.attrs.get('id') ?? '').filter(Boolean);
+    expect(ids.some((id) => id.startsWith('m2n'))).toBe(true);
+    expect(ids.some((id) => id.startsWith('m2f'))).toBe(false);
+    expect(createCharacter('codex').svg.getAttribute('data-agent')).toBe('codex');
+  });
+
+  it('silueta facetada de aristas rectas (sin curvas en el cuerpo)', () => {
+    const c = drawn('idle');
+    const body = paths(c)[1].attrs.get('d') ?? '';
+    expect(body.startsWith('M')).toBe(true);
+    expect(body).not.toMatch(/[CQ]/);
+    expect(body.match(/L/g)?.length).toBe(7);
+  });
+
+  it('los dos núcleos se enlazan al trabajar y el enlace desaparece en reposo', () => {
+    const idle = drawn('idle'), working = drawn('editing');
+    // El enlace punteado planificador → ejecutor es el único trazo con stroke-dasharray.
+    expect(dashed(idle)).toBeLessThan(.1);
+    expect(dashed(working)).toBeGreaterThan(.3);
+  });
+
+  it('el halo solo aparece con permiso pendiente o error', () => {
+    const halo = (s: MascotState) => Number(paths(drawn(s))[0].attrs.get('opacity'));
+    expect(halo('idle')).toBe(0);
+    expect(halo('permission')).toBeGreaterThan(.3);
+    expect(halo('error')).toBeGreaterThan(.5);
+  });
+
+  it('retira los detalles por debajo de 44 px y respeta el movimiento reducido', () => {
+    const c = createCharacter('google');
+    c.setLOD(32);
+    expect(c.svg.classList.contains('m2-small')).toBe(true);
+    c.setLOD(120);
+    expect(c.svg.classList.contains('m2-small')).toBe(false);
+    const a = frames('idle', 2), b2 = new Brain('google', { reduced: true, autoSleep: false });
+    let f = b2.update(0); for (let t = 0; t < 2; t += 1 / 60) f = b2.update(1 / 60);
+    expect(f.blink).toBe(0);
+    expect(a.state).toBe('idle');
+  });
+
+  it('se renderiza también en el compositor con su estado', () => {
+    const html = renderToStaticMarkup(<Mascot agent="google" state="idle" size={22} animated={false} />);
+    expect(html).toContain('data-s="idle"');
   });
 });

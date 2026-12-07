@@ -56,8 +56,8 @@ export const TONES: Record<Exclude<Tone, 'agent'>, string> = {
 export const AGENT_COLORS = {
   claude: { main: '#eba37e', light: '#f7c29d', deep: '#bb6d51' },
   codex: { main: '#83d4e1', light: '#b2e9ed', deep: '#4ba2b6' },
-  // Violeta azulado provisional; la identidad definitiva de Google llega con el Bloque B.
-  google: { main: '#9ea8f0', light: '#c3caf7', deep: '#6b74c4' },
+  // Violeta azulado definitivo de Google (1.0.19); coincide con `--agent-google` en tokens.css.
+  google: { main: '#a79ff6', light: '#cdc8fb', deep: '#6c62cf' },
 } as const;
 
 /** Actividad real de 1.0.6 → estado del personaje. */

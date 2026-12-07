@@ -5,6 +5,7 @@ import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, typ
 import { canDispatch, catalogModels, draftOf, draftStillIs, useStore, workModeFor } from '../../state/store';
 import type { AgentId, Conversation, ModelCatalog } from '../../lib/types';
 import { AGENT_NAME, effortLabel } from '../../lib/format';
+import { RUNNABLE_IDS } from '../../lib/providers';
 import { api } from '../../lib/ipc';
 import { classifyAttachment, summarize, type AttachmentMeta, type Classified } from '../../lib/attachments';
 import { MenuItem, MenuLabel, Popover } from '../ui/Popover';
@@ -588,7 +589,7 @@ export const Composer = memo(function Composer({ conv, attachments, setAttachmen
             <Popover composerMotion open={picker === 'agent'} onClose={() => setPicker(null)} anchor={agentBtn.current}
               placement="top-start" width={160} menuId={agentMenuId} ariaLabel={tr('Agente para el próximo mensaje')} className="composer-popup">
               <MenuLabel>{tr('Agente')}</MenuLabel>
-              {(['claude', 'codex'] as AgentId[]).map((a) => (
+              {RUNNABLE_IDS.map((a) => (
                 <MenuItem
                   key={a}
                   selected={agent === a}
@@ -718,6 +719,8 @@ export const Composer = memo(function Composer({ conv, attachments, setAttachmen
                 {workMode === 'plan'
                   ? agent === 'claude'
                     ? tr('Modo plan nativo de Claude Code. No es un sandbox: lo que no sea de solo lectura te pide aprobación.')
+                    : agent === 'google'
+                    ? tr('Google planifica en solo lectura: Antigravity deniega escrituras, comandos, MCP y URLs en este turno.')
                     : tr('Modo plan nativo de Codex. El sandbox y la aprobación elegidos siguen vigentes.')
                   : tr('Cambiar de modo no modifica los permisos.')}
               </div>
@@ -765,7 +768,7 @@ export const Composer = memo(function Composer({ conv, attachments, setAttachmen
                   <MenuLabel>{tr('El agente está trabajando')}</MenuLabel>
                   <MenuItem icon={<Send size={14} strokeWidth={1.7} />}
                     label={<SendOption title={tr('Enviar ahora')} note={steerRun ? tr('Intervención nativa en el turno activo de Codex · Alt+Enter')
-                      : agent === 'claude' ? tr('Claude Code no admite intervenir en el turno: usa la cola o interrumpe')
+                      : agent !== 'codex' ? tr('{agent} no admite intervenir en el turno: usa la cola o interrumpe', { agent: AGENT_NAME[agent] })
                       : tr('No hay un turno de Codex que admita intervenir ahora')} />}
                     disabled={!canSteer} onSelect={() => { setSendMenu(null); void submit('steer'); }} />
                   <MenuItem icon={<ListPlus size={14} strokeWidth={1.7} />}

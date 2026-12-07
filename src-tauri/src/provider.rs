@@ -49,10 +49,12 @@ impl Provider {
         }
     }
 
-    /// `true` si Duovra ya puede ejecutar turnos con este proveedor. El adaptador de
-    /// Google (`agy`) se conecta en el Bloque B.
+    /// `true` si Duovra ya puede ejecutar turnos con este proveedor. Los tres tienen adaptador
+    /// desde 1.0.19 (Google con Antigravity CLI `agy`).
     pub const fn has_adapter(self) -> bool {
-        !matches!(self, Provider::Google)
+        match self {
+            Provider::Claude | Provider::Codex | Provider::Google => true,
+        }
     }
 
     /// Posición estable para tablas indexadas por proveedor (p. ej. cerrojos).
@@ -76,7 +78,7 @@ impl Provider {
 }
 
 /// Identificadores de los proveedores con adaptador (los únicos que aceptan turnos, cuentas y sesiones).
-pub const RUNNABLE_IDS: [&str; 2] = [Provider::Claude.id(), Provider::Codex.id()];
+pub const RUNNABLE_IDS: [&str; 3] = [Provider::Claude.id(), Provider::Codex.id(), Provider::Google.id()];
 
 #[cfg(test)]
 mod tests {
@@ -92,9 +94,9 @@ mod tests {
     }
 
     #[test]
-    fn google_has_its_own_binary_and_never_runs_silently() {
+    fn google_has_its_own_binary_and_runs_with_its_adapter() {
         assert_eq!(Provider::Google.binary(), "agy");
-        assert!(Provider::runnable("google").is_err());
+        assert_eq!(Provider::runnable("google").unwrap(), Provider::Google);
         assert!(Provider::runnable("otro").is_err());
         assert_eq!(Provider::runnable("codex").unwrap(), Provider::Codex);
     }

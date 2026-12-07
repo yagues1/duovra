@@ -15,7 +15,8 @@ import {
 import { fmt, tr } from '../../i18n';
 
 /** Proveedores mostrados: los ejecutables y, solo si hay datos, el resto (p. ej. Google importado). */
-const AGENTS: AgentId[] = ['claude', 'codex'];
+// Google tiene adaptador desde 1.0.19: los tres proveedores tienen serie propia.
+const AGENTS: readonly AgentId[] = PROVIDER_IDS;
 const visibleAgents = (sums: Record<AgentId | 'all', Agg>): AgentId[] => PROVIDER_IDS.filter((id) => AGENTS.includes(id) || sums[id].runs > 0);
 const PERIOD_DAYS: Record<Period, UsageScope['days'] | 1> = { '24h': 1, '7d': 7, '30d': 30, all: null };
 const periodEmpty = (p: Period) => ({ '24h': tr('Sin actividad en las últimas 24 horas'), '7d': tr('Sin actividad en los últimos 7 días'), '30d': tr('Sin actividad en los últimos 30 días'), all: tr('Sin actividad en todo el historial') })[p];
@@ -200,8 +201,8 @@ function ActivityChart({ buckets, grain }: { buckets: Bucket[]; grain: Grain }) 
         <div className="stats-tip surface-popup" role="status" style={{ left: `calc(${((hover + 0.5) / buckets.length) * 100}% )` }}>
           <strong>{bucketLabel(active.start, grain)}</strong>
           {AGENTS.map((agent) => <span key={agent}><i className="stats-swatch" data-series={agent} aria-hidden />{AGENT_NAME[agent]} · {active.agents[agent].runs} turnos</span>)}
-          {(active.agents.claude.duration.count + active.agents.codex.duration.count) > 0 &&
-            <span className="faint">{fmtDuration(active.agents.claude.duration.value + active.agents.codex.duration.value)} {tr('de ejecución')}</span>}
+          {AGENTS.some((a) => active.agents[a].duration.count > 0) &&
+            <span className="faint">{fmtDuration(AGENTS.reduce((sum, a) => sum + active.agents[a].duration.value, 0))} {tr('de ejecución')}</span>}
         </div>
       )}
     </div>

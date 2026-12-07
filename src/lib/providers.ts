@@ -3,7 +3,7 @@ import type { AgentId } from './types';
 /**
  * Registro central de proveedores (1.0.19). Sustituye los ternarios `agent === 'claude' ? … : …`:
  * un proveedor nuevo se declara aquí y el compilador señala cada tabla `Record<AgentId, …>` pendiente.
- * Google (Antigravity, `agy`) está registrado pero sin adaptador hasta el Bloque B.
+ * Google (Antigravity CLI, `agy`) tiene adaptador desde 1.0.19; Duo sigue limitado a Claude y Codex.
  */
 export interface ProviderInfo {
   id: AgentId;
@@ -18,13 +18,16 @@ export interface ProviderInfo {
 export const PROVIDERS: Record<AgentId, ProviderInfo> = {
   claude: { id: 'claude', name: 'Claude Code', short: 'Claude', runnable: true },
   codex: { id: 'codex', name: 'Codex', short: 'Codex', runnable: true },
-  google: { id: 'google', name: 'Google', short: 'Google', runnable: false },
+  google: { id: 'google', name: 'Google', short: 'Google', runnable: true },
 };
 
 export const PROVIDER_IDS: readonly AgentId[] = ['claude', 'codex', 'google'];
 
 /** Proveedores que aceptan turnos, cuentas y sesiones hoy. */
 export const RUNNABLE_IDS: readonly AgentId[] = PROVIDER_IDS.filter((id) => PROVIDERS[id].runnable);
+
+/** Proveedores que admite Duo Mode (experimental): Google queda fuera en 1.0.19. */
+export const DUO_IDS: readonly AgentId[] = ['claude', 'codex'];
 
 export const isProviderId = (value: unknown): value is AgentId => typeof value === 'string' && value in PROVIDERS;
 export const isRunnable = (value: unknown): value is AgentId => isProviderId(value) && PROVIDERS[value].runnable;

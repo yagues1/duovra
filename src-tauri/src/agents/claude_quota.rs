@@ -38,7 +38,7 @@ fn version_supported(raw: &str) -> bool {
 fn delay(failures: u32) -> i64 { PERIOD * (1i64 << failures.saturating_sub(1).min(4)).min(12) }
 
 /// ISO 8601 UTC de get_usage; no mezcla milisegundos con los segundos internos de renovación.
-fn iso_seconds(raw: &str) -> Option<i64> {
+pub(crate) fn iso_seconds(raw: &str) -> Option<i64> {
     let utc = raw.strip_suffix('Z').or_else(|| raw.strip_suffix("+00:00"))?;
     let (date, time) = utc.split_once('T')?;
     let d: Vec<i64> = date.split('-').map(str::parse).collect::<std::result::Result<_,_>>().ok()?;
