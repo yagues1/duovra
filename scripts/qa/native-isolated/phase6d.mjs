@@ -169,8 +169,10 @@ function windowSizer(pid, here) {
 
 export async function phase6dNative({step,page,invoke,until,result,out,evidence,here,ensureRunning,geometryOnly}) {
   const save = (name, data) => writeFileSync(join(out, basename(evidence, '.json') + '-phase6d-' + name + '.json'), JSON.stringify(data,null,2));
-  await step('Fase 6D - sondeo experimental Claude desactivado', async () => {
-    assert.equal((await invoke('claude_quota_refresh')).status, 'validationRequired');
+  await step('Fase 6D - sondeo de Claude limitado a versiones verificadas', async () => {
+    // 1.0.19: la sonda vuelve a estar activa solo para Claude Code 2.1.309/2.1.325; la CLI simulada del
+    // arnés no lo es, así que degrada a `incompatible` sin abrir ninguna cuenta real.
+    assert.equal((await invoke('claude_quota_refresh')).status, 'incompatible');
   });
   const sizer = windowSizer(result.pid, here);
   try {

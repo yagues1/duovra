@@ -37,8 +37,10 @@ export async function v1017Steps({ step, page, invoke, until, result, out, evide
     const maximized = win('Maximize'); assert.equal(maximized.maximized, true);
     v.window = { initial, restored, maximized }; win('Size', ['-Width', '760', '-Height', '520']);
   });
-  await step('1.0.17 · cuota experimental permanece condicionada sin abrir una cuenta real', async () => {
-    assert.equal((await invoke('claude_quota_refresh')).status, 'validationRequired');
+  await step('1.0.17 · cuota experimental: sin versión verificada degrada a incompatible sin abrir una cuenta real', async () => {
+    // 1.0.19: la sonda vuelve a estar activa solo para Claude Code 2.1.309/2.1.325; la CLI simulada del
+    // arnés no lo es, así que degrada a `incompatible` sin abrir ninguna cuenta real.
+    assert.equal((await invoke('claude_quota_refresh')).status, 'incompatible');
   });
   const phase6c = process.env.DUOVRA_QA_PHASE6C === '1';
   let latest;
