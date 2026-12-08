@@ -607,4 +607,69 @@ Realizado sobre `a98bdaa` en `feat/duovra-1.0.19` sin desplegar Workers en Cloud
   4. **Rendimiento:** histogramas SVG de arranque y duración de sesión centrados en `p50` y `p95`, más adopción real de funcionalidades (`1.0.19` y áreas clave).
   5. **Salud:** banner destacado que delimita el bloque como **muestra parcial opcional con consentimiento** (idioma de la aplicación, RAM/CPU por componente con `p50`/`p95`, cierres no limpios, errores y operaciones fallidas).
   - Estética Liquid Glass oscura azulada (`#080d16` / paneles translúcidos, compatible con CSP estricta sin `style` inline), bilingüe (`es`/`en`), barra inferior fija de 5 pestañas en móvil con `safe-area-inset-*`, `prefers-reduced-motion` y verificación visual sintética en escritorio (`1280×860`) y móvil (`390×844`) sin desbordamiento horizontal ni errores en consola.
-  - **Despliegue pendiente:** los cambios en `services/analytics/` quedan listos en el repositorio para desplegar el Worker de ingestión y el Worker del dashboard en Cloudflare durante la Fase 8 de publicación.
+  - **Desplegado** en la Fase 8 de publicación (ver más abajo).
+
+## Fase 8 · Publicación oficial (08/12/2026)
+
+Duovra 1.0.19 — Three Providers quedó publicada el **8 de diciembre de 2026 a las 11:26 UTC**. Las pruebas de instalación y actualización se ejecutaron en runners Windows desechables con datos sintéticos; no se usó la instalación personal ni se invocaron proveedores reales. `SCHEMA_VERSION` sigue en `2`.
+
+### Cierre de versión y validación local
+
+- Versión `1.0.19` en `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock` y `src-tauri/tauri.conf.json`; `node scripts/release/release-notes.mjs check` correcto (9 versiones bilingües).
+- `npm run typecheck`: 0 errores · Vitest: 95 archivos, 639 tests · `cargo test --lib`: 373 correctos, 4 ignorados · `node --test scripts/release/*.test.mjs`: 29/29 · Analytics y panel: 34/34.
+- Dos pruebas dependían de la versión anterior y se ajustaron sin tocar el producto: el test de telemetría `turn_outcomes_google_models_and_1019_features_validate_within_contract` (agregado pendiente de 1.0.18 en su propio lote) y la QA nativa de cuota de Claude, que ahora espera `incompatible` con la CLI simulada porque la sonda vuelve a estar activa solo para 2.1.309/2.1.325.
+
+### Pull request, CI y CodeQL
+
+- [PR #38](https://github.com/yagues1/duovra/pull/38), integrada por squash en `main` como `5680173dcbacf8d99c2dbd5daf66040a31204ef0`, con árbol idéntico a la cabecera revisada `724d2cf`.
+
+| Ejecución | Commit | Resultado |
+|---|---|---|
+| [CI de la PR](https://github.com/yagues1/duovra/actions/runs/48042508696) | `724d2cf` | Correcta (frontend, Rust y build Windows sin firma) |
+| [CodeQL de la PR](https://github.com/yagues1/duovra/actions/runs/48042500455) | `724d2cf` | Correcto (Actions, C#, JavaScript/TypeScript, Rust); 0 alertas abiertas |
+| [QA nativa aislada](https://github.com/yagues1/duovra/actions/runs/48042514193) | `724d2cf` | Correcta (Workbench y Daily en WebView2). El primer intento, [48040442162](https://github.com/yagues1/duovra/actions/runs/48040442162), falló por la expectativa de cuota de 1.0.17 |
+| [CI de main](https://github.com/yagues1/duovra/actions/runs/48044348996) | `5680173` | Correcta |
+| [CodeQL de main](https://github.com/yagues1/duovra/actions/runs/48044350885) | `5680173` | Correcto |
+
+### Release firmada
+
+[Workflow oficial 48044670256](https://github.com/yagues1/duovra/actions/runs/48044670256): compilación, firma en el entorno protegido `release` (aprobado por el propietario) y verificación en Windows aislado sobre 1.0.18, todas correctas. `build.json` declara 1.0.19, `dev.duovra.studio.beta`, el commit `5680173` y `modified: false`.
+
+| Paquete | SHA-256 |
+|---|---|
+| `Duovra-1.0.19-windows-x64-setup.exe` | `e1f6e3f9190019a28d279a3a1d218ba672fd4d81d25ef32aab206af0ac1ecf98` |
+| `Duovra-1.0.19-windows-x64-portable.zip` | `7f1992dc90dc1ca806405ad44cb0284eb9dc085232017ea40422822645b9ce8a` |
+| `Duovra-1.0.19-windows-x64-setup.exe.sig` | `caf02fd667eb0587a56e090e7bf0b3100938afc7886a02e44242fc3977995c1f` |
+| `latest.json` | `87240f41dbcceff7b59b109f81c3fe78f0a52567a8e750ea34309365f0ea355b` |
+
+- La firma del actualizador Tauri se verificó con la **clave pública integrada en 1.0.18** (la misma de 1.0.19). `latest.json` contiene `windows-x86_64`, la URL HTTPS del instalador de `v1.0.19` y la misma firma que `.exe.sig`.
+- **Authenticode: NotSigned.**
+- [Release v1.0.19](https://github.com/yagues1/duovra/releases/tag/v1.0.19): etiqueta anotada sobre `5680173`, estable y marcada como última. Los adjuntos descargados del canal público coinciden byte a byte con los del workflow y `releases/latest/download/latest.json` sirve el manifiesto firmado.
+
+### Actualización pública 1.0.18 → 1.0.19
+
+[QA pública 48049888840](https://github.com/yagues1/duovra/actions/runs/48049888840): **correcta**. La 1.0.18 oficial mostró «Actualización disponible · 1.0.19», inició «Actualizar ahora», se reabrió en 1.0.19 (ejecutable y registro) y mostró la conversación con historial, el borrador con adjunto, la respuesta conservada y el proyecto. Se conservaron 1 proyecto, 2 conversaciones, 3 mensajes y 1 cuenta; los ajustes pasaron de 14 a 15 por el ajuste interno de la actualización; 0 cambios de archivos de prueba.
+
+### Analytics (Cloudflare Workers)
+
+Desplegado tras integrar la PR y antes de lanzar la release, sin migraciones de D1 pendientes:
+
+| Servicio | Versión activa | Anterior (rollback) | Comprobación |
+|---|---|---|---|
+| Ingestión `duovra-analytics-ingest` | `36892ea7-0935-4d70-ad87-b5d486a8c121` | `b0b35db1-06f5-4ce8-8ae6-6017b7a10ae9` | GET 405, POST `{}` 400 |
+| Panel privado `duovra-analytics` | `5cee4da8-28d4-4904-9b12-71ecee44029e` | `6419b5dc-c950-424b-8d77-d43ee8524015` | raíz 302, estadísticas sin sesión 403 |
+
+- La ingestión usa el código publicado en `main` y admite 1.0.12–1.0.19.
+- El panel parte de la rama privada `analytics/production` (`712bed8`), que integra el rediseño en 5 bloques de esta versión conservando lo propio de producción: autenticación nativa de Duovra Analytics iOS, caché de descargas de GitHub con desglose instaladores/portátiles, aviso de límite 429 y la distinción entre «Datos insuficientes» y «Sin datos». 46/46 pruebas de Analytics, incluido el smoke de navegador. `node --test scripts/release/production-endpoints.test.mjs`: 3/3.
+
+### Web
+
+[duovra.pages.dev](https://duovra.pages.dev/) y [/en](https://duovra.pages.dev/en) anuncian **1.0.19 · Three Providers** y enlazan al instalador y al ZIP de `v1.0.19`. Despliegue de Cloudflare Pages `5288c7f5`, commit web `1315796`. `npm run qa:release` pasó en el alias y en la URL inmutable. `/`, `/en`, `/privacidad` y `/en/privacy` devuelven 200, `/lab` 404 y `duovra.vercel.app/en` 308 hacia `duovra.pages.dev/en`.
+
+### Limitaciones
+
+- Sin firma Authenticode.
+- La política de pruebas no autoriza todavía ningún modelo de Google; no hay una prueba de extremo a extremo de Duovra con una cuenta de Google.
+- El refresco automático de la cuota de Claude sigue pendiente de validar con una cuenta autorizada en Windows.
+- La web solo actualizó la versión y el bloque de novedades; el resto de textos sigue presentando Claude Code y Codex.
+- GitHub informa de 2 avisos de Dependabot en `main` (1 alto, 1 moderado), no revisados en esta publicación.
