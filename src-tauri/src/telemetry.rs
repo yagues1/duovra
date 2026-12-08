@@ -2417,13 +2417,16 @@ mod tests {
             Event::Feature { feature: Feature::QuotaExhausted },
         ];
         s.record_batch_on(&day, &events).unwrap();
-        Store::add_versioned(&s.0, &day, "opens", "total", 1, "1.0.19").unwrap();
+        // Un agregado pendiente de la versión publicada anterior viaja antes, en su propio lote.
+        Store::add_versioned(&s.0, &day, "opens", "total", 1, "1.0.18").unwrap();
+        let batch_prev = s.batch().unwrap().unwrap();
+        assert_eq!(batch_prev.version, "1.0.18");
+        assert!(batch_prev.valid());
+        assert_eq!(batch_prev.events.len(), 1);
+        s.acknowledge(&batch_prev.batch_id).unwrap();
         let batch_cur = s.batch().unwrap().unwrap();
+        assert_eq!(batch_cur.version, VERSION);
         assert!(batch_cur.valid());
         assert_eq!(batch_cur.events.len(), events.len());
-        s.acknowledge(&batch_cur.batch_id).unwrap();
-        let batch_19 = s.batch().unwrap().unwrap();
-        assert_eq!(batch_19.version, "1.0.19");
-        assert!(batch_19.valid());
     }
 }
