@@ -2,6 +2,30 @@
 
 All notable changes to Duovra are documented here. Older entries keep their original language.
 
+## 1.0.23
+
+**Flow**
+
+### Español
+
+- **Editar y reenviar.** Edita uno de tus mensajes en su sitio y reenvíalo: Duovra descarta ese mensaje y lo que vino después, y el agente continúa desde ese punto.
+- **Arrastrar y pegar en el chat.** Suelta archivos sobre la conversación: las imágenes y los documentos (PDF, Office, OpenDocument, RTF) se adjuntan y los archivos o carpetas de la carpeta de trabajo se mencionan con `@ruta`. Las imágenes del portapapeles se pegan directamente como adjuntos.
+- **Atajos de teclado personalizables.** Ajustes → Atajos de teclado permite cambiar cada combinación, sin duplicados ni combinaciones reservadas. Nuevos atajos: Ctrl+J muestra u oculta el Workbench, Ctrl+Shift+G abre Cambios, Ctrl+Shift+L abre Live Preview y Alt+M cambia al siguiente agente.
+- **Live Preview con control del servidor.** Un chip muestra el servidor de desarrollo en marcha con la opción «Detener servidor», que cierra también sus procesos hijos. Un ajuste opcional lo detiene al cerrar Live Preview o al cambiar de proyecto, y la vista previa ya no tapa los menús y diálogos que se abren encima.
+- **Títulos de conversación más limpios.** El título automático es una frase corta y legible, sin bloques de código, etiquetas del sistema, URLs largas, rutas ni marcas de Markdown.
+- **Preguntas coherentes en Claude y Codex.** Si un agente hace una pregunta que Duovra no puede mostrar, recibe un rechazo explícito en ambos agentes en lugar de una aprobación genérica.
+- **Icono nuevo.** Duovra estrena icono de aplicación con forma squircle en el estilo Graphite.
+
+### English
+
+- **Edit and resend.** Edit one of your messages in place and resend it: Duovra discards that message and everything after it, and the agent continues from that point.
+- **Drag and paste into the chat.** Drop files onto the conversation: images and documents (PDF, Office, OpenDocument, RTF) are attached, and files or folders inside the working folder are mentioned with `@path`. Clipboard images are pasted straight in as attachments.
+- **Customizable keyboard shortcuts.** Settings → Keyboard shortcuts lets you change every combination, with no duplicates or reserved combinations. New shortcuts: Ctrl+J shows or hides the Workbench, Ctrl+Shift+G opens Changes, Ctrl+Shift+L opens Live Preview and Alt+M switches to the next agent.
+- **Live Preview with server control.** A chip shows the running dev server with a “Stop server” option that also closes its child processes. An optional setting stops it when you close Live Preview or switch projects, and the preview no longer covers menus and dialogs opened on top of it.
+- **Cleaner conversation titles.** Automatic titles are a short, readable phrase, without code blocks, system tags, long URLs, paths or Markdown marks.
+- **Consistent questions in Claude and Codex.** If an agent asks a question Duovra cannot display, both agents now receive an explicit refusal instead of a generic approval.
+- **New icon.** Duovra gets a new squircle app icon in the Graphite style.
+
 ## 1.0.22
 
 **Workbench**
