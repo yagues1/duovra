@@ -1294,3 +1294,12 @@
 
 .data-feature + .data-feature-row { border-top: 1px solid var(--hairline); }
 .compact-threshold-input { width: 112px; text-align: right; }
+
+/* Atajos editables (1.0.23) */
+.shortcut-list > div { flex-wrap: wrap; }
+.shortcut-keys { display: inline-flex; align-items: center; gap: 4px; }
+.shortcut-key { cursor: pointer; transition: border-color .16s ease, color .16s ease, background-color .16s ease; }
+.shortcut-key:hover { color: var(--text-strong); border-color: var(--border-strong, var(--border)); }
+.shortcut-key[aria-pressed='true'] { color: var(--accent-strong); border-color: var(--accent); background: rgb(var(--hue) / .1); }
+.shortcut-reset { width: 22px; height: 22px; }
+.shortcut-problem { flex-basis: 100%; margin: 2px 0 0; color: var(--warning); font-size: 12px; }

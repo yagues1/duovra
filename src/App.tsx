@@ -22,7 +22,7 @@ import { TooltipHost } from './components/ui/Tooltip';
 import { Intro } from './components/shell/Intro';
 import { DistributionProvider } from './components/distribution/Distribution';
 import { CommandPalette } from './components/ui/CommandPalette';
-import { actions, actionAvailable, paletteShortcut, runAction, usesShortcut } from './lib/actions';
+import { actions, actionAvailable, PALETTE_ID, runAction, shortcutBindings, usesShortcut } from './lib/actions';
 import { SPRING } from './lib/motion';
 import { tr, useLocale } from './i18n';
 import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -107,13 +107,14 @@ export default function App() {
         if (event.key === 'Escape' || event.key === 'Tab') event.preventDefault();
         return;
       }
-      if (usesShortcut(event, paletteShortcut)) {
+      const bindings = shortcutBindings(store.settings);
+      if (usesShortcut(event, PALETTE_ID, bindings)) {
         event.preventDefault();
         setPalette(true);
         return;
       }
       if (document.querySelector('dialog:modal, .popover[data-state="open"], [role="menu"]')) return;
-      const action = actions.find((item) => item.shortcut && usesShortcut(event, item.shortcut));
+      const action = actions.find((item) => usesShortcut(event, item.id, bindings));
       if (action && actionAvailable(action, store)) {
         event.preventDefault();
         runAction(action.id);

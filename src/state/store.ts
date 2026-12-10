@@ -246,6 +246,8 @@ interface State {
   /** Escribe ya los borradores pendientes (antes de cerrar para actualizar). */
   flushDrafts: () => Promise<void>;
   send: (conversationId: string, text: string, attachments: string[], options?: SendOptions) => Promise<boolean>;
+  /** Editar y reenviar (1.0.23): descarta el mensaje del usuario y lo posterior, y envía el texto corregido. */
+  editAndResend: (conversationId: string, messageId: string, text: string) => Promise<boolean>;
   steer: (runId: string, text: string, attachments: string[]) => Promise<boolean>;
   cancel: (conversationId: string) => Promise<void>;
   respondApproval: (conversationId: string, approvalId: string, decision: Approval['info']['options'][number]) => Promise<void>;
@@ -1316,6 +1318,41 @@ export const useStore = create<State>((set, get) => ({
     } finally {
       if (owner) pendingSends.delete(conversationId);
     }
+  },
+
+  async editAndResend(conversationId, messageId, text) {
+    const s = get();
+    const list = s.messages[conversationId] ?? [];
+    const index = list.findIndex((m) => m.id === messageId);
+    const original = list[index];
+    if (!original || original.role !== 'user' || !text.trim()) return false;
+    if (s.runs[conversationId] || pendingSends.has(conversationId) || s.queues[conversationId]?.entries.length) {
+      get().toast(tr('Espera a que termine la ejecución de esta conversación antes de editar un mensaje.'), 'error');
+      return false;
+    }
+    const prefs = s.prefs[conversationId];
+    if (!prefs || !canDispatch(prefs, s.catalogs[prefs.agent])) {
+      get().toast(tr('Elige un agente y un modelo disponibles antes de reenviar el mensaje.'), 'error');
+      return false;
+    }
+    // Las menciones `@ruta` se vuelven a resolver desde el texto; solo se conservan los adjuntos elegidos.
+    const attachments = (original.attachments ?? []).filter((a) => !a.projectReference).map((a) => a.path);
+    try {
+      await api.truncateConversation(conversationId, messageId);
+    } catch (e) {
+      get().toast(errorText(e), 'error');
+      return false;
+    }
+    const kept = new Set(list.slice(0, index).map((m) => m.id));
+    set((state) => ({
+      messages: { ...state.messages, [conversationId]: (state.messages[conversationId] ?? []).filter((m) => kept.has(m.id)) },
+      interactions: { ...state.interactions, [conversationId]: (state.interactions[conversationId] ?? []).filter((i) => kept.has(i.messageId)) },
+    }));
+    void get().refreshQueue(conversationId);
+    const ok = await get().send(conversationId, text, attachments);
+    // Si el envío no sale, el texto corregido no se pierde: queda en el compositor.
+    if (!ok) get().injectDraft(conversationId, text);
+    return ok;
   },
 
   async steer(runId, text, attachments) {

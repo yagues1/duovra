@@ -9,6 +9,7 @@ import { tr } from '../../i18n';
 import { CodeLines } from './CodeLines';
 import { fileKind, gitLetter, middleTrim, searchPaths } from './fileKinds';
 import { RefreshButton, useWorkspaceQuery } from './WorkspaceViews';
+import { beginWorkbenchDrag } from '../../lib/workbenchDrag';
 
 type Changes = { files: Map<string, GitEntry>; folders: Set<string> };
 
@@ -104,7 +105,7 @@ const FileRow = memo(function FileRow({ path, name, detail, git, open }: { path:
   const { Icon, tone } = fileKind(name);
   const status = gitLetter(git);
   return <div className="workspace-row wf-row" data-changed={status ? true : undefined}>
-    <button type="button" title={path} onClick={open}>
+    <button type="button" title={path} onClick={open} onPointerDown={(e) => beginWorkbenchDrag(e, path, name, mentionInChat)}>
       <Icon size={14} aria-hidden className="wf-ic" data-tone={tone} />
       <span className="workspace-name">{name}</span>
       {detail && <span className="wf-detail">{detail}</span>}
@@ -140,7 +141,8 @@ function Directory({ active, projectId, path, revision, collapse, changes, open 
         const expanded = opened.has(entry.path);
         return <li key={entry.path}>
           <div className="workspace-row wf-row" data-changed={changes.folders.has(entry.path) || undefined}>
-            <button type="button" title={entry.path} aria-expanded={expanded} onClick={() => {
+            <button type="button" title={entry.path} aria-expanded={expanded}
+              onPointerDown={(e) => beginWorkbenchDrag(e, entry.path + '/', entry.name, mentionInChat)} onClick={() => {
               setVisited((old) => old.has(entry.path) ? old : new Set(old).add(entry.path));
               setOpened((old) => {
                 const next = new Set(old);

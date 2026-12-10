@@ -4,10 +4,11 @@ import { useId, useRef, useState } from 'react';
 import type { AgentId, Message, TimelineItem } from '../../lib/types';
 import {
   answerComplete, answerText, planActionable, planBody, questionAnswerable,
-  asyncAnswerRoute, asyncAnswerText, asyncQuestions,
+  asyncAnswerRoute, asyncAnswerText, asyncQuestions, parseAsyncAnswer,
   type Answer, type Interaction, type PlanInteraction, type Question, type QuestionInteraction,
 } from '../../lib/interactions';
 import { AGENT_NAME } from '../../lib/format';
+import { changeAgent } from '../../lib/actions';
 import { useStore } from '../../state/store';
 import { Markdown } from './Markdown';
 import { MenuItem, MenuSeparator, Popover } from '../ui/Popover';
@@ -331,6 +332,9 @@ export function AsyncQuestionCard({ item, message }: { item: TimelineItem; messa
   const label = tr('{agent} pregunta', { agent: AGENT_NAME.codex });
   if (!questions.length) return null;
   if (later) {
+    // Mismo resumen que las preguntas nativas: cada pregunta con su respuesta.
+    const parsed = parseAsyncAnswer(questions, later.content);
+    const clip = (text: string) => text.length > 240 ? text.slice(0, 240) + '…' : text;
     return (
       <section className="ia-card ia-summary" data-kind="question" data-status="answered" aria-label={label}>
         <header className="ia-head">
@@ -339,27 +343,38 @@ export function AsyncQuestionCard({ item, message }: { item: TimelineItem; messa
           <span className="ia-status" data-status="answered">{tr('Respondida')}</span>
         </header>
         <dl className="ia-answers">
-          {questions.map((q) => (
-            <div key={q.id} className="ia-answer-row"><dt>{q.question}</dt></div>
-          ))}
-          <div className="ia-answer-row"><dd>{later.content.length > 240 ? later.content.slice(0, 240) + '…' : later.content}</dd></div>
+          {parsed
+            ? questions.map((q, i) => (
+              <div key={q.id} className="ia-answer-row"><dt>{q.question}</dt><dd>{clip(parsed[i])}</dd></div>
+            ))
+            : <>
+              {questions.map((q) => (
+                <div key={q.id} className="ia-answer-row"><dt>{q.question}</dt></div>
+              ))}
+              <div className="ia-answer-row"><dd>{clip(later.content)}</dd></div>
+            </>}
         </dl>
       </section>
     );
   }
   const q = questions[index];
   const complete = questions.every((qq, i) => answerComplete(qq, answers[i]));
-  // En el turno activo la respuesta va a ese turno aunque el compositor tenga otro agente elegido. Si el
-  // turno sigue activo pero aún no admite intervenciones (autorización pendiente), se espera.
-  const wrongAgent = !steerRun && (agent !== 'codex' || sameTurnActive);
+  // La respuesta siempre va a Codex, que es quien preguntó (como en las preguntas nativas): en el turno
+  // activo, con `turn/steer`; si ya terminó, en un turno nuevo de Codex aunque el compositor tuviera
+  // otro agente elegido (1.0.23: antes había que cambiarlo a mano). Si el turno sigue activo pero aún
+  // no admite intervenciones (autorización pendiente), se espera.
+  const waiting = !steerRun && sameTurnActive;
   const update = (next: Answer) => setAnswers((list) => list.map((a, i) => (i === index ? next : a)));
   const submit = async () => {
-    if (!complete || busy || wrongAgent) return;
+    if (!complete || busy || waiting) return;
     setBusy(true);
     try {
       const text = asyncAnswerText(questions, answers);
       if (steerRun) await steer(steerRun, text, []);
-      else await send(message.conversationId, text, []);
+      else {
+        if (agent !== 'codex') changeAgent('codex', message.conversationId);
+        await send(message.conversationId, text, []);
+      }
     } finally {
       setBusy(false);
     }
@@ -394,13 +409,12 @@ export function AsyncQuestionCard({ item, message }: { item: TimelineItem; messa
             {tr('Siguiente')} <ChevronRight size={14} aria-hidden />
           </button>
         ) : (
-          <button type="button" className="btn approval-primary" disabled={!complete || busy || wrongAgent} onClick={() => void submit()} aria-keyshortcuts="Control+Enter">
+          <button type="button" className="btn approval-primary" disabled={!complete || busy || waiting} onClick={() => void submit()} aria-keyshortcuts="Control+Enter">
             <Check size={14} aria-hidden /> {tr('Responder')}
           </button>
         )}
-        {wrongAgent && <span className="ia-note">{sameTurnActive
-          ? tr('Podrás responder cuando Codex admita intervenciones en este turno.')
-          : tr('Elige Codex en el compositor para responder.')}</span>}
+        {waiting && <span className="ia-note">{tr('Podrás responder cuando Codex admita intervenciones en este turno.')}</span>}
+        {!waiting && !steerRun && agent !== 'codex' && <span className="ia-note">{tr('La respuesta se enviará a Codex.')}</span>}
       </div>
     </motion.section>
   );

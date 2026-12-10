@@ -7,7 +7,7 @@ import { canDispatch, catalogModels, draftOf, draftStillIs, useStore, workModeFo
 import type { AgentId, Conversation, ModelCatalog } from '../../lib/types';
 import { AGENT_NAME, effortLabel } from '../../lib/format';
 import { RUNNABLE_IDS } from '../../lib/providers';
-import { api } from '../../lib/ipc';
+import { api, errorText } from '../../lib/ipc';
 import { classifyAttachment, summarize, type AttachmentMeta, type Classified } from '../../lib/attachments';
 import { MenuItem, MenuLabel, Popover } from '../ui/Popover';
 import { Mascot } from '../mascot/Mascot';
@@ -404,6 +404,21 @@ export const Composer = memo(function Composer({ conv, attachments, setAttachmen
     setPicker(null);
   };
 
+  /** Ctrl+V con una imagen (captura de pantalla): se guarda en la caché de Duovra y se adjunta. El texto se pega como siempre. */
+  const onPaste = (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const data = event.clipboardData;
+    if (!data || data.types.includes('text/plain')) return;
+    const images = [...data.files].filter((file) => file.type.startsWith('image/'));
+    if (!images.length) return;
+    event.preventDefault();
+    void Promise.all(images.map(async (file) => api.savePastedImage(await fileBase64(file)))).then(
+      (paths) => {
+        if (useStore.getState().activeConversationId === conv.id) setAttachments((a) => [...new Set([...a, ...paths])]);
+      },
+      (error) => useStore.getState().toast(tr('No se pudo adjuntar la imagen pegada: {error}', { error: errorText(error) }), 'error'),
+    );
+  };
+
   const attach = async () => {
     const list = await api.pickAttachments(tr('Adjuntar archivos')).catch(() => [] as string[]);
     if (!list.length || useStore.getState().activeConversationId !== conv.id) return;
@@ -509,6 +524,7 @@ export const Composer = memo(function Composer({ conv, attachments, setAttachmen
             updateText(e.target.value);
             suggestions.onTextChange(e.currentTarget);
           }}
+          onPaste={onPaste}
           onFocus={suggestions.onFocus}
           onBlur={suggestions.onBlur}
           onSelect={(event) => suggestions.selectCaret(event.currentTarget)}
@@ -539,7 +555,7 @@ export const Composer = memo(function Composer({ conv, attachments, setAttachmen
 
         <div className="composer-bar">
           <div className="composer-group">
-            <button className="btn-icon composer-attach" aria-label={tr('Adjuntar archivos')} data-tip={tr('Adjuntar archivos (o arrástralos aquí)')} onClick={() => void attach()}>
+            <button className="btn-icon composer-attach" aria-label={tr('Adjuntar archivos')} data-tip={tr('Adjuntar archivos (también puedes arrastrarlos o pegar una captura)')} onClick={() => void attach()}>
               <Paperclip size={16} strokeWidth={1.7} />
             </button>
 
@@ -783,6 +799,16 @@ function Notice({ tone, children }: { tone: 'warn'; children: React.ReactNode })
       {children}
     </motion.div>
   );
+}
+
+/** Contenido del archivo en base64 (sin el prefijo `data:`). */
+function fileBase64(file: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).replace(/^data:[^,]*,/, ''));
+    reader.onerror = () => reject(reader.error ?? new Error(tr('No se pudo leer la imagen.')));
+    reader.readAsDataURL(file);
+  });
 }
 
 const TREATMENT_ICON = { inline: ImageIcon, reference: FileText, binary: FileText, unsupported: CircleSlash };

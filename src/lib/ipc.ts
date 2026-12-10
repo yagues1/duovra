@@ -154,6 +154,11 @@ export const api = {
     trackOperation(invoke<{ mode: 'native' | 'resolved' | 'started'; started?: SendResult }>('decide_plan', { interactionId, action, feedback, request, accountSelection }), 'plans', undefined),
   /** Selector nativo del backend: las rutas elegidas quedan autorizadas como adjuntos (DUO-SEC-0003). */
   pickAttachments: (title: string) => invoke<string[]>('pick_attachments', { title }),
+  /** Guarda una imagen pegada (base64) y devuelve su ruta, ya autorizada como adjunto. */
+  savePastedImage: (data: string) => invoke<string>('save_pasted_image', { data }),
+  /** Editar y reenviar: descarta el mensaje del usuario y todo lo posterior. Devuelve cuántos se descartaron. */
+  truncateConversation: (conversationId: string, messageId: string) =>
+    invoke<number>('truncate_conversation', { conversationId, messageId }),
   inspectAttachments: (conversationId: string, paths: string[]) =>
     invoke<import('./attachments').AttachmentMeta[]>('inspect_attachments', { conversationId, paths }),
   workspaceList: (projectId: string, path = '') => invoke<WorkspaceListing>('workspace_list', { projectId, path }),

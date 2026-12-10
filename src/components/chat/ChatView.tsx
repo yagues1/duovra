@@ -1,6 +1,6 @@
 import { QuotaNotice } from './QuotaNotice';
 import { AnimatePresence, motion, useIsPresent } from 'motion/react';
-import { ArrowDown, FolderPlus, MessageSquarePlus, Upload } from 'lucide-react';
+import { ArrowDown, AtSign, FolderPlus, MessageSquarePlus, Upload } from 'lucide-react';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps } from 'react';
 import type { Intensity, Message } from '../../lib/types';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
@@ -15,6 +15,10 @@ import { HERO_SIZE, MascotHost } from '../mascot/MascotHost';
 import mark from '../../assets/duovra-mark.svg';
 import { tr, useTr } from '../../i18n';
 import { displayTitle } from '../../lib/format';
+import { api } from '../../lib/ipc';
+import { mentionText, overChat, planDrop } from '../../lib/chatDrop';
+import { rootOf, spaceOf } from '../../lib/worktrees';
+import { useWorkbenchDrag } from '../../lib/workbenchDrag';
 
 /** Entrada de los estados vacíos: aparecen y suben unos píxeles, sin escalar el texto. */
 const RISE = { initial: { opacity: 0, y: 10 }, animate: { opacity: 1, y: 0 }, transition: { type: 'spring', bounce: 0, duration: 0.6 } } as const;
@@ -43,6 +47,7 @@ export const ChatView = memo(function ChatView({ intensity }: { intensity: Inten
     if (convId) useStore.getState().saveDraftAttachments(convId, update);
   }, [convId]);
   const [dragging, setDragging] = useState(false);
+  const workbenchDrag = useWorkbenchDrag((st) => st.drag);
   const scroller = useRef<HTMLDivElement>(null);
   const composerInput = useRef<HTMLTextAreaElement>(null);
   const stageRef = useRef<HTMLElement>(null);
@@ -76,21 +81,19 @@ export const ChatView = memo(function ChatView({ intensity }: { intensity: Inten
     };
   }, [searching, convId]);
 
-  // Arrastrar archivos desde el Explorador (Tauri entrega rutas reales).
+  // Arrastrar archivos y carpetas desde el Explorador (Tauri entrega rutas reales). Solo cuenta lo que se
+  // suelta sobre la conversación: imágenes y documentos se adjuntan; el código del proyecto se menciona.
   useEffect(() => {
     let un: (() => void) | undefined;
     let cancelled = false;
+    const point = (p: { x: number; y: number }) => overChat(p.x / window.devicePixelRatio, p.y / window.devicePixelRatio);
     void getCurrentWebview()
       .onDragDropEvent((e) => {
-        if (e.payload.type === 'enter' || e.payload.type === 'over') setDragging(true);
+        if (e.payload.type === 'enter' || e.payload.type === 'over') setDragging(point(e.payload.position));
         else if (e.payload.type === 'leave') setDragging(false);
         else if (e.payload.type === 'drop') {
           setDragging(false);
-          const paths = e.payload.paths;
-          const store = useStore.getState();
-          if (store.activeConversationId && paths.length) {
-            store.saveDraftAttachments(store.activeConversationId, (a) => [...new Set([...a, ...paths])]);
-          }
+          if (point(e.payload.position)) void dropPaths(e.payload.paths);
         }
       })
       .then((f) => { if (cancelled) f(); else un = f; }, () => undefined);
@@ -193,21 +196,40 @@ export const ChatView = memo(function ChatView({ intensity }: { intensity: Inten
       <MascotHost key={'mascot:' + conv.id} view={activity} agent={composerAgent ?? conv.lastAgent ?? 'codex'} empty={empty} ready={messages !== undefined} stage={stageRef} input={composerInput} />
 
       <AnimatePresence>
-        {dragging && (
-          <motion.div className="drop-overlay" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-            <motion.div className="drop-card surface-popup" initial={{ y: 10 }} animate={{ y: 0 }} exit={{ y: 6 }} transition={{ type: 'spring', stiffness: 420, damping: 28 }}>
-              <Upload size={22} style={{ color: 'var(--accent)' }} />
+        {(dragging || !!workbenchDrag?.over) && (
+          <motion.div className="drop-overlay" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.16 }}>
+            <motion.div className="drop-card surface-popup" initial={{ y: 10, scale: 0.98 }} animate={{ y: 0, scale: 1 }} exit={{ y: 6, scale: 0.98 }} transition={{ type: 'spring', stiffness: 420, damping: 30 }}>
+              {workbenchDrag ? <AtSign size={22} style={{ color: 'var(--accent)' }} aria-hidden /> : <Upload size={22} style={{ color: 'var(--accent)' }} aria-hidden />}
               <div className="mt-2 text-[14px] font-medium" style={{ color: 'var(--text-strong)' }}>
-                {tr('Suelta para adjuntar')}
+                {workbenchDrag ? tr('Suelta para mencionar {name}', { name: workbenchDrag.name }) : tr('Suelta para añadir al chat')}
               </div>
-              <div className="mt-1 text-[12.5px] muted">{tr('Las imágenes se incluyen en el mensaje (con Claude Code, hasta 5 MB); el resto se envía como ruta y el agente lo lee con sus herramientas.')}</div>
+              <div className="mt-1 text-[12.5px] muted">{workbenchDrag
+                ? tr('Se inserta su @ruta en el mensaje: el agente lo abre con sus herramientas.')
+                : tr('Las imágenes y los documentos se adjuntan; los archivos y carpetas de código del proyecto se mencionan con su @ruta.')}</div>
             </motion.div>
           </motion.div>
         )}
       </AnimatePresence>
+      {workbenchDrag && <div className="workbench-drag-ghost" style={{ left: workbenchDrag.x + 12, top: workbenchDrag.y + 10 }} aria-hidden>
+        <AtSign size={11} /> <span className="truncate">{workbenchDrag.path}</span>
+      </div>}
     </section>
   );
 });
+
+/** Reparte lo soltado sobre la conversación activa entre adjuntos y menciones `@ruta`. */
+async function dropPaths(paths: string[]) {
+  const store = useStore.getState();
+  const conv = store.conversations.find((c) => c.id === store.activeConversationId);
+  if (!conv || !paths.length) return;
+  const root = rootOf(spaceOf(conv), store.projects, store.worktrees);
+  // Las rutas arrastradas ya están autorizadas (DUO-SEC-0003): el backend informa de si son carpetas.
+  const meta = await api.inspectAttachments(conv.id, paths).catch(() => []);
+  const dirs = new Set(meta.filter((m) => m.isDir).map((m) => m.path));
+  const plan = planDrop(paths, root, (path) => dirs.has(path));
+  if (plan.attach.length) store.saveDraftAttachments(conv.id, (a) => [...new Set([...a, ...plan.attach])]);
+  if (plan.mention.length) store.injectDraft(conv.id, mentionText(plan.mention), true);
+}
 
 function ActiveSearch({ conversationId, ...props }: Omit<ComponentProps<typeof ConversationSearch>, 'run'> & { conversationId: string }) {
   const run = useStore((s) => s.runs[conversationId]);

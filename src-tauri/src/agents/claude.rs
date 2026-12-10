@@ -981,6 +981,12 @@ impl StreamParser {
             }
             return;
         }
+        // 1.0.23: una pregunta que Duovra no sabe mostrar se rechaza igual que en Codex. Antes caía en la
+        // aprobación genérica de herramientas y, con permisos amplios, podía aceptarse sin respuestas.
+        if tool == "AskUserQuestion" {
+            let _ = tx.send(question_unreadable_response(&request_id));
+            return;
+        }
         let preview = normalize_tool(tool_use_id.as_deref().unwrap_or("pending"), tool, &input);
         let suggestions = req.get("permission_suggestions").cloned().unwrap_or(Value::Null);
         // 1.0.14 (incidencia 18): la misma solicitud ya aprobada «en esta sesión» no se vuelve a preguntar.
@@ -1228,6 +1234,15 @@ fn tool_result_text(content: &Value) -> String {
 }
 
 /// Traduce una llamada a herramienta de Claude Code a un elemento de la cronología.
+/// Respuesta a un `AskUserQuestion` ilegible: se deniega con el mismo motivo que Codex.
+fn question_unreadable_response(request_id: &str) -> String {
+    json!({
+        "type": "control_response",
+        "response": { "subtype": "success", "request_id": request_id,
+            "response": { "behavior": "deny", "message": super::interact::UNREADABLE_QUESTIONS } }
+    }).to_string()
+}
+
 pub fn normalize_tool(id: &str, name: &str, input: &Value) -> Value {
     let base = |kind: &str| json!({ "id": id, "kind": kind, "status": "running", "tool": name, "input": input });
     match name {
@@ -1512,6 +1527,17 @@ mod tests {
         assert_eq!(plan_mode_model(true, "opusplan", Some("claude-opus-5-5")), "opusplan");
         assert!(same_model("claude-haiku-5-5-20261001", "claude-haiku-5-5"));
         assert!(!same_model("claude-sonnet-5-5", "claude-haiku-5-5"));
+    }
+
+    #[test]
+    fn pregunta_ilegible_se_rechaza_como_en_codex() {
+        // Cinco preguntas superan el esquema de AskUserQuestion: no hay tarjeta y la CLI recibe un rechazo.
+        let many: Vec<Value> = (0..5).map(|i| json!({ "question": format!("¿{i}?"), "options": [{ "label": "A" }, { "label": "B" }] })).collect();
+        assert!(super::super::interact::claude_questions(&json!({ "questions": many })).is_none());
+        let line: Value = serde_json::from_str(&question_unreadable_response("r1")).unwrap();
+        assert_eq!(line["response"]["request_id"], "r1");
+        assert_eq!(line["response"]["response"]["behavior"], "deny");
+        assert_eq!(line["response"]["response"]["message"], super::super::interact::UNREADABLE_QUESTIONS);
     }
 
     #[test]

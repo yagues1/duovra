@@ -542,12 +542,14 @@ pub async fn execute(studio: Arc<Studio>, job: RunJob) -> Result<()> {
 
 // ---------- Compactación nativa (1.0.11) ----------
 
-/// Plazo para que Codex confirme el final de una compactación aceptada. Las pruebas de simulación
-/// usan un plazo corto para comprobar que el temporizador de una compactación no cierra otra (DUO-AUD-0014).
-#[cfg(not(test))]
+/// Plazo para que Codex confirme el final de una compactación aceptada. Las pruebas no esperan a que
+/// venza: disparan el vencimiento de una generación concreta con `expire_compaction` (1.0.23; antes
+/// usaban un plazo real de 2 s y fallaban de forma intermitente bajo carga en la CI).
 const COMPACTION_CONFIRM_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// Temporizadores programados, para que las pruebas venzan uno concreto sin esperar en tiempo real.
 #[cfg(test)]
-const COMPACTION_CONFIRM_TIMEOUT: Duration = Duration::from_secs(2);
+pub(crate) static COMPACTION_TIMERS: Mutex<Vec<(usize, String, String)>> = Mutex::new(Vec::new());
 
 /// Seguimiento de un `thread/compact/start`. Comprobado con Codex 0.169.0: la respuesta (`{}`) solo
 /// acepta la solicitud; la compactación real llega como un turno propio (`turn/started` →
@@ -601,17 +603,25 @@ pub async fn compact(studio: Arc<Studio>, conversation_id: &str, thread_id: &str
         studio.compaction_progress(conversation_id, "codex", &generation, "accepted");
     }
     // Sin confirmación del proveedor en un plazo razonable, no se da por terminada.
+    #[cfg(test)]
+    COMPACTION_TIMERS.lock().push((Arc::as_ptr(&server) as usize, thread_id.to_owned(), generation.clone()));
     let (studio2, server2, thread) = (studio.clone(), server.clone(), thread_id.to_owned());
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(COMPACTION_CONFIRM_TIMEOUT).await;
-        let mut map = server2.compacting.lock();
-        if let Some(c) = map.get_mut(&thread).filter(|c| c.generation == generation && !c.uncertain) {
-            c.uncertain = true;
-            studio2.compaction_finished(&c.conversation_id, "codex", &thread, &generation, "unknown",
-                Some("Codex no confirmó el final de la compactación.".into()), json!({}));
-        }
+        expire_compaction(&studio2, &server2, &thread, &generation);
     });
     Ok(())
+}
+
+/// Vencimiento del plazo de confirmación de UNA compactación (su generación): solo la marca como
+/// incierta si sigue siendo la compactación en curso del hilo; nunca cierra otra posterior.
+pub(crate) fn expire_compaction(studio: &Arc<Studio>, server: &CodexServer, thread: &str, generation: &str) {
+    let mut map = server.compacting.lock();
+    if let Some(c) = map.get_mut(thread).filter(|c| c.generation == generation && !c.uncertain) {
+        c.uncertain = true;
+        studio.compaction_finished(&c.conversation_id, "codex", thread, generation, "unknown",
+            Some("Codex no confirmó el final de la compactación.".into()), json!({}));
+    }
 }
 
 /// Eventos de un hilo en compactación. Devuelve `true` si el evento pertenece a una compactación.
@@ -1146,7 +1156,7 @@ async fn user_input_request(studio: &Arc<Studio>, server: &Arc<CodexServer>, id:
         return;
     }
     let Some(payload) = interact::codex_questions(&params) else {
-        server.respond_error(id, "Duovra no pudo leer las preguntas").await;
+        server.respond_error(id, interact::UNREADABLE_QUESTIONS).await;
         return;
     };
     // Elemento propio de la cronología: no se confunde con el de la llamada a la herramienta.

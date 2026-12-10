@@ -555,6 +555,54 @@ pub async fn pick_attachments(app: AppHandle, grants: State<'_, crate::grants::A
     Ok(paths.into_iter().map(|p| p.to_string_lossy().into_owned()).collect())
 }
 
+/// Imagen pegada en el compositor (Ctrl+V, 1.0.23). Se valida como imagen, se guarda como PNG en la
+/// caché de la aplicación con nombre por contenido y queda autorizada como adjunto, igual que lo
+/// elegido en el selector o arrastrado. Solo se conservan las más recientes.
+#[tauri::command]
+pub fn save_pasted_image(app: AppHandle, grants: State<'_, crate::grants::Attachments>, data: String) -> Res<String> {
+    use base64::Engine;
+    use std::hash::{Hash, Hasher};
+    const MAX_BYTES: usize = 25 * 1024 * 1024;
+    const KEPT: usize = 40;
+    if data.len() > MAX_BYTES / 3 * 4 + 4 {
+        return Err("La imagen pegada es demasiado grande (máximo 25 MB).".into());
+    }
+    let bytes = base64::engine::general_purpose::STANDARD.decode(data.trim()).map_err(|_| "La imagen pegada no es válida.".to_string())?;
+    let image = image::load_from_memory(&bytes).map_err(|_| "El portapapeles no contiene una imagen compatible (PNG, JPEG o WebP).".to_string())?;
+    let mut png = std::io::Cursor::new(Vec::new());
+    image.write_to(&mut png, image::ImageFormat::Png).map_err(e)?;
+    let png = png.into_inner();
+    let dir = match crate::qa_isolation::current() {
+        Some(session) => session.root.join("cache/pasted"),
+        None => app.path().app_cache_dir().map_err(e)?.join("pasted"),
+    };
+    std::fs::create_dir_all(&dir).map_err(e)?;
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    png.hash(&mut hasher);
+    let path = dir.join(format!("captura-{:016x}.png", hasher.finish()));
+    if !path.exists() {
+        std::fs::write(&path, &png).map_err(e)?;
+    }
+    // Retira las antiguas; un borrador que aún las cite mostrará «No encontrado».
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        let mut files: Vec<(std::time::SystemTime, PathBuf)> = entries.flatten()
+            .filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path())))
+            .collect();
+        files.sort_by(|a, b| b.0.cmp(&a.0));
+        for (_, old) in files.iter().skip(KEPT) {
+            if *old != path { let _ = std::fs::remove_file(old); }
+        }
+    }
+    grants.0.grant([path.clone()]);
+    Ok(path.to_string_lossy().into_owned())
+}
+
+/// Editar y reenviar (1.0.23): descarta el mensaje del usuario y todo lo posterior. El reenvío lo hace la interfaz.
+#[tauri::command]
+pub fn truncate_conversation(studio: S<'_>, conversation_id: String, message_id: String) -> Res<usize> {
+    studio.truncate_for_edit(&conversation_id, &message_id).map_err(e)
+}
+
 /// Una ruta de adjunto es conocida si el usuario la eligió o la arrastró en esta sesión, o si ya
 /// estaba guardada en el borrador de la conversación (borradores de sesiones y versiones anteriores).
 fn attachment_known(grants: &crate::grants::Attachments, saved: &[String], path: &str) -> bool {

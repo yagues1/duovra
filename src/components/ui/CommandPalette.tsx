@@ -1,9 +1,11 @@
 import { Search, X } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { actionAvailable, actions, paletteShortcut, runAction } from '../../lib/actions';
+import { actionAvailable, actions, PALETTE_ID, runAction, shortcutBindings } from '../../lib/actions';
+import { formatCombo } from '../../lib/shortcuts';
 import { api, type ConversationMatch, errorText } from '../../lib/ipc';
 import { fuzzy } from '../../lib/fuzzy';
+import { suspendNativeViews } from '../../lib/nativeOverlay';
 import { isListed, useStore } from '../../state/store';
 import { tr } from '../../i18n';
 
@@ -24,6 +26,8 @@ export function CommandPalette({ close }: { close: () => void }) {
     prefs: s.activeConversationId ? s.prefs[s.activeConversationId] : undefined,
     running: s.activeConversationId ? !!s.runs[s.activeConversationId] : false,
   })));
+  const settings = useStore((s) => s.settings);
+  const bindings = useMemo(() => shortcutBindings(settings), [settings]);
   const [scope, setScope] = useState<Scope>('all');
   const [query, setQuery] = useState('');
   const clean = query.trim();
@@ -52,7 +56,7 @@ export function CommandPalette({ close }: { close: () => void }) {
     const current = useStore.getState();
     if (scope === 'all') {
       items.push(...actions.filter((action) => !action.hidden).map((action) => ({
-        id: action.id, label: action.label, keyHint: action.shortcut?.label,
+        id: action.id, label: action.label, keyHint: bindings[action.id] ? formatCombo(bindings[action.id]!) : undefined,
         disabled: !actionAvailable(action, current), run: () => runAction(action.id),
       })));
       items.push(
@@ -89,7 +93,7 @@ export function CommandPalette({ close }: { close: () => void }) {
       },
     })) ?? [];
     return [...local, ...messages];
-  }, [scope, state, projectNames, globalMatches, clean]);
+  }, [scope, state, projectNames, globalMatches, clean, bindings]);
   const enabled = choices.filter((item) => !item.disabled);
   const active = enabled.find((item) => item.id === highlighted) ?? enabled[0];
 
@@ -97,10 +101,13 @@ export function CommandPalette({ close }: { close: () => void }) {
     const modal = dialog.current;
     if (!modal) return;
     const focus = document.activeElement;
+    // La vista nativa de Live Preview se oculta antes de pintar la paleta (nunca queda encima).
+    const resume = suspendNativeViews();
     modal.showModal();
     input.current?.focus({ preventScroll: true });
     return () => {
       modal.close();
+      resume();
       if (focus instanceof HTMLElement && focus.isConnected && !modal.contains(focus)) {
         focus.focus({ preventScroll: true });
       } else document.getElementById('workspace-main')?.focus({ preventScroll: true });
@@ -159,7 +166,7 @@ export function CommandPalette({ close }: { close: () => void }) {
         {clean.length >= 2 && !globalMatches && scope !== 'project' ? tr('Buscando en mensajes…') : tr('Sin resultados')}
       </p>}
       {globalMatches?.error && <p className="productivity-note" role="status">{tr('Búsqueda de mensajes:')} {globalMatches.error}</p>}
-      <footer className="palette-footer"><span>{tr('↑ ↓ Navegar · Intro Ejecutar')}</span><kbd>{paletteShortcut.label}</kbd></footer>
+      <footer className="palette-footer"><span>{tr('↑ ↓ Navegar · Intro Ejecutar')}</span>{bindings[PALETTE_ID] && <kbd>{formatCombo(bindings[PALETTE_ID])}</kbd>}</footer>
     </div>
   </dialog>;
 }

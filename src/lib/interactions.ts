@@ -135,6 +135,26 @@ export function asyncAnswerText(questions: Question[], answers: Answer[]): strin
   return questions.map((q, i) => `${q.question}\n→ ${values[i] ?? ''}`).join('\n\n');
 }
 
+/**
+ * Recupera la respuesta de cada pregunta a partir del mensaje enviado con `asyncAnswerText`, para que
+ * la tarjeta respondida se resuma igual que las preguntas nativas (pregunta → respuesta). `null` si el
+ * mensaje posterior no es una respuesta con ese formato (el usuario escribió otra cosa).
+ */
+export function parseAsyncAnswer(questions: Question[], content: string): string[] | null {
+  const text = content.trim();
+  if (!questions.length || !text) return null;
+  if (questions.length === 1) return [text];
+  const blocks = text.split(/\n\n(?=[^\n]*\n→ )/);
+  if (blocks.length !== questions.length) return null;
+  const out: string[] = [];
+  for (const [i, block] of blocks.entries()) {
+    const at = block.lastIndexOf('\n→ ');
+    if (at < 0 || block.slice(0, at) !== questions[i].question) return null;
+    out.push(block.slice(at + 3));
+  }
+  return out;
+}
+
 /** Estado mínimo del turno activo de una conversación que decide cómo se entrega la respuesta. */
 export interface AsyncAnswerRun {
   runId: string;

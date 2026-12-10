@@ -371,8 +371,20 @@
 .welcome-mark { display: grid; place-items: center; width: 54px; height: 48px; margin: 0 auto 14px; border: 1px solid var(--border); border-radius: var(--p-radius-md); background: var(--surface-panel); }
 .welcome-mark img { width: 30px; height: 30px; }
 .jump-btn { position: absolute; z-index: 4; top: 12px; right: 18px; display: grid; place-items: center; width: 34px; height: 34px; color: var(--text-strong); }
-.drop-overlay { position: absolute; z-index: 10; inset: 0; display: grid; place-items: center; pointer-events: none; background: #08090d80; }
-.drop-card { max-width: min(360px, 90%); padding: 20px; text-align: center; }
+.drop-overlay {
+  position: absolute; z-index: 10; inset: 0; display: grid; place-items: center; pointer-events: none;
+  border-radius: inherit; background: rgb(8 9 13 / .5); box-shadow: inset 0 0 0 1.5px rgb(var(--hue) / .34);
+  -webkit-backdrop-filter: blur(2px); backdrop-filter: blur(2px);
+}
+.drop-card { display: flex; flex-direction: column; align-items: center; max-width: min(360px, 90%); padding: 20px; text-align: center; }
+/* Arrastre desde Archivos de Workbench (1.0.23): etiqueta que sigue al cursor. */
+.workbench-drag-ghost {
+  position: fixed; z-index: 1000; display: inline-flex; align-items: center; gap: 5px; max-width: 280px; height: 24px; padding: 0 9px;
+  border-radius: var(--p-radius-pill); background: var(--glass-strong, rgb(24 26 30 / .92)); box-shadow: var(--shadow-pop), 0 0 0 1px var(--hairline);
+  color: var(--text-strong); font: 11.5px var(--font-mono); pointer-events: none;
+}
+.workbench-drag-ghost svg { flex: none; color: var(--accent); }
+:root[data-workbench-drag], :root[data-workbench-drag] * { cursor: grabbing !important; user-select: none !important; }
 
 @media (max-width: 640px) {
   .capsule-folder { display: none; }

@@ -64,7 +64,7 @@ export function MessageMenuHost() {
         {m && (
           <>
             <MenuItem icon={<GitFork size={14} />} label={tr('Bifurcar desde aquí')} onSelect={() => fork('fork')} />
-            {m.role === 'user' && <MenuItem icon={<Pencil size={14} />} label={tr('Editar mensaje')} onSelect={() => fork('edit')} />}
+            {m.role === 'user' && <MenuItem icon={<Pencil size={14} />} label={tr('Editar en una conversación nueva')} onSelect={() => fork('edit')} />}
             {answered && <MenuItem icon={<RefreshCw size={14} />} label={tr('Regenerar respuesta')} onSelect={() => fork('regenerate')} />}
             <MenuSeparator />
             <MenuItem icon={<Pin size={14} />} label={tr('Fijar en memoria compartida')} onSelect={pin} disabled={!m.content?.trim()} />

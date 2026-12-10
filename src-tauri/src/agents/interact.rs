@@ -35,6 +35,10 @@ pub struct Live {
     pub native: Native,
 }
 
+/// Motivo común (Claude Code y Codex) cuando una pregunta no se puede mostrar: el agente recibe un
+/// rechazo explícito en vez de una aprobación genérica o una respuesta vacía.
+pub const UNREADABLE_QUESTIONS: &str = "Duovra no pudo leer las preguntas";
+
 /// Límites de una respuesta escrita por el usuario.
 const MAX_CUSTOM_CHARS: usize = 4_000;
 const MAX_FEEDBACK_CHARS: usize = 20_000;

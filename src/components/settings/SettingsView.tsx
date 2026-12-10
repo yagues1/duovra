@@ -61,7 +61,8 @@ import { restoreConfirmBody } from '../../lib/backups';
 import { useClaudeQuota } from '../../hooks/useClaudeQuota';
 import { useTelemetryStatus, telemetryStateLabel } from '../../lib/telemetry';
 import { forceQuotaRefresh } from '../../state/quotaAuto';
-import { actions, paletteShortcut } from '../../lib/actions';
+import { STOP_SERVER_SETTING } from '../livepreview/serverPolicy';
+import { ShortcutList } from './ShortcutSettings';
 import { TelemetryPrivacyCard } from './TelemetryPrivacy';
 
 const REPO = 'https://github.com/yagues1/duovra';
@@ -78,9 +79,9 @@ const SECTIONS: { id: SettingsSection; label: string; hint: string; group: strin
   { id: 'models', get label() { return tr('Modelos y contexto'); }, get hint() { return tr('Modelo y razonamiento predeterminados, contexto compartido y catálogo de modelos.'); }, get group() { return tr('Agentes'); }, icon: (n) => <BrainCircuit size={n} /> },
   { id: 'agents', get label() { return tr('Agentes y sesiones'); }, get hint() { return tr('Agente de las conversaciones nuevas, escritura, avisos y worktrees.'); }, get group() { return tr('Agentes'); }, icon: (n) => <Bot size={n} /> },
   { id: 'permissions', get label() { return tr('Herramientas y permisos'); }, get hint() { return tr('Qué puede ejecutar cada agente y qué funciones admite.'); }, get group() { return tr('Agentes'); }, icon: (n) => <ShieldCheck size={n} /> },
-  { id: 'preview', get label() { return tr('Live Preview y navegador'); }, get hint() { return tr('Dónde se abren los enlaces web de las conversaciones.'); }, get group() { return tr('Espacio de trabajo'); }, icon: (n) => <AppWindow size={n} /> },
+  { id: 'preview', get label() { return tr('Live Preview y navegador'); }, get hint() { return tr('Dónde se abren los enlaces web y qué hacer con los servidores de desarrollo.'); }, get group() { return tr('Espacio de trabajo'); }, icon: (n) => <AppWindow size={n} /> },
   { id: 'usage', get label() { return tr('Costes y cuotas'); }, get hint() { return tr('Cuota restante de cada proveedor, actualizada automáticamente.'); }, get group() { return tr('Espacio de trabajo'); }, icon: (n) => <Gauge size={n} /> },
-  { id: 'shortcuts', get label() { return tr('Atajos de teclado'); }, get hint() { return tr('Combinaciones disponibles en Duovra.'); }, get group() { return tr('Espacio de trabajo'); }, icon: (n) => <Keyboard size={n} /> },
+  { id: 'shortcuts', get label() { return tr('Atajos de teclado'); }, get hint() { return tr('Combinaciones de Duovra; puedes cambiarlas.'); }, get group() { return tr('Espacio de trabajo'); }, icon: (n) => <Keyboard size={n} /> },
   { id: 'data', get label() { return tr('Privacidad, datos y sistema'); }, get hint() { return tr('Actualizaciones, datos locales, copias de seguridad, privacidad y diagnóstico.'); }, get group() { return tr('Sistema'); }, icon: (n) => <Database size={n} /> },
 ];
 
@@ -1150,12 +1151,18 @@ function AgentsSection() {
 
 function PreviewSection() {
   const [linksInWorkbench, setLinksInWorkbench] = useSetting(LINKS_IN_WORKBENCH_KEY, true);
+  const [stopServers, setStopServers] = useSetting(STOP_SERVER_SETTING, false);
   return (
     <>
       <Header id="preview" />
       <Card title={tr('Enlaces')}>
         <Field label={tr('Abrir enlaces en Workbench')} hint={tr('Un clic en un enlace web lo abre en la vista previa de Workbench. Ctrl+clic, el clic central y las páginas de inicio de sesión se abren siempre en el navegador.')}>
           <Switch label={tr('Abrir enlaces en Workbench')} checked={linksInWorkbench !== false} onChange={setLinksInWorkbench} />
+        </Field>
+      </Card>
+      <Card title={tr('Servidores de desarrollo')}>
+        <Field label={tr('Detener el servidor automáticamente')} hint={tr('Al cerrar Live Preview o cambiar de proyecto, Duovra detiene el servidor que inició en ese espacio, con todos sus subprocesos. Los servidores que abriste fuera de Duovra no se tocan.')}>
+          <Switch label={tr('Detener el servidor automáticamente')} checked={stopServers === true} onChange={setStopServers} />
         </Field>
       </Card>
     </>
@@ -1188,19 +1195,10 @@ function UsageSection() {
 
 function ShortcutsSection() {
   const enterSends = useStore((s) => s.settings['composer.enterToSend'] !== false);
-  const rows: [string, string][] = [
-    ...actions.filter((a) => a.shortcut).map((a): [string, string] => [a.id === 'nav' ? tr('Mostrar u ocultar la barra lateral') : a.label, a.shortcut!.label]),
-    [tr('Paleta de comandos'), paletteShortcut.label],
-    [tr('Cerrar panel o capa'), 'Esc'],
-  ];
   return (
     <>
       <Header id="shortcuts" />
-      <Card title={tr('Navegación')}>
-        <div className="kbd-list">
-          {rows.map(([label, keys]) => <div key={label}><span>{label}</span><span className="kbd">{keys}</span></div>)}
-        </div>
-      </Card>
+      <ShortcutList />
       <Card title={tr('Cuadro de escritura')}>
         <div className="kbd-list">
           {([[tr('Enviar mensaje'), enterSends ? 'Enter' : 'Ctrl+Enter'], [tr('Nueva línea'), enterSends ? tr('Mayús+Enter') : 'Enter']] as [string, string][]).map(([label, keys]) => (
