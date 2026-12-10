@@ -105,8 +105,12 @@ jobs:
       - run: npm ci
       # Las pruebas que crean una App de Tauri necesitan una pantalla para GTK: Xvfb la simula.
       - run: xvfb-run -a cargo test --locked --manifest-path src-tauri/Cargo.toml --lib
+      # Sin firma ni artefactos del actualizador, como el build de Windows sin firma. En un archivo:
+      # scripts/tauri.mjs lanza la CLI con un shell, que no conserva las comillas de un JSON en línea.
+      - name: Configuración sin firma
+        run: echo '{"bundle":{"createUpdaterArtifacts":false},"plugins":{"updater":{"pubkey":"","endpoints":[]}}}' > "$RUNNER_TEMP/unsigned.json"
       - name: Paquetes deb y AppImage sin firma
-        run: npm run tauri -- build --ci --no-sign --bundles deb,appimage --config '{"bundle":{"createUpdaterArtifacts":false},"plugins":{"updater":{"pubkey":"","endpoints":[]}}}' -- --locked
+        run: npm run tauri -- build --ci --no-sign --bundles deb,appimage --config "$RUNNER_TEMP/unsigned.json" -- --locked
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: Duovra-linux-x64-unsigned
@@ -138,8 +142,12 @@ jobs:
           workspaces: src-tauri
       - run: npm ci
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml --lib
+      # Sin firma ni artefactos del actualizador, como el build de Windows sin firma. En un archivo:
+      # scripts/tauri.mjs lanza la CLI con un shell, que no conserva las comillas de un JSON en línea.
+      - name: Configuración sin firma
+        run: echo '{"bundle":{"createUpdaterArtifacts":false},"plugins":{"updater":{"pubkey":"","endpoints":[]}}}' > "$RUNNER_TEMP/unsigned.json"
       - name: App y DMG universales sin firma
-        run: npm run tauri -- build --ci --no-sign --target universal-apple-darwin --bundles app,dmg --config '{"bundle":{"createUpdaterArtifacts":false},"plugins":{"updater":{"pubkey":"","endpoints":[]}}}' -- --locked
+        run: npm run tauri -- build --ci --no-sign --target universal-apple-darwin --bundles app,dmg --config "$RUNNER_TEMP/unsigned.json" -- --locked
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: Duovra-macos-universal-unsigned
