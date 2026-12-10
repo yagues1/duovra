@@ -1,4 +1,4 @@
-// Envoltorio de la CLI de Tauri para Windows.
+// Envoltorio de la CLI de Tauri (Windows, macOS y Linux).
 //
 // Con el toolchain x86_64-pc-windows-gnu, un MinGW externo con hilos MCF puede aportar
 // un crt2.o que no enlaza con la biblioteca estándar de Rust
@@ -9,12 +9,12 @@
 import { spawnSync, execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { delimiter, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const env = { ...process.env };
 const cargoBin = join(homedir(), '.cargo', 'bin');
-if (existsSync(cargoBin)) env.PATH = `${cargoBin};${env.PATH ?? env.Path ?? ''}`;
+if (existsSync(cargoBin)) env.PATH = `${cargoBin}${delimiter}${env.PATH ?? env.Path ?? ''}`;
 delete env.Path;
 
 try {

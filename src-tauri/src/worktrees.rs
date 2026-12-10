@@ -33,10 +33,7 @@ impl GitOut {
 }
 
 fn git_exe() -> Result<PathBuf> {
-    #[cfg(windows)]
-    return which::which("git.exe").context("No se encontró Git. Instálalo y vuelve a intentarlo.");
-    #[cfg(not(windows))]
-    return which::which("git").context("No se encontró Git. Instálalo y vuelve a intentarlo.");
+    crate::detect::git_executable()
 }
 
 /// Ejecuta Git sin heredar variables `GIT_*`, sin preguntas interactivas y con límite de tiempo.

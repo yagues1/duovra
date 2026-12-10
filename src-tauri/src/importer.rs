@@ -181,8 +181,7 @@ impl Studio {
 }
 
 fn same_path(a: &str, b: &str) -> bool {
-    let n = |p: &str| p.replace('\\', "/").trim_end_matches('/').to_ascii_lowercase();
-    n(a) == n(b)
+    crate::util::path_key(a) == crate::util::path_key(b)
 }
 
 // ---------- Codex ----------
@@ -209,7 +208,8 @@ fn codex_turn(turn: &Value, out: &mut Vec<ImportedMessage>) {
                     match input["type"].as_str() {
                         Some("text") => text.push(input["text"].as_str().unwrap_or_default().to_owned()),
                         Some("localImage") => if let Some(path) = input["path"].as_str() {
-                            let name = Path::new(path).file_name().and_then(|n| n.to_str()).unwrap_or(path);
+                            // Ambos separadores: las sesiones de Codex pueden traer rutas de Windows (`C:\…`) en cualquier sistema.
+                            let name = path.rsplit(['/', '\\']).next().filter(|n| !n.is_empty()).unwrap_or(path);
                             files.push(json!({ "path": path, "name": name, "image": true }));
                         },
                         _ => {}

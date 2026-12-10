@@ -9,6 +9,7 @@ import { useStore } from '../../state/store';
 import { activeConversationIn, useLivePreview, type Drawer } from '../../state/livePreview';
 import { useConversationNav, useLivePreviewHistory } from '../../state/livePreviewHistory';
 import { errorText } from '../../lib/ipc';
+import { previewDevTools } from '../../lib/platform';
 import {
   DEVICES, fitViewport, isLocalUrl, loadErrorText, lpApi, portOf, resolveAddress, shortUrl,
   type Bounds, type LpNotice, type Viewport,
@@ -484,6 +485,8 @@ function ToolStrip({ space, drawer, toggleDrawer, responsive, setResponsive, vie
   const quick = viewport.mode === 'fill' ? 'desktop' : QUICK_SIZES.find((q) => 'width' in q && q.width === viewport.width && q.height === viewport.height && !viewport.landscape)?.id ?? 'custom';
   const dims = viewport.mode === 'fill' ? `${Math.max(0, Math.round(room.width))}×${Math.max(0, Math.round(room.height))}` : `${fitted.width}×${fitted.height}${fitted.scale < 1 ? ` · ${Math.round(fitted.scale * 100)} %` : ''}`;
   const errors = counts?.errors ?? 0;
+  // Fuera de Windows no hay CDP: se ocultan inspector, capturas, consola y red en lugar de fallar.
+  const devTools = previewDevTools();
   return (
     <div className="lp-tools" role="toolbar" aria-label={tr('Herramientas de Live Preview')}>
       <div className="lp-seg lp-sizes" role="radiogroup" aria-label={tr('Tamaño de la vista')}>
@@ -500,6 +503,7 @@ function ToolStrip({ space, drawer, toggleDrawer, responsive, setResponsive, vie
       <span className="lp-size-chip" aria-live="polite" data-tip={tr('Dimensiones actuales de la página')}>{dims}</span>
       <span className="lp-tools-sep" aria-hidden />
       <div className="lp-tool-group" role="group" aria-label={tr('Inspección')}>
+      {devTools && <>
       <ToolButton on={inspecting} label={inspecting ? tr('Salir de la selección (Esc)') : tr('Seleccionar un elemento de la página')}
         onClick={() => { const state = useLivePreview.getState(); state.cancelNote(); state.setElement(space, null); void lpApi.inspect(space, !inspecting).catch((e) => toast(errorText(e), 'error')); }}>
         <MousePointerClick size={13} /><span>{inspecting ? tr('Seleccionando…') : tr('Señalar')}</span>
@@ -508,21 +512,23 @@ function ToolStrip({ space, drawer, toggleDrawer, responsive, setResponsive, vie
       <ToolButton on={drawer === 'captures'} label={tr('Capturas')} onClick={() => toggleDrawer('captures')}>
         <Images size={13} />{!!captures && <Badge>{captures}</Badge>}
       </ToolButton>
+      </>}
       <ToolButton on={autoReload} label={autoReload ? tr('Auto-recarga activada: recarga cuando un agente edita archivos') : tr('Auto-recarga al terminar las ediciones del agente')}
         onClick={() => useLivePreview.getState().setConfig(space, { autoReload: !autoReload })}>
         <RefreshCcwDot size={13} />
       </ToolButton>
-      {drawer !== 'element' && selected?.space === space && selected.conversationId === conversationId && element && (
+      {devTools && drawer !== 'element' && selected?.space === space && selected.conversationId === conversationId && element && (
         <ToolButton label={tr('Elemento seleccionado')} onClick={() => { const state = useLivePreview.getState(); const selected = state.selection; if (selected && selected.conversationId === useStore.getState().activeConversationId && selected.instance === live?.instance && selected.document === live.document) { state.setExpanded(false); useStore.getState().closePanel(); } }}><MousePointerClick size={13} /><span>{tr('Elemento')}</span></ToolButton>
       )}
       </div>
-      {errors > 0 && <button type="button" className="lp-errors" onClick={() => void sendErrors()}
+      {devTools && errors > 0 && <button type="button" className="lp-errors" onClick={() => void sendErrors()}
         aria-label={tr('Enviar {n} errores de consola al agente', { n: errors })} data-tip={tr('Enviar el error y la URL actual al chat activo')}>
         <Bug size={12} aria-hidden /><b>{errors > 99 ? '99+' : errors}</b><span>{tr('Enviar error al agente')}</span>
       </button>}
       <div className="lp-tool-group lp-diagnostics" role="group" aria-label={tr('Diagnóstico')}>
         <ToolButton on={diagnostics} label={tr('Diagnóstico')} onClick={() => setDiagnostics(!diagnostics)}><Activity size={13} /><span>{tr('Diagnóstico')}</span>{!!((counts?.errors ?? 0) + (counts?.failed ?? 0) + (counts?.warnings ?? 0)) && <Badge tone="warn">{(counts?.errors ?? 0) + (counts?.failed ?? 0) + (counts?.warnings ?? 0)}</Badge>}</ToolButton>
         {diagnostics && <div className="lp-diagnostic-actions">
+      {devTools && <>
       <ToolButton on={drawer === 'console'} label={tr('Consola')} onClick={() => toggleDrawer('console')}>
         <ScrollText size={13} />{!!counts?.errors && <Badge tone="error">{counts.errors}</Badge>}
         {!counts?.errors && !!counts?.warnings && <Badge tone="warn">{counts.warnings}</Badge>}
@@ -530,6 +536,7 @@ function ToolStrip({ space, drawer, toggleDrawer, responsive, setResponsive, vie
       <ToolButton on={drawer === 'network'} label={tr('Red')} onClick={() => toggleDrawer('network')}>
         <Network size={13} />{!!counts?.failed && <Badge tone="error">{counts.failed}</Badge>}
       </ToolButton>
+      </>}
       <ToolButton on={drawer === 'server'} label={server?.running ? tr('Servidor iniciado por Duovra') : tr('Servidor de desarrollo')} onClick={() => toggleDrawer('server')}>
         <Server size={13} />{server?.running && <span className="lp-dot" aria-label={tr('En marcha')} />}
       </ToolButton>
@@ -662,7 +669,7 @@ function DetachedNote({ space }: { space: string }) {
   return (
     <div className="lp-empty">
       <PictureInPicture2 size={20} aria-hidden className="lp-empty-icon" />
-      <p>{tr('La página está en una ventana independiente. Consola, red, capturas e inspector siguen aquí.')}</p>
+      <p>{previewDevTools() ? tr('La página está en una ventana independiente. Consola, red, capturas e inspector siguen aquí.') : tr('La página está en una ventana independiente.')}</p>
       <button type="button" className="lp-primary" onClick={() => void lpApi.attach(space).catch((e) => toast(errorText(e), 'error'))}>{tr('Traer a Workbench')}</button>
     </div>
   );

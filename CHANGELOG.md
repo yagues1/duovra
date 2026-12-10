@@ -2,6 +2,28 @@
 
 All notable changes to Duovra are documented here. Older entries keep their original language.
 
+## 1.0.25
+
+**Three systems**
+
+### Español
+
+- **Duovra para macOS y Linux.** Además de Windows, cada versión se publica para macOS (una sola app universal para Apple Silicon e Intel, en DMG) y Linux x64 (AppImage y paquete .deb). La app de macOS no lleva certificado de Apple: la primera vez que la abras, autorízala en Ajustes del Sistema → Privacidad y seguridad.
+- **Un solo canal de actualización firmado.** Windows, macOS y Linux comparten el mismo canal de GitHub Releases y cada paquete se verifica con la firma de Duovra antes de instalarse. En Linux, la actualización automática funciona con la AppImage; el paquete .deb se actualiza instalando el de la nueva versión.
+- **Atajos con ⌘ en macOS.** En macOS, los atajos, el envío de mensajes y la edición usan ⌘ en lugar de Ctrl, y Ajustes los muestra con sus símbolos. Tus atajos personalizados se conservan. La ventana usa los botones nativos de macOS y ⌘Q pide la misma confirmación que cerrar con un turno en curso.
+- **Agentes y procesos en macOS y Linux.** Duovra encuentra Claude Code, Codex, Node y Git con el PATH de tu shell de inicio de sesión (Homebrew, nvm, ~/.local/bin…). Al cancelar un turno o cerrar la app se detienen también los procesos que lanzó el agente, y el inicio de sesión de Claude se abre en una terminal.
+- **Live Preview en los tres sistemas.** La vista previa y el servidor de desarrollo funcionan en Windows, macOS y Linux. La consola, la red, el inspector y las capturas dependen de WebView2 y, por ahora, solo están en Windows.
+- **Pegar imágenes con texto.** Al pegar una imagen que viene acompañada de texto, se adjunta la imagen y el texto se pega también, salvo que solo sea el nombre del archivo.
+
+### English
+
+- **Duovra for macOS and Linux.** Besides Windows, every version is published for macOS (a single universal app for Apple Silicon and Intel, as a DMG) and Linux x64 (AppImage and .deb package). The macOS app has no Apple certificate: the first time you open it, allow it in System Settings → Privacy & Security.
+- **One signed update channel.** Windows, macOS and Linux share the same GitHub Releases channel, and every package is verified with Duovra’s signature before it is installed. On Linux, automatic updates work with the AppImage; the .deb package is updated by installing the new version’s package.
+- **⌘ shortcuts on macOS.** On macOS, shortcuts, sending and editing use ⌘ instead of Ctrl, and Settings shows them with their symbols. Your custom shortcuts are kept. The window uses the native macOS buttons, and ⌘Q asks for the same confirmation as closing while a turn is running.
+- **Agents and processes on macOS and Linux.** Duovra finds Claude Code, Codex, Node and Git with your login shell’s PATH (Homebrew, nvm, ~/.local/bin…). Cancelling a turn or closing the app also stops the processes the agent started, and Claude sign-in opens in a terminal.
+- **Live Preview on all three systems.** The preview and the development server work on Windows, macOS and Linux. Console, network, inspector and captures depend on WebView2 and, for now, are available only on Windows.
+- **Pasting images with text.** When you paste an image that comes with text, the image is attached and the text is pasted too, unless it is just the file name.
+
 ## 1.0.24
 
 **Precision**

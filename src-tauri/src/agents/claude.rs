@@ -1517,13 +1517,21 @@ pub fn open_login_terminal(studio: &Arc<Studio>, config_dir: Option<&str>) -> Re
     let exe = studio.executable("claude")?;
     // DUO-SEC-0001: la ruta del ejecutable nunca se interpreta como sintaxis de `cmd.exe`.
     #[cfg(windows)]
-    let mut cmd = crate::util::console_command(&exe, &["auth", "login"], "Claude Code · inicio de sesión");
-    #[cfg(not(windows))]
-    let mut cmd = { let mut cmd = std::process::Command::new(&exe); cmd.args(["auth", "login"]); cmd };
-    if let Some(dir) = config_dir {
-        cmd.env("CLAUDE_CONFIG_DIR", dir);
+    {
+        let mut cmd = crate::util::console_command(&exe, &["auth", "login"], "Claude Code · inicio de sesión");
+        if let Some(dir) = config_dir {
+            cmd.env("CLAUDE_CONFIG_DIR", dir);
+        }
+        cmd.spawn().context("No se pudo abrir la consola")?;
     }
-    cmd.spawn().context("No se pudo abrir la consola")?;
+    // macOS (Terminal) y Linux (x-terminal-emulator, gnome-terminal o konsole): una terminal visible.
+    #[cfg(unix)]
+    {
+        let env: Vec<(&str, &str)> = config_dir.map(|dir| ("CLAUDE_CONFIG_DIR", dir)).into_iter().collect();
+        let mut cmd = crate::util::terminal_command(&exe, &["auth", "login"], &env, "Claude Code · inicio de sesión")?;
+        let mut child = cmd.spawn().context("No se pudo abrir la terminal")?;
+        std::thread::spawn(move || { let _ = child.wait(); });
+    }
     Ok(())
 }
 
@@ -1711,6 +1719,7 @@ b
         assert!(normalize_tool_result(&state, &updated).unwrap().get("changes").is_none());
     }
 
+    #[cfg(not(target_os = "macos"))] // usa el arnés `sim_tests` (App en otro hilo)
     #[tokio::test]
     async fn emite_contexto_y_uso_en_vivo_desde_stream_event() {
         let sim = crate::agents::sim_tests::Sim::new("claude-live-context");

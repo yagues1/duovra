@@ -994,7 +994,7 @@ fn fork_now(studio: &Studio, req: ForkRequest) -> anyhow::Result<Value> {
         anyhow::bail!("La carpeta de destino no existe: {target_root}");
     }
     let source_root = db.conversation_root(&source.id).unwrap_or_default();
-    let normalize = |p: &str| p.replace('\\', "/").trim_end_matches('/').to_ascii_lowercase();
+    let normalize = crate::util::path_key;
     let conv = db.fork_conversation(&ForkSpec {
         source: &source.id, cut_seq: cut.max(0), purpose: &req.purpose, from_message: &message.id, space,
         same_root: normalize(&source_root) == normalize(&target_root), draft: &draft, draft_attachments: &files,

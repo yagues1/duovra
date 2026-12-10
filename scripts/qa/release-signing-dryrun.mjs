@@ -9,7 +9,8 @@
 // Comprueba:
 //  - que se rechaza una distribución de otro commit, con SHA256SUMS alterado, con un archivo
 //    manipulado o con archivos de más;
-//  - que la firma real produce .sig y latest.json verificables con la clave pública de prueba;
+//  - que la firma real produce .sig y el fragmento latest-windows.json (package-release.mjs lo une
+//    con macOS y Linux en latest.json) verificables con la clave pública de prueba;
 //  - que esa firma NO es válida con la clave pública integrada en tauri.conf.json, y que el comando de
 //    producción (`sign-windows.mjs`) se niega a emitir una distribución firmada con otra clave.
 //
@@ -82,15 +83,15 @@ try {
   const installer = join(outputDir, signed.installerName);
   const signature = readFileSync(installer + '.sig', 'utf8').trim();
   verifyUpdaterSignature({ signature, file: installer, publicKey: testKey, version: signed.version });
-  const manifest = JSON.parse(readFileSync(join(outputDir, 'latest.json'), 'utf8'));
+  const manifest = JSON.parse(readFileSync(join(outputDir, 'latest-windows.json'), 'utf8'));
   assert.equal(manifest.version, signed.version);
   const platform = manifest.platforms?.['windows-x86_64'];
-  assert.equal(platform?.signature, signature, 'latest.json lleva la firma del instalador');
-  assert((platform?.url ?? '').endsWith(`/releases/download/v${signed.version}/${signed.installerName}`), `URL de latest.json: ${platform?.url}`);
-  ok('instalador firmado, .sig y latest.json verificables con la clave de prueba', platform.url);
+  assert.equal(platform?.signature, signature, 'latest-windows.json lleva la firma del instalador');
+  assert((platform?.url ?? '').endsWith(`/releases/download/v${signed.version}/${signed.installerName}`), `URL de latest-windows.json: ${platform?.url}`);
+  ok('instalador firmado, .sig y latest-windows.json verificables con la clave de prueba', platform.url);
   const sums = readFileSync(join(outputDir, 'SHA256SUMS.txt'), 'utf8').trim().split('\n').map((l) => l.split('  ')[1]);
-  assert.deepEqual(sums, [signed.installerName, `Duovra-${signed.version}-windows-x64-portable.zip`, signed.installerName + '.sig', 'latest.json']);
-  ok('SHA256SUMS final cubre instalador, portable, .sig y latest.json', sums.join(', '));
+  assert.deepEqual(sums, [signed.installerName, `Duovra-${signed.version}-windows-x64-portable.zip`, signed.installerName + '.sig', 'latest-windows.json']);
+  ok('SHA256SUMS final cubre instalador, portable, .sig y latest-windows.json', sums.join(', '));
   // Una firma alterada no se acepta.
   const broken = Buffer.from(Buffer.from(signature, 'base64').toString('utf8').replace(/version:\S+/, 'version:9.9.9')).toString('base64');
   rejects('una firma con el comentario de confianza alterado no se acepta', () => verifyUpdaterSignature({ signature: broken, file: installer, publicKey: testKey, version: '9.9.9' }));

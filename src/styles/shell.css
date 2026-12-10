@@ -1,5 +1,7 @@
 .titlebar { background: var(--surface-sheet); border-bottom: 1px solid var(--hairline); }
 .titlebar [data-tauri-drag-region] { user-select: none; }
+/* macOS: barra superpuesta con los semáforos nativos a la izquierda; sin controles propios a la derecha. */
+html[data-platform='macos'] .titlebar { padding-left: 78px; padding-right: 12px; }
 .brand {
   display: inline-flex;
   flex: none;

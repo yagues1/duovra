@@ -6,7 +6,8 @@ import { RotateCcw } from 'lucide-react';
 import { useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { useStore } from '../../state/store';
 import { actions, PALETTE_ID, shortcutBindings, shortcutDefaults } from '../../lib/actions';
-import { checkBinding, comboFromEvent, comboId, customBindings, formatCombo, parseCombo, SHORTCUTS_SETTING } from '../../lib/shortcuts';
+import { checkBinding, comboFromEvent, comboId, customBindings, formatCombo, parseCombo, serializeCombo, SHORTCUTS_SETTING } from '../../lib/shortcuts';
+import { modLabel } from '../../lib/platform';
 import { Card } from '../ui/Controls';
 import { tr } from '../../i18n';
 
@@ -39,7 +40,7 @@ export function ShortcutList() {
     if (event.key === 'Escape') { setRecording(null); setProblem(null); return; }
     const combo = comboFromEvent(event.nativeEvent);
     if (!combo) {
-      if (!['Control', 'Shift', 'Alt', 'Meta'].includes(event.key)) setProblem({ id, text: tr('Usa Ctrl o Alt con otra tecla.') });
+      if (!['Control', 'Shift', 'Alt', 'Meta'].includes(event.key)) setProblem({ id, text: tr('Usa {mod} o Alt con otra tecla.', { mod: modLabel() }) });
       return;
     }
     const issue = checkBinding(id, combo, bindings);
@@ -47,7 +48,7 @@ export function ShortcutList() {
     if (issue?.kind === 'conflict') { setProblem({ id, text: tr('{keys} ya lo usa «{action}».', { keys: formatCombo(combo), action: shortcutName(issue.with) }) }); return; }
     const isDefault = comboId(parseCombo(defaults[id])!) === comboId(combo);
     const { [id]: _previous, ...rest } = custom;
-    save(isDefault ? rest : { ...rest, [id]: formatCombo(combo) });
+    save(isDefault ? rest : { ...rest, [id]: serializeCombo(combo) });
     setRecording(null);
     setProblem(null);
   };

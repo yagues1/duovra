@@ -14,7 +14,7 @@ import { QuotaOrbs } from './HaloQuota';
  * Dock global (1.0.15 · propuesta «Barra B»). Cápsula vertical de 56 px, siempre visible y sin
  * expansión, con los accesos globales que ya existían en Duovra: arriba la navegación entre
  * secciones, en medio las herramientas y abajo las cuotas (orbes Halo), la ayuda y Ajustes. La barra
- * de conversaciones queda solo para conversaciones y se oculta aparte con el primer botón (Ctrl+B).
+ * de conversaciones queda solo para conversaciones y se oculta aparte con el primer botón (Ctrl+B, ⌘B en macOS).
  */
 /** Secciones de Ajustes con acceso propio en el Dock: «Ajustes» no reabre en ellas. */
 
@@ -36,7 +36,7 @@ export function Dock({ openPalette }: { openPalette: () => void }) {
   return (
     <nav className="dock" aria-label={tr('Navegación global')}>
       <div className="dock-scroll">
-        <button type="button" id="conversation-nav-toggle" className="dock-btn" aria-pressed={navShown} aria-label={navLabel} data-tip={`${navLabel} (Ctrl+B)`} data-tip-side="right" onClick={toggleNav}>
+        <button type="button" id="conversation-nav-toggle" className="dock-btn" aria-pressed={navShown} aria-label={navLabel} data-tip={shortcutLabel('nav') ? `${navLabel} (${shortcutLabel('nav')})` : navLabel} data-tip-side="right" onClick={toggleNav}>
           <PanelLeft size={20} strokeWidth={1.6} aria-hidden />
           {!navShown && waiting > 0 && <span className="dock-wait" aria-hidden />}
           {!navShown && waiting > 0 && <span className="sr-only">{waiting === 1 ? tr('1 conversación espera tu respuesta') : tr('{n} conversaciones esperan tu respuesta', { n: waiting })}</span>}
@@ -45,7 +45,7 @@ export function Dock({ openPalette }: { openPalette: () => void }) {
         <DockLink label={tr('Conversación')} current={view === 'chat' && !settingsOpen} onClick={() => setView('chat')}>
           <MessageCircle size={20} strokeWidth={1.6} aria-hidden />
         </DockLink>
-        <DockLink label={tr('Estadísticas')} shortcut="Ctrl+Shift+E" current={view === 'stats' && !settingsOpen} onClick={() => setView('stats')}>
+        <DockLink label={tr('Estadísticas')} shortcut={shortcutLabel('statistics')} current={view === 'stats' && !settingsOpen} onClick={() => setView('stats')}>
           <ChartNoAxesCombined size={20} strokeWidth={1.6} aria-hidden />
         </DockLink>
       </div>
@@ -56,7 +56,7 @@ export function Dock({ openPalette }: { openPalette: () => void }) {
         <UpdateDockButton />
         <SupportLink />
         <HelpMenu openPalette={openPalette} />
-        <DockLink label={tr('Ajustes')} shortcut="Ctrl+," current={settingsOpen} onClick={() => setView('settings')}>
+        <DockLink label={tr('Ajustes')} shortcut={shortcutLabel('settings')} current={settingsOpen} onClick={() => setView('settings')}>
           <Settings size={20} strokeWidth={1.6} aria-hidden />
         </DockLink>
       </div>

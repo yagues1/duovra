@@ -51,7 +51,8 @@ const canRotate = (state: State) => {
   return !!id && !state.runs[id] && RUNNABLE_IDS.length > 1;
 };
 
-// Registro local compartido por paleta, teclado y comandos del compositor.
+// Registro local compartido por paleta, teclado y comandos del compositor. En las combinaciones,
+// `Ctrl` es la tecla principal del sistema: ⌘ en macOS (ver `shortcuts.ts`).
 // `label` es un getter: se traduce al leerse y sigue el idioma activo.
 export const actions: readonly Action[] = [
   { id: 'new', get label() { return tr('Nueva conversación'); }, shortcut: { combo: 'Ctrl+N' }, available: hasProject, run: (s) => { void s.newConversation(); } },

@@ -1,6 +1,7 @@
 import { ArrowLeft, ArrowRight, ExternalLink, Globe, MousePointerClick, PanelRightOpen, RotateCw, ShieldCheck, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { isLocalUrl, loadErrorText, lpApi, normalizeAddress, type LpSummary } from '../../lib/livePreview';
+import { previewDevTools } from '../../lib/platform';
 import { tr, useTr } from '../../i18n';
 import '../../styles/live-preview.css';
 
@@ -67,10 +68,10 @@ export function LivePreviewBar({ space }: { space: string }) {
           onChange={(e) => setDraft(e.target.value)} />
       </form>
       {(error || loadError) && <span className="lp-error lp-bar-error" role="alert">{error ?? loadError}</span>}
-      <button type="button" className="lp-tool" aria-pressed={!!state?.inspecting} aria-label={tr('Inspeccionar')} data-tip={tr('Seleccionar un elemento de la página')}
+      {previewDevTools() && <button type="button" className="lp-tool" aria-pressed={!!state?.inspecting} aria-label={tr('Inspeccionar')} data-tip={tr('Seleccionar un elemento de la página')}
         onClick={() => run(lpApi.inspect(space, !state?.inspecting).then(() => state?.inspecting ? undefined : lpApi.focusMain().then(() => undefined)))}>
         <MousePointerClick size={13} />
-      </button>
+      </button>}
       <button type="button" className="btn-icon lp-icon" aria-label={tr('Abrir en el navegador')} data-tip={tr('Abrir en el navegador')} disabled={!url} onClick={() => run(lpApi.openExternal(url))}><ExternalLink size={13} /></button>
       <button type="button" className="btn-icon lp-icon" aria-label={tr('Traer a Workbench')} data-tip={tr('Traer a Workbench')} onClick={() => run(lpApi.attach(space))}><PanelRightOpen size={14} /></button>
     </div>

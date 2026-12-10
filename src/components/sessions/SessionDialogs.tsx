@@ -6,7 +6,7 @@ import { RequestEpoch } from '../../lib/requestEpoch';
 import type { AgentId, Conversation, Message, Project } from '../../lib/types';
 import { useSessionDialog, type Purpose } from './SessionDialogHost';
 import { useStore } from '../../state/store';
-import { AGENT_NAME, basename, displayTitle, fmtRelative } from '../../lib/format';
+import { AGENT_NAME, basename, displayTitle, fmtRelative, foldPath } from '../../lib/format';
 import { tr, useTr } from '../../i18n';
 import { Shell, openWorktreeDialog } from '../worktrees/WorktreeDialogs';
 import { forkFlow, setArchived, upsertConversation } from './sessionActions';
@@ -324,7 +324,8 @@ function ImportDialog({ project, close }: { project: Project; close: () => void 
     }
   };
 
-  const samePath = (a: string | null) => !!a && a.replace(/\\/g, '/').replace(/\/$/, '').toLowerCase() === project.path.replace(/\\/g, '/').replace(/\/$/, '').toLowerCase();
+  const pathKey = (p: string) => foldPath(p.replace(/\\/g, '/').replace(/\/$/, ''), project.path);
+  const samePath = (a: string | null) => !!a && pathKey(a) === pathKey(project.path);
 
   return (
     <Shell title={tr('Importar sesiones en {project}', { project: project.name })} close={() => { if (!importPending.current) close(); }} wide

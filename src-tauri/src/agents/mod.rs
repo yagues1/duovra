@@ -18,7 +18,9 @@ pub mod interact;
 pub mod queue;
 pub mod shared_context;
 mod steer;
-#[cfg(test)]
+// Arnés con una `App` real en un hilo propio (`any_thread`): tao solo lo admite en Windows y Linux;
+// en macOS el bucle de eventos exige el hilo principal, que `cargo test` no ofrece.
+#[cfg(all(test, not(target_os = "macos")))]
 pub(crate) mod sim_tests;
 
 use anyhow::{anyhow, bail, Result};

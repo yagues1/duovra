@@ -67,12 +67,21 @@ export function basename(p: string | null | undefined): string {
   return parts[parts.length - 1] || p;
 }
 
+/** Raíz con unidad (`C:\…`) o UNC (`\\servidor\…`): una ruta de Windows. */
+export const isWindowsRoot = (root: string) => /^(?:[a-z]:(?:[\\/]|$)|\\\\)/i.test(root);
+
+/**
+ * Texto de ruta para comparar con `root`: sin distinguir mayúsculas solo si la raíz es de Windows.
+ * En macOS y Linux se respeta la grafía (Linux distingue mayúsculas).
+ */
+export const foldPath = (text: string, root: string) => (isWindowsRoot(root) ? text.toLowerCase() : text);
+
 export function relativeTo(path: string | null | undefined, root: string | null | undefined): string {
   const safePath = typeof path === 'string' ? path : '';
   if (typeof root !== 'string' || !root) return safePath;
   const a = safePath.replace(/\\/g, '/');
   const r = root.replace(/\\/g, '/').replace(/\/$/, '');
-  return a.toLowerCase().startsWith(r.toLowerCase() + '/') ? a.slice(r.length + 1) : safePath;
+  return foldPath(a, root).startsWith(foldPath(r, root) + '/') ? a.slice(r.length + 1) : safePath;
 }
 
 const EXT_LANG: Record<string, string> = {

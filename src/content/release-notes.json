@@ -2,6 +2,75 @@
   "$comment": "Fuente única de las notas de versión (es/en). Genera CHANGELOG.md con scripts/release/release-notes.mjs write.",
   "releases": [
     {
+      "version": "1.0.25",
+      "title": {
+        "es": "Tres sistemas",
+        "en": "Three systems"
+      },
+      "items": [
+        {
+          "title": {
+            "es": "Duovra para macOS y Linux.",
+            "en": "Duovra for macOS and Linux."
+          },
+          "body": {
+            "es": "Además de Windows, cada versión se publica para macOS (una sola app universal para Apple Silicon e Intel, en DMG) y Linux x64 (AppImage y paquete .deb). La app de macOS no lleva certificado de Apple: la primera vez que la abras, autorízala en Ajustes del Sistema → Privacidad y seguridad.",
+            "en": "Besides Windows, every version is published for macOS (a single universal app for Apple Silicon and Intel, as a DMG) and Linux x64 (AppImage and .deb package). The macOS app has no Apple certificate: the first time you open it, allow it in System Settings → Privacy & Security."
+          }
+        },
+        {
+          "title": {
+            "es": "Un solo canal de actualización firmado.",
+            "en": "One signed update channel."
+          },
+          "body": {
+            "es": "Windows, macOS y Linux comparten el mismo canal de GitHub Releases y cada paquete se verifica con la firma de Duovra antes de instalarse. En Linux, la actualización automática funciona con la AppImage; el paquete .deb se actualiza instalando el de la nueva versión.",
+            "en": "Windows, macOS and Linux share the same GitHub Releases channel, and every package is verified with Duovra’s signature before it is installed. On Linux, automatic updates work with the AppImage; the .deb package is updated by installing the new version’s package."
+          }
+        },
+        {
+          "title": {
+            "es": "Atajos con ⌘ en macOS.",
+            "en": "⌘ shortcuts on macOS."
+          },
+          "body": {
+            "es": "En macOS, los atajos, el envío de mensajes y la edición usan ⌘ en lugar de Ctrl, y Ajustes los muestra con sus símbolos. Tus atajos personalizados se conservan. La ventana usa los botones nativos de macOS y ⌘Q pide la misma confirmación que cerrar con un turno en curso.",
+            "en": "On macOS, shortcuts, sending and editing use ⌘ instead of Ctrl, and Settings shows them with their symbols. Your custom shortcuts are kept. The window uses the native macOS buttons, and ⌘Q asks for the same confirmation as closing while a turn is running."
+          }
+        },
+        {
+          "title": {
+            "es": "Agentes y procesos en macOS y Linux.",
+            "en": "Agents and processes on macOS and Linux."
+          },
+          "body": {
+            "es": "Duovra encuentra Claude Code, Codex, Node y Git con el PATH de tu shell de inicio de sesión (Homebrew, nvm, ~/.local/bin…). Al cancelar un turno o cerrar la app se detienen también los procesos que lanzó el agente, y el inicio de sesión de Claude se abre en una terminal.",
+            "en": "Duovra finds Claude Code, Codex, Node and Git with your login shell’s PATH (Homebrew, nvm, ~/.local/bin…). Cancelling a turn or closing the app also stops the processes the agent started, and Claude sign-in opens in a terminal."
+          }
+        },
+        {
+          "title": {
+            "es": "Live Preview en los tres sistemas.",
+            "en": "Live Preview on all three systems."
+          },
+          "body": {
+            "es": "La vista previa y el servidor de desarrollo funcionan en Windows, macOS y Linux. La consola, la red, el inspector y las capturas dependen de WebView2 y, por ahora, solo están en Windows.",
+            "en": "The preview and the development server work on Windows, macOS and Linux. Console, network, inspector and captures depend on WebView2 and, for now, are available only on Windows."
+          }
+        },
+        {
+          "title": {
+            "es": "Pegar imágenes con texto.",
+            "en": "Pasting images with text."
+          },
+          "body": {
+            "es": "Al pegar una imagen que viene acompañada de texto, se adjunta la imagen y el texto se pega también, salvo que solo sea el nombre del archivo.",
+            "en": "When you paste an image that comes with text, the image is attached and the text is pasted too, unless it is just the file name."
+          }
+        }
+      ]
+    },
+    {
       "version": "1.0.24",
       "title": {
         "es": "Precisión",

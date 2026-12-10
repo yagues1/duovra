@@ -52,6 +52,7 @@ import { DEFAULT_HUE, HUE_IDS, HUES, hueLabel, type HueId } from '../../lib/hues
 import { asLanguagePref, LANGUAGE_KEY, tr, type LanguagePref } from '../../i18n';
 import { UpdateSettings, useDistribution } from '../distribution/Distribution';
 import { SPRING } from '../../lib/motion';
+import { modLabel, withMod } from '../../lib/platform';
 import { AgentCapabilities } from './AgentCapabilities';
 import { ContextSettings } from './ContextSettings';
 import { readingOptions, type MascotMotion, type ReadingSize } from '../../lib/appearance';
@@ -1107,10 +1108,10 @@ function AgentsSection() {
         </Field>
       </Card>
       <Card title={tr('Escritura y lectura')}>
-        <Field label={tr('Enviar mensajes con')} hint={enterSends ? tr('Enter envía y Mayús+Enter añade una línea.') : tr('Ctrl+Enter envía y Enter añade una línea.')}>
+        <Field label={tr('Enviar mensajes con')} hint={enterSends ? tr('Enter envía y Mayús+Enter añade una línea.') : tr('{keys} envía y Enter añade una línea.', { keys: withMod('Enter') })}>
           <Segmented id="enter-send" value={enterSends ? 'enter' : 'ctrl'} onChange={(v) => setEnterSends(v === 'enter')} options={[
             { value: 'enter', label: 'Enter' },
-            { value: 'ctrl', label: 'Ctrl+Enter' },
+            { value: 'ctrl', label: withMod('Enter') },
           ]} />
         </Field>
         <Field label={tr('Anchura de la conversación')} hint={tr('Anchura máxima de la columna de mensajes y del compositor.')}>
@@ -1156,7 +1157,7 @@ function PreviewSection() {
     <>
       <Header id="preview" />
       <Card title={tr('Enlaces')}>
-        <Field label={tr('Abrir enlaces en Workbench')} hint={tr('Un clic en un enlace web lo abre en la vista previa de Workbench. Ctrl+clic, el clic central y las páginas de inicio de sesión se abren siempre en el navegador.')}>
+        <Field label={tr('Abrir enlaces en Workbench')} hint={tr('Un clic en un enlace web lo abre en la vista previa de Workbench. {mod}+clic, el clic central y las páginas de inicio de sesión se abren siempre en el navegador.', { mod: modLabel() })}>
           <Switch label={tr('Abrir enlaces en Workbench')} checked={linksInWorkbench !== false} onChange={setLinksInWorkbench} />
         </Field>
       </Card>
@@ -1201,7 +1202,7 @@ function ShortcutsSection() {
       <ShortcutList />
       <Card title={tr('Cuadro de escritura')}>
         <div className="kbd-list">
-          {([[tr('Enviar mensaje'), enterSends ? 'Enter' : 'Ctrl+Enter'], [tr('Nueva línea'), enterSends ? tr('Mayús+Enter') : 'Enter']] as [string, string][]).map(([label, keys]) => (
+          {([[tr('Enviar mensaje'), enterSends ? 'Enter' : withMod('Enter')], [tr('Nueva línea'), enterSends ? tr('Mayús+Enter') : 'Enter']] as [string, string][]).map(([label, keys]) => (
             <div key={label}><span>{label}</span><span className="kbd">{keys}</span></div>
           ))}
         </div>

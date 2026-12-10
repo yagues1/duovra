@@ -116,7 +116,7 @@ pub fn notify_native(app: AppHandle, studio: State<'_, Arc<Studio>>, delivered: 
         .body(body)
         .extra("conversationId", json!(notice.conversation_id))
         .show()
-        .map_err(|error| format!("Windows no mostró el aviso: {error}"))?;
+        .map_err(|error| format!("{} no mostró el aviso: {error}", crate::util::os_name()))?;
     Ok(true)
 }
 
