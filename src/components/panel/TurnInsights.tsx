@@ -16,6 +16,7 @@ import { TurnAgent } from '../../lib/turnAgent';
 import { changeLines, openDiffTab } from '../chat/TimelineItems';
 import { collectChanges } from '../chat/Messages';
 import { ChangeRows } from './DiffParts';
+import { hasDiffContent } from '../../lib/changes';
 import { fmt, tr } from '../../i18n';
 
 const EMPTY: Message[] = [];
@@ -186,7 +187,7 @@ function TurnSummary({ turn, messages }: { turn: Message; messages: Message[] })
               <DiffBlocks added={totals.added} removed={totals.removed} />
             </span>
           </h3>
-          <ChangeRows changes={changes} root={root} onSelect={openDiffTab} />
+          <ChangeRows changes={changes} root={root} onSelect={openDiffTab} canOpen={hasDiffContent} />
         </section>
       )}
 

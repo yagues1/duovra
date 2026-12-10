@@ -6,6 +6,7 @@ import { spaceOf } from '../lib/worktrees';
 import { DEFAULT_VIEWPORT, type Capture, type ElementInfo, type LpSummary, type PreviewRef, type Viewport } from '../lib/livePreview';
 import { tr } from '../i18n';
 import { sanitizeElementInfo } from '../lib/livePreviewSanitize';
+import { useLivePreviewHistory } from './livePreviewHistory';
 
 export interface SpaceConfig {
   url: string;
@@ -84,6 +85,12 @@ function loaded(): Record<string, SpaceConfig> {
     };
   }
   return out;
+}
+
+/** Conversación activa si pertenece a este espacio (proyecto o worktree), o `null`. */
+export function activeConversationIn(space: string, state: ReturnType<typeof useStore.getState> = useStore.getState()): string | null {
+  const conv = state.conversations.find((c) => c.id === state.activeConversationId);
+  return conv && spaceOf(conv) === space ? conv.id : null;
 }
 
 let nextRef = 0;
@@ -172,6 +179,11 @@ export const useLivePreview = create<LpState>((set, get) => ({
       selection: s.selection?.space === summary.space && (!sameDocument(s.selection, summary) || s.selection.generation !== (summary.generation ?? 0) || start) ? null : s.selection,
       refs: Object.fromEntries(Object.entries(s.refs).map(([cid, refs]) => [cid, refs.filter((ref) => ref.kind !== 'element' || ref.space !== summary.space || !ref.instance || (summary.alive && !summary.nav?.loading && ref.instance === summary.instance && ref.document === summary.document))])),
     }));
+    // 1.0.24: la página cargada entra en el historial de la conversación activa de este espacio.
+    const page = summary.nav?.url;
+    if (summary.alive && page && !summary.nav?.loading && !summary.nav?.error && conv && spaceOf(conv) === summary.space) {
+      useLivePreviewHistory.getState().visit(conv.id, page);
+    }
     return true;
   },
   setOpen(space, open) {

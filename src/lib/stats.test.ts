@@ -169,7 +169,7 @@ describe('resumen de costes, ahorro por caché y desglose (rework 1.0.19)', () =
         outputTokens: 100_000,
       }),
       // Excluidos: modelo sin tarifa y fila parcial
-      usageRow({ agent: 'google', model: 'gemini-pro-orchestrator-neon', runs: 2 }),
+      usageRow({ agent: 'google', model: 'gpt-oss-120b', runs: 2 }),
       usageRow({ agent: 'claude', model: 'claude-haiku-5-5', runs: 2, partial: 2 }),
     ];
 

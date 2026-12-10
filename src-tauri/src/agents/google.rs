@@ -833,32 +833,116 @@ pub fn normalize_usage(raw: &Value, now_ms: i64) -> Option<Value> {
     (!out.is_empty()).then(|| json!({ "groups": out, "receivedAt": now_ms }))
 }
 
-/// Lectura automática: si la última es de hace menos de `QUOTA_FRESH_MS` se devuelve sin lanzar `agy`.
-/// La manual (clic del usuario) siempre consulta.
+/// Límite de cada consulta de cuota (1.0.24): `agy` puede tardar en abrir sesión y validar credenciales.
+pub const QUOTA_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// Single-flight: nunca corren dos procesos `agy` de cuota a la vez. Quien llega mientras otro consulta
+/// espera y reutiliza su lectura si es reciente.
+static QUOTA_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Hay un turno de Google en curso: el refresco automático se pospone para no competir con él.
+fn google_turn_active(studio: &Studio) -> bool {
+    studio.active_runs().iter().any(|r| r["agent"] == "google" && r["persistencePending"] != true)
+}
+
+/// Lectura automática: si la última es de hace menos de `QUOTA_FRESH_MS`, o hay un turno de Google
+/// activo, se devuelve la guardada sin lanzar `agy`. La manual (clic del usuario) siempre consulta.
 pub async fn quota_refresh(studio: &Arc<Studio>, manual: bool) -> Result<Value> {
+    let cached = || studio.db.get_setting("quota.google").filter(|c| c["receivedAt"].as_i64().is_some());
     if !manual {
-        if let Some(cached) = studio.db.get_setting("quota.google") {
-            if super::quota_reading_is_recent(cached["receivedAt"].as_i64(), crate::util::now_ms()) {
+        if let Some(cached) = cached() {
+            if super::quota_reading_is_recent(cached["receivedAt"].as_i64(), crate::util::now_ms()) || google_turn_active(studio) {
                 return Ok(cached);
             }
         }
     }
-    quota(studio).await
+    let _guard = QUOTA_LOCK.lock().await;
+    // Otra consulta acaba de terminar mientras se esperaba: su lectura sirve.
+    if let Some(cached) = cached() {
+        if super::quota_reading_is_recent(cached["receivedAt"].as_i64(), crate::util::now_ms()) {
+            return Ok(cached);
+        }
+    }
+    quota_locked(studio).await
 }
 
-pub async fn quota(studio: &Arc<Studio>) -> Result<Value> {
+async fn quota_locked(studio: &Arc<Studio>) -> Result<Value> {
     let exe = studio.executable("google")?;
-    let text = run_short(&exe, &["usage", "--json"], super::QUOTA_TIMEOUT).await?;
-    let raw: Value = text.lines().rev().find_map(|l| serde_json::from_str(l).ok())
-        .ok_or_else(|| anyhow!("Antigravity CLI no devolvió una lectura de cuota válida."))?;
-    if raw["status"] != "SUCCESS" {
-        return Err(anyhow!("Antigravity CLI no pudo leer la cuota (¿sesión con clave de API?)."));
-    }
+    // `agy usage --json` (1.5.22+) no abre una sesión de prompt. Si la versión no lo admite (error
+    // inmediato o salida sin JSON), se recurre a `/usage` en modo `-p`. Un timeout no se reintenta:
+    // duplicaría la espera y la carga sobre el servicio.
+    let raw = match usage_output(&exe, &["usage", "--json"]).await {
+        Ok(raw) => raw,
+        Err(QuotaError::Timeout) => return Err(anyhow!("Antigravity CLI no respondió a tiempo al leer la cuota (timeout).")),
+        Err(direct) => match usage_output(&exe, &["-p", "/usage", "--output-format", "json", "--print-timeout", "20s"]).await {
+            Ok(raw) => raw,
+            Err(QuotaError::Timeout) => return Err(anyhow!("Antigravity CLI no respondió a tiempo al leer la cuota (timeout).")),
+            Err(fallback) => return Err(anyhow!(fallback.message().or(direct.message()).unwrap_or_else(||
+                "Antigravity CLI no devolvió una lectura de cuota válida.".into()))),
+        },
+    };
     let data = normalize_usage(&raw, crate::util::now_ms())
         .ok_or_else(|| anyhow!("Antigravity CLI no informó ventanas de cuota."))?;
     let _ = studio.db.set_setting("quota.google", &data);
     studio.emit(json!({ "type": "rateLimits", "agent": "google", "data": data }));
     Ok(data)
+}
+
+enum QuotaError { Timeout, Failed(Option<String>) }
+
+impl QuotaError {
+    fn message(&self) -> Option<String> {
+        match self { QuotaError::Failed(m) => m.clone(), QuotaError::Timeout => None }
+    }
+}
+
+/// Ejecuta una variante de la consulta y devuelve el JSON con `command.data.groups`.
+async fn usage_output(exe: &Path, args: &[&str]) -> std::result::Result<Value, QuotaError> {
+    let mut cmd = hidden_command(exe);
+    cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+    let out = match tokio::time::timeout(QUOTA_TIMEOUT, crate::process_tree::output(&mut cmd)).await {
+        Err(_) => return Err(QuotaError::Timeout),
+        Ok(Err(e)) => return Err(QuotaError::Failed(Some(format!("No se pudo ejecutar Antigravity CLI: {e}")))),
+        Ok(Ok(out)) => out,
+    };
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    if let Some(raw) = usage_json(&stdout) {
+        if raw["status"].is_null() || raw["status"] == "SUCCESS" { return Ok(raw); }
+    }
+    Err(QuotaError::Failed(Some(quota_failure_text(&format!("{stdout}\n{stderr}")))))
+}
+
+/// Busca la lectura en la salida: una línea JSON con `command.data.groups`, o la misma estructura
+/// serializada dentro de `response`/`result` (salida de `-p … --output-format json`).
+pub fn usage_json(text: &str) -> Option<Value> {
+    let has_groups = |v: &Value| v["command"]["data"]["groups"].is_array();
+    let values: Vec<Value> = text.lines().rev().filter_map(|l| serde_json::from_str::<Value>(l.trim()).ok())
+        .chain(serde_json::from_str::<Value>(text.trim()).ok()).collect();
+    for v in values {
+        if has_groups(&v) { return Some(v); }
+        for key in ["response", "result"] {
+            if let Some(inner) = v[key].as_str().and_then(|t| serde_json::from_str::<Value>(t.trim()).ok()).filter(has_groups) {
+                return Some(inner);
+            }
+            if has_groups(&v[key]) { return Some(v[key].clone()); }
+        }
+    }
+    None
+}
+
+/// Texto del fallo, marcando los transitorios (`503`, `429`, red) para que la interfaz conserve la
+/// última lectura válida y reintente con espera creciente.
+pub fn quota_failure_text(output: &str) -> String {
+    let lower = output.to_ascii_lowercase();
+    let code = ["503", "429"].into_iter().find(|c| lower.contains(c));
+    if let Some(code) = code {
+        return format!("Antigravity CLI no pudo leer la cuota: el servicio respondió {code} (temporal).");
+    }
+    if ["unavailable", "resource_exhausted", "network", "econn", "etimedout", "enotfound", "socket", "deadline"].iter().any(|k| lower.contains(k)) {
+        return "Antigravity CLI no pudo leer la cuota: error de red temporal.".into();
+    }
+    "Antigravity CLI no pudo leer la cuota (¿sesión con clave de API?).".into()
 }
 
 #[cfg(test)]
@@ -867,6 +951,21 @@ mod tests {
 
     /// Salida real de `agy models` con 1.5.25 (Fase 3, 07/12/2026).
     const MODELS: &str = "Fetching available models...\ngemini-4-neon-high\tGemini 4 Neon (High)\ngemini-4-neon-xhigh\tGemini 4 Neon (XHigh)\ngemini-4-neon-medium\tGemini 4 Neon (Medium)\ngemini-4-neon-low\tGemini 4 Neon (Low)\ngemini-4-carbon-medium\tGemini 4 Carbon (Medium)\ngemini-4-carbon-high\tGemini 4 Carbon (High)\ngemini-4-carbon-low\tGemini 4 Carbon (Low)\ngemini-4-hydrogen-high\tGemini 4 Hydrogen (High)\ngemini-4-hydrogen-medium\tGemini 4 Hydrogen (Medium)\ngemini-pro-orchestrator-neon\tOrchestrator (Neon)\ngemini-pro-orchestrator\tOrchestrator (Carbon)\nclaude-opus-5-5-low\tClaude Opus 5.5 (Low)\nclaude-opus-5-5-high\tClaude Opus 5.5 (High)\n";
+
+    #[test]
+    fn la_cuota_se_lee_en_ambas_variantes_y_clasifica_fallos_temporales() {
+        // 1.0.24: `agy usage --json` (una línea JSON) y `-p /usage --output-format json` (estructura en `response`).
+        let direct = r#"{"status":"SUCCESS","command":{"data":{"groups":[{"name":"Gemini","buckets":[{"window":"5h","remaining_fraction":0.5}]}]}}}"#;
+        assert!(usage_json(&format!("aviso\n{direct}\n")).is_some());
+        let wrapped = json!({ "response": direct }).to_string();
+        assert!(usage_json(&wrapped).is_some());
+        assert!(usage_json("Unknown command: usage").is_none());
+        assert!(quota_failure_text("Error 503 Service Unavailable").contains("503 (temporal)"));
+        assert!(quota_failure_text("HTTP 429 RESOURCE_EXHAUSTED").contains("429 (temporal)"));
+        assert!(quota_failure_text("connect ECONNRESET").contains("red temporal"));
+        assert_eq!(quota_failure_text("not logged in"), "Antigravity CLI no pudo leer la cuota (¿sesión con clave de API?).");
+        assert!(QUOTA_TIMEOUT >= Duration::from_secs(20));
+    }
 
     #[test]
     fn catalogo_agrupa_esfuerzos_y_separa_orchestrator() {

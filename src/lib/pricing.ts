@@ -26,10 +26,29 @@ export interface Rate {
   cachedInput: number;
   cacheWrite: number;
   output: number;
+  /** Tarifa estimada (sin precio API único publicado): se presenta como aproximación. */
+  estimate?: boolean;
 }
 
 const r = (agent: AgentId, match: RegExp, label: string, input: number, cachedInput: number, cacheWrite: number, output: number): Rate =>
   ({ agent, match, label, input, cachedInput, cacheWrite, output });
+
+const HYDROGEN = r('google', /^gemini-4-hydrogen\b/, 'Gemini 4 Hydrogen', 1.50, 0.075, 0, 7.50);
+const NEON = r('google', /^gemini-4-neon\b/, 'Gemini 4 Neon', 3, 0.15, 0, 15);
+const CARBON = r('google', /^gemini-4-carbon\b/, 'Gemini 4 Carbon', 4, 0.20, 0, 20);
+
+/**
+ * Orchestrator (Antigravity) combina un planificador (Neon o Carbon) con Hydrogen como ejecutor y no
+ * tiene un precio API único. Si los eventos traen el modelo concreto de cada llamada cuenta su tarifa
+ * confirmada; si el uso llega agregado como `orchestrator`, se estima a partes iguales entre
+ * planificador y ejecutor y se marca como tarifa híbrida estimada.
+ */
+const hybrid = (match: RegExp, label: string, planner: Rate): Rate => ({
+  agent: 'google', match, label, estimate: true, cacheWrite: 0,
+  input: (planner.input + HYDROGEN.input) / 2,
+  cachedInput: (planner.cachedInput + HYDROGEN.cachedInput) / 2,
+  output: (planner.output + HYDROGEN.output) / 2,
+});
 
 /** Los alias de Claude Code (`haiku`, `sonnet`, `opus`) resuelven hoy a la familia 5.5. */
 export const RATES: readonly Rate[] = [
@@ -47,13 +66,17 @@ export const RATES: readonly Rate[] = [
   r('codex', /^gpt-5\.6-luna\b/, 'GPT-5.6 Luna', 0.20, 0.02, 0, 1.20),
   r('codex', /^gpt-5\.6-terra\b/, 'GPT-5.6 Terra', 2, 0.20, 0, 12),
   r('codex', /^gpt-5\.6-sol\b/, 'GPT-5.6 Sol', 5, 0.50, 0, 30),
-  // Gemini 4 (nivel estándar de pago, sin tramos por tamaño de prompt; caché implícita). Revalidadas el
-  // 07/12/2026 en la Fase 3 · Bloque B. Argon está obsoleto y desde el 15/12/2026 se atiende con Carbon a
-  // tarifa de Carbon (mismos precios). Orchestrator y los modelos de terceros de Antigravity no tienen
-  // tarifa API publicada: quedan fuera del cálculo.
-  r('google', /^gemini-4-hydrogen\b/, 'Gemini 4 Hydrogen', 1.50, 0.075, 0, 7.50),
-  r('google', /^gemini-4-neon\b/, 'Gemini 4 Neon', 3, 0.15, 0, 15),
-  r('google', /^gemini-4-(carbon|argon)\b/, 'Gemini 4 Carbon', 4, 0.20, 0, 20),
+  // Gemini (nivel estándar, USD por 1M de tokens; caché implícita sin escritura facturable). Tarifas
+  // confirmadas el 10/12/2026 para 1.0.24. Las variantes `-cyber` y `-cyber-permissive` comparten la
+  // tarifa de su modelo. Los modelos de terceros de Antigravity siguen fuera del cálculo.
+  HYDROGEN,
+  NEON,
+  CARBON,
+  r('google', /^gemini-4-argon\b/, 'Gemini 4 Argon', 4, 0.20, 0, 20),
+  r('google', /^gemini-3\.5-flash-lite\b/, 'Gemini 3.5 Flash-Lite', 0.30, 0.03, 0, 2.50),
+  r('google', /^gemini-3\.[678]-flash(?!-lite)\b/, 'Gemini 3.x Flash', 0.75, 0.075, 0, 3.75),
+  hybrid(/^(?:gemini-pro-)?orchestrator-neon\b/, 'Orchestrator · Neon + Hydrogen (estimada)', NEON),
+  hybrid(/^(?:gemini-pro-)?orchestrator\b/, 'Orchestrator · Carbon + Hydrogen (estimada)', CARBON),
 ];
 
 export function rateFor(agent: AgentId, model: string | null | undefined): Rate | null {

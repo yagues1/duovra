@@ -571,12 +571,14 @@ impl Studio {
             let s_claude = Arc::clone(&studio);
             let s_codex = Arc::clone(&studio);
             let s_google = Arc::clone(&studio);
+            tauri::async_runtime::spawn(async move { let _ = google::quota_refresh(&s_google, manual).await; });
             let codex_cfg = codex_config_dir.clone();
             let (_c, codex_res, _g) = refresh_providers_parallel(
                 QUOTA_TIMEOUT,
                 async move { claude_quota::refresh(s_claude, manual).await },
                 async move { codex::rate_limits(&s_codex, codex_cfg).await },
-                async move { google::quota(&s_google).await },
+                // Google tiene su propio límite (20 s) y single-flight: va aparte (ver `google::quota_refresh`).
+                async { Ok(Value::Null) },
             )
             .await;
             if let Ok(data) = codex_res {

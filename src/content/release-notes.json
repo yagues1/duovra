@@ -2,6 +2,75 @@
   "$comment": "Fuente única de las notas de versión (es/en). Genera CHANGELOG.md con scripts/release/release-notes.mjs write.",
   "releases": [
     {
+      "version": "1.0.24",
+      "title": {
+        "es": "Precisión",
+        "en": "Precision"
+      },
+      "items": [
+        {
+          "title": {
+            "es": "Diffs completos y sin saltos.",
+            "en": "Complete diffs without jumps."
+          },
+          "body": {
+            "es": "El resumen de archivos modificados aparece al terminar el turno, no mientras el agente trabaja. Los cambios de Claude Code se muestran con el diff que aplicó de verdad, también en archivos fuera del repositorio Git o recién creados, y los archivos creados o eliminados por Codex muestran su contenido completo. Si un archivo no tiene diff de texto, su fila queda discreta y sin un botón que no abre nada.",
+            "en": "The summary of modified files appears when the turn finishes, not while the agent is working. Claude Code changes show the diff it actually applied, including files outside the Git repository or newly created ones, and files created or deleted by Codex show their full content. When a file has no text diff, its row stays quiet and has no button that opens nothing."
+          }
+        },
+        {
+          "title": {
+            "es": "Contexto real de la conversación.",
+            "en": "Real conversation context."
+          },
+          "body": {
+            "es": "Claude Opus y Sonnet 4.6 o posteriores muestran desde el principio su ventana de 1M (si la sesión informa otra, manda la real). El medidor suma entrada, caché y salida de cada paso, y los subagentes ya no alteran la ocupación de la conversación principal.",
+            "en": "Claude Opus and Sonnet 4.6 or later show their 1M window from the start (if the session reports a different one, the real value wins). The meter adds input, cache and output for each step, and subagents no longer change the main conversation’s usage."
+          }
+        },
+        {
+          "title": {
+            "es": "Cuota de Google más estable.",
+            "en": "More reliable Google quota."
+          },
+          "body": {
+            "es": "La cuota de Antigravity se lee con `agy usage --json` (con alternativa para versiones anteriores), nunca con dos consultas a la vez y sin interrumpir un turno de Google en curso. Si el servicio falla de forma pasajera, se conserva la última lectura válida y se reintenta con esperas crecientes; el botón de actualizar sigue consultando al momento.",
+            "en": "The Antigravity quota is read with `agy usage --json` (with a fallback for older versions), never with two queries at once and without interrupting a running Google turn. If the service fails temporarily, the last valid reading is kept and retried with increasing waits; the refresh button still checks right away."
+          }
+        },
+        {
+          "title": {
+            "es": "Historial de Live Preview por conversación.",
+            "en": "Live Preview history per conversation."
+          },
+          "body": {
+            "es": "Atrás, adelante, el autocompletado de la barra de direcciones y la última dirección abierta son propios de cada conversación: lo que visitas desde un chat no aparece en otro.",
+            "en": "Back, forward, address bar suggestions and the last opened address belong to each conversation: what you visit from one chat does not appear in another."
+          }
+        },
+        {
+          "title": {
+            "es": "Tarifas de Gemini actualizadas.",
+            "en": "Updated Gemini rates."
+          },
+          "body": {
+            "es": "Estadísticas usa las tarifas de Gemini 4 (Neon, Carbon, Argon, Hydrogen) y Gemini 3.x Flash y Flash-Lite. Orchestrator se valora con su modelo concreto cuando se conoce y, si no, con una tarifa híbrida estimada marcada con «≈».",
+            "en": "Statistics uses the rates for Gemini 4 (Neon, Carbon, Argon, Hydrogen) and Gemini 3.x Flash and Flash-Lite. Orchestrator is valued with its specific model when known and otherwise with an estimated hybrid rate marked with “≈”."
+          }
+        },
+        {
+          "title": {
+            "es": "Correcciones de interfaz.",
+            "en": "Interface fixes."
+          },
+          "body": {
+            "es": "La mascota y su bocadillo vuelven a su sitio al regresar de Estadísticas a una conversación, y las descripciones emergentes flotan junto a su botón sin quitar espacio a Live Preview.",
+            "en": "The mascot and its speech bubble return to their place when you go back from Statistics to a conversation, and tooltips float next to their button without taking space from Live Preview."
+          }
+        }
+      ]
+    },
+    {
       "version": "1.0.23",
       "title": {
         "es": "Fluidez",

@@ -25,7 +25,23 @@ describe('tarifas de referencia', () => {
     expect(rateFor('google', 'gemini-4-neon-xhigh')).toMatchObject({ input: 3, cachedInput: 0.15, output: 15 });
     expect(rateFor('google', 'gemini-4-carbon-low')).toMatchObject({ input: 4, cachedInput: 0.2, output: 20 });
     expect(rateFor('google', 'gemini-4-argon')).toMatchObject({ input: 4, cachedInput: 0.2, output: 20 });
-    expect(rateFor('google', 'gemini-pro-orchestrator-neon')).toBeNull();
+    // 1.0.24: tarifas confirmadas (USD por 1M, estándar) y variantes `-cyber`.
+    expect(rateFor('google', 'gemini-4-neon-cyber')).toMatchObject({ input: 3, cachedInput: 0.15, output: 15 });
+    expect(rateFor('google', 'gemini-4-carbon-cyber-permissive')).toMatchObject({ input: 4, cachedInput: 0.2, output: 20 });
+    expect(rateFor('google', 'gemini-4-argon-cyber-permissive')).toMatchObject({ label: 'Gemini 4 Argon', input: 4, output: 20 });
+    for (const flash of ['gemini-3.8-flash', 'gemini-3.7-flash', 'gemini-3.6-flash']) {
+      expect(rateFor('google', flash)).toMatchObject({ input: 0.75, cachedInput: 0.075, output: 3.75 });
+    }
+    expect(rateFor('google', 'gemini-3.5-flash-lite')).toMatchObject({ input: 0.3, cachedInput: 0.03, output: 2.5 });
+    expect(rateFor('google', 'gemini-3.8-flash-lite')).toBeNull();
+    // Orchestrator agregado: tarifa híbrida estimada (planificador + Hydrogen a partes iguales).
+    for (const [id, input, cached, output] of [['gemini-pro-orchestrator-neon', 2.25, 0.1125, 11.25], ['gemini-pro-orchestrator', 2.75, 0.1375, 13.75]] as const) {
+      const rate = rateFor('google', id)!;
+      expect(rate.estimate).toBe(true);
+      expect(rate.input).toBeCloseTo(input, 9); expect(rate.cachedInput).toBeCloseTo(cached, 9); expect(rate.output).toBeCloseTo(output, 9);
+    }
+    expect(rateFor('google', 'gemini-4-neon')?.estimate).toBeUndefined();
+    expect(rateFor('google', 'gpt-oss-120b')).toBeNull();
     expect(rateFor('claude', 'claude-opus-4-1')).toBeNull();
     expect(rateFor('codex', null)).toBeNull();
     expect(rateFor('google', 'claude-haiku-5-5')).toBeNull(); // el proveedor también cuenta

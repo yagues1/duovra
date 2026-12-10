@@ -161,11 +161,33 @@ export function splitTurnDiff(diff: string, _knownPaths: string[] = []): FileCha
 /** Escritura de un archivo completo cuyo contenido previo no se conoce. */
 const overwrite = (change: FileChange) => change.kind === 'write' && change.newText != null && change.oldText == null && change.diff == null;
 
+/** Cabeceras con las que empieza un parche unificado (o su aviso de binario). */
+const UNIFIED_START = /^(?:diff --git |--- |@@ |index |Binary files |GIT binary patch|old mode |new file mode |deleted file mode |similarity index )/;
+
+/**
+ * Codex publica en `diff` el contenido completo de un archivo creado o eliminado, no un parche. Se
+ * reinterpreta como texto nuevo/anterior para que el diff se reconstruya entero (1.0.24). Un `diff`
+ * vacío no aporta nada: se descarta para que cuenten el antes/después de la herramienta si existen.
+ */
+export function normalizeChange(change: FileChange): FileChange {
+  if (typeof change.diff !== 'string' || change.path === TURN_DIFF_PATH) return change;
+  if (!change.diff.trim()) {
+    const { diff: _empty, ...rest } = change;
+    return rest;
+  }
+  if (UNIFIED_START.test(change.diff)) return change;
+  const { diff, ...rest } = change;
+  if (change.kind === 'add' && change.newText == null) return { ...rest, newText: diff };
+  if (change.kind === 'delete' && change.oldText == null) return { ...rest, oldText: diff };
+  return change;
+}
+
 const infos = new WeakMap<FileChange, ChangeInfo>();
 const lineCache = new WeakMap<FileChange, DiffLine[]>();
-export function changeInfo(change: FileChange): ChangeInfo {
-  const cached = infos.get(change);
+export function changeInfo(original: FileChange): ChangeInfo {
+  const cached = infos.get(original);
   if (cached) return cached;
+  const change = original.edits ? original : normalizeChange(original);
   let info: ChangeInfo;
   if (change.edits) {
     const parts = change.edits.map(changeInfo);
@@ -180,14 +202,26 @@ export function changeInfo(change: FileChange): ChangeInfo {
     const lines = changeLines(change);
     const stats = diffStats(lines);
     info = { state: lines[0]?.type === 'meta' ? 'partial' : stats.added || stats.removed ? 'available' : 'empty', stats };
-  } else info = { state: 'unavailable' };
-  // Una escritura completa sin el contenido anterior (Claude `Write`, Google `write_to_file`) muestra
-  // sus líneas en la vista previa (`changeLines`), pero su recuento sigue «no disponible»: no se
-  // inventan −0 (contrato C02). Un archivo nuevo llega como `add` y sí tiene recuento completo.
+  } else if (overwrite(change)) info = { state: 'partial' };
+  else info = { state: 'unavailable' };
+  // Una escritura completa sin el contenido anterior (Google `write_to_file`, historial previo a
+  // 1.0.24) muestra sus líneas en el diff (`changeLines`) pero sin recuento: no se inventan −0
+  // (contrato C02). Un archivo nuevo llega como `add` y sí tiene recuento completo.
   if (change.aggregate && change.coverage) info = change.coverage;
   if (change.partial) info = { ...info, state: 'partial' };
-  infos.set(change, info);
+  infos.set(original, info);
   return info;
+}
+
+/**
+ * Hay algo que abrir: líneas de texto reconstruibles. Un binario sin estadísticas o un cambio sin
+ * ninguna fuente de diff se presenta como fila discreta, sin botón (1.0.24).
+ */
+export function hasDiffContent(change: FileChange): boolean {
+  const info = changeInfo(change);
+  if (info.state === 'unavailable') return false;
+  if (info.binary && !info.stats) return false;
+  return info.state !== 'empty' || !!rawChangePatch(change);
 }
 
 /** Recuento lineal sin construir miles de filas durante la apertura del resumen. */
@@ -218,15 +252,16 @@ export function unifiedInfo(diff: string): ChangeInfo {
   return { state: partial || binary ? 'partial' : added || removed ? 'available' : 'empty', stats: partial && !added && !removed ? undefined : { added, removed }, ...(binary ? { binary: true } : {}) };
 }
 
-export function changeLines(change: FileChange): DiffLine[] {
-  const cached = lineCache.get(change);
+export function changeLines(original: FileChange): DiffLine[] {
+  const cached = lineCache.get(original);
   if (cached) return cached;
+  const change = original.edits ? original : normalizeChange(original);
   const lines: DiffLine[] = change.edits ? change.edits.flatMap((edit, i) => [{ type: 'meta' as const, text: `# ${i + 1} · ${edit.path}` }, ...changeLines(edit)])
     : change.diff != null ? parseUnified(change.diff)
     : change.oldText != null && change.newText != null || change.kind === 'add' && change.newText != null || change.kind === 'delete' && change.oldText != null
       || overwrite(change)
       ? diffLines(change.oldText ?? '', change.newText ?? '') : [];
-  lineCache.set(change, lines);
+  lineCache.set(original, lines);
   return lines;
 }
 

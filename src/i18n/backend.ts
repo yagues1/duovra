@@ -5,6 +5,11 @@ import { getLocale } from './index';
  * completo y conservan los detalles variables, como rutas, modelos y errores de las CLIs.
  */
 const BACKEND_EN: Record<string, string> = {
+  // 1.0.24 · Cuota de Google
+  'Antigravity CLI no respondió a tiempo al leer la cuota (timeout).': 'Antigravity CLI did not respond in time while reading the quota (timeout).',
+  'Antigravity CLI no pudo leer la cuota: el servicio respondió 503 (temporal).': 'Antigravity CLI could not read the quota: the service returned 503 (temporary).',
+  'Antigravity CLI no pudo leer la cuota: el servicio respondió 429 (temporal).': 'Antigravity CLI could not read the quota: the service returned 429 (temporary).',
+  'Antigravity CLI no pudo leer la cuota: error de red temporal.': 'Antigravity CLI could not read the quota: temporary network error.',
   // 1.0.23 · Editar y reenviar, pegar capturas
   'Solo se pueden editar tus propios mensajes.': 'You can only edit your own messages.',
   'Detén la ejecución activa antes de editar un mensaje.': 'Stop the active run before editing a message.',

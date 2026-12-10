@@ -473,7 +473,8 @@ button.bubble-file:hover { background: var(--surface-hover); }
   border-radius: var(--p-radius-xs);
   text-align: left;
 }
-.file-line:hover { background: var(--surface-hover); color: var(--text-strong); }
+.file-line:not([data-static]):hover { background: var(--surface-hover); color: var(--text-strong); }
+.file-line[data-static] { color: var(--text-secondary); cursor: default; }
 .file-line:focus-visible { outline-offset: -2px; }
 
 /* Autorización: tarjeta ámbar (no depende del matiz) */

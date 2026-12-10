@@ -50,7 +50,7 @@ const row = (agent: TokenRow['agent'], model: string, turns: number, fresh: numb
 function overview(): StatsOverview {
   const haiku = row('claude', 'haiku', 4, 1_000_000, 4_000_000, 100_000);
   const luna = row('codex', 'gpt-6-luna', 2, 500_000, 0, 50_000);
-  const orchestrator = row('google', 'gemini-pro-orchestrator-1', 1, 10, 0, 10);
+  const orchestrator = row('google', 'modelo-sin-tarifa', 1, 10, 0, 10);
   const model = (r: TokenRow, successRate: number, avgSeconds: number) => ({ ...r, completed: r.turns, finished: r.turns, durationMs: 0, durationCount: 0, successRate, avgSeconds });
   const day = 86_400_000;
   return {

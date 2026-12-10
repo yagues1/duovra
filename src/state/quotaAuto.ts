@@ -21,6 +21,20 @@ export const FOCUS_STALE_MS = 15_000;
 export const TURN_DEBOUNCE_MS = 1_500;
 /** Reintentos silenciosos tras un fallo automático; después se espera al siguiente disparador. */
 export const RETRY_MS = [4_000, 12_000] as const;
+/** Google (1.0.24): backoff exponencial 5 s → 15 s → 45 s con ±20 % de jitter; el manual no espera. */
+export const GOOGLE_RETRY_MS = [5_000, 15_000, 45_000] as const;
+export const RETRY_JITTER = 0.2;
+
+export function retryDelay(agent: AgentId, attempt: number, random = Math.random): number | undefined {
+  const base = agent === 'google' ? GOOGLE_RETRY_MS[attempt] : RETRY_MS[attempt];
+  if (base == null) return undefined;
+  return agent === 'google' ? Math.round(base * (1 - RETRY_JITTER + random() * 2 * RETRY_JITTER)) : base;
+}
+
+/** Turno de Google en curso: el sondeo no lanza otro `agy` mientras trabaja. */
+function googleTurnActive(): boolean {
+  return Object.values(useStore.getState().runs).some((run) => run?.agent === 'google' && !run.persistencePending);
+}
 
 const AGENTS: readonly AgentId[] = ['claude', 'codex', 'google'];
 
@@ -69,7 +83,7 @@ function clearRetry(agent: AgentId) {
 
 function scheduleRetry(agent: AgentId, attempt: number) {
   clearRetry(agent);
-  const delay = RETRY_MS[attempt];
+  const delay = retryDelay(agent, attempt);
   if (delay == null) return;
   retryTimers.set(agent, { attempt, timer: setTimeout(() => {
     retryTimers.delete(agent);
@@ -79,6 +93,8 @@ function scheduleRetry(agent: AgentId, attempt: number) {
 
 async function run(agent: AgentId, manual: boolean, attempt = 0): Promise<boolean> {
   if (!manual && !eligible(agent)) return true;
+  // Se pospone: al terminar el turno `scheduleTurnRefresh` vuelve a leer la cuota.
+  if (!manual && agent === 'google' && googleTurnActive()) return true;
   let ok = false;
   try {
     ok = await useQuota.getState().refreshForAgent(agent, { force: true, manual });

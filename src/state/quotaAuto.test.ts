@@ -13,7 +13,7 @@ vi.mock('../lib/windowPresence', () => ({
 import { api } from '../lib/ipc';
 import { resetQuotaThrottleForTests, useQuota } from './quota';
 import {
-  FOCUS_STALE_MS, POLL_MS, RETRY_MS, TURN_DEBOUNCE_MS,
+  FOCUS_STALE_MS, GOOGLE_RETRY_MS, POLL_MS, RETRY_MS, TURN_DEBOUNCE_MS, retryDelay,
   forceQuotaRefresh, quotaUpdatedAt, scheduleTurnRefresh, startQuotaAutoRefresh, stopQuotaAutoRefresh,
 } from './quotaAuto';
 import { useStore } from './store';
@@ -68,12 +68,39 @@ describe('planificador automático de cuotas (1.0.21)', () => {
     scheduleTurnRefresh('google', 0);
     await vi.advanceTimersByTimeAsync(0);
     expect(calls('google')).toHaveLength(1);
-    await vi.advanceTimersByTimeAsync(RETRY_MS[0]);
+    // 1.0.24: Google usa backoff exponencial con jitter (±20 %): 5 s → 15 s → 45 s.
+    await vi.advanceTimersByTimeAsync(GOOGLE_RETRY_MS[0] * 1.2);
     expect(calls('google')).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(GOOGLE_RETRY_MS[1] * 1.2);
+    expect(calls('google')).toHaveLength(3);
+    await vi.advanceTimersByTimeAsync(GOOGLE_RETRY_MS[2] * 1.2);
+    expect(calls('google')).toHaveLength(4);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(calls('google')).toHaveLength(4);
+  });
+
+  it('los demás proveedores mantienen sus reintentos y el jitter de Google queda acotado', async () => {
+    refresh.mockResolvedValue(false);
+    scheduleTurnRefresh('codex', 0);
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(RETRY_MS[0]);
+    expect(calls('codex')).toHaveLength(2);
     await vi.advanceTimersByTimeAsync(RETRY_MS[1]);
-    expect(calls('google')).toHaveLength(3);
-    await vi.advanceTimersByTimeAsync(60_000);
-    expect(calls('google')).toHaveLength(3);
+    expect(calls('codex')).toHaveLength(3);
+    expect(retryDelay('google', 0, () => 0)).toBe(4_000);
+    expect(retryDelay('google', 2, () => 1)).toBe(54_000);
+    expect(retryDelay('google', 3)).toBeUndefined();
+    expect(retryDelay('codex', 0, () => 0)).toBe(RETRY_MS[0]);
+  });
+
+  it('pospone el sondeo de Google mientras hay un turno de Google en curso; el manual no espera', async () => {
+    useStore.setState({ runs: { c1: { agent: 'google', persistencePending: false } } } as never);
+    scheduleTurnRefresh('google', 0);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls('google')).toHaveLength(0);
+    await forceQuotaRefresh('google');
+    expect(calls('google')).toHaveLength(1);
+    useStore.setState({ runs: {} } as never);
   });
 
   it('sondea cada 45 s con la ventana visible y se pausa en segundo plano', async () => {
@@ -141,9 +168,16 @@ describe('fallos silenciosos conservan la última cuota válida', () => {
   it('Google: un fallo automático conserva los datos sin error; el manual sí avisa', async () => {
     vi.useRealTimers();
     useQuota.setState({ google: { data: { receivedAt: 1, groups: [] }, error: null, loading: false } });
-    vi.spyOn(api, 'googleQuotaRefresh').mockRejectedValue(new Error('agy no respondió'));
+    const refreshMock = vi.spyOn(api, 'googleQuotaRefresh').mockRejectedValue(new Error('agy no respondió'));
     expect(await useQuota.getState().refreshGoogle(false)).toBe(false);
     expect(useQuota.getState().google).toMatchObject({ data: { receivedAt: 1 }, error: null });
+    // 1.0.24: un fallo pasajero (503/429, timeout, red) conserva la lectura también en el manual.
+    for (const message of ['Antigravity CLI no pudo leer la cuota: el servicio respondió 503 (temporal).', 'Antigravity CLI no respondió a tiempo al leer la cuota (timeout).']) {
+      refreshMock.mockRejectedValueOnce(new Error(message));
+      expect(await useQuota.getState().refreshGoogle(true)).toBe(false);
+      expect(useQuota.getState().google).toMatchObject({ data: { receivedAt: 1 }, error: null });
+    }
+    refreshMock.mockRejectedValue(new Error('Antigravity CLI no pudo leer la cuota (¿sesión con clave de API?).'));
     expect(await useQuota.getState().refreshGoogle(true)).toBe(false);
     expect(useQuota.getState().google.error).toBeTruthy();
     expect(useQuota.getState().google.data).toMatchObject({ receivedAt: 1 });

@@ -2,6 +2,28 @@
 
 All notable changes to Duovra are documented here. Older entries keep their original language.
 
+## 1.0.24
+
+**Precision**
+
+### Español
+
+- **Diffs completos y sin saltos.** El resumen de archivos modificados aparece al terminar el turno, no mientras el agente trabaja. Los cambios de Claude Code se muestran con el diff que aplicó de verdad, también en archivos fuera del repositorio Git o recién creados, y los archivos creados o eliminados por Codex muestran su contenido completo. Si un archivo no tiene diff de texto, su fila queda discreta y sin un botón que no abre nada.
+- **Contexto real de la conversación.** Claude Opus y Sonnet 4.6 o posteriores muestran desde el principio su ventana de 1M (si la sesión informa otra, manda la real). El medidor suma entrada, caché y salida de cada paso, y los subagentes ya no alteran la ocupación de la conversación principal.
+- **Cuota de Google más estable.** La cuota de Antigravity se lee con `agy usage --json` (con alternativa para versiones anteriores), nunca con dos consultas a la vez y sin interrumpir un turno de Google en curso. Si el servicio falla de forma pasajera, se conserva la última lectura válida y se reintenta con esperas crecientes; el botón de actualizar sigue consultando al momento.
+- **Historial de Live Preview por conversación.** Atrás, adelante, el autocompletado de la barra de direcciones y la última dirección abierta son propios de cada conversación: lo que visitas desde un chat no aparece en otro.
+- **Tarifas de Gemini actualizadas.** Estadísticas usa las tarifas de Gemini 4 (Neon, Carbon, Argon, Hydrogen) y Gemini 3.x Flash y Flash-Lite. Orchestrator se valora con su modelo concreto cuando se conoce y, si no, con una tarifa híbrida estimada marcada con «≈».
+- **Correcciones de interfaz.** La mascota y su bocadillo vuelven a su sitio al regresar de Estadísticas a una conversación, y las descripciones emergentes flotan junto a su botón sin quitar espacio a Live Preview.
+
+### English
+
+- **Complete diffs without jumps.** The summary of modified files appears when the turn finishes, not while the agent is working. Claude Code changes show the diff it actually applied, including files outside the Git repository or newly created ones, and files created or deleted by Codex show their full content. When a file has no text diff, its row stays quiet and has no button that opens nothing.
+- **Real conversation context.** Claude Opus and Sonnet 4.6 or later show their 1M window from the start (if the session reports a different one, the real value wins). The meter adds input, cache and output for each step, and subagents no longer change the main conversation’s usage.
+- **More reliable Google quota.** The Antigravity quota is read with `agy usage --json` (with a fallback for older versions), never with two queries at once and without interrupting a running Google turn. If the service fails temporarily, the last valid reading is kept and retried with increasing waits; the refresh button still checks right away.
+- **Live Preview history per conversation.** Back, forward, address bar suggestions and the last opened address belong to each conversation: what you visit from one chat does not appear in another.
+- **Updated Gemini rates.** Statistics uses the rates for Gemini 4 (Neon, Carbon, Argon, Hydrogen) and Gemini 3.x Flash and Flash-Lite. Orchestrator is valued with its specific model when known and otherwise with an estimated hybrid rate marked with “≈”.
+- **Interface fixes.** The mascot and its speech bubble return to their place when you go back from Statistics to a conversation, and tooltips float next to their button without taking space from Live Preview.
+
 ## 1.0.23
 
 **Flow**

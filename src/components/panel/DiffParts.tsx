@@ -4,7 +4,7 @@ import { TURN_DIFF_PATH, type DiffLine } from '../../lib/diff';
 import { basename } from '../../lib/format';
 import type { FileChange } from '../../lib/types';
 import { openDiffTab } from '../chat/TimelineItems';
-import { changeInfo, changeLines } from '../../lib/changes';
+import { changeInfo, changeLines, hasDiffContent } from '../../lib/changes';
 import { ChangeStats, DiffNotice, turnDiffTitle } from './ChangeStats';
 import { WindowedList } from './WindowedList';
 import { tr } from '../../i18n';
@@ -30,13 +30,15 @@ export function DiffRows({ lines }: { lines: DiffLine[] }) {
 }
 
 /** Lista plana de archivos cambiados con sus líneas añadidas y eliminadas. */
-export function ChangeRows({ changes, root, selected, onSelect }: {
+export function ChangeRows({ changes, root, selected, onSelect, canOpen }: {
   changes: FileChange[]; root?: string; selected?: string; onSelect: (change: FileChange) => void;
+  /** Sin texto que abrir (binario o sin diff): fila discreta y desactivada. */
+  canOpen?: (change: FileChange) => boolean;
 }) {
   const paths = useMemo(() => changes.map((c) => c.path), [changes]);
   return <div className="wb-changes">
     <WindowedList items={changes} rowHeight={32} label={tr('Archivos del turno')} render={(c) => (
-      <button type="button" className="wb-change" aria-current={selected === c.path || undefined} onClick={() => onSelect(c)}>
+      <button type="button" className="wb-change" aria-current={selected === c.path || undefined} disabled={canOpen ? !canOpen(c) : undefined} onClick={() => onSelect(c)}>
         <FileText size={13} aria-hidden />
         {c.path === TURN_DIFF_PATH ? <span className="workspace-file-label">{turnDiffTitle(changeInfo(c))}</span> : <FileIdentity path={c.path} root={root} paths={paths} />}
         <ChangeStats info={changeInfo(c)} />
@@ -53,7 +55,7 @@ export function InlineChanges({ changes, root }: { changes: FileChange[]; root?:
   const info = change ? changeInfo(change) : undefined;
   return (
     <div className="wb-inline-changes">
-      <ChangeRows changes={changes} root={root} selected={change?.path} onSelect={(c) => setPath(c.path)} />
+      <ChangeRows changes={changes} root={root} selected={change?.path} onSelect={(c) => setPath(c.path)} canOpen={hasDiffContent} />
       {!change && <p className="workspace-note">{tr('Selecciona un archivo para consultar su diff.')}</p>}
       {change && info && <section className="wb-diff" aria-label={change.path === TURN_DIFF_PATH ? turnDiffTitle(info) : tr('Diff de {name}', { name: basename(change.path) })}>
         <header className="wb-diff-head">

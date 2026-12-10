@@ -266,7 +266,8 @@
   transition: background-color var(--motion-base) var(--motion-ease), color var(--motion-base) var(--motion-ease);
 }
 .wb-change > svg { flex: none; color: var(--text-tertiary); }
-.wb-change:hover { background: var(--surface-hover); color: var(--text-strong); }
+.wb-change:not(:disabled):hover { background: var(--surface-hover); color: var(--text-strong); }
+.wb-change:disabled { cursor: default; opacity: 1; color: var(--text-secondary); }
 .wb-change:focus-visible { outline-offset: -2px; }
 .wb-change[aria-current] { background: rgb(238 240 236 / .07); color: var(--text-strong); box-shadow: inset 0 0 0 1px var(--hairline); }
 .wb-change-path, .wb-diff-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
