@@ -6,7 +6,8 @@ import {
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { useStore } from '../../state/store';
-import { useLivePreview, type Drawer } from '../../state/livePreview';
+import { activeConversationIn, useLivePreview, type Drawer } from '../../state/livePreview';
+import { useConversationNav, useLivePreviewHistory } from '../../state/livePreviewHistory';
 import { errorText } from '../../lib/ipc';
 import {
   DEVICES, fitViewport, isLocalUrl, loadErrorText, lpApi, portOf, resolveAddress, shortUrl,
@@ -179,6 +180,8 @@ function PreviewSurface({ space, expanded }: { space: string; expanded: boolean 
       if (!latest?.alive || latest.instance !== summary.instance) return false;
       lp.setOpen(space, true);
       lp.remember(space, url);
+      const conversationId = activeConversationIn(space);
+      if (conversationId) useLivePreviewHistory.getState().remember(conversationId, url);
       return true;
     } catch (e) {
       if (mine !== attempt.current) return false;
@@ -222,12 +225,26 @@ function PreviewSurface({ space, expanded }: { space: string; expanded: boolean 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pending, space, detached]);
 
+  // 1.0.24: cada conversación recuerda su última dirección. Al volver a ella con la vista abierta se
+  // restaura (solo direcciones locales: las externas nunca se abren solas).
+  const conversationId = useStore((s) => s.activeConversationId);
+  const conversationNav = useConversationNav(activeConversationIn(space) ? conversationId : null);
+  const conversationUrl = conversationNav.entries[conversationNav.index] ?? '';
+  useEffect(() => {
+    if (!open || detached || !conversationId || activeConversationIn(space) !== conversationId) return;
+    const nav = useLivePreviewHistory.getState().get(conversationId);
+    const last = nav.entries[nav.index];
+    const page = useLivePreview.getState().live[space]?.nav?.url;
+    if (last && last !== page && isLocalUrl(last)) requestAnimationFrame(() => void navigate(last));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [conversationId, space]);
+
   const setViewport = (patch: Partial<Viewport>) => lp.setConfig(space, { viewport: { ...viewport, ...patch } });
   const toggleDrawer = (next: Drawer) => lp.setDrawer(space, drawer === next ? null : next);
 
   return (
     <div className="lp-root" data-expanded={expanded || undefined}>
-      <NavBar space={space} url={config.url} open={open} busy={busy} navigate={navigate} close={close} />
+      <NavBar space={space} url={conversationUrl} open={open} busy={busy} navigate={navigate} close={close} />
       {open && <ToolStrip space={space} drawer={drawer} toggleDrawer={toggleDrawer} responsive={responsive} viewport={viewport}
         room={room} fitted={fitted} setViewport={setViewport} autoReload={!!config.autoReload}
         setResponsive={(on) => setResponsive(on)} />}
@@ -362,14 +379,22 @@ function NavBar({ space, url, open, busy, navigate, close }: {
   const [draft, setDraft] = useState(current);
   const [editing, setEditing] = useState(false);
   if (!editing && draft !== current && current !== 'about:blank') setDraft(current);
-  const act = (action: 'back' | 'forward' | 'reload' | 'stop') => void lpApi.action(space, action).catch((e) => toast(errorText(e), 'error'));
+  const act = (action: 'reload' | 'stop') => void lpApi.action(space, action).catch((e) => toast(errorText(e), 'error'));
+  // Atrás/adelante recorren el historial de la conversación activa, no el de la vista compartida.
+  const conversationId = useStore((s) => activeConversationIn(space, s));
+  const history = useConversationNav(conversationId);
+  const step = (delta: -1 | 1) => {
+    if (!conversationId) return;
+    const target = useLivePreviewHistory.getState().step(conversationId, delta);
+    if (target) void navigate(target);
+  };
   const local = current ? isLocalUrl(current) : true;
   return (
     <div className="lp-navbar" role="group" aria-label={tr('Navegación')}
       onFocusCapture={() => setEditing(true)} onBlurCapture={() => setEditing(false)}>
       <div className="lp-nav-group">
-        <IconButton label={tr('Atrás')} disabled={!open || !nav?.canGoBack} onClick={() => act('back')}><ArrowLeft size={14} /></IconButton>
-        <IconButton label={tr('Adelante')} disabled={!open || !nav?.canGoForward} onClick={() => act('forward')}><ArrowRight size={14} /></IconButton>
+        <IconButton label={tr('Atrás')} disabled={!open || history.index <= 0} onClick={() => step(-1)}><ArrowLeft size={14} /></IconButton>
+        <IconButton label={tr('Adelante')} disabled={!open || history.index >= history.entries.length - 1} onClick={() => step(1)}><ArrowRight size={14} /></IconButton>
         {nav?.loading && open
           ? <IconButton label={tr('Detener carga')} onClick={() => act('stop')}><X size={14} /></IconButton>
           : <IconButton label={tr('Recargar')} disabled={!open} onClick={() => act('reload')}><RotateCw size={13} /></IconButton>}

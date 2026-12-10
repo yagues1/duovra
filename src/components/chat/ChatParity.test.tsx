@@ -88,7 +88,7 @@ describe('escritura de archivos (Write de Claude)', () => {
   it('una sobrescritura sin contenido previo muestra las líneas escritas sin inventar el recuento', () => {
     const change = { path: 'src/a.ts', kind: 'write', newText: 'uno\ndos\n' };
     expect(changeLines(change).filter((l) => l.type === 'add')).toHaveLength(2);
-    expect(changeInfo(change)).toEqual({ state: 'unavailable' });
+    expect(changeInfo(change)).toEqual({ state: 'partial' });
     const html = render('claude', { id: 'w2', kind: 'file_change', status: 'completed', changes: [change] } as TimelineItem, true);
     expect(html).toContain('uno');
     expect(html).toContain('Escribió');

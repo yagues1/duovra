@@ -178,13 +178,16 @@ export interface ModelStatRow {
   /** Ahorro por caché sobre el valor sin caché, 0–100. */
   cache: number | null;
   successRate: number | null; avgSeconds: number | null;
+  /** Tarifa híbrida estimada (Orchestrator agregado), no un precio publicado. */
+  estimated?: boolean;
 }
 
 export function modelRows(o: StatsOverview, sort: ModelSort, dir: 'asc' | 'desc'): ModelStatRow[] {
   const rows = o.models.map((m) => {
     const v = valueOf([m]);
     const priced = v.priced > 0;
-    return { agent: m.agent, model: m.model, turns: m.turns, value: priced ? v.withCache : null, cache: priced ? cacheEfficiency(v) : null, successRate: m.successRate, avgSeconds: m.avgSeconds };
+    const estimated = priced && isProviderId(m.agent) && !!rateFor(m.agent, m.model)?.estimate;
+    return { agent: m.agent, model: m.model, turns: m.turns, value: priced ? v.withCache : null, cache: priced ? cacheEfficiency(v) : null, successRate: m.successRate, avgSeconds: m.avgSeconds, ...(estimated ? { estimated } : {}) };
   });
   const key = (r: ModelStatRow) => sort === 'turns' ? r.turns : sort === 'value' ? r.value ?? -1 : sort === 'success' ? r.successRate ?? -1 : r.avgSeconds ?? -1;
   const sign = dir === 'asc' ? 1 : -1;

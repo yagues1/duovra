@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { changeInfo, changeLines, changePath, rawChangePatch, resolveTurnChanges, splitTurnDiff, unifiedInfo } from './changes';
+import { changeInfo, changeLines, changePath, hasDiffContent, normalizeChange, rawChangePatch, resolveTurnChanges, splitTurnDiff, unifiedInfo } from './changes';
 import type { FileChange, TimelineItem } from './types';
 
 const patch = (path: string) => `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1 +1 @@\n-old\n+new\n`;
@@ -114,8 +114,27 @@ describe('C02 · contrato común de cambios históricos', () => {
     expect(splitTurnDiff(add)).toEqual([{ path, kind: 'add', diff: add }]);
     expect(splitTurnDiff(remove)).toEqual([{ path, kind: 'delete', diff: remove }]);
   });
-  it.each([{ path: 'x', kind: 'update' }, { path: 'x', kind: 'write', newText: 'final' }])('no inventa +0/−0 sin original ni parche', (change) => {
-    expect(changeInfo(change)).toEqual({ state: 'unavailable' });
+  it('no inventa +0/−0 sin original ni parche', () => {
+    expect(changeInfo({ path: 'x', kind: 'update' })).toEqual({ state: 'unavailable' });
+    // 1.0.24: una escritura completa se puede abrir (sus líneas), pero sigue sin recuento.
+    expect(changeInfo({ path: 'x', kind: 'write', newText: 'final' })).toEqual({ state: 'partial' });
+  });
+  it('1.0.24: altas y bajas de Codex (contenido completo en `diff`) se reconstruyen como diff completo', () => {
+    const add = { path: 'n.ts', kind: 'add', diff: 'uno\ndos\n' };
+    expect(changeInfo(add)).toEqual({ state: 'available', stats: { added: 2, removed: 0 } });
+    expect(changeLines(add).filter((l) => l.type === 'add').map((l) => l.text)).toEqual(['uno', 'dos']);
+    const del = { path: 'v.ts', kind: 'delete', diff: 'fin\n' };
+    expect(changeInfo(del)).toEqual({ state: 'available', stats: { added: 0, removed: 1 } });
+    // Un parche unificado se respeta tal cual; un diff vacío no oculta el antes/después de la herramienta.
+    expect(normalizeChange({ path: 'a', kind: 'add', diff: '@@ -0,0 +1 @@\n+x\n' }).diff).toBe('@@ -0,0 +1 @@\n+x\n');
+    expect(changeInfo({ path: 'a', kind: 'update', diff: '', oldText: 'a', newText: 'b' })).toEqual({ state: 'available', stats: { added: 1, removed: 1 } });
+    expect(changeInfo({ path: 'a', kind: 'update', diff: '' })).toEqual({ state: 'unavailable' });
+  });
+  it('1.0.24: solo se puede abrir lo que tiene texto', () => {
+    expect(hasDiffContent({ path: 'a', kind: 'update' })).toBe(false);
+    expect(hasDiffContent({ path: 'a.png', kind: 'update', diff: 'diff --git a/a.png b/a.png\nBinary files a/a.png and b/a.png differ\n' })).toBe(false);
+    expect(hasDiffContent({ path: 'a', kind: 'write', newText: 'x' })).toBe(true);
+    expect(hasDiffContent({ path: 'a', kind: 'update', oldText: 'a', newText: 'b' })).toBe(true);
   });
   it('una escritura completa muestra sus líneas aunque no tenga recuento (paridad 1.0.19)', () => {
     expect(changeLines({ path: 'x', kind: 'update' })).toEqual([]);

@@ -86,10 +86,25 @@ export const MascotHost = memo(function MascotHost({ view, agent, empty, ready =
   // desde el centro al abrir un chat. Las transiciones solo animan los cambios posteriores.
   const placed = useRef(false);
   useLayoutEffect(() => {
-    const root = stage.current;
     const host = layer.current;
-    if (!root || !host) return;
+    if (!host) return;
     if (!placed.current) host.style.visibility = 'hidden';
+    // 1.0.24: al montarse la conversación entera (p. ej. al volver de Estadísticas) este efecto corre
+    // antes de que React enlace la ref del escenario padre. Se reintenta en un microtask, aún antes del
+    // primer pintado, en lugar de quedarse sin colocar (mascota en la esquina superior izquierda).
+    let cleanup: (() => void) | undefined;
+    let cancelled = false;
+    const start = () => {
+      if (cancelled) return;
+      const root = stage.current;
+      if (root) cleanup = attach(root, host);
+    };
+    if (stage.current) start();
+    else queueMicrotask(start);
+    return () => { cancelled = true; cleanup?.(); };
+  }, [stage, empty, ready]);
+
+  function attach(root: HTMLElement, host: HTMLDivElement): () => void {
     let frame = 0;
     let restore = 0;
     const place = () => {
@@ -158,7 +173,7 @@ export const MascotHost = memo(function MascotHost({ view, agent, empty, ready =
     const scroller = empty ? root.querySelector('.chat-scroll') : null;
     scroller?.addEventListener('scroll', schedule, { passive: true });
     return () => { ro.disconnect(); window.removeEventListener('resize', schedule); scroller?.removeEventListener('scroll', schedule); cancelAnimationFrame(frame); cancelAnimationFrame(restore); };
-  }, [stage, empty, ready]);
+  }
 
   return (
     <div ref={layer} className="mascot-host" data-agent={who} data-tone={tone} data-empty={empty || undefined} aria-hidden>

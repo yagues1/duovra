@@ -4,6 +4,12 @@ import { api, errorText } from '../lib/ipc';
 import type { AgentId } from '../lib/types';
 
 export const QUOTA_TIMEOUT_MS = 5000;
+/** `agy` puede tardar hasta 20 s por variante (1.0.24); el backend limita y serializa sus procesos. */
+export const GOOGLE_QUOTA_TIMEOUT_MS = 45_000;
+/** Fallo pasajero (servicio 503/429, timeout o red): la última lectura válida se conserva sin aviso. */
+export function transientQuotaError(error: unknown): boolean {
+  return /\b(?:503|429)\b|timeout|tiempo de espera|no respondió|temporal|temporary|network|\bred\b|unavailable|resource_exhausted|econn/i.test(errorText(error));
+}
 const AUTO_REFRESH_COOLDOWN_MS = 10_000;
 const lastAutoRefreshAt = new Map<AgentId, number>();
 
@@ -115,7 +121,7 @@ export const useQuota = create<QuotaStore>((set, get) => ({
     const started = Date.now();
     googlePending = (async () => {
       try {
-        const data = await withTimeout(api.googleQuotaRefresh(manual), QUOTA_TIMEOUT_MS, 'Google quota timeout');
+        const data = await withTimeout(api.googleQuotaRefresh(manual), GOOGLE_QUOTA_TIMEOUT_MS, 'Google quota timeout');
         if (manual) await new Promise((resolve) => setTimeout(resolve, Math.max(0, MIN_SPIN_MS - (Date.now() - started))));
         set({ google: { data, error: null, loading: false } });
         if (data && typeof data === 'object') {
@@ -125,8 +131,9 @@ export const useQuota = create<QuotaStore>((set, get) => ({
         }
         return true;
       } catch (e) {
-        // Fallo automático con datos previos: se conserva la última lectura sin aviso (reintento silencioso).
-        set((s) => ({ google: { ...s.google, loading: false, error: !manual && s.google.data ? s.google.error : errorText(e) } }));
+        // Con datos previos, un fallo automático o pasajero conserva la última lectura (con su hora) sin
+        // convertirla en error; el planificador reintenta con espera creciente.
+        set((s) => ({ google: { ...s.google, loading: false, error: s.google.data && (!manual || transientQuotaError(e)) ? s.google.error : errorText(e) } }));
         return false;
       } finally {
         googlePending = null;

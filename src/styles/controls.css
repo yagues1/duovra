@@ -146,7 +146,13 @@
 @media (prefers-reduced-motion: reduce) {
   [data-popup-motion] { transition: none; }
 }
+/* 1.0.24: flotante junto al disparador (left/top medidos en Tooltip.tsx), nunca en el flujo del
+   documento: sin `position: fixed` caía al final del body (abajo a la izquierda) y restaba altura
+   útil, p. ej. a Live Preview. */
 .tooltip {
+  position: fixed;
+  z-index: 120;
+  width: max-content;
   max-width: min(420px, calc(100vw - 20px));
   padding: 6px 9px;
   border: 1px solid var(--border-strong);

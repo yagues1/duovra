@@ -480,6 +480,8 @@ struct StreamParser {
     last_entry: Option<String>,
     usage: ClaudeUsage,
     context_tokens: Option<i64>,
+    /// Petición en curso para el medidor de contexto: id, entrada (tres componentes) y salida.
+    step: Option<(String, Option<i64>, i64)>,
     context_window: Option<i64>,
     claimed_requests: HashSet<String>,
     tasks: Vec<Value>,
@@ -519,10 +521,24 @@ pub(crate) fn model_context_window(model: &str) -> Option<i64> {
     let m = model.trim().to_ascii_lowercase();
     if m.is_empty() { return None; }
     if m.contains("[1m]") { return Some(1_000_000); }
-    if m.starts_with("claude-") || matches!(m.as_str(), "haiku" | "sonnet" | "opus" | "opusplan") {
-        return Some(200_000);
-    }
+    // 1.0.24: Opus y Sonnet 4.6 o posteriores (y sus alias, que apuntan al último) tienen 1M desde el
+    // primer momento. Si la sesión informa otra ventana (`init` o `modelUsage`), prevalece la real.
+    if matches!(m.as_str(), "sonnet" | "opus" | "opusplan") || large_window_family(&m) { return Some(1_000_000); }
+    if m.starts_with("claude-") || m == "haiku" { return Some(200_000); }
     None
+}
+
+/// `claude-opus-4-6`, `claude-sonnet-5-5-20261001`…: familia Opus/Sonnet con versión ≥ 4.6.
+fn large_window_family(model: &str) -> bool {
+    ["opus-", "sonnet-"].iter().any(|family| {
+        let Some(at) = model.find(family) else { return false };
+        let mut parts = model[at + family.len()..].split('-');
+        // Nomenclatura antigua (`claude-3-7-sonnet-20250219`): tras la familia viene una fecha, no la versión.
+        let Some(major) = parts.next().filter(|p| p.len() <= 2).and_then(|p| p.parse::<u32>().ok()) else { return false };
+        // Una fecha (`20250514`) no es la versión menor.
+        let minor = parts.next().filter(|p| p.len() <= 2).and_then(|p| p.parse::<u32>().ok()).unwrap_or(0);
+        major > 4 || major == 4 && minor >= 6
+    })
 }
 
 /// Bloque transmitido que corresponde a un texto definitivo (DUO-AUD-0023): primero, en orden de
@@ -543,6 +559,7 @@ impl StreamParser {
     /// Devuelve `true` al recibir el mensaje `result`.
     fn handle(&mut self, studio: &Arc<Studio>, run: &Arc<Run>, tx: &mpsc::UnboundedSender<String>, msg: Value) -> bool {
         if msg["isReplay"] == true { return false; }
+        // Subagentes: nunca alteran la ocupación de contexto del hilo principal.
         if let Some(parent) = msg["parent_tool_use_id"].as_str() {
             if msg["type"] == "assistant" {
                 self.child_tools(studio, run, parent, &msg["message"]);
@@ -550,6 +567,9 @@ impl StreamParser {
             if matches!(msg["type"].as_str(), Some("assistant" | "stream_event" | "user")) {
                 return false;
             }
+        }
+        if msg["isSidechain"] == true && matches!(msg["type"].as_str(), Some("assistant" | "stream_event" | "user")) {
+            return false;
         }
         if matches!(msg["type"].as_str(), Some("assistant" | "user")) {
             if let Some(uuid) = msg["uuid"].as_str() {
@@ -591,6 +611,7 @@ impl StreamParser {
                 }
                 Some("compact_boundary") => {
                     self.context_tokens = None;
+                    self.step = None;
                     let meta = &msg["compact_metadata"];
                     studio.native_compacted(run, json!({
                         "trigger": meta["trigger"].as_str().unwrap_or("auto"),
@@ -695,8 +716,8 @@ impl StreamParser {
         if !claimed { return; }
         let req_added = self.usage.request(msg_id, usage_obj);
         let out_updated = self.usage.record_output(msg_id, usage_obj);
-        if let Some(tokens) = ClaudeUsage::context_tokens(usage_obj).filter(|n| *n > 0) {
-            self.context_tokens = Some(self.context_tokens.map_or(tokens, |prev| prev.max(tokens)));
+        if let Some(tokens) = self.step_tokens(msg_id, usage_obj) {
+            self.context_tokens = Some(tokens);
         }
         if let Some(m) = model.filter(|s| !s.is_empty()) {
             self.last_request_model = Some(m.to_owned());
@@ -722,6 +743,23 @@ impl StreamParser {
                 self.check_model(studio, run, Some(m));
             }
         }
+    }
+
+    /// Ocupación de la ventana tras el último paso (1.0.24): `input_tokens + cache_read_input_tokens +
+    /// cache_creation_input_tokens + output_tokens` de la petición más reciente. `message_start` y
+    /// `message_delta` de una misma petición se combinan (la salida crece); una petición nueva la
+    /// sustituye, también si es menor (tras compactar). Nunca se usa el total acumulado del turno.
+    fn step_tokens(&mut self, msg_id: &str, usage: &Value) -> Option<i64> {
+        let input = ClaudeUsage::context_tokens(usage);
+        let output = insights::number(&usage["output_tokens"]);
+        let (id, mut seen_input, mut seen_output) = match self.step.take() {
+            Some(step) if step.0 == msg_id => step,
+            _ => (msg_id.to_owned(), None, 0),
+        };
+        if let Some(n) = input { seen_input = Some(seen_input.map_or(n, |prev: i64| prev.max(n))); }
+        if let Some(n) = output { seen_output = seen_output.max(n); }
+        self.step = Some((id, seen_input, seen_output));
+        seen_input.and_then(|n| n.checked_add(seen_output)).filter(|n| *n > 0)
     }
 
     fn assistant(&mut self, studio: &Arc<Studio>, run: &Arc<Run>, message: &Value) {
@@ -803,8 +841,15 @@ impl StreamParser {
         let single_result = blocks.iter().filter(|b| b["type"] == "tool_result").count() == 1;
         for b in blocks {
             let update = normalize_tool_result(&run.state.lock(), b);
-            if let Some(update) = update {
+            if let Some(mut update) = update {
                 let structured = if single_result { &message["tool_use_result"] } else { &Value::Null };
+                // Diff real de la edición aplicada (1.0.24): vale también fuera del repositorio Git.
+                if update["status"] == "completed" {
+                    let tool = b["tool_use_id"].as_str().and_then(|id| run.state.lock().get(id).cloned());
+                    if let Some(changes) = tool.and_then(|tool| structured_changes(&tool, structured)) {
+                        update["changes"] = changes;
+                    }
+                }
                 let mut projection = update.clone();
                 let mut structured = structured.clone();
                 crate::db::artifacts::scrub(&mut projection);
@@ -1055,10 +1100,8 @@ impl StreamParser {
             usage["costKind"] = json!("estimate");
             usage["sessionId"] = msg["session_id"].clone();
             usage["sessionCostUsd"] = msg["total_cost_usd"].clone();
-            let final_context_tokens = self
-                .context_tokens
-                .or_else(|| ClaudeUsage::context_tokens(&msg["usage"]).filter(|n| *n > 0));
-            usage["contextTokens"] = json!(final_context_tokens);
+            // `result.usage` suma todas las peticiones del turno: no describe la ventana ocupada.
+            usage["contextTokens"] = json!(self.context_tokens);
             usage["contextWindow"] = json!(insights::number(&matching_model["contextWindow"]).filter(|n| *n > 0).or(self.context_window));
             usage["maxOutputTokens"] = json!(insights::number(&matching_model["maxOutputTokens"]).filter(|n| *n > 0));
             usage["durationMs"] = msg["duration_ms"].clone();
@@ -1207,6 +1250,48 @@ fn normalize_tool_result(state: &RunState, block: &Value) -> Option<Value> {
     if block["content"].as_array().is_some_and(|a| a.iter().any(|b| b["type"] == "image")) { update["imageContent"] = block["content"].clone(); }
     if let Some(moderation) = block.get("moderation") { update["moderation"] = moderation.clone(); }
     Some(update)
+}
+
+/// Límite del diff reconstruido; por encima se conservan los parámetros de la herramienta.
+const MAX_STRUCTURED_DIFF: usize = 4 * 1024 * 1024;
+
+/// Diff unificado del resultado estructurado de `Edit`/`MultiEdit`/`Write` (`tool_use_result`):
+/// `structuredPatch` describe el cambio aplicado de verdad y `originalFile` el contenido previo de
+/// una sobrescritura. Así el diff se puede abrir aunque el archivo esté fuera de Git (por ejemplo
+/// `~/.claude/projects/...`) o el cambio ya no aparezca en `git diff`.
+fn structured_changes(tool: &Value, result: &Value) -> Option<Value> {
+    let name = tool["tool"].as_str()?;
+    if !matches!(name, "Edit" | "MultiEdit" | "Write") || !result.is_object() { return None; }
+    let input = &tool["input"];
+    let path = input["file_path"].as_str().or_else(|| result["filePath"].as_str())?;
+    let created = result["type"] == "create";
+    if let Some(hunks) = result["structuredPatch"].as_array().filter(|h| !h.is_empty()) {
+        let clean = !path.chars().any(|c| c.is_control() || c == '"');
+        let mut diff = String::new();
+        if clean {
+            let old = if created { "/dev/null".to_owned() } else { format!("a/{path}") };
+            diff.push_str(&format!("--- {old}\n+++ b/{path}\n"));
+        }
+        for hunk in hunks {
+            let (old_start, old_lines) = (hunk["oldStart"].as_u64()?, hunk["oldLines"].as_u64()?);
+            let (new_start, new_lines) = (hunk["newStart"].as_u64()?, hunk["newLines"].as_u64()?);
+            diff.push_str(&format!("@@ -{old_start},{old_lines} +{new_start},{new_lines} @@\n"));
+            for line in hunk["lines"].as_array()? {
+                let line = line.as_str()?;
+                if !line.starts_with([' ', '+', '-', '\\']) { return None; }
+                diff.push_str(line);
+                diff.push('\n');
+            }
+            if diff.len() > MAX_STRUCTURED_DIFF { return None; }
+        }
+        return Some(json!([{ "path": path, "kind": if created { "add" } else { "update" }, "diff": diff }]));
+    }
+    if name != "Write" { return None; }
+    let content = result["content"].as_str().or_else(|| input["content"].as_str())?;
+    if created { return Some(json!([{ "path": path, "kind": "add", "newText": content }])); }
+    let original = result["originalFile"].as_str()?;
+    (original.len() + content.len() <= MAX_STRUCTURED_DIFF)
+        .then(|| json!([{ "path": path, "kind": "update", "oldText": original, "newText": content }]))
 }
 
 /// Código de salida del texto de error de Claude Code («Exit code 2», a veces tras «Error: »).
@@ -1462,6 +1547,26 @@ mod tests {
     }
 
     #[test]
+    fn el_diff_se_reconstruye_desde_el_resultado_estructurado() {
+        // 1.0.24: archivos fuera de Git, creados o sobrescritos siempre tienen un diff que abrir.
+        let edit = normalize_tool("t1", "Edit", &json!({"file_path":"C:/u/.claude/projects/x/notas.md","old_string":"a","new_string":"b"}));
+        let patch = json!({"filePath":"C:/u/.claude/projects/x/notas.md","structuredPatch":[{"oldStart":1,"oldLines":2,"newStart":1,"newLines":2,"lines":[" uno","-a","+b"]}]});
+        let changes = structured_changes(&edit, &patch).unwrap();
+        assert_eq!(changes[0]["kind"], "update");
+        assert_eq!(changes[0]["diff"], "--- a/C:/u/.claude/projects/x/notas.md\n+++ b/C:/u/.claude/projects/x/notas.md\n@@ -1,2 +1,2 @@\n uno\n-a\n+b\n");
+        let write = normalize_tool("t2", "Write", &json!({"file_path":"n.ts","content":"x\n"}));
+        let created = structured_changes(&write, &json!({"type":"create","filePath":"n.ts","content":"x\n","structuredPatch":[]})).unwrap();
+        assert_eq!(created[0], json!({"path":"n.ts","kind":"add","newText":"x\n"}));
+        let updated = structured_changes(&write, &json!({"type":"update","content":"x\n","originalFile":"y\n","structuredPatch":[]})).unwrap();
+        assert_eq!(updated[0]["oldText"], "y\n");
+        // Sin resultado estructurado o con líneas ilegibles se conservan los parámetros originales.
+        assert!(structured_changes(&edit, &Value::Null).is_none());
+        assert!(structured_changes(&edit, &json!({"structuredPatch":[{"oldStart":1,"oldLines":1,"newStart":1,"newLines":1,"lines":["?x"]}]})).is_none());
+        let bash = normalize_tool("t3", "Bash", &json!({"command":"ls"}));
+        assert!(structured_changes(&bash, &patch).is_none());
+    }
+
+    #[test]
     fn comandos_ausentes_no_se_presentan_como_incompatibles() {
         // DUO-AUD-0025: recorrido real parse_init → claude_capabilities.
         let status = |resp: Value| {
@@ -1625,6 +1730,13 @@ b
           });"#);
         assert_eq!(model_context_window("claude-haiku-5-5"), Some(200_000));
         assert_eq!(model_context_window("claude-opus-5-5[1m]"), Some(1_000_000));
+        // 1.0.24: Opus/Sonnet 4.6 o posteriores (y sus alias) arrancan en 1M; Haiku y versiones previas no.
+        for model in ["opus", "sonnet", "opusplan", "claude-opus-4-6", "claude-sonnet-4-6-20260115", "claude-opus-5-5", "claude-sonnet-5-5"] {
+            assert_eq!(model_context_window(model), Some(1_000_000), "{model}");
+        }
+        for model in ["haiku", "claude-opus-4-5", "claude-sonnet-4-20250514", "claude-opus-4-1", "claude-3-7-sonnet-20250219"] {
+            assert_eq!(model_context_window(model), Some(200_000), "{model}");
+        }
         let started = sim.send("claude", "hola");
         let msg_id = started["assistantMessage"]["id"].as_str().unwrap().to_owned();
         let done = sim.until("fin del turno", Duration::from_secs(20), |s| {
@@ -1632,7 +1744,8 @@ b
             (m.status != "running").then_some(m)
         }).await;
         assert_eq!(done.status, "done");
-        assert_eq!(done.usage["contextTokens"], 6000);
+        // 1.0.24: ocupación = entrada + lectura y creación de caché + salida del último paso.
+        assert_eq!(done.usage["contextTokens"], 6045);
         assert_eq!(done.usage["contextWindow"], 200_000);
         assert_eq!(done.usage["outputTokens"], 45);
         // También verificamos directamente que StreamParser emite set_usage incremental antes de `result`.
@@ -1675,14 +1788,24 @@ b
         parser.handle(&sim.studio, &run, &tx, json!({"type":"system","subtype":"init","session_id":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa","model":"claude-haiku-5-5"}));
         parser.handle(&sim.studio, &run, &tx, json!({"type":"stream_event","event":{"type":"message_start","message":{"id":"msg_inc_1","model":"claude-haiku-5-5","usage":{"input_tokens":500,"cache_read_input_tokens":1500,"cache_creation_input_tokens":100,"output_tokens":1}}}}));
         let live_start = run.state.lock().usage.clone();
-        assert_eq!(live_start["contextTokens"], 2100);
+        assert_eq!(live_start["contextTokens"], 2101);
         assert_eq!(live_start["contextWindow"], 200_000);
         assert_eq!(live_start["outputTokens"], 1);
         parser.handle(&sim.studio, &run, &tx, json!({"type":"stream_event","event":{"type":"message_delta","usage":{"output_tokens":28}}}));
         let live_delta = run.state.lock().usage.clone();
-        assert_eq!(live_delta["contextTokens"], 2100);
+        assert_eq!(live_delta["contextTokens"], 2128);
         assert_eq!(live_delta["outputTokens"], 28);
         assert_eq!(live_delta["freshInputTokens"], 500);
+        // Un subagente (parent_tool_use_id o sidechain) nunca sobrescribe la ocupación del hilo principal.
+        parser.handle(&sim.studio, &run, &tx, json!({"type":"assistant","parent_tool_use_id":"toolu_1","message":{"id":"msg_sub","model":"claude-haiku-5-5","usage":{"input_tokens":90000,"output_tokens":10},"content":[]}}));
+        parser.handle(&sim.studio, &run, &tx, json!({"type":"assistant","isSidechain":true,"message":{"id":"msg_side","model":"claude-haiku-5-5","usage":{"input_tokens":80000,"output_tokens":10},"content":[]}}));
+        assert_eq!(run.state.lock().usage["contextTokens"], 2128);
+        // Un paso nuevo del hilo principal fija la ocupación con sus cuatro componentes (no se suma al anterior).
+        parser.handle(&sim.studio, &run, &tx, json!({"type":"stream_event","event":{"type":"message_start","message":{"id":"msg_inc_2","model":"claude-haiku-5-5","usage":{"input_tokens":10,"cache_read_input_tokens":3000,"cache_creation_input_tokens":0,"output_tokens":5}}}}));
+        assert_eq!(run.state.lock().usage["contextTokens"], 3015);
+        // En el parser, un paso menor también sustituye al anterior (no es un máximo acumulado); el
+        // Studio solo impide que baje dentro de un turno sin compactar (`merge_live_usage`).
+        assert_eq!(parser.step_tokens("msg_inc_3", &json!({"input_tokens":5,"cache_read_input_tokens":100,"output_tokens":1})), Some(106));
         let _ = std::fs::remove_dir_all(&sim.dir);
     }
 }

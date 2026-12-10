@@ -8,6 +8,7 @@ import { Markdown } from '../chat/Markdown';
 import { gitBadge, gitGroups, WorkspaceGit } from './WorkspaceViews';
 import { keepRecent } from './RightPanel';
 import { ChangeRows, DiffRows, InlineChanges } from './DiffParts';
+import { hasDiffContent } from '../../lib/changes';
 import { parseUnified } from '../../lib/diff';
 import type { TimelineItem } from '../../lib/types';
 import { setLocale } from '../../i18n';
@@ -80,11 +81,15 @@ describe('C01–C06 · contratos de representación compartidos', () => {
     expect(text.includes('archivos restantes')).toBe(n > 5);
     if (n > 5) expect(text).toContain(`Mostrar los ${n - 5} archivos restantes`);
   });
-  it('C02: chat y Workbench muestran no disponible sin falsos +0', () => {
+  it('C02 (1.0.24): sin ningún diff, fila discreta sin aviso repetido, sin falsos +0 ni botón para abrir', () => {
     const items: TimelineItem[] = [{ id: 'f', kind: 'file_change', status: 'completed', changes: [{ path: 'a', kind: 'update' }] }];
-    for (const text of [html(<ChangesSummary items={items} />), html(<ChangeRows changes={items[0].changes!} onSelect={() => {}} />)]) {
-      expect(text).toContain('Diff no disponible'); expect(text).not.toContain('+0');
+    const summary = html(<ChangesSummary items={items} />);
+    const rows = html(<ChangeRows changes={items[0].changes!} onSelect={() => {}} canOpen={hasDiffContent} />);
+    for (const text of [summary, rows]) {
+      expect(text).not.toContain('Diff no disponible'); expect(text).not.toContain('+0');
     }
+    expect(summary).toContain('data-static'); expect(summary).not.toContain('Ver diff');
+    expect(rows).toContain('disabled');
   });
   it('C03: no monta parches hasta seleccionar, ni miles de filas al abrir', () => {
     expect(html(<InlineChanges changes={changes(1)[0].changes!} />)).not.toContain('class="diff-line"');

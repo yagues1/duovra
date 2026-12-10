@@ -17,6 +17,8 @@ import { SPRING } from '../../lib/motion';
 const SHOW_DELAY = 480;
 const WARM_WINDOW = 700;
 const TIP_ID = 'app-tooltip';
+/** Posición de partida, fuera de la vista, mientras se mide el globo. */
+const OFFSCREEN = -9999;
 
 interface Tip {
   text: string;
@@ -138,9 +140,18 @@ function Bubble({ tip }: { tip: Tip }) {
     const w = el.offsetWidth;
     const h = el.offsetHeight;
     const gap = 8;
+    // 1.0.24: dentro de un <dialog> con transformación (Workbench, Live Preview) `position: fixed` se
+    // mide desde el diálogo y no desde la ventana. El desfase se obtiene de la posición de partida
+    // con una sonda en (0, 0), sin transformación, y se descuenta.
+    const saved = { left: el.style.left, top: el.style.top, transform: el.style.transform };
+    el.style.left = '0px'; el.style.top = '0px'; el.style.transform = 'none';
+    const origin = el.getBoundingClientRect();
+    el.style.left = saved.left; el.style.top = saved.top; el.style.transform = saved.transform;
+    const ox = origin.left, oy = origin.top;
+    const place = (next: { left: number; top: number; below: boolean; origin: string }) => setPos({ ...next, left: next.left - ox, top: next.top - oy });
     if (tip.side === 'right' && r.right + gap + w < window.innerWidth - 6) {
       const top = Math.min(Math.max(6, r.top + r.height / 2 - h / 2), window.innerHeight - h - 6);
-      setPos({ left: r.right + gap, top, below: false, origin: 'left center' });
+      place({ left: r.right + gap, top, below: false, origin: 'left center' });
       return;
     }
     let below = tip.side === 'bottom';
@@ -148,7 +159,7 @@ function Bubble({ tip }: { tip: Tip }) {
     if (below && r.bottom + h + gap > window.innerHeight - 6) below = false;
     const left = Math.min(Math.max(6, r.left + r.width / 2 - w / 2), window.innerWidth - w - 6);
     const top = below ? r.bottom + gap : r.top - h - gap;
-    setPos({ left, top, below, origin: below ? 'top center' : 'bottom center' });
+    place({ left, top, below, origin: below ? 'top center' : 'bottom center' });
   }, [tip]);
 
   return (
@@ -158,7 +169,7 @@ function Bubble({ tip }: { tip: Tip }) {
       role="tooltip"
       className="tooltip"
       // La posición se mide en useLayoutEffect, antes del primer pintado: nunca se ve fuera de sitio.
-      style={{ left: pos?.left ?? -9999, top: pos?.top ?? -9999, transformOrigin: pos?.origin }}
+      style={{ left: pos?.left ?? OFFSCREEN, top: pos?.top ?? OFFSCREEN, transformOrigin: pos?.origin }}
       initial={{ opacity: 0, x: tip.side === 'right' ? -4 : 0, y: tip.side === 'right' ? 0 : tip.side === 'bottom' ? -3 : 3 }}
       animate={{ opacity: 1, x: 0, y: 0 }}
       exit={{ opacity: 0, transition: { duration: 0.08 } }}

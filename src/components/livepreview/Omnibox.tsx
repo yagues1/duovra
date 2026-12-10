@@ -1,7 +1,9 @@
 import { FileCode2, Globe, History, Search, ShieldCheck, Trash2 } from 'lucide-react';
 import { useId, useMemo, useRef, useState } from 'react';
 import { resolveAddress, shortUrl, type AddressIntent } from '../../lib/livePreview';
-import { useLivePreview } from '../../state/livePreview';
+import { useLivePreviewHistory, useConversationNav } from '../../state/livePreviewHistory';
+import { activeConversationIn } from '../../state/livePreview';
+import { useStore } from '../../state/store';
 import { tr } from '../../i18n';
 
 type Option = { key: string; kind: 'intent' | 'history'; label: string; detail?: string; value: string; intent?: AddressIntent };
@@ -15,7 +17,9 @@ export function Omnibox({ space, value, setValue, current, local, busy, submit, 
   space: string; value: string; setValue: (v: string) => void; current: string; local: boolean; busy: boolean;
   submit: (raw: string) => Promise<boolean>; inputId: string;
 }) {
-  const recent = useLivePreview((s) => s.configs[space]?.recent) ?? useLivePreview.getState().config(space).recent;
+  // 1.0.24: el autocompletado es de la conversación activa; nunca muestra lo visitado desde otro chat.
+  const conversationId = useStore((s) => activeConversationIn(space, s));
+  const recent = useConversationNav(conversationId).recent;
   const input = useRef<HTMLInputElement>(null);
   const listId = useId();
   const [open, setOpen] = useState(false);
@@ -48,7 +52,7 @@ export function Omnibox({ space, value, setValue, current, local, busy, submit, 
     void submit(option.value).then((ok) => { if (ok) input.current?.blur(); });
   };
   const clear = () => {
-    useLivePreview.getState().setConfig(space, { recent: [] });
+    if (conversationId) useLivePreviewHistory.getState().clearRecent(conversationId);
     setIndex(0);
     input.current?.focus();
   };

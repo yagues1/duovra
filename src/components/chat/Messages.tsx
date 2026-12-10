@@ -4,7 +4,7 @@ import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import type { Approval, Message, RunView, TimelineItem } from '../../lib/types';
 import { AGENT_NAME, basename, displayCommand, effortLabel, fmtDuration, fmtTime, fmtTokens, relativeTo } from '../../lib/format';
 import { TURN_DIFF_PATH } from '../../lib/diff';
-import { changeInfo, resolveTurnChanges } from '../../lib/changes';
+import { changeInfo, hasDiffContent, resolveTurnChanges } from '../../lib/changes';
 import { ChangeStats, hasCompleteDiff, turnDiffTitle } from '../panel/ChangeStats';
 import { WindowedList } from '../panel/WindowedList';
 import { restingPose, turnPhase, TURN_LABEL } from '../../lib/activity';
@@ -170,21 +170,26 @@ export function ChangesSummary({ items }: { items: TimelineItem[] }) {
   if (!changes.length) return null;
   const fileCount = changes.filter((change) => change.path !== TURN_DIFF_PATH).length;
   const visible = expanded ? changes : changes.slice(0, 5);
+  const openable = changes.some(hasDiffContent);
   return <div className="changes">
     <div className="changes-head">
       <Files size={13} className="changes-ic" aria-hidden />
       <span className="changes-title">{fileCount ? fileCount === 1 ? tr('1 archivo modificado') : tr('{n} archivos modificados', { n: fileCount }) : tr('Cambios del turno')}</span>
       <ChangeStats info={total} />
-      <button type="button" className="changes-all" onClick={() => openDiffTab(full)}>{hasCompleteDiff(total) ? tr('Ver diff completo') : tr('Ver diff disponible')}</button>
+      {openable && <button type="button" className="changes-all" onClick={() => openDiffTab(full)}>{hasCompleteDiff(total) ? tr('Ver diff completo') : tr('Ver diff disponible')}</button>}
     </div>
     <div className="changes-list">
-      <WindowedList items={visible} rowHeight={30} label={tr('Archivos del turno')} render={(c) => (
-        <button key={c.path} className="file-line" onClick={() => openDiffTab(c)}>
+      <WindowedList items={visible} rowHeight={30} label={tr('Archivos del turno')} render={(c) => {
+        const label = <>
           <FileText size={12} className="faint" aria-hidden />
           <span className="min-w-0 flex-1 truncate text-left font-mono text-[12px]" data-tip={c.path === TURN_DIFF_PATH ? undefined : c.path}>{c.path === TURN_DIFF_PATH ? turnDiffTitle(changeInfo(c)) : relativeTo(c.path, root)}</span>
           <ChangeStats info={changeInfo(c)} />
-        </button>
-      )} />
+        </>;
+        // Sin texto que mostrar (binario o sin ninguna fuente de diff): fila discreta, sin acción.
+        return hasDiffContent(c)
+          ? <button key={c.path} type="button" className="file-line" onClick={() => openDiffTab(c)}>{label}</button>
+          : <div key={c.path} className="file-line" data-static="">{label}</div>;
+      }} />
     </div>
     {changes.length > 5 && <button type="button" className="changes-all changes-toggle" aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}>
       {expanded ? tr('Mostrar menos') : tr('Mostrar los {n} archivos restantes', { n: changes.length - 5 })}
@@ -496,7 +501,8 @@ export const AssistantMessage = memo(function AssistantMessage({ m, run }: { m: 
           ))}
         </AnimatePresence>
 
-        <ChangesSummary key={m.id} items={items} />
+        {/* Solo con el turno terminado (1.0.24): durante la ejecución la lista crecería a saltos. */}
+        {!live && <ChangesSummary key={m.id} items={items} />}
         {run?.persistencePending && (
           <div className="turn-error selectable" role="alert">
             {tr('Resultado pendiente de guardar. Se conserva en memoria y puedes copiarlo; no cierres Duovra hasta que se guarde.')}

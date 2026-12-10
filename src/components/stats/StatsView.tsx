@@ -441,8 +441,9 @@ function ModelTable({ data }: { data: StatsOverview }) {
               <tr key={r.agent + r.model}>
                 <th scope="row"><span className="sv-model-cell"><i className="sv-dot" data-agent={r.agent} aria-hidden /><span className="sv-model" data-tip={r.model} data-tip-truncated>{r.model || '—'}</span></span></th>
                 <td>{fmtNum(r.turns, 0)}</td>
-                <td data-tip={r.value == null ? tr('Modelo sin tarifa API publicada o sin desglose de tokens') : tr('Ahorro por caché: {pct} · Duración media: {time}', { pct: fmtPct(r.cache), time: fmtSeconds(r.avgSeconds) })}>
-                  {r.value == null ? <span className="faint">—</span> : fmtUsd(r.value)}
+                <td data-tip={r.value == null ? tr('Modelo sin tarifa API publicada o sin desglose de tokens')
+                  : (r.estimated ? tr('Tarifa híbrida estimada (Neon/Carbon + Hydrogen)') + ' · ' : '') + tr('Ahorro por caché: {pct} · Duración media: {time}', { pct: fmtPct(r.cache), time: fmtSeconds(r.avgSeconds) })}>
+                  {r.value == null ? <span className="faint">—</span> : (r.estimated ? '≈ ' : '') + fmtUsd(r.value)}
                 </td>
                 <td className="sv-share-col"><span className="sv-share" aria-hidden><span data-agent={r.agent} style={{ width: `${share * 100}%` }} /></span></td>
                 <td><span className="sv-badge" data-tone={tone}>{fmtPct(r.successRate, 0)}</span></td>
