@@ -287,8 +287,8 @@ pub(crate) mod group {
             return false;
         }
         // SAFETY: grupo creado por Duovra con `process_group(0)`; nunca el grupo propio ni el 1.
-        unsafe { libc::killpg(pgid, sig) == 0 }
-            || std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+        let sent = unsafe { libc::killpg(pgid, sig) } == 0;
+        sent || std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
     }
 
     /// Cierre de Duovra: termina todos los grupos registrados de forma síncrona.
