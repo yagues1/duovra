@@ -1719,6 +1719,7 @@ b
         assert!(normalize_tool_result(&state, &updated).unwrap().get("changes").is_none());
     }
 
+    #[cfg(not(target_os = "macos"))] // usa el arnés `sim_tests` (App en otro hilo)
     #[tokio::test]
     async fn emite_contexto_y_uso_en_vivo_desde_stream_event() {
         let sim = crate::agents::sim_tests::Sim::new("claude-live-context");

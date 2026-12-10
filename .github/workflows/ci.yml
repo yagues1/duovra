@@ -91,7 +91,7 @@ jobs:
       - name: Dependencias de Tauri 2 (WebKitGTK 4.1)
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libfuse2
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libfuse2 xvfb
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
@@ -103,7 +103,8 @@ jobs:
         with:
           workspaces: src-tauri
       - run: npm ci
-      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml --lib
+      # Las pruebas que crean una App de Tauri necesitan una pantalla para GTK: Xvfb la simula.
+      - run: xvfb-run -a cargo test --locked --manifest-path src-tauri/Cargo.toml --lib
       - name: Paquetes deb y AppImage sin firma
         run: npm run tauri -- build --ci --no-sign --bundles deb,appimage --config '{"bundle":{"createUpdaterArtifacts":false},"plugins":{"updater":{"pubkey":"","endpoints":[]}}}' -- --locked
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -117,7 +118,8 @@ jobs:
 
   macos:
     name: macOS · Rust tests and unsigned universal build
-    runs-on: macos-14
+    # macos-14 ya no se admite en GitHub Actions («configuration not supported»).
+    runs-on: macos-15
     needs: frontend
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

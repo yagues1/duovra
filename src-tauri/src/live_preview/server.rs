@@ -425,6 +425,9 @@ mod tests {
         let root = std::env::temp_dir().join(format!("duovra-lp-unix-{}", crate::util::new_id()));
         std::fs::create_dir_all(&root).unwrap();
         let dir = root.to_string_lossy().into_owned();
+        // En producción `start` corre dentro del runtime de Tauri (comando async); tokio lo exige en Unix.
+        let runtime = tauri::async_runtime::handle();
+        let _context = runtime.inner().enter();
         let servers = Servers::default();
         let noop: Arc<dyn Fn() + Send + Sync> = Arc::new(|| {});
         servers.start("u", &dir, "echo listo; sleep 60 & sleep 60", noop.clone()).unwrap();
