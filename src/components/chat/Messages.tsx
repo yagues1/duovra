@@ -1,6 +1,6 @@
 import { AnimatePresence, motion } from 'motion/react';
-import { BookMarked, Check, ChevronDown, CircleAlert, Copy, FileText, Image as ImageIcon, Layers, ShieldAlert, Square, Files } from 'lucide-react';
-import { memo, useEffect, useMemo, useState } from 'react';
+import { BookMarked, Check, ChevronDown, CircleAlert, Copy, FileText, Image as ImageIcon, Layers, Pencil, ShieldAlert, Square, Files } from 'lucide-react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import type { Approval, Message, RunView, TimelineItem } from '../../lib/types';
 import { AGENT_NAME, basename, displayCommand, effortLabel, fmtDuration, fmtTime, fmtTokens, relativeTo } from '../../lib/format';
 import { TURN_DIFF_PATH } from '../../lib/diff';
@@ -45,11 +45,18 @@ export const UserBubble = memo(function UserBubble({ m, root }: { m: Message; ro
   // Conversaciones con fases de Duo Mode (≤ 1.0.19): se muestra el texto visible guardado como un mensaje normal.
   const safeContent = typeof m.content === 'string' ? m.content : '';
   const content = note?.duo?.display?.trim() ? note.duo.display : safeContent;
+  // Editar y reenviar (1.0.23): solo mensajes normales y sin un turno activo ni cola en la conversación.
+  const editable = useStore((s) => !s.runs[m.conversationId] && !s.queues[m.conversationId]?.entries.length)
+    && m.status !== 'running' && !note?.duo && !note?.purpose && !note?.steer && !!safeContent.trim();
+  const [editing, setEditing] = useState(false);
+  useEffect(() => { if (!editable) setEditing(false); }, [editable]);
   return (
-    <motion.div className="msg-user" {...enter} onContextMenu={(event) => openMessageMenu(event, m)}>
+    <motion.div className="msg-user" data-editing={editing || undefined} {...enter} onContextMenu={editing ? undefined : (event) => openMessageMenu(event, m)}>
       <div className="bubble selectable">
         <div className="bubble-byline"><strong>{tr('Tú')}</strong> <time dateTime={new Date(m.createdAt).toISOString()}>{fmtTime(m.createdAt)}</time></div>
-        <div className="whitespace-pre-wrap" data-find-id={m.id}>{content}</div>
+        {editing
+          ? <MessageEditor m={m} initial={safeContent} close={() => setEditing(false)} />
+          : <div className="whitespace-pre-wrap" data-find-id={m.id}>{content}</div>}
         {m.attachments && m.attachments.length > 0 && (
           <div className="bubble-files">
             {m.attachments.map((a, i) => a.projectReference || (visualFile(a.path) === 'svg' && relativeTo(a.path, root) !== a.path) ? (
@@ -66,6 +73,12 @@ export const UserBubble = memo(function UserBubble({ m, root }: { m: Message; ro
         )}
       </div>
       <div className="msg-user-meta">
+        {editable && !editing && (
+          <button type="button" className="msg-user-edit" onClick={() => setEditing(true)}
+            aria-label={tr('Editar y reenviar este mensaje')} data-tip={tr('Editar y reenviar')}>
+            <Pencil size={11} aria-hidden /> {tr('Editar')}
+          </button>
+        )}
         {note?.mode === 'shared' && !!note.messages && (
           <span className="context-note" tabIndex={0} data-tip={tr('El agente recibió estos intercambios porque su sesión no los había visto')}>
             <Layers size={11} />
@@ -95,6 +108,56 @@ export const UserBubble = memo(function UserBubble({ m, root }: { m: Message; ro
     </motion.div>
   );
 });
+
+/** Edición en el sitio: al reenviar se descartan este mensaje y los posteriores (ver `editAndResend`). */
+function MessageEditor({ m, initial, close }: { m: Message; initial: string; close: () => void }) {
+  const [text, setText] = useState(initial);
+  const [sending, setSending] = useState(false);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const enterSends = useStore((s) => s.settings['composer.enterToSend'] !== false);
+  const agent = useStore((s) => s.prefs[m.conversationId]?.agent);
+  const later = useStore((s) => {
+    const list = s.messages[m.conversationId] ?? [];
+    const at = list.findIndex((x) => x.id === m.id);
+    return at < 0 ? 0 : list.length - at - 1;
+  });
+  useEffect(() => {
+    const el = field.current;
+    if (!el) return;
+    el.focus({ preventScroll: true });
+    el.setSelectionRange(el.value.length, el.value.length);
+  }, []);
+  const submit = async () => {
+    if (!text.trim() || sending) return;
+    setSending(true);
+    const ok = await useStore.getState().editAndResend(m.conversationId, m.id, text);
+    // Si sale bien, este mensaje desaparece con la conversación truncada.
+    if (!ok) setSending(false);
+  };
+  return (
+    <div className="msg-edit">
+      <textarea ref={field} className="msg-edit-input" value={text} rows={1} disabled={sending} aria-label={tr('Editar mensaje')}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); return; }
+          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && (enterSends || e.ctrlKey)) {
+            e.preventDefault();
+            void submit();
+          }
+        }} />
+      <div className="msg-edit-bar">
+        <span className="msg-edit-note">
+          {later === 0 ? tr('Se reenviará a {agent}.', { agent: agent ? AGENT_NAME[agent] : tr('el agente activo') })
+            : later === 1 ? tr('Se descartará 1 mensaje posterior y se reenviará a {agent}.', { agent: agent ? AGENT_NAME[agent] : tr('el agente activo') })
+            : tr('Se descartarán {n} mensajes posteriores y se reenviará a {agent}.', { n: later, agent: agent ? AGENT_NAME[agent] : tr('el agente activo') })}
+        </span>
+        <button type="button" className="btn msg-edit-btn" onClick={close} disabled={sending}>{tr('Cancelar')}</button>
+        <button type="button" className="btn btn-primary msg-edit-btn" onClick={() => void submit()} disabled={sending || !text.trim()}
+          >{sending ? tr('Reenviando…') : tr('Reenviar')}</button>
+      </div>
+    </div>
+  );
+}
 
 // ---------- Agente ----------
 

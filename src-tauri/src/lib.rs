@@ -266,6 +266,8 @@ pub fn run() {
             commands::workspace_git_apply,
             commands::inspect_attachments,
             commands::pick_attachments,
+            commands::save_pasted_image,
+            commands::truncate_conversation,
             export::export_conversation,
             backup::backup_create,
             backup::backup_pick_restore,

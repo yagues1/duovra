@@ -5,6 +5,15 @@ import { getLocale } from './index';
  * completo y conservan los detalles variables, como rutas, modelos y errores de las CLIs.
  */
 const BACKEND_EN: Record<string, string> = {
+  // 1.0.23 · Editar y reenviar, pegar capturas
+  'Solo se pueden editar tus propios mensajes.': 'You can only edit your own messages.',
+  'Detén la ejecución activa antes de editar un mensaje.': 'Stop the active run before editing a message.',
+  'Esta conversación tiene mensajes en cola. Vacía la cola antes de editar un mensaje.': 'This conversation has queued messages. Clear the queue before editing a message.',
+  'Espera a que termine la ejecución de esta conversación antes de editar un mensaje.': 'Wait for this conversation’s run to finish before editing a message.',
+  'El mensaje ya no existe.': 'The message no longer exists.',
+  'La imagen pegada es demasiado grande (máximo 25 MB).': 'The pasted image is too large (25 MB maximum).',
+  'La imagen pegada no es válida.': 'The pasted image is not valid.',
+  'El portapapeles no contiene una imagen compatible (PNG, JPEG o WebP).': 'The clipboard does not contain a supported image (PNG, JPEG or WebP).',
   // 1.0.14
   // 1.0.12 (estabilidad)
   'Hay demasiadas vistas de Live Preview abiertas. Cierra o vuelve a integrar una ventana para abrir otra.': 'Too many Live Preview views are open. Close or re-attach a window to open another.',

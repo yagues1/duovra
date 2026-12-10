@@ -1,6 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { create } from 'zustand';
+import { suspendNativeViews } from '../../lib/nativeOverlay';
 import { tr } from '../../i18n';
 
 /**
@@ -67,6 +68,7 @@ function RequestDialog({ req, close }: { req: DialogReq; close: DialogReq['resol
   useLayoutEffect(() => {
     const dialog = dialogRef.current!;
     const trigger = document.activeElement;
+    const resume = suspendNativeViews();
     dialog.showModal();
     if (req.kind === 'prompt') {
       inputRef.current?.focus();
@@ -76,6 +78,7 @@ function RequestDialog({ req, close }: { req: DialogReq; close: DialogReq['resol
     }
     return () => {
       dialog.close();
+      resume();
       if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus();
     };
   }, [req]);

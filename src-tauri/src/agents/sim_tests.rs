@@ -363,12 +363,14 @@ async fn la_reserva_del_espacio_excluye_envios_y_un_envio_activo_impide_reservar
 }
 
 /// Simulador de Codex App Server (JSON-RPC por líneas). Cada `thread/compact/start` abre un turno de
-/// compactación; el primero termina en 300 ms y el segundo en `SECOND_MS`.
+/// compactación; el primero termina en 300 ms y el segundo en `SECOND_MS` o, si `GATE` es una ruta,
+/// cuando la prueba crea ese archivo (sin depender de temporizadores reales).
 const CODEX_COMPACT: &str = r#"
 import { createInterface } from 'node:readline';
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, existsSync } from 'node:fs';
 const send = (o) => process.stdout.write(JSON.stringify(o) + '\n');
 const note = (method, params) => send({ method, params });
+const afterGate = (fn) => { const t = setInterval(() => { if (existsSync(GATE)) { clearInterval(t); fn(); } }, 20); };
 let compactions = 0;
 createInterface({ input: process.stdin }).on('line', (line) => {
   const m = JSON.parse(line);
@@ -385,14 +387,18 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     case 'thread/compact/start': {
       const n = ++compactions, threadId = m.params.threadId, turn = 'turn-compact-' + n;
       ok({});
+      const finish = () => {
+        note('item/completed', { threadId, turnId: turn, item: { type: 'contextCompaction', id: 'c' + n } });
+        note('turn/completed', { threadId, turn: { id: turn, status: 'completed' } });
+      };
+      const gated = n > 1 && GATE;
       setTimeout(() => {
         note('turn/started', { threadId, turn: { id: turn, status: 'inProgress' } });
         note('item/started', { threadId, turnId: turn, item: { type: 'contextCompaction', id: 'c' + n } });
+        // La compuerta solo cuenta después de anunciar el turno: un final antes del inicio no es válido.
+        if (gated) afterGate(finish);
       }, 100);
-      setTimeout(() => {
-        note('item/completed', { threadId, turnId: turn, item: { type: 'contextCompaction', id: 'c' + n } });
-        note('turn/completed', { threadId, turn: { id: turn, status: 'completed' } });
-      }, n === 1 ? 300 : SECOND_MS);
+      if (!gated) setTimeout(finish, n === 1 ? 300 : SECOND_MS);
       return;
     }
     default: return ok({});
@@ -406,30 +412,34 @@ fn compaction_state(sim: &Sim) -> Value {
 
 #[tokio::test]
 async fn el_temporizador_de_una_compactacion_codex_no_cierra_la_siguiente() {
-    // DUO-AUD-0014: A termina enseguida; B sigue en curso cuando vence el temporizador de A (2 s en
-    // pruebas). B no puede quedar «unknown» por A y termina como completada cuando Codex lo confirma.
+    // DUO-AUD-0014: A termina enseguida; B sigue en curso cuando vence el plazo de A. B no puede
+    // quedar «unknown» por A y termina como completada cuando Codex lo confirma.
+    // 1.0.23: sin temporizadores reales. El vencimiento de A se dispara de forma explícita y B solo
+    // termina cuando la prueba abre la compuerta, así que el orden no depende de la carga del equipo.
     let sim = Sim::new("0014");
-    let log = sim.marker("codex.ndjson");
-    // Plazo de confirmación en pruebas: 2 s. A empieza en t0 y termina a los 0,3 s; B empieza en
-    // t0 + 1,2 s y Codex lo confirma 1,5 s después (t0 + 2,7 s): el temporizador de A (t0 + 2 s) vence
-    // con B en curso y el de B (t0 + 3,2 s) llega después de su confirmación.
-    sim.agent("codex", &format!("const LOG = {:?}; const SECOND_MS = 1500;\n{CODEX_COMPACT}", log.to_string_lossy()));
+    let (log, gate) = (sim.marker("codex.ndjson"), sim.marker("gate-b"));
+    sim.agent("codex", &format!("const LOG = {:?}; const SECOND_MS = 0; const GATE = {:?};\n{CODEX_COMPACT}", log.to_string_lossy(), gate.to_string_lossy()));
     sim.studio.db.upsert_provider_session(&sim.conversation, "codex", "thread-sim", 0, None).unwrap();
     sim.studio.compact_native(&sim.conversation, "codex").await.unwrap();
-    // El temporizador de A empieza cuando Codex acepta la solicitud (al volver compact_native).
-    let t0 = Instant::now();
-    sim.until("compactación A", Duration::from_secs(10), |s| (!s.studio.compacting(&s.conversation)).then_some(())).await;
+    let server = sim.studio.codex_server_for(None).await.unwrap();
+    let timers = || super::codex::COMPACTION_TIMERS.lock().iter()
+        .filter(|(owner, thread, _)| *owner == Arc::as_ptr(&server) as usize && thread == "thread-sim")
+        .map(|(_, _, generation)| generation.clone()).collect::<Vec<_>>();
+    sim.until("compactación A", Duration::from_secs(30), |s| (!s.studio.compacting(&s.conversation)).then_some(())).await;
     assert_eq!(compaction_state(&sim), "completed");
-    tokio::time::sleep(Duration::from_millis(1200).saturating_sub(t0.elapsed())).await;
     sim.studio.compact_native(&sim.conversation, "codex").await.unwrap();
-    let b_started = t0.elapsed();
-    assert!(b_started < Duration::from_millis(1800), "B debe empezar antes del vencimiento de A: {b_started:?}");
-    // Justo después de vencer el temporizador de A (t0 + 2 s), B sigue activa y sin resultado.
-    tokio::time::sleep(Duration::from_millis(2300).saturating_sub(t0.elapsed())).await;
-    assert!(t0.elapsed() < b_started + Duration::from_millis(1500), "la comprobación debe preceder a la confirmación de B");
+    let generations = timers();
+    assert_eq!(generations.len(), 2, "un temporizador por compactación");
+    assert!(sim.studio.compacting(&sim.conversation), "B sigue en curso hasta abrir la compuerta");
+    // Vence el plazo de A con B en curso: no debe cerrar B.
+    super::codex::expire_compaction(&sim.studio, &server, "thread-sim", &generations[0]);
     assert!(sim.studio.compacting(&sim.conversation), "el temporizador de A cerró B");
-    sim.until("compactación B", Duration::from_secs(15), |s| (!s.studio.compacting(&s.conversation)).then_some(())).await;
+    std::fs::write(&gate, "").unwrap();
+    sim.until("compactación B", Duration::from_secs(30), |s| (!s.studio.compacting(&s.conversation)).then_some(())).await;
     assert_eq!(compaction_state(&sim), "completed", "B debe terminar con la confirmación de Codex");
+    // Un vencimiento tardío de B, ya confirmada, tampoco la reescribe.
+    super::codex::expire_compaction(&sim.studio, &server, "thread-sim", &generations[1]);
+    assert_eq!(compaction_state(&sim), "completed");
     let requests = std::fs::read_to_string(&log).unwrap().matches("thread/compact/start").count();
     assert_eq!(requests, 2);
 }
@@ -440,7 +450,7 @@ async fn una_compactacion_activa_bloquea_la_reserva_del_espacio() {
     // la reserva se rechaza y vuelve a ser posible cuando Codex confirma el final.
     let sim = Sim::new("0022");
     let log = sim.marker("codex.ndjson");
-    sim.agent("codex", &format!("const LOG = {:?}; const SECOND_MS = 300;\n{CODEX_COMPACT}", log.to_string_lossy()));
+    sim.agent("codex", &format!("const LOG = {:?}; const SECOND_MS = 300; const GATE = null;\n{CODEX_COMPACT}", log.to_string_lossy()));
     sim.studio.db.upsert_provider_session(&sim.conversation, "codex", "thread-sim", 0, None).unwrap();
     sim.studio.compact_native(&sim.conversation, "codex").await.unwrap();
     assert!(sim.studio.compacting(&sim.conversation), "la compactación terminó antes de comprobar la barrera");
@@ -627,7 +637,11 @@ async fn la_recuperacion_de_un_turno_codex_completado_avanza_el_cursor_de_la_mis
     sim.agent("codex", &format!("const LOG = {:?}; const CRASHED = {:?};\n{CODEX_RECOVERY}", log.to_string_lossy(), crashed.to_string_lossy()));
     let entry_id = uuid::Uuid::new_v4().to_string();
     sim.studio.enqueue(&entry_id, sim.request(&sim.conversation, "codex", "tarea en cola"), None, false).await.unwrap();
+    // El encargo pasa a revisión al guardar el mensaje, antes de que `finish` cierre la entrega y
+    // escriba el cursor. Se espera también a que el Run se retire: si no, ese cierre tardío pisaría
+    // las sesiones que la prueba fija a continuación (intermitente bajo carga).
     let entry = sim.until("encargo en revisión", Duration::from_secs(30), |s| {
+        if !s.studio.active_runs().is_empty() { return None; }
         s.studio.db.queue(&s.conversation).unwrap().entries.into_iter().find(|e| e.id == entry_id && e.state == "review")
     }).await;
     let message_id = entry.message_id.clone().expect("mensaje del encargo");

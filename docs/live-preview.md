@@ -35,7 +35,15 @@ espacio activo (proyecto o worktree) y pasar al agente el contexto de lo que se 
 - Al expulsar una vista por el límite de 3, el backend avisa a la interfaz de ese espacio.
 - Cambiar de pestaña, de worktree o cerrar Workbench **oculta** la WebView (conserva historial y estado).
   Como máximo hay 3 vivas; la menos reciente que no esté desacoplada se libera. Las ventanas desacopladas nunca se cierran sin acción del usuario: si solo quedan esas, abrir otra vista se rechaza con un aviso (1.0.12).
-- «Cerrar Live Preview» destruye la WebView y su ventana independiente. No detiene servidores.
+- «Cerrar Live Preview» destruye la WebView y su ventana independiente. No detiene servidores, salvo
+  que esté activa *Ajustes → Live Preview → Detener el servidor automáticamente* (1.0.23), que además
+  detiene el servidor de ese espacio al cerrar y los de otros proyectos al cambiar de proyecto.
+- Con un servidor iniciado por Duovra en marcha, la barra muestra su puerto y «Detener servidor»
+  (1.0.23), que termina el árbol completo mediante su Job Object.
+- Superposición (1.0.23, `src/lib/nativeOverlay.ts`): la WebView se oculta con cualquier diálogo
+  modal, y con menús, desplegables, sugerencias o diálogos no modales solo si se cruzan con su hueco.
+  La paleta de comandos y los diálogos de confirmación la suspenden de forma síncrona antes de
+  `showModal()` y la restauran al cerrarse. Los tooltips no la ocultan.
 - Sin sondeo: el backend agrupa los avisos (máx. uno cada 150 ms por espacio) y la interfaz solo lee
   consola o red con su cajón abierto. Búferes limitados: 400 mensajes, 300 peticiones, 300 líneas de servidor.
 - El inspector solo existe mientras se selecciona (`Overlay.setInspectMode`), no hay inspección permanente.

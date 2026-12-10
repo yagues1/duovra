@@ -328,6 +328,90 @@ impl Db {
         self.get_conversation(&id)
     }
 
+    // ---------- Edición en el sitio (1.0.23) ----------
+
+    /// Descarta el mensaje del usuario `message_id` y todo lo posterior de la conversación para
+    /// reenviarlo corregido. Es una sola transacción. Las sesiones nativas que ya habían recibido algo
+    /// de lo descartado se retiran: en su lugar `origin.native` guarda cómo continuar desde el último
+    /// turno conservado (bifurcación nativa pendiente o reconstrucción con el contexto compartido),
+    /// igual que una bifurcación. Las sesiones que no vieron nada descartado se conservan.
+    /// Devuelve cuántos mensajes se han descartado.
+    pub fn truncate_for_edit(&self, conversation_id: &str, message_id: &str) -> Result<usize> {
+        let mut c = self.conn.lock();
+        let tx = c.transaction()?;
+        let (seq, role): (i64, String) = tx.query_row(
+            "SELECT seq,role FROM messages WHERE id=?1 AND conversation_id=?2",
+            params![message_id, conversation_id], |r| Ok((r.get(0)?, r.get(1)?)),
+        ).optional()?.ok_or_else(|| anyhow!("El mensaje ya no existe."))?;
+        if role != "user" {
+            bail!("Solo se pueden editar tus propios mensajes.");
+        }
+        if tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM messages WHERE conversation_id=?1 AND status='running')",
+            [conversation_id], |r| r.get::<_, bool>(0),
+        )? {
+            bail!("Detén la ejecución activa antes de editar un mensaje.");
+        }
+        if tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM execution_queue WHERE conversation_id=?1 AND state IN ('pending','running','blocked'))",
+            [conversation_id], |r| r.get::<_, bool>(0),
+        )? {
+            bail!("Esta conversación tiene mensajes en cola. Vacía la cola antes de editar un mensaje.");
+        }
+        let cut = seq - 1;
+        let (origin, prefs): (String, String) = tx.query_row(
+            "SELECT origin,context_prefs FROM conversations WHERE id=?1", [conversation_id], |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let mut origin: Value = serde_json::from_str(&origin).ok().filter(Value::is_object).unwrap_or_else(|| json!({}));
+        for agent in crate::agents::AGENTS {
+            let stored: Option<(i64, Option<i64>)> = tx.query_row(
+                "SELECT last_seq,uncertain_seq FROM provider_sessions WHERE conversation_id=?1 AND agent=?2",
+                params![conversation_id, agent], |r| Ok((r.get(0)?, r.get(1)?)),
+            ).optional()?;
+            let planned = &origin["native"][agent];
+            let stale = match stored {
+                Some((last, uncertain)) => last >= seq || uncertain.is_some_and(|u| u >= seq),
+                None => planned["state"] == "pending" && planned["lastSeq"].as_i64().unwrap_or(0) >= seq,
+            };
+            if !stale {
+                continue;
+            }
+            // Se calcula antes de retirar la sesión: la comprobación de compactación la consulta.
+            let plan = native_plan(&tx, conversation_id, agent, cut, true)?;
+            if !origin["native"].is_object() {
+                origin["native"] = json!({});
+            }
+            match plan {
+                Some(plan) => origin["native"][agent] = plan,
+                None => { if let Some(native) = origin["native"].as_object_mut() { native.remove(agent); } }
+            }
+            tx.execute("DELETE FROM provider_sessions WHERE conversation_id=?1 AND agent=?2", params![conversation_id, agent])?;
+        }
+        let discarded: Vec<String> = {
+            let mut st = tx.prepare("SELECT id FROM messages WHERE conversation_id=?1 AND seq>=?2")?;
+            let rows = st.query_map(params![conversation_id, seq], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+            rows
+        };
+        for id in &discarded {
+            tx.execute("DELETE FROM interactions WHERE conversation_id=?1 AND message_id=?2", params![conversation_id, id])?;
+            tx.execute("DELETE FROM steer_attempts WHERE conversation_id=?1 AND message_id=?2", params![conversation_id, id])?;
+            tx.execute("DELETE FROM queue_pauses WHERE conversation_id=?1 AND message_id=?2", params![conversation_id, id])?;
+            tx.execute("DELETE FROM execution_queue WHERE conversation_id=?1 AND message_id=?2", params![conversation_id, id])?;
+        }
+        // Los artefactos y la actividad de los turnos descartados se borran en cascada.
+        tx.execute("DELETE FROM messages WHERE conversation_id=?1 AND seq>=?2", params![conversation_id, seq])?;
+        let mut prefs: Value = serde_json::from_str(&prefs).unwrap_or_else(|_| json!({}));
+        if let Some(values) = prefs.get_mut("messages").and_then(Value::as_array_mut) {
+            values.retain(|v| v.as_str().map_or(true, |id| !discarded.iter().any(|d| d == id)));
+        }
+        tx.execute(
+            "UPDATE conversations SET origin=?2,context_prefs=?3,updated_at=?4 WHERE id=?1",
+            params![conversation_id, origin.to_string(), prefs.to_string(), now_ms()],
+        )?;
+        tx.commit()?;
+        Ok(discarded.len())
+    }
+
     // ---------- Importación ----------
 
     /// Conversación de Duovra que ya contiene esta sesión (importada o usada como sesión nativa).
@@ -605,6 +689,59 @@ mod tests {
         db.resolve_native_origin(&f.id, "codex", "native", Some("t9"), None).unwrap();
         db.resolve_native_origin(&f.id, "codex", "rebuilt", None, Some("x")).unwrap();
         assert_eq!(db.get_conversation(&f.id).unwrap().origin["native"]["codex"]["state"], "native");
+    }
+
+    #[test]
+    fn editar_descarta_lo_posterior_y_continua_desde_el_ultimo_turno_conservado() {
+        let db = setup();
+        msg(&db, "u1", "c", "user", None, "hola");                        // seq 1
+        msg(&db, "a1", "c", "assistant", Some("codex"), "r1");            // seq 2
+        msg(&db, "u2", "c", "user", None, "sigue");                       // seq 3
+        msg(&db, "a2", "c", "assistant", Some("claude"), "r2");           // seq 4
+        msg(&db, "u3", "c", "user", None, "más");                         // seq 5
+        msg(&db, "a3", "c", "assistant", Some("codex"), "r3");            // seq 6
+        let set = |id: &str, details: Value| {
+            db.conn.lock().execute("UPDATE run_insights SET details=?2 WHERE message_id=?1", params![id, details.to_string()]).unwrap();
+        };
+        set("a1", json!({ "sessionId": "t1", "providerTurnId": "turn-1", "accountId": null }));
+        set("a3", json!({ "sessionId": "t1", "providerTurnId": "turn-3", "accountId": null }));
+        set("a2", json!({ "sessionId": "s1", "nativeAnchor": "uuid-2" }));
+        db.upsert_provider_session("c", "codex", "t1", 6, None).unwrap();
+        db.upsert_provider_session("c", "claude", "s1", 4, None).unwrap();
+        db.set_context_prefs("c", &json!({ "messages": ["u1", "a3"] })).unwrap();
+
+        // Solo se editan mensajes del usuario.
+        assert!(db.truncate_for_edit("c", "a3").is_err());
+        assert!(db.truncate_for_edit("c", "no-existe").is_err());
+
+        // Editar u3: se descartan u3 y a3. Codex vio a3 → bifurcación nativa en turn-1; Claude no vio nada descartado.
+        assert_eq!(db.truncate_for_edit("c", "u3").unwrap(), 2);
+        let ids: Vec<String> = db.list_messages("c").unwrap().into_iter().map(|m| m.id).collect();
+        assert_eq!(ids, ["u1", "a1", "u2", "a2"]);
+        let conv = db.get_conversation("c").unwrap();
+        assert_eq!(conv.origin["native"]["codex"]["state"], "pending");
+        assert_eq!(conv.origin["native"]["codex"]["anchor"], "turn-1");
+        assert_eq!(conv.origin["native"]["codex"]["lastSeq"], 2);
+        assert!(conv.origin["native"].get("claude").is_none());
+        assert!(db.get_provider_session("c", "codex").unwrap().is_none());
+        assert_eq!(db.get_provider_session("c", "claude").unwrap().unwrap().session_id, "s1");
+        assert_eq!(conv.context_prefs["messages"], json!(["u1"]));
+
+        // Editar el primer mensaje deja la conversación vacía y sin planes: los agentes empiezan de cero.
+        assert_eq!(db.truncate_for_edit("c", "u1").unwrap(), 4);
+        assert!(db.list_messages("c").unwrap().is_empty());
+        let conv = db.get_conversation("c").unwrap();
+        assert!(conv.origin["native"].as_object().unwrap().is_empty());
+        assert!(db.get_provider_session("c", "claude").unwrap().is_none());
+    }
+
+    #[test]
+    fn no_edita_con_un_turno_en_curso() {
+        let db = setup();
+        msg(&db, "u1", "c", "user", None, "hola");
+        db.insert_message("a1", "c", "assistant", Some("codex"), Some("m"), None, "", "running", &Value::Null, &json!([])).unwrap();
+        assert!(db.truncate_for_edit("c", "u1").is_err());
+        assert_eq!(db.list_messages("c").unwrap().len(), 2);
     }
 
     #[test]

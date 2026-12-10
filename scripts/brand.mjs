@@ -1,4 +1,7 @@
 // Regenera los recursos desde los SVG aprobados de V2 Dominó guardados en assets/brand.
+// 1.0.23: el icono de la aplicación es `duovra-app-icon.svg` (cuadro Graphite Glass con esquinas
+// suavizadas de ~22 % y el logotipo centrado, fondo transparente). Se renderiza a un maestro PNG de
+// 1024 px con alfa y `tauri icon` genera desde él todos los tamaños de src-tauri/icons.
 import { Resvg } from '@resvg/resvg-js';
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -8,8 +11,8 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('..', import.meta.url));
 const brand = join(root, 'assets', 'brand');
 const icons = join(root, 'src-tauri', 'icons');
-const master = join(brand, 'duovra-icon.svg');
-const dark = readFileSync(master, 'utf8');
+const dark = readFileSync(join(brand, 'duovra-icon.svg'), 'utf8');
+const app = readFileSync(join(brand, 'duovra-app-icon.svg'), 'utf8');
 const light = readFileSync(join(brand, 'duovra-icon-light.svg'), 'utf8');
 
 const render = (svg, size) => new Resvg(svg, { fitTo: { mode: 'width', value: size } }).render().asPng();
@@ -32,7 +35,7 @@ function windowsIcon() {
   let offset = header.length;
 
   const frames = sizes.map((size, index) => {
-    const png = render(dark, size);
+    const png = render(app, size);
     const entry = 6 + 16 * index;
     const dimension = size === 256 ? 0 : size;
     header.writeUInt8(dimension, entry);
@@ -47,6 +50,10 @@ function windowsIcon() {
 
   return Buffer.concat([header, ...frames]);
 }
+
+const large = render(app, 1024);
+const master = join(brand, 'app-icon-1024.png');
+writeFileSync(master, large);
 
 const output = join(root, 'output');
 mkdirSync(output, { recursive: true });
@@ -64,11 +71,9 @@ try {
   rmSync(staging, { recursive: true, force: true });
 }
 
-const large = render(dark, 1024);
 const mark = transparentMark(dark);
 writeFileSync(join(icons, 'app-icon.png'), large);
 writeFileSync(join(icons, 'icon.ico'), windowsIcon());
-writeFileSync(join(brand, 'app-icon-1024.png'), large);
 writeFileSync(join(brand, 'duovra-icon-256.png'), render(dark, 256));
 writeFileSync(join(brand, 'duovra-icon-32.png'), render(dark, 32));
 writeFileSync(join(brand, 'duovra-icon-light-256.png'), render(light, 256));

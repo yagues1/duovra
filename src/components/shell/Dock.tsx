@@ -6,7 +6,7 @@ import { besideDock } from '../activity/ActivityCenter';
 import { UpdateDockButton, useDistribution } from '../distribution/Distribution';
 import { SupportLink } from '../sidebar/SupportLink';
 import { Popover, MenuItem } from '../ui/Popover';
-import { paletteShortcut } from '../../lib/actions';
+import { PALETTE_ID, shortcutLabel } from '../../lib/actions';
 import { tr, useTr } from '../../i18n';
 import { QuotaOrbs } from './HaloQuota';
 
@@ -87,7 +87,7 @@ function HelpMenu({ openPalette }: { openPalette: () => void }) {
         <CircleHelp size={20} strokeWidth={1.6} aria-hidden />
       </button>
       <Popover open={open} onClose={() => setOpen(false)} anchor={ref.current} point={point} width={244} ariaLabel={label}>
-        <MenuItem icon={<Command size={14} />} label={tr('Paleta de comandos')} hint={paletteShortcut.label}
+        <MenuItem icon={<Command size={14} />} label={tr('Paleta de comandos')} hint={shortcutLabel(PALETTE_ID)}
           onSelect={() => { setOpen(false); openPalette(); }} />
         <MenuItem icon={<Sparkles size={14} />} label={tr('Novedades')} onSelect={() => { setOpen(false); useStore.getState().setView('news'); }} />
         <MenuItem icon={<Bug size={14} />} label={tr('Reportar un error')} onSelect={() => { setOpen(false); openModal('report'); }} />

@@ -1,7 +1,7 @@
 import {
   Activity, ArrowLeft, ArrowRight, Bug, Camera, ExternalLink, Images, Laptop, Maximize2, Minimize2, Monitor,
   MousePointerClick, Network, PictureInPicture2, RefreshCcwDot, RotateCcw, RotateCw, ScrollText, Server,
-  SlidersHorizontal, Smartphone, Tablet, TriangleAlert, X,
+  SlidersHorizontal, Smartphone, Square, Tablet, TriangleAlert, X,
 } from 'lucide-react';
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
@@ -12,12 +12,14 @@ import {
   DEVICES, fitViewport, isLocalUrl, loadErrorText, lpApi, portOf, resolveAddress, shortUrl,
   type Bounds, type LpNotice, type Viewport,
 } from '../../lib/livePreview';
+import { OVERLAY_SELECTOR, onNativeOverlayChange, overlayCandidates, overlayCovers } from '../../lib/nativeOverlay';
 import { openFileTab } from '../chat/Markdown';
 import { Omnibox } from './Omnibox';
 import { PreviewStart } from './PreviewStart';
 import { useAutoReload } from './autoReload';
 import { confirmDialog } from '../ui/Dialog';
 import { ensurePreviewEvents } from './previewEvents';
+import { autoStopEnabled, installServerAutoStop, serverLabel, stopServer } from './serverPolicy';
 import { isolatePreviewFocus } from './previewFocus';
 import { getLocale, tr, useTr } from '../../i18n';
 import '../../styles/live-preview.css';
@@ -38,6 +40,7 @@ const native = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 export default function LivePreview({ space }: { space: string }) {
   useTr();
   ensurePreviewEvents();
+  installServerAutoStop();
   const expanded = useLivePreview((s) => s.expanded);
   const slot = useRef<HTMLDivElement>(null);
   const [host] = useState(() => document.createElement('div'));
@@ -206,6 +209,8 @@ function PreviewSurface({ space, expanded }: { space: string; expanded: boolean 
     lp.setOpen(space, false);
     lp.setElement(space, null);
     lp.setExpanded(false);
+    // Ajustes → Live Preview: cerrar la vista también detiene el servidor que inició Duovra.
+    if (autoStopEnabled() && useLivePreview.getState().live[space]?.server?.running) await stopServer(space);
   };
 
   // Dirección pedida desde la conversación: se abre por la acción explícita del usuario.
@@ -270,18 +275,14 @@ function useNativeView(space: string, frame: RefObject<HTMLDivElement | null>, a
     let raf = 0;
     let last = '';
     // Una WebView nativa siempre se pinta encima del HTML: se oculta mientras un diálogo modal de
-    // Duovra está abierto o mientras un menú se superpone a su hueco (no por menús lejanos).
-    const covered = (r: DOMRect) => {
-      if (document.querySelector('dialog[open]:not(#workbench)')) return true;
-      return [...document.querySelectorAll<HTMLElement>('.popover[data-state="open"]')].some((menu) => {
-        const m = menu.getBoundingClientRect();
-        return m.right > r.left && m.left < r.right && m.bottom > r.top && m.top < r.bottom;
-      });
-    };
+    // Duovra está abierto (o suspendido de antemano por la paleta o una confirmación) o mientras un
+    // menú, desplegable o diálogo no modal se cruza con su hueco (no por superficies lejanas).
+    const covered = (el: Element, r: DOMRect) => overlayCovers(
+      { left: r.left, top: r.top, right: r.right, bottom: r.bottom }, overlayCandidates(el));
     const place = () => {
       const el = frame.current;
       const r = el?.getBoundingClientRect();
-      const visible = !!el && !!r && r.width > 2 && r.height > 2 && el.checkVisibility() && !covered(r);
+      const visible = !!el && !!r && r.width > 2 && r.height > 2 && el.checkVisibility() && !covered(el, r);
       const { device: simulated, zoom: scale } = view.current;
       const b: Bounds | null = visible ? { x: r.left, y: r.top, width: r.width, height: r.height, cssWidth: window.innerWidth, zoom: scale, device: simulated } : null;
       const key = JSON.stringify(b);
@@ -300,7 +301,9 @@ function useNativeView(space: string, frame: RefObject<HTMLDivElement | null>, a
     if (frame.current) ro.observe(frame.current);
     const workbench = document.getElementById('workbench');
     if (workbench) ro.observe(workbench);
-    const overlay = 'dialog, .popover';
+    const overlay = OVERLAY_SELECTOR;
+    // La suspensión explícita se aplica sin esperar al siguiente frame.
+    const offSuspend = onNativeOverlayChange(place);
     const mo = new MutationObserver((records) => {
       const affected = records.some((record) => record.type === 'attributes'
         ? record.target instanceof Element && record.target.matches(overlay)
@@ -308,12 +311,13 @@ function useNativeView(space: string, frame: RefObject<HTMLDivElement | null>, a
           node instanceof Element && (node.matches(overlay) || node.querySelector(overlay))));
       if (affected) sync();
     });
-    mo.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['open', 'data-state'] });
+    mo.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['open', 'data-state', 'class', 'role'] });
     window.addEventListener('resize', sync);
     window.addEventListener('animationend', sync, true);
     window.addEventListener('transitionend', sync, true);
     return () => {
       resync.current = () => undefined;
+      offSuspend();
       cancelAnimationFrame(raf);
       ro.disconnect();
       mo.disconnect();
@@ -373,6 +377,7 @@ function NavBar({ space, url, open, busy, navigate, close }: {
       {/* Lo escrito se conserva si la dirección no es válida o la apertura falla; al aceptarse,
           la barra vuelve a mostrar la dirección real de la página. */}
       <Omnibox space={space} inputId={`lp-address-${space}`} value={draft} setValue={setDraft} current={current} local={local} busy={busy} submit={navigate} />
+      <ServerChip space={space} />
       <div className="lp-nav-group">
         <IconButton label={tr('Abrir en el navegador')} disabled={!current} onClick={() => void lpApi.openExternal(current).catch((e) => toast(errorText(e), 'error'))}><ExternalLink size={13} /></IconButton>
         <IconButton expandControl label={expanded ? tr('Reducir') : tr('Ampliar')} disabled={!open} onClick={() => setExpanded(!expanded)}>
@@ -384,6 +389,25 @@ function NavBar({ space, url, open, busy, navigate, close }: {
         }}><PictureInPicture2 size={13} /></IconButton>
         <IconButton label={tr('Cerrar Live Preview')} disabled={!open} onClick={() => void close()}><X size={15} /></IconButton>
       </div>
+    </div>
+  );
+}
+
+/** Servidor de desarrollo iniciado por Duovra en este espacio: puerto, estado y parada explícita. */
+function ServerChip({ space }: { space: string }) {
+  const server = useLivePreview((s) => s.live[space]?.server);
+  const [stopping, setStopping] = useState(false);
+  if (!server?.running) return null;
+  const label = serverLabel(server.urls);
+  return (
+    <div className="lp-server-chip" role="status" aria-label={tr('Servidor en marcha en {port}', { port: label })}>
+      <span className="lp-dot" aria-hidden />
+      <button type="button" className="lp-server-port" data-tip={server.command || tr('Servidor iniciado por Duovra')}
+        onClick={() => useLivePreview.getState().setDrawer(space, 'server')}>{label}</button>
+      <button type="button" className="lp-server-stop" disabled={stopping} data-tip={tr('Cierra el servidor y todos sus subprocesos')}
+        onClick={async () => { setStopping(true); await stopServer(space); setStopping(false); }}>
+        <Square size={10} aria-hidden />{stopping ? tr('Deteniendo…') : tr('Detener servidor')}
+      </button>
     </div>
   );
 }

@@ -427,6 +427,19 @@ export function install(native = false) {
           if (index >= 0) conversations.splice(index, 1);
           return index >= 0;
         }
+        // 1.0.23: editar y reenviar descarta el mensaje y lo posterior.
+        case 'truncate_conversation': {
+          const cid = String(a.conversationId);
+          const base = cid === 'c1' ? messages : cid === 'c2' ? question : [];
+          const all = [...base, ...(extra[cid] ?? [])] as { id: string }[];
+          const at = all.findIndex((m) => m.id === a.messageId);
+          if (at < 0) throw new Error('El mensaje ya no existe.');
+          const removed = all.length - at;
+          if (at < base.length) { base.splice(at); extra[cid] = []; } else extra[cid] = (extra[cid] ?? []).slice(0, at - base.length);
+          return removed;
+        }
+        case 'save_pasted_image':
+          return String.raw`C:\Users\Demo\pasted\captura-demo.png`;
         case 'list_messages':
           return { messages: [...(a.conversationId === 'c1' ? messages : a.conversationId === 'c2' ? question : []), ...(extra[a.conversationId as string] ?? [])], sessions: [] };
         case 'create_project': {

@@ -722,6 +722,17 @@ impl Studio {
         Ok(result)
     }
 
+    /// Editar y reenviar (1.0.23): descarta el mensaje y lo posterior bajo el bloqueo de ciclo de vida,
+    /// así ningún envío, intervención o compactación de esta conversación empieza a la vez.
+    pub fn truncate_for_edit(&self, conversation_id: &str, message_id: &str) -> Result<usize> {
+        let _gate = self.lifecycle.lock();
+        if self.conv_runs.lock().contains_key(conversation_id) || self.preparing.lock().contains(conversation_id)
+            || self.steering.lock().contains(conversation_id) || self.compacting(conversation_id) {
+            return Err(anyhow!("Espera a que termine la ejecución de esta conversación antes de editar un mensaje."));
+        }
+        self.db.truncate_for_edit(conversation_id, message_id)
+    }
+
     // La reserva sobrevive a las consultas Git asíncronas; no se mantiene un mutex
     // durante un await. Es por proyecto porque todos sus worktrees comparten Git.
     pub(crate) fn reserve_workspace_mutation(&self, project: &str) -> Result<WorkspaceMutation<'_>> {
@@ -872,12 +883,13 @@ impl Studio {
             let _ = self.db.set_conversation_prefs(&conv.id, &req.agent, &req.model, req.effort.as_deref());
         }
         let _ = self.db.touch_conversation(&conv.id);
-        let title_source = if req.text.trim().is_empty() {
-            attachments.first().and_then(|file| file["name"].as_str()).unwrap_or_default()
-        } else {
-            &req.text
-        };
-        let renamed = self.db.set_automatic_title(&conv.id, auto_title(title_source)).ok().flatten();
+        // Si el mensaje solo trae ruido (código, etiquetas, rutas), el título sale del primer adjunto;
+        // si tampoco hay, la conversación sigue pendiente y lo toma del siguiente mensaje.
+        let mut title = auto_title(&req.text);
+        if title.is_empty() {
+            title = auto_title(attachments.first().and_then(|file| file["name"].as_str()).unwrap_or_default());
+        }
+        let renamed = self.db.set_automatic_title(&conv.id, title).ok().flatten();
 
         let run = Arc::new(Run {
             id: new_id(),
@@ -1745,13 +1757,125 @@ fn with_attachment_note(text: &str, attachments: &[Value]) -> String {
     s
 }
 
+/// Título automático de una conversación a partir del primer mensaje: una frase corta y legible,
+/// sin bloques de código, etiquetas de sistema, rutas largas, URLs ni marcas de Markdown.
+/// Devuelve una cadena vacía si no queda texto útil (la conversación sigue pendiente de título).
 fn auto_title(text: &str) -> String {
-    let first = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default();
-    let mut t: String = first.chars().take(56).collect();
-    if first.chars().count() > 56 {
-        t = t.trim_end().to_string() + "…";
+    const MAX: usize = 60;
+    let without_tags = strip_noise_blocks(text);
+    let mut in_fence = false;
+    let mut line = String::new();
+    for raw in without_tags.lines() {
+        let trimmed = raw.trim();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            in_fence = !in_fence;
+            continue;
+        }
+        if in_fence || trimmed.is_empty() {
+            continue;
+        }
+        let cleaned = clean_title_line(trimmed);
+        if cleaned.chars().any(char::is_alphanumeric) {
+            line = cleaned;
+            break;
+        }
     }
-    t
+    // Primera frase si la línea es larga; nunca corta por un punto de un nombre de archivo.
+    if line.chars().count() > MAX {
+        for sep in [". ", "? ", "! ", "; ", ": "] {
+            if let Some(i) = line.find(sep) {
+                let head = &line[..i + sep.trim_end().len()];
+                if head.chars().count() >= 12 {
+                    line = head.to_string();
+                    break;
+                }
+            }
+        }
+    }
+    let mut t = line.trim_end_matches([':', ',', ';', '-', '–', '—', ' ']).to_string();
+    if t.chars().count() > MAX {
+        let cut: String = t.chars().take(MAX).collect();
+        let cut = match cut.rfind(' ') {
+            Some(i) if i >= MAX / 2 => cut[..i].to_string(),
+            _ => cut,
+        };
+        t = cut.trim_end_matches([':', ',', ';', '.', '-', ' ']).to_string() + "…";
+    }
+    let mut chars = t.chars();
+    match chars.next() {
+        Some(first) if first.is_lowercase() => first.to_uppercase().chain(chars).collect(),
+        _ => t,
+    }
+}
+
+/// Quita bloques de ruido del sistema (`<system-reminder>…</system-reminder>` y similares) y
+/// cualquier etiqueta suelta con forma de XML.
+fn strip_noise_blocks(text: &str) -> String {
+    const BLOCKS: [&str; 6] = ["system-reminder", "system", "environment_details", "command-output", "local-command-stdout", "context"];
+    let mut s = text.to_string();
+    for tag in BLOCKS {
+        let open = format!("<{tag}");
+        let close = format!("</{tag}>");
+        while let Some(start) = s.find(&open) {
+            let after = &s[start + open.len()..];
+            if !after.starts_with(['>', ' ']) {
+                break;
+            }
+            match s[start..].find(&close) {
+                Some(end) => s.replace_range(start..start + end + close.len(), " "),
+                None => s.truncate(start),
+            }
+        }
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s.as_str();
+    while let Some(i) = rest.find('<') {
+        out.push_str(&rest[..i]);
+        let tail = &rest[i..];
+        let looks_tag = tail[1..].starts_with(|c: char| c.is_ascii_alphabetic() || c == '/');
+        match tail.find('>') {
+            Some(j) if looks_tag && !tail[..j].contains('\n') => { out.push(' '); rest = &tail[j + 1..]; }
+            _ => { out.push('<'); rest = &tail[1..]; }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Limpia una línea: marcas de Markdown, código en línea largo, URLs y rutas (queda el nombre del archivo).
+fn clean_title_line(line: &str) -> String {
+    let mut l = line.trim_start_matches(['#', '>', ' ', '\t']).trim_start();
+    for marker in ["- [ ] ", "- [x] ", "- ", "* ", "+ "] {
+        if let Some(rest) = l.strip_prefix(marker) { l = rest; break; }
+    }
+    let digits = l.chars().take_while(char::is_ascii_digit).count();
+    if digits > 0 && (l[digits..].starts_with(". ") || l[digits..].starts_with(") ")) {
+        l = l[digits + 2..].trim_start();
+    }
+    let l = l.replace("**", "").replace("__", "");
+    // Código en línea: se conserva si es breve (un identificador), si no se descarta.
+    let mut no_code = String::new();
+    for (i, part) in l.split('`').enumerate() {
+        if i % 2 == 1 && part.chars().count() > 32 { no_code.push(' '); } else { no_code.push_str(part); }
+    }
+    let words: Vec<String> = no_code.split_whitespace().filter_map(clean_title_word).collect();
+    words.join(" ")
+}
+
+fn clean_title_word(word: &str) -> Option<String> {
+    let lower = word.to_ascii_lowercase();
+    if lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("file://") {
+        let host = word.split("://").nth(1)?.split(['/', '?', '#']).next()?.trim_start_matches("www.");
+        return (!host.is_empty()).then(|| host.to_string());
+    }
+    let trimmed = word.trim_matches(['"', '\'', '(', ')', '[', ']', ',', ';', ':']);
+    let separators = trimmed.matches(['/', '\\']).count();
+    let drive = trimmed.len() > 2 && trimmed.as_bytes()[1] == b':' && trimmed.as_bytes()[0].is_ascii_alphabetic();
+    if separators >= 2 || drive || (separators == 1 && trimmed.chars().count() > 24) {
+        let name = trimmed.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or_default();
+        return (!name.is_empty() && name.chars().count() <= 40).then(|| name.to_string());
+    }
+    Some(word.to_string())
 }
 
 #[cfg(test)]
@@ -1927,6 +2051,25 @@ mod tests {
     fn titulo_automatico() {
         assert_eq!(auto_title("\n  Arregla el login  \nmás"), "Arregla el login");
         assert!(auto_title(&"a".repeat(80)).ends_with('…'));
+        assert!(auto_title(&"palabra ".repeat(20)).chars().count() <= 61);
+    }
+
+    #[test]
+    fn titulo_automatico_limpia_ruido() {
+        assert_eq!(
+            auto_title("<system-reminder>contexto\nlargo</system-reminder>\n## arregla el **login** de C:\\Users\\ana\\proyecto\\src\\auth\\Login.tsx"),
+            "Arregla el login de Login.tsx"
+        );
+        assert_eq!(auto_title("```ts\nconst x = 1;\n```\nPor qué falla esto?"), "Por qué falla esto?");
+        assert_eq!(auto_title("- revisa https://www.example.com/a/b?c=1 por favor"), "Revisa example.com por favor");
+        assert_eq!(auto_title("1. Añade `useMemo` en el componente"), "Añade useMemo en el componente");
+        assert_eq!(auto_title("```\nsolo código\n```"), "");
+        assert_eq!(auto_title("/review"), "/review");
+        assert_eq!(
+            auto_title("Necesito que revises el flujo de autenticación completo. Además quiero tests y documentación nueva"),
+            "Necesito que revises el flujo de autenticación completo."
+        );
+        assert_eq!(auto_title("Mira <img src=x> esto"), "Mira esto");
     }
 
     #[test]

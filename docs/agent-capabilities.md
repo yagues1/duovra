@@ -85,6 +85,24 @@ agente y sesión del proveedor en los insights. Para fases siguientes:
 | Errores | `fail` / `finished` con mensaje |
 | Cambios de capacidades | `capabilitiesChanged` (nuevo) |
 
+## Versiones actuales de las CLIs (1.0.23)
+
+Comprobadas el 2026-12-09 en el equipo de desarrollo con `--version`, `--help` y el esquema generado
+por la CLI, **sin mensajes a modelos** ni hilos nuevos. La vista de capacidades sigue detectando cada
+instalación y cuenta por su cuenta; esta tabla no sustituye a esa detección.
+
+| Agente | Versión | Comprobado | Resultado |
+| --- | --- | --- | --- |
+| Claude Code | **2.1.337** (antes 2.1.325) | `claude --help` | Siguen presentes `--resume`, `--fork-session`, `--permission-mode` (`acceptEdits`, `auto`, `bypassPermissions`, `manual`, `dontAsk`, `plan`), `--permission-prompt-tool`, `--input-format`, `--output-format`, `--tools`, `--disallowedTools` y `--strict-mcp-config`. `--resume-session-at` no aparece en la ayuda (opción no documentada); Duovra la sigue usando para bifurcar en un punto exacto y no se ha podido comprobar sin iniciar una sesión. |
+| Codex CLI | **0.173.0** (antes 0.172.0) | `codex app-server generate-json-schema` (estable y `--experimental`) en una carpeta temporal | Siguen en el esquema estable `thread/start`, `turn/start`, `turn/steer`, `turn/interrupt`, `thread/fork`, `thread/read`, `thread/resume`, `thread/compact/start`, `review/start`, `item/tool/requestUserInput`, `item/plan/delta`, `turn/plan/updated`, `thread/tokenUsage/updated` y `account/rateLimits/read`. `collaborationMode/list` solo figura en el esquema experimental, como en 0.169 (exige `experimentalApi`). |
+| Antigravity CLI (`agy`) | **1.5.27** | `agy --help` | Siguen `--print`, `--output-format stream-json`, `--input-format stream-json`, `--mode` (`accept-edits`, `auto`, `plan`), `--model`, `--effort` y `--conversation`. |
+
+Preguntas interactivas (1.0.23): Claude Code (`AskUserQuestion` por `can_use_tool`) y Codex
+(`item/tool/requestUserInput`) se comportan igual ante una pregunta que Duovra no puede mostrar:
+se rechaza con el motivo «Duovra no pudo leer las preguntas». Antes, en Claude Code caía en la
+aprobación genérica de herramientas. Las preguntas asíncronas de Codex se responden siempre a Codex,
+sin tener que elegirlo antes en el compositor.
+
 ## Compatibilidad real de las versiones instaladas
 
 Obtenida el 2026-11-26 con `scripts/qa/agent-capabilities-webview.mjs` sobre la app en desarrollo
