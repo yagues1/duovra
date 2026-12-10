@@ -172,6 +172,6 @@ if (signNow) {
   assets.push(installerName + '.sig', 'latest.json');
 }
 writeFileSync(join(directory, 'SHA256SUMS.txt'), checksums(directory, assets));
-writeFileSync(join(directory, 'build.json'), JSON.stringify({ version, identifier, source }, null, 2) + '\n');
+writeFileSync(join(directory, 'build.json'), JSON.stringify({ version, identifier, platform: 'windows', source }, null, 2) + '\n');
 cpSync(directory, destination, { recursive: true });
 console.log(destination);

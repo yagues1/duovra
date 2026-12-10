@@ -38,25 +38,26 @@ function stage(name, { modified = false, extra = false } = {}) {
   writeFileSync(join(stageDir, `${base}-portable.zip`), 'zip sintético');
   writeFileSync(join(stageDir, 'notes.md'), 'Notas de prueba\n');
   writeFileSync(join(stageDir, 'SHA256SUMS.txt'), checksums(stageDir, [`${base}-setup.exe`, `${base}-portable.zip`, 'notes.md']));
-  writeFileSync(join(stageDir, 'build.json'), JSON.stringify({ version, identifier: 'dev.test', source: { commit, modified } }));
+  writeFileSync(join(stageDir, 'build.json'), JSON.stringify({ version, identifier: 'dev.test', platform: 'windows', source: { commit, modified } }));
   if (extra) writeFileSync(join(stageDir, 'intruso.dll'), 'x');
   return { stageDir, stageSums: sha256(join(stageDir, 'SHA256SUMS.txt')) };
 }
 
-test('firma el artefacto revisado y escribe latest.json ligado a la versión', () => {
+test('firma el artefacto revisado y escribe su fragmento de latest.json ligado a la versión', () => {
   const { stageDir, stageSums } = stage('ok');
   const out = join(dir, 'final');
   const result = signStage(stageDir, out, { commit, stageSums, config, sign: tauriSigner });
-  const manifest = JSON.parse(readFileSync(join(out, 'latest.json'), 'utf8'));
+  const manifest = JSON.parse(readFileSync(join(out, 'latest-windows.json'), 'utf8'));
   assert.equal(manifest.version, version);
-  assert.equal(manifest.notes, 'Notas de prueba');
+  assert.equal(manifest.platform, 'windows');
+  assert.deepEqual(Object.keys(manifest.platforms), ['windows-x86_64']);
   assert.equal(manifest.platforms['windows-x86_64'].signature, result.signature);
   assert.match(manifest.platforms['windows-x86_64'].url, /\/download\/v9\.8\.7\/Duovra-9\.8\.7-windows-x64-setup\.exe$/);
   const installer = join(out, result.installerName);
   verifyUpdaterSignature({ signature: result.signature, file: installer, publicKey: publicKeyBytes(config), version });
   assert.throws(() => verifyUpdaterSignature({ signature: result.signature, file: installer, publicKey: publicKeyBytes(config), version: '9.8.6' }), /versión/);
   const listed = readFileSync(join(out, 'SHA256SUMS.txt'), 'utf8').trim().split('\n').map((l) => l.split('  ')[1]);
-  assert.deepEqual(listed, [result.installerName, 'Duovra-9.8.7-windows-x64-portable.zip', result.installerName + '.sig', 'latest.json']);
+  assert.deepEqual(listed, [result.installerName, 'Duovra-9.8.7-windows-x64-portable.zip', result.installerName + '.sig', 'latest-windows.json']);
   assert.equal(readdirSync(stageDir).length, 5, 'la carpeta preparada no se modifica');
 });
 

@@ -41,25 +41,60 @@ test('DUO-SEC-0009: los checkouts no conservan credenciales', () => {
   }
 });
 
-test('DUO-SEC-0005: la clave de firma solo existe en el trabajo de firma, separado de la compilación', () => {
+/** Nombres de los trabajos de primer nivel de un workflow. */
+const jobNames = (text) => [...text.slice(text.indexOf('\njobs:\n')).matchAll(/\n {2}([a-z][\w-]*):\n/g)].map((m) => m[1]);
+
+const PLATFORMS = {
+  windows: { build: /npm run build:windows -- --stage/, sign: /node scripts\/release\/sign-windows\.mjs stage signed/ },
+  macos: { build: /npm run build:macos -- --stage/, sign: /node scripts\/release\/sign-stage\.mjs macos stage signed/ },
+  linux: { build: /npm run build:linux -- --stage/, sign: /node scripts\/release\/sign-stage\.mjs linux stage signed/ },
+};
+
+test('DUO-SEC-0005: release multiplataforma con compilación y firma separadas', () => {
   const release = workflows.find((w) => w.name === 'release.yml').text;
-  const build = job(release, 'build');
-  const sign = job(release, 'sign');
-  assert.doesNotMatch(build, /secrets\./, 'build no ve secretos');
-  assert.doesNotMatch(build, /environment:/, 'build no entra en el entorno release');
-  assert.match(build, /build:windows -- --stage/);
-  assert.match(sign, /environment: release/);
-  assert.match(sign, /needs: build/);
-  assert.doesNotMatch(sign, /cargo |npm run|npm test|rust-cache|cache: npm/, 'la firma no compila ni usa cachés');
-  assert.match(sign, /npm ci --ignore-scripts/);
-  assert.match(sign, /DUOVRA_EXPECTED_STAGE_SUMS: \$\{\{ needs\.build\.outputs\.stage-sums \}\}/);
-  assert.match(sign, /DUOVRA_EXPECTED_COMMIT: \$\{\{ github\.sha \}\}/);
-  // Los secretos solo aparecen en el paso de firma.
-  const secretSteps = sign.split(/\n\s{6}- /).filter((step) => /secrets\./.test(step));
-  assert.equal(secretSteps.length, 1);
-  assert.match(secretSteps[0], /sign-windows\.mjs/);
+  assert.deepEqual(jobNames(release), [
+    'build-windows', 'build-macos', 'build-linux', 'sign-windows', 'sign-macos', 'sign-linux',
+    'package-release', 'verify', 'verify-macos', 'verify-linux',
+  ]);
+  assert.match(job(release, 'build-macos'), /runs-on: macos-15\n/);
+  assert.match(job(release, 'build-linux'), /runs-on: ubuntu-22\.04\n/);
+  assert.match(job(release, 'build-windows'), /runs-on: windows-2025\n/);
+  for (const [platform, commands] of Object.entries(PLATFORMS)) {
+    const build = job(release, `build-${platform}`);
+    const sign = job(release, `sign-${platform}`);
+    assert.doesNotMatch(build, /secrets\./, `build-${platform} no ve secretos`);
+    assert.doesNotMatch(build, /environment:/, `build-${platform} no entra en el entorno release`);
+    assert.match(build, /if: github\.ref_name == github\.event\.repository\.default_branch/, `build-${platform} solo desde main`);
+    assert.match(build, commands.build);
+    assert.match(build, /stage-sums: \$\{\{ steps\.stage\.outputs\.sums \}\}/);
+    assert.match(sign, /environment: release/);
+    assert.match(sign, new RegExp(`needs: build-${platform}\\n`));
+    assert.doesNotMatch(sign, /cargo |npm run|npm test|rust-cache|cache: npm|rustup/, `sign-${platform} no compila ni usa cachés`);
+    assert.match(sign, /npm ci --ignore-scripts/);
+    assert.match(sign, new RegExp(`DUOVRA_EXPECTED_STAGE_SUMS: \\$\\{\\{ needs\\.build-${platform}\\.outputs\\.stage-sums \\}\\}`));
+    assert.match(sign, /DUOVRA_EXPECTED_COMMIT: \$\{\{ github\.sha \}\}/);
+    assert.match(sign, new RegExp(`name: Duovra-\\$\\{\\{ inputs\\.version \\}\\}-${platform}-stage\\n`), `sign-${platform} firma la build de su plataforma`);
+    // Los secretos solo aparecen en el paso de firma.
+    const secretSteps = sign.split(/\n\s{6}- /).filter((step) => /secrets\./.test(step));
+    assert.equal(secretSteps.length, 1, `sign-${platform}: un único paso con secretos`);
+    assert.match(secretSteps[0], commands.sign);
+  }
+  // Solo los trabajos de firma entran en el entorno `release` o ven secretos.
+  for (const name of jobNames(release).filter((n) => !n.startsWith('sign-'))) {
+    const text = job(release, name);
+    assert.doesNotMatch(text, /secrets\.|environment:|TAURI_SIGNING/, `${name} no usa secretos`);
+  }
+  const pack = job(release, 'package-release');
+  assert.match(pack, /needs: \[sign-windows, sign-macos, sign-linux\]/);
+  assert.match(pack, /node scripts\/release\/package-release\.mjs "output\/distribution\/Duovra-\$RELEASE_VERSION" signed\/windows signed\/macos signed\/linux/);
+  assert.match(pack, /DUOVRA_EXPECTED_COMMIT: \$\{\{ github\.sha \}\}/);
+  for (const platform of Object.keys(PLATFORMS)) assert.match(pack, new RegExp(`name: Duovra-\\$\\{\\{ inputs\\.version \\}\\}-${platform}-signed\\n`));
+  assert.match(job(release, 'verify'), /needs: package-release\n[\s\S]*runs-on: windows-2025/);
+  assert.match(job(release, 'verify-macos'), /runs-on: macos-15[\s\S]*verify-package\.mjs macos official/);
+  assert.match(job(release, 'verify-linux'), /runs-on: ubuntu-22\.04[\s\S]*verify-package\.mjs linux official/);
   for (const { name, text } of workflows.filter((w) => w.name !== 'release.yml')) {
     assert.doesNotMatch(text, /TAURI_SIGNING|secrets\./, `${name} no usa secretos`);
+    assert.doesNotMatch(text, /environment: release/, `${name} no entra en el entorno release`);
   }
 });
 

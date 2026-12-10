@@ -9,6 +9,7 @@ import { ReportDialog } from './ReportDialog';
 import { UpdateScreen, type UpdatePhase } from './UpdateScreen';
 import { NewsView, UpdateNotes } from '../news/ReleaseNotes';
 import { fmt, tr } from '../../i18n';
+import { platform } from '../../lib/platform';
 
 /** Una comprobación automática exige ajustes cargados sin error y la preferencia activada (DUO-AUD-0040). */
 export function automaticCheckAllowed(s: { ready: boolean; bootError: string | null; settings: Record<string, unknown> }): boolean {
@@ -339,8 +340,22 @@ export function UpdateSettings() {
         <Field label={tr('Avisar de versiones nuevas')} hint={tr('Muestra un aviso además del indicador discreto de la barra lateral.')}>
           <Switch label={tr('Avisar de versiones nuevas')} checked={notify} onChange={(v) => void setSetting('updates.notify', v)} />
         </Field>
+        <PlatformUpdateNote />
         <p role="alert" className="studio-error">{checkError}</p>
       </Card>
     </>
+  );
+}
+
+/** Particularidades de macOS y Linux (1.0.25): solo la AppImage se actualiza sola; macOS sin certificado de Apple. */
+function PlatformUpdateNote() {
+  const os = platform();
+  if (os === 'windows') return null;
+  return (
+    <p className="settings-card-sub mt-2 text-[12.5px] faint">
+      {os === 'linux'
+        ? tr('En Linux, las actualizaciones automáticas funcionan con la AppImage. El paquete .deb se actualiza a mano, instalando el de la nueva versión.')
+        : tr('Duovra para macOS no lleva certificado de Apple: la primera vez que la abras, autorízala en Ajustes del Sistema → Privacidad y seguridad.')}
+    </p>
   );
 }

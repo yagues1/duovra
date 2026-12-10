@@ -30,7 +30,7 @@ jobs:
       - run: npm ci
       - run: npm test
       - name: Contratos de Analytics y endpoints de producción
-        run: node --test services/analytics/worker.test.mjs services/analytics/google-auth.test.mjs services/analytics/dashboard/model.test.mjs scripts/release/production-endpoints.test.mjs scripts/release/telemetry-regime.test.mjs scripts/release/analytics-config.test.mjs scripts/release/sign-windows.test.mjs scripts/ci/workflow-security.test.mjs
+        run: node --test services/analytics/worker.test.mjs services/analytics/google-auth.test.mjs services/analytics/dashboard/model.test.mjs scripts/release/production-endpoints.test.mjs scripts/release/telemetry-regime.test.mjs scripts/release/analytics-config.test.mjs scripts/release/sign-windows.test.mjs scripts/release/package-release.test.mjs scripts/ci/workflow-security.test.mjs
       - run: npm run build
 
   windows:
@@ -78,8 +78,9 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # 1.0.25: soporte base de Linux y macOS. Compilan, pasan las pruebas de Rust y empaquetan sin firma ni
-  # artefactos del actualizador (no hay secretos en CI). Los paquetes se suben solo para revisarlos.
+  # 1.0.25: Linux y macOS. Compilan, pasan las pruebas de Rust y empaquetan con los scripts de release
+  # (--unsigned: sin endpoints ni actualizador; no hay secretos en CI) y verify-package.mjs comprueba los
+  # paquetes. Se suben solo para revisarlos.
   linux:
     name: Linux · Rust tests and unsigned build
     runs-on: ubuntu-22.04
@@ -105,18 +106,17 @@ jobs:
       - run: npm ci
       # Las pruebas que crean una App de Tauri necesitan una pantalla para GTK: Xvfb la simula.
       - run: xvfb-run -a cargo test --locked --manifest-path src-tauri/Cargo.toml --lib
-      # Sin firma ni artefactos del actualizador, como el build de Windows sin firma. En un archivo:
-      # scripts/tauri.mjs lanza la CLI con un shell, que no conserva las comillas de un JSON en línea.
-      - name: Configuración sin firma
-        run: echo '{"bundle":{"createUpdaterArtifacts":false},"plugins":{"updater":{"pubkey":"","endpoints":[]}}}' > "$RUNNER_TEMP/unsigned.json"
+      # El mismo script que release.yml (`--stage` allí), sin endpoints ni actualizador.
       - name: Paquetes deb y AppImage sin firma
-        run: npm run tauri -- build --ci --no-sign --bundles deb,appimage --config "$RUNNER_TEMP/unsigned.json" -- --locked
+        id: packages
+        run: |
+          npm run build:linux -- --unsigned
+          echo "directory=output/distribution/Duovra-$(node -p "require('./package.json').version")-linux-unsigned" >> "$GITHUB_OUTPUT"
+      - run: node scripts/release/verify-package.mjs linux "${{ steps.packages.outputs.directory }}"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: Duovra-linux-x64-unsigned
-          path: |
-            src-tauri/target/release/bundle/deb/*.deb
-            src-tauri/target/release/bundle/appimage/*.AppImage
+          path: ${{ steps.packages.outputs.directory }}/*
           if-no-files-found: error
           retention-days: 7
 
@@ -142,15 +142,16 @@ jobs:
           workspaces: src-tauri
       - run: npm ci
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml --lib
-      # Sin firma ni artefactos del actualizador, como el build de Windows sin firma. En un archivo:
-      # scripts/tauri.mjs lanza la CLI con un shell, que no conserva las comillas de un JSON en línea.
-      - name: Configuración sin firma
-        run: echo '{"bundle":{"createUpdaterArtifacts":false},"plugins":{"updater":{"pubkey":"","endpoints":[]}}}' > "$RUNNER_TEMP/unsigned.json"
-      - name: App y DMG universales sin firma
-        run: npm run tauri -- build --ci --no-sign --target universal-apple-darwin --bundles app,dmg --config "$RUNNER_TEMP/unsigned.json" -- --locked
+      # El mismo script que release.yml (`--stage` allí), sin endpoints ni actualizador. Firma ad hoc.
+      - name: App, DMG y .app.tar.gz universales
+        id: packages
+        run: |
+          npm run build:macos -- --unsigned
+          echo "directory=output/distribution/Duovra-$(node -p "require('./package.json').version")-macos-unsigned" >> "$GITHUB_OUTPUT"
+      - run: node scripts/release/verify-package.mjs macos "${{ steps.packages.outputs.directory }}"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: Duovra-macos-universal-unsigned
-          path: src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+          path: ${{ steps.packages.outputs.directory }}/*
           if-no-files-found: error
           retention-days: 7

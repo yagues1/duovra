@@ -1417,6 +1417,8 @@ export const EN: Record<string, string> = {
   'Nada escucha en el puerto {port}. Inicia tu servidor o configúralo en Servidor.': 'Nothing is listening on port {port}. Start your server or configure it under Server.',
   'La página está en una ventana independiente. Consola, red, capturas e inspector siguen aquí.': 'The page is in a separate window. Console, network, captures and inspector stay here.',
   'La página está en una ventana independiente.': 'The page is in a separate window.',
+  'En Linux, las actualizaciones automáticas funcionan con la AppImage. El paquete .deb se actualiza a mano, instalando el de la nueva versión.': 'On Linux, automatic updates work with the AppImage. The .deb package is updated manually by installing the new version’s package.',
+  'Duovra para macOS no lleva certificado de Apple: la primera vez que la abras, autorízala en Ajustes del Sistema → Privacidad y seguridad.': 'Duovra for macOS has no Apple certificate: the first time you open it, allow it in System Settings → Privacy & Security.',
   'Traer a Workbench': 'Bring back to Workbench',
   'Abre los sitios externos desde Workbench.': 'Open external sites from Workbench.',
   'Contexto de Live Preview': 'Live Preview context',

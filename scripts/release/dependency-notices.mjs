@@ -2,15 +2,16 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { delimiter, dirname, join, resolve } from 'node:path';
 
 const readJson = (file) => JSON.parse(readFileSync(file, 'utf8'));
 const noticeName = /^(?:licen[cs]e|copying|notice|copyright|third[ _-]?party[ _-]?notices)(?:[.\-_]|$)/i;
 
-export function windowsCargoPackages(root) {
+/** Dependencias Cargo del grafo del sistema anfitrión (Windows, macOS o Linux). */
+export function hostCargoPackages(root) {
   const env = { ...process.env };
   const bin = join(homedir(), '.cargo', 'bin');
-  if (existsSync(bin)) env.PATH = `${bin};${env.PATH ?? env.Path ?? ''}`;
+  if (existsSync(bin)) env.PATH = `${bin}${delimiter}${env.PATH ?? env.Path ?? ''}`;
   delete env.Path;
   const run = (program, args) => execFileSync(program, args, { cwd: root, env, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
   const target = /^host: (.+)$/m.exec(run('rustc', ['-vV']))?.[1]?.trim();
@@ -19,7 +20,9 @@ export function windowsCargoPackages(root) {
   ])).packages.filter((pkg) => pkg.source);
 }
 
-export function dependencyNotices(root, cargoPackages) {
+export const windowsCargoPackages = hostCargoPackages;
+
+export function dependencyNotices(root, cargoPackages, system = 'Windows') {
   const readTexts = (directory) => readdirSync(directory, { withFileTypes: true })
     .filter((file) => file.isFile() && noticeName.test(file.name))
     .map((file) => join(directory, file.name));
@@ -51,7 +54,7 @@ export function dependencyNotices(root, cargoPackages) {
   const inventory = [...npm, ...cargo].sort((a, b) => a.name.localeCompare(b.name, 'en')).map(describe);
   return [
     'Duovra · Dependency notices',
-    'This inventory includes npm production packages and the Windows Cargo dependency graph.',
+    `This inventory includes npm production packages and the ${system} Cargo dependency graph.`,
     'Project assets, upstream source links and additional terms appear in third-party-notices.txt.',
     '',
     ...inventory,
