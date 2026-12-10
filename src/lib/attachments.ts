@@ -40,6 +40,18 @@ export function isImagePath(p: string) {
   return IMAGE_RE.test(p);
 }
 
+/**
+ * El texto que acompaña a una imagen pegada solo la nombra (vacío, su nombre de archivo o su ruta,
+ * como hace macOS al copiar desde Finder o una captura). Entonces no se pega como texto.
+ */
+export function onlyImageNames(text: string, names: readonly string[]): boolean {
+  const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  return lines.every((line) => {
+    const base = line.replace(/^file:\/\//i, '').split(/[\\/]/).pop() ?? line;
+    return names.includes(base) || (IMAGE_RE.test(base) && !/\s/.test(base));
+  });
+}
+
 function mb(n: number) {
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }

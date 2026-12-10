@@ -5,6 +5,10 @@
 //! proceso se crea suspendido, se asigna a un Job Object propio con `KILL_ON_JOB_CLOSE` y solo
 //! entonces se reanuda, así que ningún descendiente puede nacer fuera del job.
 //!
+//! En macOS y Linux cada proceso se lanza como líder de un grupo propio (`process_group(0)`) y el
+//! árbol se termina con `killpg` (`SIGTERM` y, si sigue vivo, `SIGKILL`). Un descendiente que cree
+//! su propia sesión (`setsid`) sale del grupo: es el límite de Unix sin cgroups.
+//!
 //! Política: si Duovra detiene un proceso que sigue vivo (cancelación, tiempo límite, error o
 //! liberación anticipada), se termina el árbol completo. Si el proceso termina por sí mismo, el job
 //! se libera sin terminar nada, como en 1.0.14.
@@ -21,14 +25,32 @@ pub struct TreeChild {
     strict: bool,
     #[cfg(windows)]
     job: Option<std::sync::Arc<job::Job>>,
+    #[cfg(unix)]
+    group: Option<group::Group>,
 }
 
 /// Terminación síncrona del árbol, sin esperar al hilo Tokio que lee stdout.
 pub struct TreeKiller {
     #[cfg(windows)]
     job: std::sync::Arc<job::Job>,
+    #[cfg(unix)]
+    group: group::Group,
 }
-impl TreeKiller { pub fn terminate(&self) { #[cfg(windows)] self.job.terminate(); } }
+impl TreeKiller {
+    pub fn terminate(&self) {
+        #[cfg(windows)]
+        self.job.terminate();
+        #[cfg(unix)]
+        self.group.terminate();
+    }
+}
+
+/// Termina todos los árboles que siguen registrados (cierre de Duovra). En Windows lo hace el
+/// propio sistema al cerrar los Job Objects (`KILL_ON_JOB_CLOSE`).
+pub fn terminate_all() {
+    #[cfg(unix)]
+    group::terminate_all();
+}
 
 impl Deref for TreeChild {
     type Target = Child;
@@ -46,7 +68,9 @@ impl DerefMut for TreeChild {
 impl TreeChild {
     pub fn terminator(&self) -> Option<TreeKiller> {
         #[cfg(windows)] { return self.job.as_ref().map(|job| TreeKiller { job: job.clone() }); }
-        #[cfg(not(windows))] { None }
+        #[cfg(unix)] { return self.group.clone().map(|group| TreeKiller { group }); }
+        #[allow(unreachable_code)]
+        None
     }
 
     fn running(&mut self) -> bool {
@@ -72,6 +96,12 @@ impl TreeChild {
                 job.terminate();
             }
         }
+        #[cfg(unix)]
+        if self.running() {
+            if let Some(group) = &self.group {
+                group.terminate();
+            }
+        }
     }
 
     /// El árbol tiene un job propio (siempre en Windows salvo fallo del sistema).
@@ -79,7 +109,9 @@ impl TreeChild {
     pub fn contained(&self) -> bool {
         #[cfg(windows)]
         return self.job.is_some();
-        #[cfg(not(windows))]
+        #[cfg(unix)]
+        return self.group.is_some();
+        #[allow(unreachable_code)]
         false
     }
 }
@@ -92,6 +124,14 @@ impl Drop for TreeChild {
                 job.terminate();
             } else {
                 job.release();
+            }
+        }
+        #[cfg(unix)]
+        if let Some(group) = self.group.take() {
+            if self.strict || self.running() {
+                group.terminate();
+            } else {
+                group.release();
             }
         }
     }
@@ -135,9 +175,20 @@ fn spawn_policy(command: &mut Command, strict: bool) -> io::Result<TreeChild> {
         }
         Ok(TreeChild { child, job, strict })
     }
-    #[cfg(not(windows))]
+    #[cfg(unix)]
     {
-        if strict { return Err(io::Error::other("El sondeo requiere contención Windows")); }
+        // Grupo propio: el PGID es el PID del proceso lanzado.
+        command.process_group(0);
+        let child = command.spawn()?;
+        let group = child.id().map(|pid| group::Group::register(pid as i32));
+        if strict && group.is_none() {
+            return Err(io::Error::other("No se pudo crear el grupo de procesos"));
+        }
+        Ok(TreeChild { child, strict, group })
+    }
+    #[cfg(not(any(windows, unix)))]
+    {
+        if strict { return Err(io::Error::other("Plataforma sin contención de procesos")); }
         Ok(TreeChild { child: command.spawn()?, strict })
     }
 }
@@ -158,6 +209,108 @@ pub async fn output(command: &mut Command) -> io::Result<Output> {
     let stderr = child.stderr.take();
     let (stdout, stderr, status) = tokio::try_join!(drain(stdout), drain(stderr), child.child.wait())?;
     Ok(Output { status, stdout, stderr })
+}
+
+#[cfg(unix)]
+pub(crate) mod group {
+    use parking_lot::Mutex;
+    use std::{collections::HashMap, sync::Arc, time::Duration};
+
+    /// Margen entre `SIGTERM` y `SIGKILL`.
+    const GRACE: Duration = Duration::from_millis(1500);
+
+    /// Grupos vivos de Duovra (PGID → en terminación).
+    static LIVE: Mutex<Option<HashMap<i32, bool>>> = Mutex::new(None);
+
+    fn with<T>(f: impl FnOnce(&mut HashMap<i32, bool>) -> T) -> T {
+        f(LIVE.lock().get_or_insert_with(HashMap::new))
+    }
+
+    /// Grupo de procesos propio (PGID = PID del proceso lanzado con `process_group(0)`).
+    #[derive(Clone)]
+    pub struct Group(Arc<i32>);
+
+    impl Group {
+        pub fn register(pgid: i32) -> Self {
+            with(|live| live.insert(pgid, false));
+            Self(Arc::new(pgid))
+        }
+
+        pub fn id(&self) -> i32 {
+            *self.0
+        }
+
+        /// `SIGTERM` al grupo y, pasado el margen, `SIGKILL` si aún queda algún miembro.
+        pub fn terminate(&self) {
+            let pgid = self.id();
+            let pending = with(|live| match live.get_mut(&pgid) {
+                Some(terminating) if !*terminating => { *terminating = true; true }
+                _ => false,
+            });
+            if !pending {
+                return;
+            }
+            if !alive(pgid) {
+                with(|live| live.remove(&pgid));
+                return;
+            }
+            signal(pgid, libc::SIGTERM);
+            std::thread::spawn(move || {
+                std::thread::sleep(GRACE);
+                if alive(pgid) {
+                    signal(pgid, libc::SIGKILL);
+                }
+                with(|live| live.remove(&pgid));
+            });
+        }
+
+        /// El proceso terminó por sí mismo: se deja de seguir el grupo sin enviar señales (como al
+        /// liberar el Job Object en Windows). Una terminación en curso sigue hasta el final.
+        pub fn release(&self) {
+            let pgid = self.id();
+            with(|live| {
+                if live.get(&pgid) == Some(&false) {
+                    live.remove(&pgid);
+                }
+            });
+        }
+    }
+
+    pub fn alive(pgid: i32) -> bool {
+        // SAFETY: la señal 0 solo comprueba si el grupo existe.
+        pgid > 1 && unsafe { libc::killpg(pgid, 0) } == 0
+    }
+
+    /// Envía `sig` al grupo. `ESRCH` (ya no existe) no es un error.
+    pub fn signal(pgid: i32, sig: i32) -> bool {
+        if pgid <= 1 {
+            return false;
+        }
+        // SAFETY: grupo creado por Duovra con `process_group(0)`; nunca el grupo propio ni el 1.
+        unsafe { libc::killpg(pgid, sig) == 0 }
+            || std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+    }
+
+    /// Cierre de Duovra: termina todos los grupos registrados de forma síncrona.
+    pub fn terminate_all() {
+        let groups: Vec<i32> = with(|live| live.keys().copied().collect());
+        if groups.is_empty() {
+            return;
+        }
+        for &pgid in &groups {
+            signal(pgid, libc::SIGTERM);
+        }
+        let deadline = std::time::Instant::now() + Duration::from_millis(500);
+        while std::time::Instant::now() < deadline && groups.iter().any(|&g| alive(g)) {
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        for &pgid in &groups {
+            if alive(pgid) {
+                signal(pgid, libc::SIGKILL);
+            }
+            with(|live| live.remove(&pgid));
+        }
+    }
 }
 
 #[cfg(windows)]
@@ -387,5 +540,68 @@ mod tests {
             assert_eq!(child.job.as_ref().unwrap().active(), 0);
         });
         let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[cfg(all(test, unix))]
+mod unix_tests {
+    use super::*;
+    use std::{process::Stdio, time::Duration};
+
+    fn fixture() -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("duovra-tree-{}", crate::util::new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn sh(script: &str) -> Command {
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", script]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        command
+    }
+
+    fn runtime() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap()
+    }
+
+    #[test]
+    fn cancelar_termina_tambien_los_descendientes_del_grupo() {
+        let dir = fixture();
+        let marker = dir.join("nieto.txt");
+        runtime().block_on(async {
+            let mut child = spawn(&mut sh(&format!("(sleep 2; echo hecho > '{}') & sleep 60", marker.display()))).unwrap();
+            assert!(child.contained());
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            child.kill().await.unwrap();
+            tokio::time::sleep(Duration::from_millis(3500)).await;
+        });
+        assert!(!marker.exists(), "el nieto no debe sobrevivir a la cancelación");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn un_proceso_que_termina_solo_no_arrastra_a_sus_descendientes() {
+        let dir = fixture();
+        let marker = dir.join("nieto.txt");
+        runtime().block_on(async {
+            let mut command = sh(&format!("(sleep 1; echo hecho > '{}') &", marker.display()));
+            let out = output(&mut command).await.unwrap();
+            assert!(out.status.success());
+            tokio::time::sleep(Duration::from_millis(2500)).await;
+        });
+        assert!(marker.exists(), "como en Windows, el árbol se libera sin terminarlo");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn el_sondeo_contenido_funciona_y_su_terminador_detiene_el_grupo() {
+        runtime().block_on(async {
+            let mut child = spawn_contained(&mut sh("sleep 60")).unwrap();
+            let pid = child.id().unwrap() as i32;
+            assert!(group::alive(pid));
+            child.terminator().unwrap().terminate();
+            let status = tokio::time::timeout(Duration::from_secs(5), child.wait()).await.unwrap().unwrap();
+            assert!(!status.success());
+        });
     }
 }

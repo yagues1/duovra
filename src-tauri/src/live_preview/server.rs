@@ -203,14 +203,23 @@ impl Servers {
             let mut procs = self.procs.lock();
             if procs.get(space).is_some_and(|p| Arc::ptr_eq(p, &proc)) { procs.remove(space); }
         };
-        let mut cmd = tokio::process::Command::new("cmd");
-        cmd.arg("/D").arg("/S").arg("/C");
-        // DUO-AUD-0091: `cmd` no interpreta el escapado `\"` de las reglas de argumentos de Windows;
-        // con /S retira solo el primer y el último carácter de comilla y ejecuta el resto literal.
         #[cfg(windows)]
-        cmd.raw_arg(format!("\"{command}\""));
-        #[cfg(not(windows))]
-        cmd.arg(command);
+        let mut cmd = {
+            let mut cmd = tokio::process::Command::new("cmd");
+            cmd.arg("/D").arg("/S").arg("/C");
+            // DUO-AUD-0091: `cmd` no interpreta el escapado `\"` de las reglas de argumentos de Windows;
+            // con /S retira solo el primer y el último carácter de comilla y ejecuta el resto literal.
+            cmd.raw_arg(format!("\"{command}\""));
+            cmd
+        };
+        // macOS/Linux: `sh -c` en un grupo de procesos propio (PGID = PID del shell), con el PATH del
+        // shell de inicio de sesión para encontrar `npm`, `pnpm` o `node` (nvm, Homebrew…).
+        #[cfg(unix)]
+        let mut cmd = {
+            let mut cmd = tokio::process::Command::new("/bin/sh");
+            cmd.arg("-c").arg(command).process_group(0).env("PATH", crate::detect::child_path());
+            cmd
+        };
         cmd.current_dir(root)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped())
@@ -243,6 +252,12 @@ impl Servers {
                     anyhow::bail!("No se pudo asociar el servidor a un grupo de procesos controlado por Duovra.");
                 }
             }
+        }
+        #[cfg(unix)]
+        if pid.is_none() {
+            let _ = child.start_kill();
+            release();
+            anyhow::bail!("No se pudo asociar el servidor a un grupo de procesos controlado por Duovra.");
         }
         proc.lock().view.pid = pid;
 
@@ -288,6 +303,12 @@ impl Servers {
                 if active == 0 { break; }
                 tokio::time::sleep(std::time::Duration::from_secs(1)).await;
             }
+            #[cfg(unix)]
+            loop {
+                let pgid = waiter.lock().view.pid.map(|p| p as i32).unwrap_or(0);
+                if !crate::process_tree::group::alive(pgid) { break; }
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            }
             waiter.lock().view.running = false;
             changed();
         });
@@ -305,7 +326,7 @@ impl Servers {
             return server_job.terminate().map_err(|_| anyhow::anyhow!("No se pudo detener el servidor. Vuelve a intentarlo."));
         }
         match p.view.pid {
-            Some(pid) => kill_tree(pid),
+            Some(pid) => kill_tree(pid, false),
             None => Ok(()),
         }
     }
@@ -333,13 +354,14 @@ impl Servers {
                 continue;
             }
             if let Some(pid) = p.view.pid {
-                let _ = kill_tree(pid);
+                let _ = kill_tree(pid, true);
             }
         }
     }
 }
 
-fn kill_tree(pid: u32) -> anyhow::Result<()> {
+#[cfg(windows)]
+fn kill_tree(pid: u32, _sync: bool) -> anyhow::Result<()> {
     let mut cmd = std::process::Command::new("taskkill");
     cmd.args(["/PID", &pid.to_string(), "/T", "/F"])
         .stdout(std::process::Stdio::null())
@@ -355,6 +377,35 @@ fn kill_tree(pid: u32) -> anyhow::Result<()> {
     }
 }
 
+/// macOS/Linux: `SIGTERM` al grupo del servidor y `SIGKILL` si sigue vivo pasado el margen. Con
+/// `sync` (cierre de Duovra) se espera aquí; si no, en un hilo aparte.
+#[cfg(unix)]
+fn kill_tree(pid: u32, sync: bool) -> anyhow::Result<()> {
+    use crate::process_tree::group;
+    let pgid = pid as i32;
+    if !group::alive(pgid) {
+        return Ok(());
+    }
+    if !group::signal(pgid, libc::SIGTERM) {
+        anyhow::bail!("No se pudo detener el servidor. Vuelve a intentarlo.");
+    }
+    let finish = move |grace: std::time::Duration| {
+        let deadline = std::time::Instant::now() + grace;
+        while std::time::Instant::now() < deadline && group::alive(pgid) {
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        if group::alive(pgid) {
+            group::signal(pgid, libc::SIGKILL);
+        }
+    };
+    if sync {
+        finish(std::time::Duration::from_millis(500));
+    } else {
+        std::thread::spawn(move || finish(std::time::Duration::from_millis(1500)));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -366,6 +417,31 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
         ok()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn en_unix_el_servidor_vive_en_su_grupo_y_detener_termina_los_descendientes() {
+        let root = std::env::temp_dir().join(format!("duovra-lp-unix-{}", crate::util::new_id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let dir = root.to_string_lossy().into_owned();
+        let servers = Servers::default();
+        let noop: Arc<dyn Fn() + Send + Sync> = Arc::new(|| {});
+        servers.start("u", &dir, "echo listo; sleep 60 & sleep 60", noop.clone()).unwrap();
+        assert!(wait_until(|| servers.view("u").is_some_and(|v| v.running && v.lines.iter().any(|l| l == "listo")), 20));
+        let pgid = servers.view("u").unwrap().pid.unwrap() as i32;
+        assert!(crate::process_tree::group::alive(pgid));
+        servers.stop("u").unwrap();
+        assert!(wait_until(|| servers.view("u").is_some_and(|v| !v.running), 20));
+        assert!(!crate::process_tree::group::alive(pgid), "ningún descendiente sobrevive a Detener");
+
+        // El shell termina pero un descendiente sigue: el servidor sigue «en ejecución».
+        servers.start("d", &dir, "sleep 60 &", noop).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        assert!(servers.view("d").unwrap().running, "el descendiente mantiene el servidor en ejecución");
+        servers.shutdown();
+        assert!(wait_until(|| servers.view("d").is_some_and(|v| !v.running), 20));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[cfg(windows)]

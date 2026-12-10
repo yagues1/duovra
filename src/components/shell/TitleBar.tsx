@@ -6,6 +6,7 @@ import { WindowControls } from './WindowControls';
 import { basename, displayTitle } from '../../lib/format';
 import duovraMark from '../../assets/duovra-mark.svg';
 import { tr } from '../../i18n';
+import { isMac } from '../../lib/platform';
 
 /** Conversaciones recientes del proyecto que ofrece el desplegable de la cápsula. */
 const RECENT = 8;
@@ -189,7 +190,8 @@ export function TitleBar() {
             <PanelRight size={16} strokeWidth={1.6} aria-hidden />
           </button>
         )}
-        <WindowControls />
+        {/* macOS dibuja sus propios semáforos (titleBarStyle «Overlay») a la izquierda. */}
+        {!isMac() && <WindowControls />}
       </div>
     </header>
   );

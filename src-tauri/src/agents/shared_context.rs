@@ -115,7 +115,7 @@ impl DeliveryTrack {
 }
 
 fn normalize(p: &str) -> String {
-    p.replace('\\', "/").trim_end_matches('/').to_ascii_lowercase()
+    crate::util::path_key(p)
 }
 
 /// Ventana nativa conocida para una sesión: solo datos que comunicó el proveedor en esa misma sesión.

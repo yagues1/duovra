@@ -7,8 +7,9 @@ import { canDispatch, catalogModels, draftOf, draftStillIs, useStore, workModeFo
 import type { AgentId, Conversation, ModelCatalog } from '../../lib/types';
 import { AGENT_NAME, effortLabel } from '../../lib/format';
 import { RUNNABLE_IDS } from '../../lib/providers';
+import { modPressed } from '../../lib/platform';
 import { api, errorText } from '../../lib/ipc';
-import { classifyAttachment, summarize, type AttachmentMeta, type Classified } from '../../lib/attachments';
+import { classifyAttachment, onlyImageNames, summarize, type AttachmentMeta, type Classified } from '../../lib/attachments';
 import { MenuItem, MenuLabel, Popover } from '../ui/Popover';
 import { Mascot } from '../mascot/Mascot';
 import { AgentActivity } from '../chat/AgentActivity';
@@ -404,13 +405,17 @@ export const Composer = memo(function Composer({ conv, attachments, setAttachmen
     setPicker(null);
   };
 
-  /** Ctrl+V con una imagen (captura de pantalla): se guarda en la caché de Duovra y se adjunta. El texto se pega como siempre. */
+  /**
+   * Ctrl+V (⌘V en macOS) con una imagen (captura de pantalla): se guarda en la caché de Duovra y se
+   * adjunta. macOS suele acompañar la imagen de un `text/plain` (el nombre del archivo): ese texto no
+   * se pega; cualquier otro texto se pega como siempre, junto a la imagen adjunta.
+   */
   const onPaste = (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
     const data = event.clipboardData;
-    if (!data || data.types.includes('text/plain')) return;
+    if (!data) return;
     const images = [...data.files].filter((file) => file.type.startsWith('image/'));
     if (!images.length) return;
-    event.preventDefault();
+    if (onlyImageNames(data.getData('text/plain'), images.map((file) => file.name))) event.preventDefault();
     void Promise.all(images.map(async (file) => api.savePastedImage(await fileBase64(file)))).then(
       (paths) => {
         if (useStore.getState().activeConversationId === conv.id) setAttachments((a) => [...new Set([...a, ...paths])]);
@@ -538,14 +543,14 @@ export const Composer = memo(function Composer({ conv, attachments, setAttachmen
               setArmed(null);
               return;
             }
-            // Ajustes → Conversaciones: «Enter envía» (predeterminado) o «Ctrl+Enter envía».
+            // Ajustes → Conversaciones: «Enter envía» (predeterminado) o «Ctrl+Enter envía» (⌘Enter en macOS).
             // Con un turno de Codex que admite intervención, Alt+Enter interviene en lugar de encolar.
             if (e.key === 'Enter' && e.altKey && !e.shiftKey && !e.nativeEvent.isComposing && steerRun) {
               e.preventDefault();
               void submit('steer');
               return;
             }
-            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && (enterSends || e.ctrlKey)) {
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && (enterSends || modPressed(e))) {
               e.preventDefault();
               void submit();
             }

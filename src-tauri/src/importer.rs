@@ -181,8 +181,7 @@ impl Studio {
 }
 
 fn same_path(a: &str, b: &str) -> bool {
-    let n = |p: &str| p.replace('\\', "/").trim_end_matches('/').to_ascii_lowercase();
-    n(a) == n(b)
+    crate::util::path_key(a) == crate::util::path_key(b)
 }
 
 // ---------- Codex ----------

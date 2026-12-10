@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { tr } from '../../i18n';
 import { requestWindowClose } from '../../state/windowClose';
 
-/** Controles de ventana de Windows dibujados a medida (la ventana no tiene marco nativo). */
+/** Controles de ventana dibujados a medida en Windows y Linux (sin marco nativo). En macOS no se usan. */
 export function WindowControls() {
   const [maximized, setMaximized] = useState(false);
   useEffect(() => {

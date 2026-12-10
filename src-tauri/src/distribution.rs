@@ -62,7 +62,7 @@ pub struct DistributionInfo {
 pub fn distribution_info(app: AppHandle) -> DistributionInfo {
     DistributionInfo {
         version: app.package_info().version.to_string(),
-        platform: format!("Windows ({})", std::env::consts::ARCH),
+        platform: format!("{} ({})", crate::util::os_name(), std::env::consts::ARCH),
         reporting_enabled: report_endpoint(&app).is_some(),
         updater_enabled: updater_enabled(&app),
     }

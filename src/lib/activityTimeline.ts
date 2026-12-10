@@ -7,7 +7,7 @@
  */
 import type { TimelineItem } from './types';
 import { operationFailed, operationKind, type OperationKind } from './turnActivity';
-import { basename, displayCommand } from './format';
+import { basename, displayCommand, foldPath } from './format';
 
 export type ActivityFilter = 'all' | 'edits' | 'commands' | 'errors';
 
@@ -132,7 +132,7 @@ export function commonFolder(paths: readonly string[]): string {
 export function relativeFolder(folder: string, root: string | undefined): string {
   if (!folder || !root) return folder;
   const normal = root.replace(/\\/g, '/').replace(/\/?$/, '/');
-  return folder.toLowerCase().startsWith(normal.toLowerCase()) ? folder.slice(normal.length) || './' : folder;
+  return foldPath(folder, root).startsWith(foldPath(normal, root)) ? folder.slice(normal.length) || './' : folder;
 }
 
 export function matchesFilter(row: ActivityRow, filter: ActivityFilter): boolean {

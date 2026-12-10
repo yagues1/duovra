@@ -15,6 +15,7 @@ import { openDiffTab } from './TimelineItems';
 import { TurnActivity } from './TurnActivity';
 import { layoutTurn } from '../../lib/turnActivity';
 import { findId } from '../../lib/conversationFind';
+import { modPressed } from '../../lib/platform';
 import { SPRING } from '../../lib/motion';
 import { visualFile } from '../../lib/visual/types';
 import { tr, useTr } from '../../i18n';
@@ -140,7 +141,7 @@ function MessageEditor({ m, initial, close }: { m: Message; initial: string; clo
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); return; }
-          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && (enterSends || e.ctrlKey)) {
+          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && (enterSends || modPressed(e))) {
             e.preventDefault();
             void submit();
           }

@@ -24,6 +24,34 @@ pub fn clip_middle(text: &str, max_chars: usize) -> String {
     format!("{start}\n[… {} caracteres omitidos …]\n{end}", count - head - tail)
 }
 
+/// Ruta con unidad (`C:\…`, `C:/…`) o UNC (`\\servidor\…`): formato de Windows.
+pub fn windows_style_path(path: &str) -> bool {
+    let b = path.as_bytes();
+    (b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b.len() == 2 || matches!(b[2], b'/' | b'\\')))
+        || path.starts_with("\\\\")
+}
+
+/// Clave para comparar dos rutas de carpeta. En Windows (o con rutas de Windows) sin distinguir
+/// mayúsculas y con `/` como separador; en macOS y Linux, tal cual (`\` es un carácter válido y
+/// la distinción de mayúsculas la decide el sistema de archivos).
+pub fn path_key(path: &str) -> String {
+    if cfg!(windows) || windows_style_path(path) {
+        path.replace('\\', "/").trim_end_matches('/').to_ascii_lowercase()
+    } else {
+        path.trim_end_matches('/').to_owned()
+    }
+}
+
+/// Nombre legible del sistema operativo actual (`std::env::consts::OS`).
+pub fn os_name() -> &'static str {
+    match std::env::consts::OS {
+        "windows" => "Windows",
+        "macos" => "macOS",
+        "linux" => "Linux",
+        other => other,
+    }
+}
+
 /// Crea un comando de Tokio sin ventana de consola en Windows.
 ///
 /// DUO-SEC-0001: los lanzadores `.cmd`/`.bat` (instalaciones npm) ya no pasan por un `cmd /C`
@@ -42,6 +70,12 @@ pub fn hidden_command(program: &std::path::Path) -> tokio::process::Command {
     {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    // macOS y Linux: una app abierta desde el Dock o el lanzador no hereda el PATH del shell, y las
+    // CLI instaladas con npm (`#!/usr/bin/env node`) necesitan encontrar `node`.
+    #[cfg(unix)]
+    if crate::qa_isolation::current().is_none() {
+        cmd.env("PATH", crate::detect::child_path());
     }
     cmd.kill_on_drop(true);
     cmd
@@ -101,9 +135,80 @@ pub fn console_command(program: &std::path::Path, args: &[&str], title: &str) ->
     cmd
 }
 
+/// Texto entre comillas simples para `sh`. `None` si contiene caracteres de control.
+#[cfg(unix)]
+pub fn sh_quote(text: &str) -> Option<String> {
+    (!text.chars().any(char::is_control)).then(|| format!("'{}'", text.replace('\'', "'\\''")))
+}
+
+/// Abre una terminal visible que ejecuta `program args` (inicio de sesión de una CLI) en macOS y
+/// Linux. La orden va en un script temporal (solo para el usuario, se borra al empezar) con cada
+/// valor entre comillas simples, así que ninguna ruta ni valor se interpreta como sintaxis de `sh`.
+#[cfg(unix)]
+pub fn terminal_command(program: &std::path::Path, args: &[&str], env: &[(&str, &str)], title: &str) -> anyhow::Result<std::process::Command> {
+    use anyhow::Context;
+    use std::{io::Write, os::unix::fs::OpenOptionsExt};
+    let quote = |text: &str| sh_quote(text).context("La orden contiene caracteres no válidos");
+    let mut script = String::from("#!/bin/sh\nrm -f \"$0\"\n");
+    script += &format!("printf '\\033]0;%s\\007' {}\n", quote(title)?);
+    script += &format!("export PATH={}\n", quote(crate::detect::child_path().to_string_lossy().as_ref())?);
+    for (key, value) in env {
+        anyhow::ensure!(key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'), "Variable no válida");
+        script += &format!("export {key}={}\n", quote(*value)?);
+    }
+    let mut line = quote(program.to_string_lossy().as_ref())?;
+    for arg in args {
+        line += " ";
+        line += &quote(*arg)?;
+    }
+    script += &line;
+    script += "\necho\nprintf '%s' 'Pulsa Intro para cerrar esta ventana. / Press Enter to close this window. '\nread _\n";
+
+    let extension = if cfg!(target_os = "macos") { "command" } else { "sh" };
+    let path = std::env::temp_dir().join(format!("duovra-login-{}.{extension}", new_id()));
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o700).open(&path)
+        .context("No se pudo preparar la terminal")?;
+    file.write_all(script.as_bytes())?;
+    drop(file);
+
+    #[cfg(target_os = "macos")]
+    {
+        let mut cmd = std::process::Command::new("/usr/bin/open");
+        cmd.args(["-a", "Terminal"]).arg(&path);
+        Ok(cmd)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        for (terminal, flag) in [("x-terminal-emulator", "-e"), ("gnome-terminal", "--"), ("konsole", "-e")] {
+            if let Ok(exe) = crate::detect::which(terminal) {
+                let mut cmd = std::process::Command::new(exe);
+                cmd.arg(flag).arg(&path);
+                return Ok(cmd);
+            }
+        }
+        let _ = std::fs::remove_file(&path);
+        anyhow::bail!(
+            "No se encontró una terminal (x-terminal-emulator, gnome-terminal o konsole). Abre tu terminal y ejecuta: {} {}",
+            program.display(), args.join(" ")
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn las_claves_de_ruta_respetan_el_formato_de_cada_sistema() {
+        assert_eq!(path_key(r"C:\Users\Ana\Proyecto\"), "c:/users/ana/proyecto");
+        assert_eq!(path_key("C:/users/ana/proyecto"), path_key(r"c:\Users\Ana\Proyecto"));
+        assert_eq!(path_key(r"\\srv\Recurso"), "//srv/recurso");
+        if !cfg!(windows) {
+            assert_eq!(path_key("/home/ana/Proyecto/"), "/home/ana/Proyecto");
+            assert_ne!(path_key("/home/ana/Proyecto"), path_key("/home/ana/proyecto"));
+        }
+        assert!(windows_style_path("D:") && !windows_style_path("/D:") && !windows_style_path("a:b"));
+    }
+
     #[test]
     fn clip_respeta_utf8() {
         let s = "ñ".repeat(100);
@@ -133,6 +238,19 @@ mod tests {
         // `%` se expandiría dentro de comillas: sin intérprete.
         assert!(console_command_line(std::path::Path::new(r"C:\%USERNAME%\claude.cmd"), &["auth", "login"], "t").is_none());
         assert!(console_command_line(std::path::Path::new(r"C:\x\claude.cmd"), &["a&b"], "t").is_none());
+    }
+
+    /// La terminal de inicio de sesión de macOS/Linux recibe cada valor como texto literal de `sh`.
+    #[cfg(unix)]
+    #[test]
+    fn las_comillas_de_sh_no_ejecutan_metacaracteres() {
+        for payload in ["a b", "x'; touch /tmp/duovra-inyectado; '", "$(id)", "`id`", "a\"b", "~/ruta con espacios/claude", "*"] {
+            let quoted = sh_quote(payload).unwrap();
+            let out = std::process::Command::new("/bin/sh").arg("-c").arg(format!("printf '%s' {quoted}")).output().unwrap();
+            assert_eq!(String::from_utf8_lossy(&out.stdout), payload);
+        }
+        assert!(sh_quote("a\nb").is_none());
+        assert!(!std::path::Path::new("/tmp/duovra-inyectado").exists());
     }
 
     /// DUO-SEC-0001: un lanzador `.cmd` real recibe los valores como texto, nunca como órdenes.

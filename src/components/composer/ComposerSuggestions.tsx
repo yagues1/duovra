@@ -192,7 +192,7 @@ export function useComposerSuggestions({ text, projectId, field, update, suspend
     // Sin coincidencias, Enter envía el texto tal cual (un mensaje puede empezar por «/»), salvo mientras se
     // comprueban los comandos o si el texto nombra un comando que ahora no está disponible.
     const blockedCommand = mode === 'command' && !option && (slash.loading || entries.some((e) => !e.available));
-    if (event.key === 'Enter' && !event.shiftKey && !event.ctrlKey && !event.altKey && (option || pendingFile || blockedCommand)) {
+    if (event.key === 'Enter' && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey && (option || pendingFile || blockedCommand)) {
       event.preventDefault();
       if (!pendingFile && !blockedCommand) pick(option);
       return true;

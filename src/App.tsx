@@ -26,7 +26,8 @@ import { actions, actionAvailable, PALETTE_ID, runAction, shortcutBindings, uses
 import { SPRING } from './lib/motion';
 import { tr, useLocale } from './i18n';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { handleWindowClose, reportCloseError } from './state/windowClose';
+import { handleWindowClose, reportCloseError, requestWindowClose } from './state/windowClose';
+import { listen } from '@tauri-apps/api/event';
 import { initTelemetry, recordTelemetryFeature, recordTelemetryLanguage, telemetryCollecting, useTelemetryStatus } from './lib/telemetry';
 import { TelemetryNotice } from './components/settings/TelemetryPrivacy';
 import { useActivityCenter } from './state/activityCenter';
@@ -85,10 +86,16 @@ export default function App() {
   useEffect(() => {
     let cancelled=false;
     let unlisten: (()=>void)|undefined;
+    let unlistenExit: (()=>void)|undefined;
     void getCurrentWindow().onCloseRequested(handleWindowClose).then(fn=>{
       if(cancelled)fn();else unlisten=fn;
     }).catch(reportCloseError);
-    return ()=>{cancelled=true;unlisten?.();};
+    // Cmd+Q (macOS) o una salida pedida por el sistema: el backend la retiene mientras exista la
+    // ventana y la interfaz aplica la misma confirmación que el botón de cerrar.
+    void listen('duovra://exit-requested', () => void requestWindowClose()).then(fn=>{
+      if(cancelled)fn();else unlistenExit=fn;
+    }).catch(()=>{});
+    return ()=>{cancelled=true;unlisten?.();unlistenExit?.();};
   }, []);
 
   // Al pasar a una ventana amplia, el cajón de navegación deja de tener sentido.

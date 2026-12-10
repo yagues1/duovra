@@ -7,6 +7,8 @@ import type { Conversation, Project } from '../../lib/types';
 import { Popover, MenuItem, MenuSeparator } from '../ui/Popover';
 import { confirmDialog, promptDialog } from '../ui/Dialog';
 import { AGENT_NAME, displayTitle, fmtRelative, fmtShortRelative } from '../../lib/format';
+import { shortcutBindings } from '../../lib/actions';
+import { matchesCombo } from '../../lib/shortcuts';
 import { Mascot } from '../mascot/Mascot';
 import { SIDEBAR_W, type Layout } from '../../hooks/useLayout';
 
@@ -91,7 +93,7 @@ function WaitDot({ count }: { count: number }) {
 
 /**
  * Barra de conversaciones (1.0.15): solo proyectos, worktrees y conversaciones con sus acciones. Los
- * accesos globales están en el Dock. Se oculta aparte del Dock (Ctrl+B); en ventanas estrechas se
+ * accesos globales están en el Dock. Se oculta aparte del Dock (Ctrl+B, ⌘B en macOS); en ventanas estrechas se
  * abre como cajón superpuesto junto al Dock.
  */
 export function Sidebar({ rail, compactNav, reduced }: Pick<Layout, 'rail' | 'compactNav'> & { reduced: boolean }) {
@@ -157,7 +159,9 @@ function NavigationDrawer({ close }: { close: () => void }) {
         if (event.target === event.currentTarget) close();
       }}
       onKeyDown={(event) => {
-        if (event.ctrlKey && event.key.toLowerCase() === 'b') {
+        // Mismo atajo que «Alternar barra lateral» (Ctrl+B, ⌘B en macOS, o el que haya elegido el usuario).
+        const toggle = shortcutBindings().nav;
+        if (toggle && matchesCombo(event.nativeEvent, toggle)) {
           event.preventDefault();
           close();
         }

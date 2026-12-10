@@ -44,13 +44,27 @@ impl Sim {
         Sim { dir, studio, conversation: conversation.id, project: project.id }
     }
 
-    /// Instala un simulador: `body` es un módulo ES de Node. Devuelve el lanzador `.cmd`.
+    /// Instala un simulador: `body` es un módulo ES de Node. Devuelve el lanzador (`.cmd` en Windows,
+    /// script `#!/bin/sh` ejecutable en macOS y Linux).
     pub fn agent(&self, agent: &str, body: &str) -> PathBuf {
         let script = self.dir.join(format!("{agent}-sim.mjs"));
         std::fs::write(&script, body).unwrap();
         let node = which::which("node").expect("node en PATH para los simuladores");
-        let launcher = self.dir.join(format!("{agent}-sim.cmd"));
-        std::fs::write(&launcher, format!("@\"{}\" \"{}\" %*\r\n", node.display(), script.display())).unwrap();
+        #[cfg(windows)]
+        let launcher = {
+            let launcher = self.dir.join(format!("{agent}-sim.cmd"));
+            std::fs::write(&launcher, format!("@\"{}\" \"{}\" %*\r\n", node.display(), script.display())).unwrap();
+            launcher
+        };
+        #[cfg(unix)]
+        let launcher = {
+            use std::os::unix::fs::PermissionsExt;
+            let quote = |p: &std::path::Path| crate::util::sh_quote(&p.to_string_lossy()).unwrap();
+            let launcher = self.dir.join(format!("{agent}-sim"));
+            std::fs::write(&launcher, format!("#!/bin/sh\nexec {} {} \"$@\"\n", quote(&node), quote(&script))).unwrap();
+            std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).unwrap();
+            launcher
+        };
         self.studio.db.set_setting(&format!("agents.{agent}.path"), &json!(launcher.to_string_lossy())).unwrap();
         launcher
     }

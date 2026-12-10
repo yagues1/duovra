@@ -3,6 +3,7 @@
 // - Archivos y carpetas de código dentro de la carpeta de trabajo se mencionan con `@"ruta"`.
 // - Lo que queda fuera de la carpeta de trabajo se adjunta (el agente recibe su ruta).
 import { isImagePath } from './attachments';
+import { foldPath } from './format';
 
 const DOCUMENT_RE = /\.(pdf|docx?|xlsx?|pptx?|odt|ods|odp|rtf|epub)$/i;
 
@@ -10,12 +11,12 @@ export function isDocumentPath(path: string): boolean {
   return isImagePath(path) || DOCUMENT_RE.test(path);
 }
 
-/** Ruta relativa con `/` si `path` está dentro de `root` (sin distinguir mayúsculas, como Windows); si no, `null`. */
+/** Ruta relativa con `/` si `path` está dentro de `root` (sin distinguir mayúsculas solo en raíces de Windows); si no, `null`. */
 export function insideRoot(path: string, root: string | null | undefined): string | null {
   if (!root) return null;
   const a = path.replace(/\\/g, '/').replace(/\/+$/, '');
   const r = root.replace(/\\/g, '/').replace(/\/+$/, '');
-  if (!r || !a.toLowerCase().startsWith(r.toLowerCase() + '/')) return null;
+  if (!r || !foldPath(a, root).startsWith(foldPath(r, root) + '/')) return null;
   const rel = a.slice(r.length + 1);
   return rel && !rel.split('/').includes('..') ? rel : null;
 }

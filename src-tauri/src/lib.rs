@@ -28,7 +28,7 @@ mod worktrees;
 mod window_geometry;
 
 use std::sync::Arc;
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 const RC1_QA_IDENTIFIER: &str = "dev.duovra.studio.rc1.qa";
 const BACKGROUND_QA_IDENTIFIER: &str = "dev.duovra.studio.qa.background";
@@ -51,6 +51,8 @@ pub fn run() {
     let context = context();
     qa_isolation::prepare(context.config()).expect("QA: preflight de identidad fallido");
     let _ = rustls::crypto::ring::default_provider().install_default();
+    // macOS/Linux: el PATH del shell de inicio de sesión se resuelve en segundo plano desde el arranque.
+    detect::prepare_child_path();
     let mut builder = tauri::Builder::default()
         // Wry ejecuta sus scripts de inicialización también en subframes de WebView2.
         // Solo el documento principal puede utilizar el transporte nativo. El CSP del
@@ -344,6 +346,16 @@ pub fn run() {
         .build(context)
         .expect("error al iniciar la aplicación")
         .run(|app, event| {
+            // Cmd+Q (macOS) y las salidas pedidas por el sistema llegan aquí sin pasar por el cierre de
+            // la ventana: mientras la ventana principal existe, la interfaz confirma (turnos activos) y
+            // guarda borradores; al destruirse la ventana, la salida siguiente ya se permite.
+            if let tauri::RunEvent::ExitRequested { code: None, api, .. } = &event {
+                if let Some(main) = app.get_webview_window("main") {
+                    api.prevent_exit();
+                    let _ = main.emit("duovra://exit-requested", ());
+                    return;
+                }
+            }
             if let tauri::RunEvent::Exit = event {
                 if let Some(analytics) = app.try_state::<telemetry::Telemetry>() {
                     // Persistir el cierre local con presupuesto acotado. Nunca esperar a la red.
@@ -357,6 +369,8 @@ pub fn run() {
                 if let Some(lp) = app.try_state::<live_preview::LivePreview>() {
                     lp.servers.shutdown();
                 }
+                // macOS/Linux: ningún grupo de procesos de las CLI sobrevive a Duovra.
+                process_tree::terminate_all();
             }
         });
 }

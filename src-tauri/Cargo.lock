@@ -910,6 +910,7 @@ dependencies = [
  "dirs 6.0.0",
  "embed-resource",
  "image",
+ "libc",
  "parking_lot",
  "reqwest",
  "ring",

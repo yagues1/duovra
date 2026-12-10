@@ -3,6 +3,10 @@ import { createRoot } from 'react-dom/client';
 import './styles/globals.css';
 import App from './App';
 import { installViewportGuard } from './lib/viewport';
+import { applyPlatform } from './lib/platform';
+
+// `<html data-platform>`: windows, macos o linux (barra de título, controles de ventana y atajos).
+applyPlatform();
 
 // Chromium mantiene :focus-visible al pulsar un campo de texto o un control ya enfocado con Tab.
 const root = document.documentElement;
