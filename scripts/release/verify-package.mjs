@@ -79,7 +79,7 @@ export function inspectDeb(deb, version) {
   assert.equal(name, BINARY, 'Paquete .deb');
   assert.equal(debVersion, version, 'Versión del .deb');
   assert.equal(arch, 'amd64', 'Arquitectura del .deb');
-  assert.match(run('dpkg-deb', ['--contents', deb], { maxBuffer: 64 * 1024 * 1024 }), new RegExp(`\\./usr/bin/${BINARY}$`, 'm'), 'El .deb no instala /usr/bin/duovra');
+  assert.match(run('dpkg-deb', ['--contents', deb], { maxBuffer: 64 * 1024 * 1024 }), new RegExp(`\\s(?:\\./)?usr/bin/${BINARY}$`, 'm'), 'El .deb no instala /usr/bin/duovra');
 }
 
 /** La AppImage se extrae sin FUSE y lleva el binario x86-64. */
