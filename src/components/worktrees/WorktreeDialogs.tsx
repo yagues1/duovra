@@ -10,6 +10,7 @@ import {
   fmtBytes, type GitWorktree, type RemovalCheck, type Worktree, type WorktreeCreateRequest, type WorktreePreflight, type WorktreeStatus,
 } from '../../lib/worktrees';
 import { useStore } from '../../state/store';
+import { cleanupCandidates, cleanupVerdict, preselected, type CleanupVerdict } from '../../lib/worktreeCleanup';
 import { tr } from '../../i18n';
 import { trBackend } from '../../i18n/backend';
 
@@ -22,7 +23,9 @@ type Request =
   | { kind: 'create'; project: Project; onCreated?: (worktree: Worktree) => void }
   | { kind: 'import'; project: Project }
   | { kind: 'info'; worktree: Worktree }
-  | { kind: 'remove'; worktree: Worktree };
+  | { kind: 'remove'; worktree: Worktree }
+  /** 1.0.26: revisar y eliminar de una vez los worktrees limpios o ya fusionados del proyecto. */
+  | { kind: 'cleanup'; project: Project };
 
 const useRequest = create<{ req: Request | null; set: (req: Request | null) => void }>((set) => ({ req: null, set: (req) => set({ req }) }));
 
@@ -38,6 +41,7 @@ export function WorktreeDialogHost() {
     req.kind === 'create' ? <CreateDialog project={req.project} close={close} onCreated={req.onCreated} />
       : req.kind === 'import' ? <ImportDialog project={req.project} close={close} />
       : req.kind === 'info' ? <InfoDialog worktree={req.worktree} close={close} />
+      : req.kind === 'cleanup' ? <CleanupDialog project={req.project} close={close} />
       : <RemoveDialog worktree={req.worktree} close={close} />,
     document.body,
   );
@@ -405,6 +409,137 @@ function RemoveDialog({ worktree, close }: { worktree: Worktree; close: () => vo
         </div>
       )}
       {error && <Problems errors={[error]} warnings={[]} />}
+    </Shell>
+  );
+}
+
+type CleanupRow = { worktree: Worktree; check: RemovalCheck | null; error?: string; verdict: CleanupVerdict };
+
+/**
+ * Limpieza rápida (1.0.26). Consulta con Git cada worktree vigente del proyecto y ofrece eliminar los
+ * que se pueden borrar sin perder nada: sin cambios sin commit, sin archivos sin seguimiento ni
+ * ignorados importantes y sin turnos o encargos activos. Si su rama ya está fusionada también se borra
+ * (`git branch -d`); si no, se conserva. Pide una segunda confirmación y el backend repite todas las
+ * comprobaciones antes de tocar el disco.
+ */
+function CleanupDialog({ project, close }: { project: Project; close: () => void }) {
+  const worktrees = useStore((s) => s.worktrees);
+  const retire = useStore((s) => s.retireWorktreeLocal);
+  const toast = useStore((s) => s.toast);
+  const targets = useMemo(() => cleanupCandidates(worktrees, project.id), [project.id]);
+  const [rows, setRows] = useState<CleanupRow[] | null>(null);
+  const [chosen, setChosen] = useState<Set<string>>(new Set());
+  const [confirming, setConfirming] = useState(false);
+  const [working, setWorking] = useState(false);
+  const [failures, setFailures] = useState<string[]>([]);
+  const back = useRef<HTMLButtonElement>(null);
+  // Al pedir la confirmación, el foco va a «Volver»: dos Intro seguidos nunca eliminan nada.
+  useEffect(() => { if (confirming) back.current?.focus(); }, [confirming]);
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      const out: CleanupRow[] = [];
+      // De tres en tres: cada comprobación lanza varias consultas de Git.
+      for (let i = 0; i < targets.length; i += 3) {
+        out.push(...await Promise.all(targets.slice(i, i + 3).map(async (worktree): Promise<CleanupRow> => {
+          try {
+            const check = await api.worktreeRemovalCheck(worktree.id);
+            return { worktree, check, verdict: cleanupVerdict(check) };
+          } catch (err) {
+            return { worktree, check: null, error: errorText(err), verdict: cleanupVerdict(null) };
+          }
+        })));
+      }
+      if (!alive) return;
+      setRows(out);
+      setChosen(new Set(out.filter((row) => preselected(row.verdict)).map((row) => row.worktree.id)));
+    })();
+    return () => { alive = false; };
+  }, [targets]);
+  const removable = rows?.filter((row) => row.verdict.removable) ?? [];
+  const kept = rows?.filter((row) => !row.verdict.removable) ?? [];
+  const selected = removable.filter((row) => chosen.has(row.worktree.id));
+  const submit = async () => {
+    setWorking(true);
+    const failed: string[] = [];
+    let done = 0;
+    for (const row of selected) {
+      const verdict = row.verdict;
+      if (!verdict.removable) continue;
+      try {
+        const result = await api.worktreeRemove(row.worktree.id, verdict.deleteDir, verdict.deleteBranch);
+        if (result.retired) {
+          retire(row.worktree.id, result.conversations > 0);
+          done += 1;
+          if (result.warning) failed.push(`${row.worktree.label}: ${trBackend(result.warning)}`);
+        } else failed.push(`${row.worktree.label}: ${tr('La operación quedó incompleta. Comprueba de nuevo el estado del worktree.')}`);
+      } catch (err) {
+        failed.push(`${row.worktree.label}: ${trBackend(errorText(err))}`);
+      }
+    }
+    setWorking(false);
+    setConfirming(false);
+    if (done) toast(done === 1 ? tr('Worktree eliminado') : tr('{n} worktrees eliminados', { n: done }));
+    if (failed.length) {
+      setFailures(failed);
+      setRows((list) => list?.filter((row) => !selected.some((s) => s.worktree.id === row.worktree.id) || failed.some((f) => f.startsWith(row.worktree.label + ':'))) ?? null);
+      return;
+    }
+    close();
+  };
+  const toggle = (id: string, on: boolean) => setChosen((set) => { const next = new Set(set); if (on) next.add(id); else next.delete(id); return next; });
+  const describe = (verdict: CleanupVerdict) => !verdict.removable ? null
+    : verdict.missing ? tr('La carpeta ya no existe: se retira la referencia.')
+      : verdict.merged ? tr('Limpio y fusionado: se eliminan la carpeta y la rama.')
+        : tr('Limpio, rama sin fusionar: se elimina la carpeta y la rama se conserva.');
+  return (
+    <Shell wide title={tr('Limpiar worktrees de {project}', { project: project.name })} close={close}
+      footer={<>
+        <button ref={back} type="button" className="btn" data-autofocus={!removable.length || undefined} onClick={confirming ? () => setConfirming(false) : close} disabled={working}>
+          {confirming ? tr('Volver') : removable.length ? tr('Cancelar') : tr('Cerrar')}
+        </button>
+        {removable.length > 0 && (confirming
+          ? <button key="confirm" type="button" className="btn btn-danger" disabled={working || !selected.length} onClick={() => void submit()}>
+            {working ? tr('Eliminando…') : tr('Confirmar y eliminar {n}', { n: selected.length })}
+          </button>
+          : <button key="review" type="button" className="btn btn-primary" data-autofocus disabled={!selected.length} onClick={() => setConfirming(true)}>
+            {tr('Eliminar seleccionados ({n})', { n: selected.length })}
+          </button>)}
+      </>}>
+      {!rows ? <p className="muted text-[13px]" role="status">{tr('Comprobando {n} worktree(s) con Git…', { n: targets.length })}</p>
+        : !rows.length ? <p className="muted text-[13px]">{tr('Este proyecto no tiene worktrees en Duovra.')}</p> : (
+          <>
+            {confirming
+              ? <p className="wt-note wt-delete-consequence" role="status"><TriangleAlert size={13} aria-hidden />
+                <span>{tr('Se eliminarán {n} worktree(s) del disco con «git worktree remove», sin forzar. Las ramas fusionadas se borran con «git branch -d». Las conversaciones conservan su historial.', { n: selected.length })}</span></p>
+              : <p className="wt-note"><Info size={13} aria-hidden /><span>{tr('Solo se ofrecen los worktrees sin cambios sin commit, archivos sin seguimiento ni turnos activos. Duovra vuelve a comprobarlo antes de eliminar.')}</span></p>}
+            {removable.length > 0 ? <ul className="wt-import" aria-label={tr('Worktrees que se pueden eliminar')}>
+              {removable.map(({ worktree, check, verdict }) => (
+                <li key={worktree.id}>
+                  <label>
+                    <input type="checkbox" checked={chosen.has(worktree.id)} disabled={confirming || working} onChange={(event) => toggle(worktree.id, event.target.checked)} />
+                    <span className="wt-import-text">
+                      <strong>{worktree.label}</strong>
+                      <span className="wt-path-text" data-tip={worktree.path} data-tip-truncated>{(check?.branch ?? worktree.branch) ?? tr('Sin rama')} · {worktree.path}</span>
+                      <span className="wt-flag">{describe(verdict)}</span>
+                    </span>
+                  </label>
+                </li>
+              ))}
+            </ul> : <p className="muted text-[13px]">{tr('Ningún worktree se puede eliminar ahora sin perder trabajo.')}</p>}
+            {kept.length > 0 && <details className="wt-cleanup-kept">
+              <summary>{tr('Se conservan {n}', { n: kept.length })}</summary>
+              <ul className="wt-problems">
+                {kept.map(({ worktree, verdict, error }) => (
+                  <li key={worktree.id} data-tone="warn"><TriangleAlert size={13} aria-hidden />
+                    <span><strong>{worktree.label}</strong> · {error ? trBackend(error) : !verdict.removable && verdict.reason ? trBackend(verdict.reason) : tr('No se pudo comprobar.')}</span>
+                  </li>
+                ))}
+              </ul>
+            </details>}
+          </>
+        )}
+      {failures.length > 0 && <Problems errors={failures} warnings={[]} />}
     </Shell>
   );
 }

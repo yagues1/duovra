@@ -1,4 +1,4 @@
-import { FileCode2, Terminal } from 'lucide-react';
+import { FileCode2, ScrollText, Terminal } from 'lucide-react';
 import { useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { COMPOSER_POPUP_OPEN, observeComposerPosition, usePopupMotion } from '../ui/usePopupMotion';
@@ -9,13 +9,20 @@ import { slashEntries, slashToken, type CommandContext, type CommandSpec, type S
 import { AGENT_NAME } from '../../lib/format';
 import { api, errorText, type WorkspaceListing } from '../../lib/ipc';
 import { useStore } from '../../state/store';
+import { applySnippet, matchSnippets, parseSnippets, snippetPreview, snippetToken, SNIPPETS_SETTING, type Snippet } from '../../lib/snippets';
 import { tr } from '../../i18n';
 
-export interface SuggestionToken { mode: 'command' | 'file'; start: number; end: number; query: string }
+export interface SuggestionToken { mode: 'command' | 'snippet' | 'file'; start: number; end: number; query: string }
 
-export function suggestionToken(text: string, caret: number): SuggestionToken | null {
+/**
+ * Qué menú abre el cursor: «/» al principio del mensaje (comandos y snippets), «/» tras un espacio
+ * (solo snippets, y solo si alguno coincide: una ruta como «src/lib» no abre nada) o «@» (archivos).
+ */
+export function suggestionToken(text: string, caret: number, snippets: readonly Snippet[] = []): SuggestionToken | null {
   const slash = slashToken(text, caret);
   if (slash) return { mode: 'command', start: 0, end: slash.end, query: slash.query };
+  const snippet = snippets.length ? snippetToken(text, caret) : null;
+  if (snippet && matchSnippets([...snippets], snippet.query, 1).length) return { mode: 'snippet', ...snippet };
   const match = /(?:^|\s)@([^\r\n@"<>]{0,120})$/.exec(text.slice(0, caret));
   if (!match || /[\w/\\.-]/.test(text[caret] ?? '')) return null;
   return { mode: 'file', start: caret - match[1].length - 1, end: caret, query: match[1] };
@@ -43,6 +50,16 @@ const REASON: Record<UnavailableReason, () => string> = {
   duovra: () => tr('Lo gestiona el comando de Duovra'),
 };
 
+interface Option {
+  id: string;
+  label: string;
+  detail: string;
+  disabled: boolean;
+  group?: SlashEntry['group'] | 'snippets';
+  entry?: SlashEntry;
+  snippet?: Snippet;
+}
+
 export function useComposerSuggestions({ text, projectId, field, update, suspended, slash }: {
   text: string; projectId: string; field: RefObject<HTMLTextAreaElement | null>; update: (value: string) => void; suspended: boolean;
   slash: SlashMenu;
@@ -54,7 +71,9 @@ export function useComposerSuggestions({ text, projectId, field, update, suspend
   const [dismissed, setDismissed] = useState<string>();
   const [chosen, setChosen] = useState(0);
   const [cache, setCache] = useState<{ listing?: WorkspaceListing; at: number; error?: string }>();
-  const rawToken = caret >= 0 && !suspended && focused ? suggestionToken(text, caret) : null;
+  const storedSnippets = useStore((s) => s.settings[SNIPPETS_SETTING]);
+  const snippets = useMemo(() => parseSnippets(storedSnippets), [storedSnippets]);
+  const rawToken = caret >= 0 && !suspended && focused ? suggestionToken(text, caret, snippets) : null;
   // Ayuda (`/help`): el menú lista todos los comandos, también los no disponibles con su motivo.
   const token = rawToken ?? (slash.help && focused && !suspended ? { mode: 'command' as const, start: 0, end: 0, query: '' } : null);
   const mode = token && dismissed !== text ? token.mode : null;
@@ -130,9 +149,20 @@ export function useComposerSuggestions({ text, projectId, field, update, suspend
       .filter((e) => e.group === 'provider' && e.available).length : 0),
     [mode, commandQuery, slash.registry, slash.ctx, slash.help],
   );
-  const options = useMemo(() => {
+  const snippetQuery = mode === 'command' || mode === 'snippet' ? token?.query.trim() ?? '' : '';
+  const snippetOptions = useMemo((): Option[] => (mode === 'command' || mode === 'snippet'
+    ? matchSnippets(snippets, snippetQuery).map((s) => ({
+      id: 'snippet:' + s.id, label: '/' + s.trigger, detail: s.description || snippetPreview(s.body), disabled: false, group: 'snippets', snippet: s,
+    }))
+    : []), [mode, snippets, snippetQuery]);
+  const options = useMemo((): Option[] => {
+    if (mode === 'snippet') return snippetOptions;
     if (mode === 'command') {
-      return entries.map((e) => ({ id: e.cmd.id, label: e.cmd.name, detail: e.available ? e.cmd.description ?? '' : REASON[e.reason ?? 'notIntegrated'](), disabled: !e.available }));
+      const rows: Option[] = entries.map((e) => ({ id: e.cmd.id, label: e.cmd.name, detail: e.available ? e.cmd.description ?? '' : REASON[e.reason ?? 'notIntegrated'](), disabled: !e.available, group: e.group, entry: e }));
+      // Grupos: Duovra, snippets propios y, al final, los comandos del proveedor.
+      const split = rows.findIndex((row) => row.group === 'provider');
+      const at = split < 0 ? rows.length : split;
+      return [...rows.slice(0, at), ...(slash.help ? [] : snippetOptions), ...rows.slice(at)];
     }
     if (mode !== 'file') return [];
     const files = cache?.listing?.entries ?? [];
@@ -143,7 +173,7 @@ export function useComposerSuggestions({ text, projectId, field, update, suspend
     }).sort((a, b) => b.score - a.score).slice(0, 24).map(({ file }) => file) : files.slice(0, 24)).map((file) => ({
       id: file.path, label: file.name, detail: file.path, disabled: false,
     }));
-  }, [mode, query, cache, panelOpen, entries]);
+  }, [mode, query, cache, panelOpen, entries, snippetOptions, slash.help]);
   const enabled = options.filter((option) => !option.disabled);
   const option = enabled[chosen % Math.max(1, enabled.length)];
   const optionIndex = option ? options.indexOf(option) : -1;
@@ -154,6 +184,20 @@ export function useComposerSuggestions({ text, projectId, field, update, suspend
 
   const pick = (item: typeof option) => {
     if (!item || item.disabled || !token || !mode || (mode === 'file' && query !== token.query.trim())) return;
+    if (item.snippet) {
+      // Solo inserta texto (sin enviar): sustituye «/disparador» y deja el cursor en `$CURSOR` o al final.
+      const next = applySnippet(text, token.start, token.end, item.snippet.body);
+      setDismissed(next.text);
+      setCaret(-1);
+      update(next.text);
+      requestAnimationFrame(() => {
+        const element = field.current;
+        if (!element) return;
+        element.focus({ preventScroll: true });
+        element.setSelectionRange(next.caret, next.caret);
+      });
+      return;
+    }
     if (mode === 'command') {
       const entry = entries.find((e) => e.cmd.id === item.id);
       if (!entry) return;
@@ -213,7 +257,7 @@ export function useComposerSuggestions({ text, projectId, field, update, suspend
     setDismissed(undefined);
     selectCaret(element);
   };
-  const groupLabel = (g: SlashEntry['group']) => (g === 'duovra' ? 'Duovra' : AGENT_NAME[slash.ctx.agent]);
+  const groupLabel = (g: Option['group']) => (g === 'duovra' ? 'Duovra' : g === 'snippets' ? tr('Snippets') : AGENT_NAME[slash.ctx.agent]);
   const badge = (e: SlashEntry) => {
     if (!e.available) return null;
     if (e.cmd.support === 'custom') return tr('Personalizado');
@@ -221,18 +265,17 @@ export function useComposerSuggestions({ text, projectId, field, update, suspend
     return e.cmd.consumesCredits ? tr('Usa cuota') : null;
   };
   const contents = mode && <>
-    <header>{mode === 'file' ? tr('Archivos del proyecto') : slash.help ? tr('Comandos · ayuda') : tr('Comandos')}</header>
-    <div id={id} role="listbox" aria-label={mode === 'file' ? tr('Sugerencias de archivos') : tr('Comandos')} className="suggestion-list">
+    <header>{mode === 'file' ? tr('Archivos del proyecto') : mode === 'snippet' ? tr('Snippets') : slash.help ? tr('Comandos · ayuda') : tr('Comandos')}</header>
+    <div id={id} role="listbox" aria-label={mode === 'file' ? tr('Sugerencias de archivos') : mode === 'snippet' ? tr('Snippets') : tr('Comandos')} className="suggestion-list">
       {options.map((item, index) => {
-        const entry = mode === 'command' ? entries[index] : undefined;
-        const first = entry && (index === 0 || entries[index - 1].group !== entry.group);
-        const tag = entry && badge(entry);
+        const first = mode === 'command' && item.group && (index === 0 || options[index - 1].group !== item.group);
+        const tag = item.entry && badge(item.entry);
         return <div key={item.id} role="presentation">
-          {first && <div className="suggestion-group" role="presentation">{groupLabel(entry.group)}</div>}
+          {first && <div className="suggestion-group" role="presentation">{groupLabel(item.group)}</div>}
           <div id={id + '-' + index} role="option" aria-selected={index === optionIndex}
             aria-disabled={item.disabled || undefined} className="productivity-option" title={item.detail}
             onMouseDown={(event) => event.preventDefault()} onClick={() => pick(item)}>
-            {mode === 'file' ? <FileCode2 size={14} aria-hidden /> : <Terminal size={14} aria-hidden />}
+            {mode === 'file' ? <FileCode2 size={14} aria-hidden /> : item.snippet ? <ScrollText size={14} aria-hidden /> : <Terminal size={14} aria-hidden />}
             <div className="productivity-option-text"><strong>{item.label}</strong><small>{item.detail}</small></div>
             {tag && <span className="suggestion-tag">{tag}</span>}
           </div>
@@ -243,6 +286,7 @@ export function useComposerSuggestions({ text, projectId, field, update, suspend
       {mode === 'command' ? slash.loading ? tr('Comprobando los comandos disponibles…') : tr('Sin comandos coincidentes. Enter envía el texto tal cual.') : cache?.error ?? (cache?.listing ? tr('Sin archivos coincidentes') : tr('Buscando archivos…'))}
     </p>}
     {mode === 'command' && providerCount > 0 && <footer>{tr('Escribe para buscar entre {n} comandos de {agent}.', { n: providerCount, agent: AGENT_NAME[slash.ctx.agent] })}</footer>}
+    {mode === 'snippet' && <footer>{tr('Inserta el texto del snippet; no se envía nada.')}</footer>}
     {mode === 'file' && options.length > 0 && <footer>{tr('Se envía la ruta relativa. El agente lee el archivo si lo necesita.')}
       {cache?.listing?.limited && ' ' + tr('La lista del proyecto está limitada.')}
     </footer>}

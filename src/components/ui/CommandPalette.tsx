@@ -7,21 +7,24 @@ import { api, type ConversationMatch, errorText } from '../../lib/ipc';
 import { fuzzy } from '../../lib/fuzzy';
 import { suspendNativeViews } from '../../lib/nativeOverlay';
 import { isListed, useStore } from '../../state/store';
+import { conversationTargets, projectTargets, recentConversations, worktreeTargets, type JumpSource, type JumpTarget } from '../../lib/paletteJump';
 import { tr } from '../../i18n';
 
 interface Choice {
   id: string;
   label: string;
+  /** Texto en el que se busca; por defecto, la etiqueta. */
+  search?: string;
   detail?: string;
   keyHint?: string;
   disabled?: boolean;
   run: () => void;
 }
-type Scope = 'all' | 'chat' | 'project';
+type Scope = 'all' | 'chat' | 'project' | 'worktree';
 
 export function CommandPalette({ close }: { close: () => void }) {
   const state = useStore(useShallow((s) => ({
-    projects: s.projects, conversations: s.conversations, projectId: s.activeProjectId,
+    projects: s.projects, conversations: s.conversations, worktrees: s.worktrees, worktreeId: s.activeWorktreeId, projectId: s.activeProjectId,
     conversationId: s.activeConversationId, open: s.panel.open, view: s.view, catalogs: s.catalogs,
     prefs: s.activeConversationId ? s.prefs[s.activeConversationId] : undefined,
     running: s.activeConversationId ? !!s.runs[s.activeConversationId] : false,
@@ -36,10 +39,9 @@ export function CommandPalette({ close }: { close: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const id = useId();
-  const projectNames = useMemo(() => new Map(state.projects.map((item) => [item.id, item.name])), [state.projects]);
 
   useEffect(() => {
-    if (scope === 'project' || clean.length < 2) return;
+    if (scope === 'project' || scope === 'worktree' || clean.length < 2) return;
     let alive = true;
     const timer = window.setTimeout(() => {
       void api.searchConversations(clean).then(
@@ -54,7 +56,23 @@ export function CommandPalette({ close }: { close: () => void }) {
   const choices = useMemo(() => {
     const items: Choice[] = [];
     const current = useStore.getState();
+    const source: JumpSource = {
+      conversations: state.conversations, projects: state.projects, worktrees: state.worktrees,
+      activeConversationId: state.conversationId, activeWorktreeId: state.worktreeId, isListed,
+    };
+    const jump = (target: JumpTarget): Choice => ({
+      id: target.id, label: target.label, search: target.search, detail: target.detail,
+      run: () => {
+        const store = useStore.getState();
+        if (target.conversationId) void store.selectConversation(target.conversationId);
+        else if (target.worktreeId && target.projectId) void store.selectSpace(target.projectId, target.worktreeId);
+        else if (target.projectId) void store.selectProject(target.projectId);
+      },
+    });
+    const worktrees = worktreeTargets(source);
     if (scope === 'all') {
+      // Sin escribir nada: las conversaciones recientes primero, para saltar con Intro o ↓.
+      if (!clean) items.push(...recentConversations(source).map(jump));
       items.push(...actions.filter((action) => !action.hidden).map((action) => ({
         id: action.id, label: action.label, keyHint: bindings[action.id] ? formatCombo(bindings[action.id]!) : undefined,
         disabled: !actionAvailable(action, current), run: () => runAction(action.id),
@@ -62,23 +80,15 @@ export function CommandPalette({ close }: { close: () => void }) {
       items.push(
         { id: 'by-chat', label: tr('Cambiar de conversación'), disabled: !state.conversations.some(isListed), run: () => setScope('chat') },
         { id: 'by-project', label: tr('Cambiar de proyecto'), disabled: !state.projects.length, run: () => setScope('project') },
+        { id: 'by-worktree', label: tr('Cambiar de worktree'), disabled: !worktrees.length, run: () => setScope('worktree') },
       );
     }
-    if (scope === 'chat' || clean && scope === 'all') {
-      items.push(...state.conversations.filter(isListed).map((item) => ({
-        id: 'chat:' + item.id, label: item.title, detail: projectNames.get(item.projectId),
-        run: () => { void useStore.getState().selectConversation(item.id); },
-      })));
-    }
-    if (scope === 'project' || clean && scope === 'all') {
-      items.push(...state.projects.map((item) => ({
-        id: 'project:' + item.id, label: item.name, detail: tr('Cambiar de proyecto') + ' · ' + item.path,
-        run: () => { void useStore.getState().selectProject(item.id); },
-      })));
-    }
+    if (scope === 'chat' || clean && scope === 'all') items.push(...conversationTargets(source).map(jump));
+    if (scope === 'project' || clean && scope === 'all') items.push(...projectTargets(source).map(jump));
+    if (scope === 'worktree' || clean && scope === 'all') items.push(...worktrees.map(jump));
 
     const local = items.flatMap((item) => {
-      const match = fuzzy(clean, item.label);
+      const match = fuzzy(clean, item.search ?? item.label);
       return match ? [{ item, score: match.score }] : [];
     }).sort((a, b) => b.score - a.score).slice(0, 30).map(({ item }) => item);
     const messages = globalMatches?.matches.map((item): Choice => ({
@@ -93,7 +103,7 @@ export function CommandPalette({ close }: { close: () => void }) {
       },
     })) ?? [];
     return [...local, ...messages];
-  }, [scope, state, projectNames, globalMatches, clean, bindings]);
+  }, [scope, state, globalMatches, clean, bindings]);
   const enabled = choices.filter((item) => !item.disabled);
   const active = enabled.find((item) => item.id === highlighted) ?? enabled[0];
 
@@ -138,8 +148,8 @@ export function CommandPalette({ close }: { close: () => void }) {
       <div className="palette-input">
         <Search size={17} aria-hidden />
         <input ref={input} role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls={id} aria-activedescendant={active && id + '-' + active.id}
-          aria-label={scope === 'chat' ? tr('Buscar conversaciones') : scope === 'project' ? tr('Buscar proyectos') : tr('Buscar comandos y conversaciones')}
-          placeholder={scope === 'chat' ? tr('Buscar conversaciones…') : scope === 'project' ? tr('Buscar proyectos…') : tr('Buscar comandos, proyectos y conversaciones…')}
+          aria-label={scope === 'chat' ? tr('Buscar conversaciones') : scope === 'project' ? tr('Buscar proyectos') : scope === 'worktree' ? tr('Buscar worktrees') : tr('Buscar comandos y conversaciones')}
+          placeholder={scope === 'chat' ? tr('Buscar conversaciones…') : scope === 'project' ? tr('Buscar proyectos…') : scope === 'worktree' ? tr('Buscar worktrees…') : tr('Buscar comandos, proyectos, worktrees y conversaciones…')}
           value={query} onChange={(event) => { setQuery(event.target.value); setHighlighted(undefined); }}
           onKeyDown={(event) => {
             if (event.nativeEvent.isComposing) return;
@@ -163,7 +173,7 @@ export function CommandPalette({ close }: { close: () => void }) {
         </div>)}
       </div>
       {!choices.length && <p className="productivity-note" role="status">
-        {clean.length >= 2 && !globalMatches && scope !== 'project' ? tr('Buscando en mensajes…') : tr('Sin resultados')}
+        {clean.length >= 2 && !globalMatches && scope !== 'project' && scope !== 'worktree' ? tr('Buscando en mensajes…') : tr('Sin resultados')}
       </p>}
       {globalMatches?.error && <p className="productivity-note" role="status">{tr('Búsqueda de mensajes:')} {globalMatches.error}</p>}
       <footer className="palette-footer"><span>{tr('↑ ↓ Navegar · Intro Ejecutar')}</span>{bindings[PALETTE_ID] && <kbd>{formatCombo(bindings[PALETTE_ID])}</kbd>}</footer>

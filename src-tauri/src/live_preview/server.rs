@@ -447,6 +447,55 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// Equivalente Unix de `servidor_propio_reserva_revision_descendientes_y_parada`: `sh -c` recibe el
+    /// comando literal, la revisión avanza con el búfer lleno, la reserva es exclusiva y Detener vacía
+    /// el grupo (limpieza de hijos).
+    #[cfg(unix)]
+    #[test]
+    fn en_unix_sh_reserva_revision_y_limpieza_de_hijos() {
+        let root = std::env::temp_dir().join(format!("duovra-lp-unix2-{}", crate::util::new_id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let dir = root.to_string_lossy().into_owned();
+        let runtime = tauri::async_runtime::handle();
+        let _context = runtime.inner().enter();
+        let servers = Servers::default();
+        let noop: Arc<dyn Fn() + Send + Sync> = Arc::new(|| {});
+
+        // DUO-AUD-0045: más de 300 líneas; la revisión sigue avanzando con el búfer lleno.
+        servers.start("salida", &dir, "i=1; while [ $i -le 400 ]; do echo \"linea $i\"; i=$((i+1)); done", noop.clone()).unwrap();
+        assert!(wait_until(|| servers.view("salida").is_some_and(|v| !v.running && v.revision == 400), 20));
+        let view = servers.view("salida").unwrap();
+        assert_eq!(view.lines.len(), MAX_LINES);
+        assert_eq!(view.lines.last().map(String::as_str), Some("linea 400"));
+        assert_eq!(view.exit_code, Some(0));
+
+        // Las comillas y el separador llegan a `sh -c` sin reinterpretar.
+        servers.start("comillas", &dir, "echo \"a  b\"; echo 'c;d'", noop.clone()).unwrap();
+        assert!(wait_until(|| servers.view("comillas").is_some_and(|v| !v.running && v.revision == 2), 20));
+        assert_eq!(servers.view("comillas").unwrap().lines, ["a  b", "c;d"]);
+
+        // DUO-AUD-0028 / 0041: reserva exclusiva y espacio ocupado.
+        servers.start("a", &dir, "sleep 60", noop.clone()).unwrap();
+        assert!(servers.start("a", &dir, "sleep 60", noop.clone()).is_err());
+        assert!(servers.running_in(&["otro", "a"]));
+        assert!(!servers.running_in(&["otro"]));
+        let pgid = servers.view("a").unwrap().pid.unwrap() as i32;
+
+        // Varios hijos en segundo plano: Detener termina todo el grupo.
+        servers.start("hijos", &dir, "sleep 60 & sleep 60 & sleep 60", noop.clone()).unwrap();
+        assert!(wait_until(|| servers.view("hijos").is_some_and(|v| v.running), 20));
+        let hijos = servers.view("hijos").unwrap().pid.unwrap() as i32;
+        servers.stop("a").unwrap();
+        servers.stop("hijos").unwrap();
+        assert!(wait_until(|| !crate::process_tree::group::alive(pgid) && !crate::process_tree::group::alive(hijos), 20));
+        assert!(wait_until(|| servers.view("hijos").is_some_and(|v| !v.running), 20));
+        assert!(!servers.running_in(&["a", "hijos"]));
+        // Detener un grupo que ya terminó no es un error.
+        assert!(kill_tree(hijos as u32, true).is_ok());
+        servers.shutdown();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[cfg(windows)]
     #[test]
     fn servidor_propio_reserva_revision_descendientes_y_parada() {

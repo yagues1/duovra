@@ -385,7 +385,24 @@ fn free_space(dir: &Path) -> Option<u64> {
     (ok != 0).then_some(free)
 }
 
-#[cfg(not(windows))]
+/// macOS/Linux: bloques disponibles para usuarios sin privilegios (`f_bavail`) por el tamaño de
+/// fragmento (`f_frsize`), lo mismo que informa `df`.
+#[cfg(unix)]
+fn free_space(dir: &Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(dir.as_os_str().as_bytes()).ok()?;
+    let mut stats = std::mem::MaybeUninit::<libc::statvfs>::zeroed();
+    // SAFETY: cadena C terminada en nulo y puntero a una estructura local del tamaño correcto.
+    if unsafe { libc::statvfs(path.as_ptr(), stats.as_mut_ptr()) } != 0 {
+        return None;
+    }
+    // SAFETY: `statvfs` devolvió 0 y rellenó la estructura.
+    let stats = unsafe { stats.assume_init() };
+    let fragment = if stats.f_frsize > 0 { stats.f_frsize as u64 } else { stats.f_bsize as u64 };
+    Some((stats.f_bavail as u64).saturating_mul(fragment))
+}
+
+#[cfg(not(any(windows, unix)))]
 fn free_space(_dir: &Path) -> Option<u64> {
     None
 }
@@ -746,6 +763,14 @@ mod tests {
         assert!(same_path(&gone.to_string_lossy(), &other.to_string_lossy()));
         assert!(!same_path(&gone.to_string_lossy(), &base.join("otro").join(".git").to_string_lossy()));
         std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// 1.0.26: el espacio libre también se mide en macOS y Linux (`statvfs`), no solo en Windows.
+    #[test]
+    fn espacio_libre_disponible_en_la_plataforma() {
+        let free = free_space(&std::env::temp_dir()).expect("espacio libre del directorio temporal");
+        assert!(free > 0);
+        assert!(free_space(Path::new("/ruta/que/no/existe/duovra")).is_none());
     }
 
     #[test]

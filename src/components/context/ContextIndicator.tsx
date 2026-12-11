@@ -1,11 +1,11 @@
 import { memo, useEffect, useId, useRef, useState } from 'react';
-import { Shrink } from 'lucide-react';
+import { Shrink, TriangleAlert } from 'lucide-react';
 import type { AgentId, Conversation } from '../../lib/types';
 import { Popover } from '../ui/Popover';
 import { confirmDialog } from '../ui/Dialog';
 import { useStore } from '../../state/store';
 import { useContextStore } from '../../state/context';
-import { liveContext, ringArc } from '../../lib/context';
+import { contextNearlyFull, liveContext, ringArc } from '../../lib/context';
 import { AGENT_NAME, fmtTokens } from '../../lib/format';
 import { Mascot } from '../mascot/Mascot';
 import { tr, useTr } from '../../i18n';
@@ -49,6 +49,7 @@ export const ContextIndicator = memo(function ContextIndicator({ conv, agent, bu
 
   return (
     <>
+      {contextNearlyFull(percent) && !compacting && <ContextAlert conv={conv} agent={agent} busy={busy} percent={percent!} />}
       <button
         ref={btn}
         type="button"
@@ -106,6 +107,56 @@ function Ring({ percent, r, size, spinning }: { percent: number | null; r: numbe
   );
 }
 
+/**
+ * Motivo por el que ahora no se puede compactar (o `null`). Lo comparten la tarjeta de contexto y el
+ * aviso preventivo, para que ambos apliquen exactamente la misma regla.
+ */
+function useCompactBlocker(conv: Conversation, agent: AgentId, busy: boolean): string | null {
+  const status = useContextStore((s) => s.status[`${conv.id}:${agent}`]);
+  const compaction = useContextStore((s) => s.compaction[conv.id]);
+  const capability = useStore((s) => s.capabilities[agent]);
+  const queueBusy = useStore((s) => !!s.queues[conv.id]?.entries.some((e) => e.state === 'running'));
+  const native = status?.native;
+  const compacting = isCompacting(compaction?.state);
+  const report = capability && capability !== 'loading' && 'capabilities' in capability ? capability : null;
+  const cap = report?.capabilities.find((c) => c.id === 'compact');
+  const supported = cap?.status === 'supported' || cap?.status === 'experimental';
+  return !report ? tr('Comprobando si {agent} admite la compactación…', { agent: AGENT_NAME[agent] })
+    : !supported ? tr('{agent} no admite la compactación en esta instalación.', { agent: AGENT_NAME[agent] })
+      : !native?.hasSession ? tr('Todavía no hay contexto que compactar.')
+        : busy || queueBusy ? tr('Disponible cuando termine la ejecución.')
+          : compacting ? tr('Compactando…') : null;
+}
+
+/**
+ * Aviso preventivo (1.0.26): con la ventana de contexto al 80 % o más, un indicador discreto junto al
+ * medidor con la acción de compactar en un clic. Usa el mecanismo nativo del proveedor activo
+ * (`/compact` en Claude Code, `thread/compact/start` en Codex) a través del mismo flujo que la tarjeta.
+ */
+function ContextAlert({ conv, agent, busy, percent }: { conv: Conversation; agent: AgentId; busy: boolean; percent: number }) {
+  const compact = useContextStore((s) => s.compact);
+  const capability = useStore((s) => s.capabilities[agent]);
+  const refreshCapabilities = useStore((s) => s.refreshCapabilities);
+  const reason = useCompactBlocker(conv, agent, busy);
+  useEffect(() => {
+    if (capability === undefined) void refreshCapabilities(agent);
+  }, [capability, agent, refreshCapabilities]);
+  const value = fmtPercent(percent);
+  const tip = reason ?? tr('{agent} resumirá su propia sesión con su mecanismo nativo y consumirá uso de tu cuenta.', { agent: AGENT_NAME[agent] });
+  return (
+    <span className="ctx-alert" data-tone={percent >= 90 ? 'danger' : 'warn'} role="status"
+      aria-label={tr('Contexto casi lleno: {percent} % ocupado', { percent: value })}>
+      <TriangleAlert size={12} aria-hidden />
+      <span className="ctx-alert-pct" aria-hidden>{value} %</span>
+      <button type="button" className="ctx-alert-action" disabled={!!reason} data-tip={tip}
+        aria-label={tr('Compactar el contexto de {agent}', { agent: AGENT_NAME[agent] })}
+        onClick={() => void compact(conv.id, agent)}>
+        <Shrink size={12} aria-hidden />{tr('Compactar')}
+      </button>
+    </span>
+  );
+}
+
 function ContextCard({ conv, agent, busy, close }: { conv: Conversation; agent: AgentId; busy: boolean; close: () => void }) {
   const status = useContextStore((s) => s.status[`${conv.id}:${agent}`]);
   const refresh = useContextStore((s) => s.refreshStatus);
@@ -113,7 +164,7 @@ function ContextCard({ conv, agent, busy, close }: { conv: Conversation; agent: 
   const compaction = useContextStore((s) => s.compaction[conv.id]);
   const capability = useStore((s) => s.capabilities[agent]);
   const refreshCapabilities = useStore((s) => s.refreshCapabilities);
-  const queueBusy = useStore((s) => !!s.queues[conv.id]?.entries.some((e) => e.state === 'running'));
+  const reason = useCompactBlocker(conv, agent, busy);
 
   useEffect(() => {
     void refresh(conv.id, agent);
@@ -128,14 +179,6 @@ function ContextCard({ conv, agent, busy, close }: { conv: Conversation; agent: 
   const live = useLiveContext(conv.id, agent, native);
   const percent = live?.percent ?? native?.percent ?? null;
   const compacting = isCompacting(compaction?.state);
-  const report = capability && capability !== 'loading' && 'capabilities' in capability ? capability : null;
-  const cap = report?.capabilities.find((c) => c.id === 'compact');
-  const supported = cap?.status === 'supported' || cap?.status === 'experimental';
-  const reason = !report ? tr('Comprobando si {agent} admite la compactación…', { agent: AGENT_NAME[agent] })
-    : !supported ? tr('{agent} no admite la compactación en esta instalación.', { agent: AGENT_NAME[agent] })
-      : !native?.hasSession ? tr('Todavía no hay contexto que compactar.')
-        : busy || queueBusy ? tr('Disponible cuando termine la ejecución.')
-          : compacting ? tr('Compactando…') : null;
 
   const doCompact = async () => {
     close();

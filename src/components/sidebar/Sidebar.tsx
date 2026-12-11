@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'motion/react';
-import { Archive, ArchiveRestore, ArrowDownToLine, ChevronRight, Copy, CornerUpLeft, Ellipsis, FileDown, Folder, FolderInput, FolderOpen, GitBranch, GitBranchPlus, GitFork, GitMerge, HardDrive, History, FolderPlus, MessageSquare, MessageSquarePlus, Pencil, Pin, PinOff, Trash2, Wrench, X } from 'lucide-react';
+import { Archive, ArchiveRestore, ArrowDownToLine, Eraser, ChevronRight, Copy, CornerUpLeft, Ellipsis, FileDown, Folder, FolderInput, FolderOpen, GitBranch, GitBranchPlus, GitFork, GitMerge, HardDrive, History, FolderPlus, MessageSquare, MessageSquarePlus, Pencil, Pin, PinOff, Trash2, Wrench, X } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { revealItemInDir } from '@tauri-apps/plugin-opener';
 import { isListed, useStore } from '../../state/store';
@@ -328,6 +328,9 @@ function Full() {
                 <MenuSeparator />
                 <MenuItem icon={<GitBranchPlus size={14} />} label={tr('Crear worktree…')} onSelect={() => menuAction(() => openWorktreeDialog({ kind: 'create', project: menu.project }))} />
                 <MenuItem icon={<FolderInput size={14} />} label={tr('Importar worktrees…')} onSelect={() => menuAction(() => openWorktreeDialog({ kind: 'import', project: menu.project }))} />
+                {worktrees.some((w) => w.projectId === menu.project.id && !w.retired) && (
+                  <MenuItem icon={<Eraser size={14} />} label={tr('Limpiar worktrees…')} onSelect={() => menuAction(() => openWorktreeDialog({ kind: 'cleanup', project: menu.project }))} />
+                )}
               </>
             )}
             <MenuSeparator />

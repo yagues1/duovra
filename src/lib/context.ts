@@ -169,6 +169,14 @@ export function ringArc(percent: number | null, radius: number): { dash: string;
   return { dash: `${filled.toFixed(2)} ${(circumference - filled).toFixed(2)}`, tone: p >= 90 ? 'danger' : p >= 70 ? 'warn' : 'ok' };
 }
 
+/** 1.0.26: a partir de esta ocupación (%) se ofrece compactar desde el propio compositor. */
+export const CONTEXT_WARN_PERCENT = 80;
+
+/** La ocupación conocida alcanza el umbral de aviso preventivo. Sin dato fiable, nunca avisa. */
+export function contextNearlyFull(percent: number | null | undefined): boolean {
+  return percent != null && Number.isFinite(percent) && percent >= CONTEXT_WARN_PERCENT;
+}
+
 // ---------- Propuestas de memoria ----------
 
 const FENCE = /```(duovra-memory|json)?[ \t]*\r?\n([\s\S]*?)```/g;

@@ -19,4 +19,14 @@ describe('sugerencias del compositor', () => {
     expect(suggestionToken('/rev algo', 9)).toBeNull();
     expect(suggestionToken('Describe /git', 13)).toBeNull();
   });
+
+  it('snippets a mitad del texto solo si alguno coincide (1.0.26)', () => {
+    const snippets = [{ id: '1', trigger: 'firma', description: '', body: 'Un saludo' }];
+    expect(suggestionToken('Gracias /fir', 12, snippets)).toEqual({ mode: 'snippet', start: 8, end: 12, query: 'fir' });
+    expect(suggestionToken('Gracias /zzz', 12, snippets)).toBeNull();
+    expect(suggestionToken('Gracias /fir', 12)).toBeNull();
+    expect(suggestionToken('Mira src/fir', 12, snippets)).toBeNull();
+    // Al principio del mensaje manda el menú «/» (comandos y snippets juntos).
+    expect(suggestionToken('/fir', 4, snippets)).toEqual({ mode: 'command', start: 0, end: 4, query: 'fir' });
+  });
 });
