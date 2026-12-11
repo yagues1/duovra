@@ -475,6 +475,9 @@ mod tests {
 
     #[test]
     fn dos_espacios_en_marcha_no_comparten_puerto() {
+        // En producción `start` corre dentro del runtime de Tauri (comando async); tokio lo exige en Unix.
+        let runtime = tauri::async_runtime::handle();
+        let _context = runtime.inner().enter();
         let servers = Servers::default();
         let dir = std::env::temp_dir().to_string_lossy().into_owned();
         let noop: Arc<dyn Fn() + Send + Sync> = Arc::new(|| {});
