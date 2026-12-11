@@ -17,6 +17,28 @@
 .ctx-btn:is(:hover, [aria-expanded='true']) { color: var(--text-secondary); }
 @keyframes ctx-spin { to { transform: rotate(360deg); } }
 
+/* ── Aviso preventivo (1.0.26): contexto ≥ 80 %, junto al anillo y con la acción de compactar ── */
+.ctx-alert {
+  display: inline-flex; align-items: center; gap: 5px; flex: none; height: 24px; padding: 0 3px 0 7px;
+  border: 1px solid color-mix(in srgb, var(--warning) 34%, transparent); border-radius: 999px;
+  background: color-mix(in srgb, var(--warning) 9%, transparent); color: var(--warning);
+  font-size: 11.5px; font-variant-numeric: tabular-nums; white-space: nowrap;
+  animation: ctx-alert-in var(--motion-quick, 160ms) var(--motion-ease) both;
+}
+.ctx-alert[data-tone='danger'] { border-color: color-mix(in srgb, var(--danger) 38%, transparent); background: color-mix(in srgb, var(--danger) 9%, transparent); color: var(--danger); }
+.ctx-alert-pct { font-weight: 600; }
+.ctx-alert-action {
+  display: inline-flex; align-items: center; gap: 4px; height: 18px; padding: 0 7px; border: 0; border-radius: 999px;
+  background: var(--surface-raised); color: var(--text-strong); font: inherit; font-weight: 500; cursor: pointer;
+  transition: background var(--motion-quick) var(--motion-ease), opacity var(--motion-quick) var(--motion-ease);
+}
+.ctx-alert-action:hover:not(:disabled) { background: color-mix(in srgb, var(--text-strong) 14%, var(--surface-raised)); }
+.ctx-alert-action:disabled { opacity: .55; cursor: default; }
+.ctx-alert-action:focus-visible { outline: 2px solid var(--accent-strong); outline-offset: 1px; }
+@keyframes ctx-alert-in { from { opacity: 0; transform: translateY(2px) scale(.97); } }
+@media (prefers-reduced-motion: reduce) { .ctx-alert { animation: none; } }
+@container (max-width: 420px) { .ctx-alert-pct { display: none; } }
+
 /* ── Tarjeta de contexto ── */
 .ctx-pop { padding: 0; }
 .ctx-card { display: flex; flex-direction: column; gap: 12px; padding: 12px; }

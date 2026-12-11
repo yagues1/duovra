@@ -7,6 +7,7 @@ import {
   telemetryNoticeKind, telemetryStateLabel, useTelemetryNoticeVisible, useTelemetryStatus, type TelemetryMetric, type TelemetryStatus,
 } from '../../lib/telemetry';
 import { Card } from '../ui/Controls';
+import { platform } from '../../lib/platform';
 
 /**
  * Política completa publicada en la web oficial, en el idioma de la interfaz (fuente: docs/privacy.md).
@@ -36,7 +37,23 @@ const metricLabel = (metric: TelemetryMetric) => ({
   ram_mib: tr('Memoria RAM'),
   cpu_percent: tr('Uso de CPU'),
 })[metric];
-const metricList = (metrics: TelemetryMetric[]) => metrics.map(metricLabel).join(', ');
+/**
+ * 1.0.26: la memoria y la CPU del proceso solo se miden en Windows (el muestreo no existe en macOS ni
+ * Linux). Fuera de Windows no se anuncian como datos recogidos: se muestra un estado explícito aparte.
+ */
+const SYSTEM_METRICS: ReadonlySet<TelemetryMetric> = new Set(['ram_mib', 'cpu_percent']);
+export const systemMetricsMeasured = () => platform() === 'windows';
+export const visibleMetrics = (metrics: TelemetryMetric[]) =>
+  systemMetricsMeasured() ? metrics : metrics.filter((metric) => !SYSTEM_METRICS.has(metric));
+const metricList = (metrics: TelemetryMetric[]) => visibleMetrics(metrics).map(metricLabel).join(', ');
+const unmeasuredSystemMetrics = (metrics: TelemetryMetric[]) =>
+  !systemMetricsMeasured() && metrics.some((metric) => SYSTEM_METRICS.has(metric));
+function SystemMetricsUnavailable({ metrics }: { metrics: TelemetryMetric[] }) {
+  if (!unmeasuredSystemMetrics(metrics)) return null;
+  return <p className="telemetry-control-list telemetry-unavailable" data-testid="system-metrics-unavailable">
+    {tr('Memoria RAM y uso de CPU: no disponibles en este sistema. Duovra solo las mide en Windows, así que aquí no se recogen ni se envían.')}
+  </p>;
+}
 
 /** Resumen de la política. Distingue lo automático (si existe) de lo opcional, sin afirmar anonimato total. */
 function PolicyDetails({ kind, status }: { kind: TelemetryNoticeKind; status?: TelemetryStatus | null }) {
@@ -46,6 +63,7 @@ function PolicyDetails({ kind, status }: { kind: TelemetryNoticeKind; status?: T
     <p>{tr('Duovra calcula en tu equipo totales diarios de uso, rendimiento y estabilidad para mejorar la aplicación. No utiliza publicidad ni vende datos.')}</p>
     {kind === 'informative' && automatic.length > 0 && <p>{tr('Automáticas, tras este aviso: {list}.', { list: metricList(automatic) })}</p>}
     {optional.length > 0 && <p>{tr('Opcionales, solo si las aceptas: {list}.', { list: metricList(optional) })}</p>}
+    <SystemMetricsUnavailable metrics={[...automatic, ...optional]} />
     <p>{tr('Los envíos no llevan ningún identificador de instalación, usuario ni equipo, ni la hora: solo totales por día y un código aleatorio propio de cada envío para no contarlo dos veces.')}</p>
     <p>{tr('Nunca se envían conversaciones, prompts, respuestas, código, archivos, rutas, proyectos, credenciales, identidad, ubicación ni comandos.')}</p>
     <p>{tr('Los datos se reciben en Cloudflare (Workers y D1). Tu dirección IP interviene en la conexión y se usa brevemente para frenar abusos, pero no se guarda ni forma parte de las estadísticas.')}</p>
@@ -247,6 +265,7 @@ export function TelemetryPrivacyCard() {
           <p className="telemetry-control-state" role="status">{telemetryStateLabel(status, 'consent')}</p>
           {/* Lo que se acepta, a la vista junto al botón (consentimiento informado). */}
           <p className="telemetry-control-list">{tr('Solo si las aceptas: {list}.', { list: metricList(consent) })}</p>
+          <SystemMetricsUnavailable metrics={consent} />
         </div>
         {consentEnabled
           ? <button className="btn" type="button" disabled={busy || !canWithdraw} onClick={() => void run(() => setTelemetryConsent(false))}>{tr('Retirar consentimiento')}</button>

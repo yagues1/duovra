@@ -5,6 +5,8 @@ import {
   AUTO_COMPACT_MAX_TOKENS,
   AUTO_COMPACT_MIN_TOKENS,
   AUTO_COMPACT_THRESHOLD_KEY,
+  contextNearlyFull,
+  CONTEXT_WARN_PERCENT,
   liveContext,
   memoryRequestText,
   normalizeAutoCompactThreshold,
@@ -128,5 +130,17 @@ describe('umbral de compactación automática (1.0.19)', () => {
       [AUTO_COMPACT_ENABLED_KEY]: true,
       [AUTO_COMPACT_THRESHOLD_KEY]: 200_000,
     })).toEqual({ enabled: true, thresholdTokens: 200_000 });
+  });
+});
+
+describe('aviso preventivo de contexto (1.0.26)', () => {
+  it('avisa desde el 80 % y nunca sin un dato fiable', () => {
+    expect(CONTEXT_WARN_PERCENT).toBe(80);
+    expect(contextNearlyFull(79.9)).toBe(false);
+    expect(contextNearlyFull(80)).toBe(true);
+    expect(contextNearlyFull(100)).toBe(true);
+    expect(contextNearlyFull(null)).toBe(false);
+    expect(contextNearlyFull(undefined)).toBe(false);
+    expect(contextNearlyFull(Number.NaN)).toBe(false);
   });
 });

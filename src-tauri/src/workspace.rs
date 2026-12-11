@@ -15,6 +15,9 @@ const MAX_DIFF: usize = 512 * 1024;
 const MAX_NEW_DIFF_LINES: usize = 6_000;
 const MAX_ENTRIES: usize = 2_000;
 const SCAN_BUDGET: usize = 25_000;
+/// Entradas que se recorren como máximo para localizar los nombres de un hardlink en Unix.
+#[cfg(unix)]
+const LINK_SCAN_BUDGET: usize = 200_000;
 const IGNORED: &[&str] = &[".git", "node_modules", "target", ".next", ".venv", "dist"];
 
 pub struct Workspace(PathBuf, PathBuf);
@@ -155,8 +158,7 @@ impl Workspace {
             }
             // DUO-SEC-0008: la identidad del archivo (ruta final y nombres de sus hardlinks) también
             // debe quedar dentro del proyecto antes de pasar la referencia al agente.
-            #[cfg(windows)]
-            workspace.check_handle(&File::open(&full)?).with_context(|| format!("Referencia fuera del proyecto: {path}"))?;
+            workspace.open_checked(&full).with_context(|| format!("Referencia fuera del proyecto: {path}"))?;
             let name = relative.file_name().and_then(|n| n.to_str()).context("Nombre de archivo inválido")?;
             Ok(serde_json::json!({ "path": slash(&relative), "name": name, "image": false, "projectReference": true }))
         }).collect()
@@ -168,10 +170,8 @@ impl Workspace {
         if !fs::metadata(&path)?.is_file() {
             bail!("La ruta no corresponde a un archivo regular");
         }
-        let mut file = File::open(&path)?;
-        // En Windows valida la ruta final del descriptor, también si cambió un enlace al abrir.
-        #[cfg(windows)]
-        self.check_handle(&file)?;
+        // Valida la ruta final del descriptor, también si cambió un enlace al abrir.
+        let mut file = self.open_checked(&path)?;
         let meta = file.metadata()?;
         if !meta.is_file() {
             bail!("La ruta no corresponde a un archivo regular");
@@ -207,8 +207,26 @@ impl Workspace {
         Ok(Some(Document { path, relative: slash(&relative), revision, size, truncated: size > MAX_FILE as u64, binary, content, image }))
     }
 
+    /// Abre un archivo ya resuelto y valida el descriptor (DUO-SEC-0008): ruta final dentro de la
+    /// raíz autorizada y, si el archivo tiene varios nombres, todos dentro del proyecto.
+    fn open_checked(&self, path: &Path) -> Result<File> {
+        #[cfg(windows)]
+        let file = File::open(path)?;
+        // `O_NOFOLLOW`: si el último componente pasó a ser un enlace simbólico tras resolverlo, la
+        // apertura falla (`ELOOP`) en lugar de seguirlo.
+        #[cfg(unix)]
+        let file = {
+            use std::os::unix::fs::OpenOptionsExt;
+            fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC).open(path)
+                .context("No se pudo abrir el archivo (¿es un enlace?)")?
+        };
+        #[cfg(any(windows, unix))]
+        self.check_handle(&file, path)?;
+        Ok(file)
+    }
+
     #[cfg(windows)]
-    fn check_handle(&self, file: &File) -> Result<()> {
+    fn check_handle(&self, file: &File, _expected: &Path) -> Result<()> {
         use std::{ffi::OsString, os::windows::{ffi::OsStringExt, io::AsRawHandle}};
         #[link(name = "kernel32")]
         extern "system" {
@@ -248,6 +266,53 @@ impl Workspace {
             }
         }
         if links::info(&File::open(final_path)?)?.identity != info.identity {
+            bail!("El archivo cambió durante la comprobación");
+        }
+        Ok(())
+    }
+
+    /// Unix: ruta real del descriptor (`F_GETPATH` en macOS, `/proc/self/fd/<fd>` en Linux) frente a
+    /// la raíz autorizada. Si el sistema no la expone, se exige que el descriptor sea el mismo inodo
+    /// que la ruta canónica ya validada.
+    #[cfg(unix)]
+    fn check_handle(&self, file: &File, expected: &Path) -> Result<()> {
+        use std::os::unix::fs::MetadataExt;
+        let opened = file.metadata()?;
+        // Primero los nombres: con varios, `F_GETPATH` puede devolver cualquiera de ellos.
+        self.check_links(file, &opened)?;
+        match unix_links::fd_path(file) {
+            Some(path) => {
+                let relative = path.strip_prefix(&self.0).context("La ruta está fuera del proyecto")?;
+                self.relative(&slash(relative), false)?;
+            }
+            None => {
+                let current = fs::symlink_metadata(expected).context("No se pudo verificar la ruta abierta")?;
+                if (current.dev(), current.ino()) != (opened.dev(), opened.ino()) {
+                    bail!("El archivo cambió durante la comprobación");
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// DUO-SEC-0008 en Unix: con `st_nlink > 1` el mismo inodo tiene otros nombres que el descriptor
+    /// no revela. Misma política que en Windows: se admite solo si todos sus nombres están dentro del
+    /// proyecto. Se buscan recorriendo la raíz (sin seguir enlaces y con un límite); si no aparecen
+    /// todos, o el recorrido se agota, se rechaza. Después se revalida la identidad del descriptor.
+    #[cfg(unix)]
+    fn check_links(&self, file: &File, opened: &Metadata) -> Result<()> {
+        use std::os::unix::fs::MetadataExt;
+        let links = opened.nlink();
+        if links <= 1 {
+            return Ok(());
+        }
+        let identity = (opened.dev(), opened.ino());
+        let found = unix_links::count_names(&self.0, identity, links, LINK_SCAN_BUDGET);
+        if found < links {
+            bail!("El archivo tiene otro nombre fuera del proyecto (hardlink)");
+        }
+        let again = file.metadata()?;
+        if (again.dev(), again.ino(), again.nlink()) != (identity.0, identity.1, links) {
             bail!("El archivo cambió durante la comprobación");
         }
         Ok(())
@@ -609,6 +674,70 @@ mod links {
     }
 }
 
+/// Ruta del descriptor y nombres de un inodo en Unix (DUO-SEC-0008).
+#[cfg(unix)]
+mod unix_links {
+    use std::{fs::File, os::unix::fs::MetadataExt, path::{Path, PathBuf}};
+
+    /// Ruta real del descriptor abierto, según el núcleo.
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    pub fn fd_path(file: &File) -> Option<PathBuf> {
+        use std::{ffi::OsStr, os::unix::{ffi::OsStrExt, io::AsRawFd}};
+        let mut buffer = vec![0u8; libc::PATH_MAX as usize + 1];
+        // SAFETY: `F_GETPATH` escribe como mucho `MAXPATHLEN` bytes terminados en nulo en el búfer.
+        if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETPATH, buffer.as_mut_ptr()) } == -1 {
+            return None;
+        }
+        let end = buffer.iter().position(|&b| b == 0)?;
+        Some(PathBuf::from(OsStr::from_bytes(&buffer[..end])))
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    pub fn fd_path(file: &File) -> Option<PathBuf> {
+        use std::os::unix::io::AsRawFd;
+        let path = std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd())).ok()?;
+        // Un archivo borrado tras abrirlo no tiene una ruta comprobable.
+        let deleted = path.to_string_lossy().ends_with(" (deleted)");
+        if path.is_absolute() && !deleted { Some(path) } else { None }
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "linux", target_os = "android")))]
+    pub fn fd_path(_file: &File) -> Option<PathBuf> {
+        None
+    }
+
+    /// Cuenta los nombres de `identity` (dispositivo, inodo) bajo `root` sin seguir enlaces ni salir
+    /// del dispositivo. Se detiene al encontrar `wanted` nombres o al agotar `budget` entradas.
+    pub fn count_names(root: &Path, identity: (u64, u64), wanted: u64, budget: usize) -> u64 {
+        let mut pending = vec![root.to_path_buf()];
+        let mut remaining = budget;
+        let mut found = 0;
+        while let Some(dir) = pending.pop() {
+            let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+            for entry in entries.flatten() {
+                if remaining == 0 {
+                    return found;
+                }
+                remaining -= 1;
+                // `DirEntry::metadata` no sigue enlaces simbólicos en Unix.
+                let Ok(meta) = entry.metadata() else { continue };
+                if meta.dev() != identity.0 {
+                    continue;
+                }
+                if meta.is_dir() {
+                    pending.push(entry.path());
+                } else if meta.is_file() && meta.ino() == identity.1 {
+                    found += 1;
+                    if found >= wanted {
+                        return found;
+                    }
+                }
+            }
+        }
+        found
+    }
+}
+
 struct GitOutput {
     code: Option<i32>,
     data: Vec<u8>,
@@ -771,6 +900,55 @@ mod tests {
         // Un archivo normal no cambia de comportamiento.
         fs::write(fixture.0.join("normal.txt"), "normal").unwrap();
         assert_eq!(ws.read_if_changed("normal.txt", None).unwrap().unwrap().content, "normal");
+        assert_eq!(fs::read_to_string(&sentinel).unwrap(), "fuera", "el centinela no se modifica");
+    }
+
+    /// DUO-SEC-0008 en Unix (1.0.26): enlaces simbólicos (archivo y carpeta) y hardlinks hacia fuera
+    /// de la raíz no se leen ni se referencian; los hardlinks internos y los archivos normales sí.
+    #[cfg(unix)]
+    #[test]
+    fn unix_enlaces_y_hardlinks_fuera_de_la_raiz_se_rechazan() {
+        use std::os::unix::fs::symlink;
+        let fixture = Fixture::new();
+        let outside = Fixture::new();
+        let ws = fixture.workspace();
+        let root = fixture.0.to_str().unwrap();
+        let sentinel = outside.0.join("centinela.txt");
+        fs::write(&sentinel, "fuera").unwrap();
+
+        // Enlace simbólico a un archivo externo: ni lectura, ni referencia, ni apertura directa.
+        symlink(&sentinel, fixture.0.join("enlace.txt")).unwrap();
+        assert!(ws.read_if_changed("enlace.txt", None).is_err());
+        assert!(Workspace::references(root, r#"@"enlace.txt""#).is_err());
+        assert!(ws.open_checked(&fixture.0.join("enlace.txt")).is_err(), "O_NOFOLLOW rechaza el último componente");
+
+        // Carpeta enlazada hacia fuera: no se lista ni se atraviesa.
+        symlink(&outside.0, fixture.0.join("carpeta")).unwrap();
+        assert!(ws.read_if_changed("carpeta/centinela.txt", None).is_err());
+        assert!(ws.list("carpeta").is_err());
+        let top: Vec<_> = ws.list("").unwrap().entries.into_iter().map(|e| e.name).collect();
+        assert!(!top.contains(&"enlace.txt".to_owned()) && !top.contains(&"carpeta".to_owned()), "{top:?}");
+
+        // Hardlink hacia un archivo externo (st_nlink = 2, un nombre fuera).
+        fs::hard_link(&sentinel, fixture.0.join("duro.txt")).unwrap();
+        let error = ws.read_if_changed("duro.txt", None).err().expect("el hardlink externo se rechaza");
+        assert!(format!("{error:#}").contains("hardlink"), "{error:#}");
+        assert!(Workspace::references(root, r#"@"duro.txt""#).is_err());
+
+        // Hardlink interno: todos sus nombres dentro del proyecto.
+        fs::create_dir(fixture.0.join("src")).unwrap();
+        fs::write(fixture.0.join("src/original.txt"), "dentro").unwrap();
+        fs::hard_link(fixture.0.join("src/original.txt"), fixture.0.join("copia.txt")).unwrap();
+        assert_eq!(ws.read_if_changed("copia.txt", None).unwrap().unwrap().content, "dentro");
+        assert_eq!(Workspace::references(root, r#"@"copia.txt""#).unwrap().len(), 1);
+
+        // Archivo normal: la ruta real del descriptor está dentro de la raíz canónica.
+        fs::write(fixture.0.join("normal.txt"), "normal").unwrap();
+        assert_eq!(ws.read_if_changed("normal.txt", None).unwrap().unwrap().content, "normal");
+        let file = ws.open_checked(&ws.0.join("normal.txt")).unwrap();
+        if let Some(path) = unix_links::fd_path(&file) {
+            assert!(path.starts_with(&ws.0), "{path:?} fuera de {:?}", ws.0);
+        }
         assert_eq!(fs::read_to_string(&sentinel).unwrap(), "fuera", "el centinela no se modifica");
     }
 

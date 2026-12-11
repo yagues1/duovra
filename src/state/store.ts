@@ -12,6 +12,7 @@ import type { WidgetView } from '../lib/widgets/view';
 import { confirmBackgroundNavigation } from './backgroundNavigation';
 import { restoreNoticeText } from '../lib/backups';
 import { approvalNoticeKey, finishedKind, isConversationInView, runNoticeKey, type NativeNotice } from '../lib/nativeNotices';
+import { playChime, shouldChime, type ChimeKind } from '../lib/chime';
 import type { BackgroundSelection } from '../lib/background';
 import { permissionsFor, type Permissions } from '../lib/permissions';
 import type { Answer, Interaction, PlanAction, PlanInteraction, QuestionInteraction, WorkMode } from '../lib/interactions';
@@ -1678,6 +1679,7 @@ export const useStore = create<State>((set, get) => ({
         if (!isViewing(state, ev.conversationId)) {
           notifyNativeOutOfView(state, { kind: 'approval', key: approvalNoticeKey(ev.approvalId), conversationId: ev.conversationId, agent: run.agent });
         }
+        chimeInBackground(state, 'approval', approvalNoticeKey(ev.approvalId));
         return;
       }
       case 'approvalResolved': {
@@ -1805,6 +1807,13 @@ function notifyFinished(state: State, conversationId: string, status: string, ru
       .catch(() => undefined);
   }
   if (!visible) notifyNativeOutOfView(state, { kind, key: runNoticeKey(runId, kind), conversationId, agent });
+  chimeInBackground(state, kind, runNoticeKey(runId, kind));
+}
+
+/** Tono breve opcional (1.0.26) si la ventana de Duovra no tiene el foco; una vez por evento. */
+function chimeInBackground(state: State, kind: ChimeKind, key: string) {
+  const focused = typeof document === 'undefined' || document.hasFocus();
+  if (shouldChime(state.settings, focused, key)) playChime(kind);
 }
 
 /**

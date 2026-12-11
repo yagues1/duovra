@@ -65,6 +65,8 @@ import { forceQuotaRefresh } from '../../state/quotaAuto';
 import { STOP_SERVER_SETTING } from '../livepreview/serverPolicy';
 import { ShortcutList } from './ShortcutSettings';
 import { TelemetryPrivacyCard } from './TelemetryPrivacy';
+import { SnippetSettings } from './SnippetSettings';
+import { playChime, SOUND_SETTING } from '../../lib/chime';
 
 const REPO = 'https://github.com/yagues1/duovra';
 
@@ -1130,6 +1132,7 @@ function AgentsSection() {
           ]} />
         </Field>
       </Card>
+      <SnippetSettings />
       <TaskNotices />
       <Card title="Worktrees">
         <Field label={tr('Ubicación de los worktrees')} hint={worktreeDir
@@ -1218,6 +1221,7 @@ function TaskNotices() {
   const [toast, setToast] = useSetting('notify.taskToast', true);
   const [attention, setAttention] = useSetting('notify.taskAttention', true);
   const [native, setNative] = useSetting('notify.native', true);
+  const [sound, setSound] = useSetting(SOUND_SETTING, false);
   return (
     <>
       <Card title={tr('Avisos de tareas')}>
@@ -1229,6 +1233,13 @@ function TaskNotices() {
         </Field>
         <Field label={tr('Notificaciones de Windows')} hint={tr('Aviso del sistema cuando un agente termina, falla o necesita tu autorización mientras miras otra conversación. Pulsarlo abre esa conversación. No incluye prompts ni respuestas, y Windows puede silenciarlas desde su configuración.')}>
           <Switch label={tr('Notificaciones de Windows')} checked={native} onChange={setNative} />
+        </Field>
+        <Field label={tr('Aviso sonoro')} hint={tr('Un tono breve cuando un agente termina o pide tu autorización mientras Duovra está en segundo plano. Se genera en la propia aplicación, sin archivos de audio.')}>
+          <div className="flex items-center gap-2">
+            <button type="button" className="btn" onClick={() => playChime('finished')}>{tr('Probar')}</button>
+            {/* Activarlo es un gesto del usuario: el contexto de audio queda desbloqueado y se oye el tono. */}
+            <Switch label={tr('Aviso sonoro')} checked={sound} onChange={(on) => { setSound(on); if (on) playChime('finished'); }} />
+          </div>
         </Field>
       </Card>
     </>

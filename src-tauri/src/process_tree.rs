@@ -593,6 +593,55 @@ mod unix_tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// Equivalente Unix de `liberar_un_proceso_vivo_o_agotar_el_tiempo_termina_el_arbol`: si el futuro
+    /// de `output` se abandona por un tiempo límite, `killpg` termina también al nieto.
+    #[test]
+    fn agotar_el_tiempo_termina_el_grupo_completo() {
+        let dir = fixture();
+        let marker = dir.join("nieto.txt");
+        runtime().block_on(async {
+            let mut command = sh(&format!("(sleep 2; echo hecho > '{}') & sleep 60", marker.display()));
+            let result = tokio::time::timeout(Duration::from_millis(500), output(&mut command)).await;
+            assert!(result.is_err(), "el proceso de prueba no termina solo");
+            tokio::time::sleep(Duration::from_millis(3500)).await;
+        });
+        assert!(!marker.exists(), "el tiempo límite termina también al nieto");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Un grupo que ignora `SIGTERM` (la disposición se hereda en `exec`) recibe `SIGKILL` pasado el
+    /// margen: ningún miembro sobrevive a la cancelación.
+    #[test]
+    fn un_grupo_que_ignora_sigterm_recibe_sigkill() {
+        let dir = fixture();
+        let marker = dir.join("nieto.txt");
+        runtime().block_on(async {
+            let mut child = spawn(&mut sh(&format!("trap '' TERM; (sleep 3; echo hecho > '{}') & sleep 60", marker.display()))).unwrap();
+            let pgid = child.id().unwrap() as i32;
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            child.kill().await.unwrap();
+            for _ in 0..100 {
+                if !group::alive(pgid) { break; }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            assert!(!group::alive(pgid), "el grupo debe quedar vacío tras SIGKILL");
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+        });
+        assert!(!marker.exists(), "el nieto que ignora SIGTERM tampoco sobrevive");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn una_salida_natural_conserva_la_salida_estandar() {
+        runtime().block_on(async {
+            let mut command = sh("echo listo");
+            command.stdout(Stdio::piped());
+            let out = output(&mut command).await.unwrap();
+            assert!(out.status.success());
+            assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "listo");
+        });
+    }
+
     #[test]
     fn el_sondeo_contenido_funciona_y_su_terminador_detiene_el_grupo() {
         runtime().block_on(async {

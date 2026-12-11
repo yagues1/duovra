@@ -1,0 +1,93 @@
+// Ajustes → Agentes y sesiones → Snippets (1.0.26): crear, editar y eliminar plantillas del compositor.
+import { Pencil, Plus, Trash2 } from 'lucide-react';
+import { useId, useMemo, useState } from 'react';
+import { useStore } from '../../state/store';
+import {
+  CURSOR_MARK, MAX_BODY, MAX_DESCRIPTION, MAX_TRIGGER, newSnippetId, normalizeTrigger, parseSnippets, snippetPreview,
+  snippetProblem, SNIPPETS_SETTING, type Snippet,
+} from '../../lib/snippets';
+import { Card } from '../ui/Controls';
+import { confirmDialog } from '../ui/Dialog';
+import { tr } from '../../i18n';
+
+type Draft = { id?: string; trigger: string; description: string; body: string };
+const EMPTY: Draft = { trigger: '', description: '', body: '' };
+
+export function SnippetSettings() {
+  const stored = useStore((s) => s.settings[SNIPPETS_SETTING]);
+  const setSetting = useStore((s) => s.setSetting);
+  const snippets = useMemo(() => parseSnippets(stored), [stored]);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const id = useId();
+
+  const save = (next: Snippet[]) => void setSetting(SNIPPETS_SETTING, next);
+  const submit = () => {
+    if (!draft) return;
+    const issue = snippetProblem(draft, snippets, draft.id);
+    if (issue) { setProblem(issue); return; }
+    const snippet: Snippet = {
+      id: draft.id ?? newSnippetId(), trigger: normalizeTrigger(draft.trigger),
+      description: draft.description.trim().slice(0, MAX_DESCRIPTION), body: draft.body,
+    };
+    save(draft.id ? snippets.map((s) => (s.id === draft.id ? snippet : s)) : [...snippets, snippet]);
+    setDraft(null);
+    setProblem(null);
+  };
+  const remove = async (snippet: Snippet) => {
+    const ok = await confirmDialog({
+      title: tr('¿Eliminar /{trigger}?', { trigger: snippet.trigger }),
+      body: tr('El snippet dejará de aparecer en el compositor. Los mensajes ya enviados no cambian.'),
+      confirmLabel: tr('Eliminar'), danger: true,
+    });
+    if (ok) save(snippets.filter((s) => s.id !== snippet.id));
+  };
+  const edit = (next: Partial<Draft>) => { setDraft((d) => (d ? { ...d, ...next } : d)); setProblem(null); };
+
+  return (
+    <Card title={tr('Snippets')} description={tr('Plantillas que insertas escribiendo /disparador en el compositor. Solo insertan texto: nunca envían nada. Usa {mark} para colocar el cursor tras expandir.', { mark: CURSOR_MARK })}
+      actions={!draft && <button type="button" className="btn" onClick={() => { setDraft(EMPTY); setProblem(null); }}><Plus size={13} aria-hidden />{tr('Nuevo snippet')}</button>}>
+      {snippets.length === 0 && !draft && <p className="settings-card-sub text-[12.5px] faint">{tr('Todavía no tienes snippets.')}</p>}
+      {snippets.length > 0 && <ul className="snippet-list">
+        {snippets.map((snippet) => (
+          <li key={snippet.id} className="snippet-row" data-editing={draft?.id === snippet.id || undefined}>
+            <div className="snippet-text">
+              <code>/{snippet.trigger}</code>
+              <span>{snippet.description || snippetPreview(snippet.body)}</span>
+            </div>
+            <button type="button" className="btn-icon" aria-label={tr('Editar /{trigger}', { trigger: snippet.trigger })} data-tip={tr('Editar')}
+              onClick={() => { setDraft({ ...snippet }); setProblem(null); }}><Pencil size={14} aria-hidden /></button>
+            <button type="button" className="btn-icon" aria-label={tr('Eliminar /{trigger}', { trigger: snippet.trigger })} data-tip={tr('Eliminar')}
+              onClick={() => void remove(snippet)}><Trash2 size={14} aria-hidden /></button>
+          </li>
+        ))}
+      </ul>}
+      {draft && <form className="snippet-form" aria-label={draft.id ? tr('Editar snippet') : tr('Nuevo snippet')}
+        onSubmit={(event) => { event.preventDefault(); submit(); }}>
+        <div className="snippet-form-row">
+          <label htmlFor={id + '-trigger'}>{tr('Disparador')}</label>
+          <div className="snippet-trigger">
+            <span aria-hidden>/</span>
+            <input id={id + '-trigger'} className="input" autoFocus required maxLength={MAX_TRIGGER + 1} value={draft.trigger}
+              placeholder={tr('revision')} spellCheck={false} autoComplete="off" onChange={(e) => edit({ trigger: e.target.value })} />
+          </div>
+        </div>
+        <div className="snippet-form-row">
+          <label htmlFor={id + '-description'}>{tr('Descripción breve')}</label>
+          <input id={id + '-description'} className="input" maxLength={MAX_DESCRIPTION} value={draft.description}
+            placeholder={tr('Opcional')} onChange={(e) => edit({ description: e.target.value })} />
+        </div>
+        <div className="snippet-form-row">
+          <label htmlFor={id + '-body'}>{tr('Texto a insertar')}</label>
+          <textarea id={id + '-body'} className="input snippet-body selectable" rows={5} maxLength={MAX_BODY} value={draft.body}
+            placeholder={tr('Revisa los cambios de {mark} y señala riesgos.', { mark: CURSOR_MARK })} onChange={(e) => edit({ body: e.target.value })} />
+        </div>
+        {problem && <p className="snippet-problem" role="alert">{problem}</p>}
+        <div className="flex justify-end gap-2">
+          <button type="button" className="btn" onClick={() => { setDraft(null); setProblem(null); }}>{tr('Cancelar')}</button>
+          <button type="submit" className="btn btn-primary">{tr('Guardar')}</button>
+        </div>
+      </form>}
+    </Card>
+  );
+}
