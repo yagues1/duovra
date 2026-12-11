@@ -2,6 +2,28 @@
 
 All notable changes to Duovra are documented here. Older entries keep their original language.
 
+## 1.0.26
+
+**Flow**
+
+### Español
+
+- **Salto rápido desde la paleta de comandos.** Al abrir la paleta, sin escribir nada, aparecen tus conversaciones recientes. También puedes saltar a cualquier worktree del proyecto y buscarlo por el nombre de su rama.
+- **Snippets en el compositor.** Crea plantillas propias en Ajustes → Agentes y sesiones → Snippets e insértalas escribiendo /disparador, también a mitad del texto. Usa $CURSOR para indicar dónde queda el cursor. Los snippets solo insertan texto: nunca envían nada.
+- **Aviso antes de llenar el contexto.** Cuando la ventana de contexto de un agente llega al 80 % o más, el compositor lo indica y te permite compactarla en un clic con el mecanismo nativo del agente, que consume uso de tu cuenta.
+- **Aviso sonoro opcional.** Si lo activas en Ajustes → Agentes y sesiones → Avisos de tareas, Duovra emite un tono breve cuando un agente termina o pide tu autorización mientras la app está en segundo plano. Está desactivado por defecto y no usa archivos de audio.
+- **Limpieza de worktrees.** Revisa de una vez los worktrees del proyecto y elimina los que están limpios o ya fusionados, con doble confirmación. Los que tienen cambios, archivos sin seguimiento o turnos activos se conservan, y las conversaciones mantienen su historial.
+- **macOS y Linux, más seguros.** El acceso a archivos del proyecto en macOS y Linux aplica las mismas protecciones que en Windows frente a enlaces simbólicos y enlaces duros que apuntan fuera de la carpeta, y el espacio libre de los worktrees se mide también en estos sistemas. La memoria RAM y la CPU solo se miden en Windows; en macOS y Linux, Ajustes indica que no están disponibles y no se recogen ni se envían.
+
+### English
+
+- **Quick jumps from the command palette.** When you open the palette, your recent conversations appear before you type anything. You can also jump to any worktree in the project and find it by its branch name.
+- **Snippets in the composer.** Create your own templates in Settings → Agents and sessions → Snippets and insert them by typing /trigger, even in the middle of your text. Use $CURSOR to mark where the cursor should land. Snippets only insert text and never send anything.
+- **A heads-up before the context fills up.** When an agent’s context window reaches 80% or more, the composer shows it and lets you compact it in one click with the agent’s native mechanism, which uses your account’s usage.
+- **Optional sound alert.** If you turn it on in Settings → Agents and sessions → Task notifications, Duovra plays a short tone when an agent finishes or asks for your approval while the app is in the background. It is off by default and uses no audio files.
+- **Worktree cleanup.** Review the project’s worktrees at once and delete the clean or already merged ones, with a double confirmation. Worktrees with changes, untracked files or active turns are kept, and conversations keep their history.
+- **Safer on macOS and Linux.** File access in the project on macOS and Linux applies the same protections as on Windows against symbolic and hard links pointing outside the folder, and worktree free space is now measured on these systems too. RAM and CPU are only measured on Windows; on macOS and Linux, Settings shows them as unavailable and they are not collected or sent.
+
 ## 1.0.25
 
 **Three systems**
