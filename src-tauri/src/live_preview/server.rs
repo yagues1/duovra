@@ -30,6 +30,8 @@ pub struct ServerView {
     pub urls: Vec<String>,
     /// Contador monótono de líneas recibidas (DUO-AUD-0045): cambia aunque el búfer esté lleno.
     pub revision: u64,
+    /// Puerto asignado al espacio (1.0.27), inyectado como `DUOVRA_PORT` y `PORT`.
+    pub port: Option<u16>,
 }
 
 struct Proc {
@@ -121,11 +123,61 @@ mod job {
     }
 }
 
+/// Primer y último puerto del intervalo de Duovra: fuera de los puertos efímeros de Windows y macOS
+/// (49152+) y de Linux (32768+), y lejos de los habituales de desarrollo (3000, 5173, 8080…).
+pub const PORT_BASE: u16 = 20_000;
+pub const PORT_SPAN: u16 = 10_000;
+
+/// Puerto estable y determinista de un espacio (proyecto o worktree): FNV-1a de 32 bits de su id
+/// sobre el intervalo de Duovra. `serverCandidates.ts` usa la misma fórmula (`assignedPort`).
+pub fn assigned_port(space: &str) -> u16 {
+    let mut hash: u32 = 0x811c_9dc5;
+    for byte in space.as_bytes() {
+        hash ^= u32::from(*byte);
+        hash = hash.wrapping_mul(0x0100_0193);
+    }
+    PORT_BASE + (hash % u32::from(PORT_SPAN)) as u16
+}
+
+/// `preferred` si nadie lo usa; si no, el siguiente del intervalo (con vuelta al principio).
+pub fn free_port(preferred: u16, taken: &[u16]) -> u16 {
+    let mut port = preferred;
+    for _ in 0..PORT_SPAN {
+        if !taken.contains(&port) {
+            return port;
+        }
+        port = if port + 1 >= PORT_BASE + PORT_SPAN { PORT_BASE } else { port + 1 };
+    }
+    preferred
+}
+
+/// Lanzador multiplataforma de los comandos del usuario (servidor de Live Preview y scripts de
+/// worktrees): `cmd /D /S /C` en Windows y `/bin/sh -c` en un grupo de procesos propio en macOS/Linux.
+pub(crate) fn shell_command(command: &str) -> tokio::process::Command {
+    #[cfg(windows)]
+    {
+        let mut cmd = tokio::process::Command::new("cmd");
+        cmd.arg("/D").arg("/S").arg("/C");
+        // DUO-AUD-0091: `cmd` no interpreta el escapado `\"` de las reglas de argumentos de Windows;
+        // con /S retira solo el primer y el último carácter de comilla y ejecuta el resto literal.
+        cmd.raw_arg(format!("\"{command}\""));
+        cmd
+    }
+    // macOS/Linux: `sh -c` en un grupo de procesos propio (PGID = PID del shell), con el PATH del
+    // shell de inicio de sesión para encontrar `npm`, `pnpm` o `node` (nvm, Homebrew…).
+    #[cfg(unix)]
+    {
+        let mut cmd = tokio::process::Command::new("/bin/sh");
+        cmd.arg("-c").arg(command).process_group(0).env("PATH", crate::detect::child_path());
+        cmd
+    }
+}
+
 fn now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
-fn strip_ansi(line: &str) -> String {
+pub(crate) fn strip_ansi(line: &str) -> String {
     let mut out = String::with_capacity(line.len());
     let mut chars = line.chars().peekable();
     while let Some(c) = chars.next() {
@@ -203,29 +255,25 @@ impl Servers {
             let mut procs = self.procs.lock();
             if procs.get(space).is_some_and(|p| Arc::ptr_eq(p, &proc)) { procs.remove(space); }
         };
-        #[cfg(windows)]
-        let mut cmd = {
-            let mut cmd = tokio::process::Command::new("cmd");
-            cmd.arg("/D").arg("/S").arg("/C");
-            // DUO-AUD-0091: `cmd` no interpreta el escapado `\"` de las reglas de argumentos de Windows;
-            // con /S retira solo el primer y el último carácter de comilla y ejecuta el resto literal.
-            cmd.raw_arg(format!("\"{command}\""));
-            cmd
+        // 1.0.27: puerto estable del espacio; si otro servidor propio en marcha ya lo usa, el siguiente libre.
+        let port = {
+            let procs = self.procs.lock();
+            let taken: Vec<u16> = procs.iter()
+                .filter(|(other, p)| other.as_str() != space && !Arc::ptr_eq(p, &proc))
+                .filter_map(|(_, p)| { let p = p.lock(); p.view.running.then_some(p.view.port).flatten() })
+                .collect();
+            free_port(assigned_port(space), &taken)
         };
-        // macOS/Linux: `sh -c` en un grupo de procesos propio (PGID = PID del shell), con el PATH del
-        // shell de inicio de sesión para encontrar `npm`, `pnpm` o `node` (nvm, Homebrew…).
-        #[cfg(unix)]
-        let mut cmd = {
-            let mut cmd = tokio::process::Command::new("/bin/sh");
-            cmd.arg("-c").arg(command).process_group(0).env("PATH", crate::detect::child_path());
-            cmd
-        };
+        proc.lock().view.port = Some(port);
+        let mut cmd = shell_command(command);
         cmd.current_dir(root)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .env("FORCE_COLOR", "0")
-            .env("BROWSER", "none");
+            .env("BROWSER", "none")
+            .env("DUOVRA_PORT", port.to_string())
+            .env("PORT", port.to_string());
         #[cfg(windows)]
         {
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -409,6 +457,44 @@ fn kill_tree(pid: u32, sync: bool) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 1.0.27: puerto estable por espacio dentro del intervalo de Duovra, igual que `assignedPort` de
+    /// `serverCandidates.ts` (mismos vectores en ambas pruebas).
+    #[test]
+    fn puerto_estable_por_espacio_y_sin_colisiones() {
+        assert_eq!(assigned_port(""), 26_261);
+        assert_eq!(assigned_port("proyecto-1"), assigned_port("proyecto-1"));
+        assert_eq!([assigned_port("a"), assigned_port("proyecto-1"), assigned_port("wt-feat")], [22_220, 28_360, 25_349]);
+        for space in ["a", "b", "proyecto", "0b9f6e2c-1111-4a7e-9a3c-000000000000"] {
+            assert!((PORT_BASE..PORT_BASE + PORT_SPAN).contains(&assigned_port(space)));
+        }
+        assert_eq!(free_port(25_000, &[]), 25_000);
+        assert_eq!(free_port(25_000, &[25_000, 25_001]), 25_002);
+        assert_eq!(free_port(29_999, &[29_999]), 20_000, "vuelve al principio del intervalo");
+    }
+
+    #[test]
+    fn dos_espacios_en_marcha_no_comparten_puerto() {
+        // En producción `start` corre dentro del runtime de Tauri (comando async); tokio lo exige en Unix.
+        let runtime = tauri::async_runtime::handle();
+        let _context = runtime.inner().enter();
+        let servers = Servers::default();
+        let dir = std::env::temp_dir().to_string_lossy().into_owned();
+        let noop: Arc<dyn Fn() + Send + Sync> = Arc::new(|| {});
+        #[cfg(windows)]
+        let wait = "ping -n 3 127.0.0.1 >NUL";
+        #[cfg(unix)]
+        let wait = "sleep 2";
+        let a = servers.start("a", &dir, wait, noop.clone()).unwrap();
+        assert_eq!(a.port, Some(assigned_port("a")));
+        // Se simula que otro espacio tiene asignado el mismo puerto.
+        servers.procs.lock().get("a").unwrap().lock().view.port = Some(assigned_port("b"));
+        let b = servers.start("b", &dir, wait, noop).unwrap();
+        assert_ne!(b.port, Some(assigned_port("b")));
+        assert_eq!(b.port, Some(free_port(assigned_port("b"), &[assigned_port("b")])));
+        let _ = servers.stop("a");
+        let _ = servers.stop("b");
+    }
 
     fn wait_until(mut ok: impl FnMut() -> bool, secs: u64) -> bool {
         let end = std::time::Instant::now() + std::time::Duration::from_secs(secs);

@@ -1,6 +1,7 @@
 import { ArrowLeft, AtSign, ChevronRight, ChevronsDownUp, Copy, Folder, FolderOpen, PanelRightOpen, Search, X } from 'lucide-react';
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { CopyButton, openFileTab } from '../chat/Markdown';
+import { setActiveFile } from '../../lib/activeFile';
 import { api, errorText, type GitEntry, type GitStatus, type WorkspaceDocument } from '../../lib/ipc';
 import { basename, langFromPath } from '../../lib/format';
 import { rootOf } from '../../lib/worktrees';
@@ -39,6 +40,8 @@ export function WorkspaceFiles({ active, projectId, git, refreshGit }: { active:
   const [query, setQuery] = useState('');
   const [onlyChanged, setOnlyChanged] = useState(false);
   const [peek, setPeek] = useState<string | null>(null);
+  // 1.0.27: el archivo abierto es el valor de `{file}` en los snippets de este espacio.
+  useEffect(() => { setActiveFile(projectId, peek); return () => setActiveFile(projectId, null); }, [projectId, peek]);
   const search = useRef<HTMLInputElement>(null);
   const changes = useMemo<Changes>(() => {
     const files = new Map<string, GitEntry>();

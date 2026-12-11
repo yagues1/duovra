@@ -6,7 +6,7 @@ import type { BackupSummary, RestoreNotice } from './backups';
 import type { NativeNotice } from './nativeNotices';
 import type { Permissions } from './permissions';
 import type { Answer, Interaction, PlanAction, WorkMode } from './interactions';
-import type { GitWorktree, Integration, RemovalCheck, Worktree, WorktreeCreateRequest, WorktreePreflight, WorktreeStatus } from './worktrees';
+import type { GitWorktree, HookReport, Integration, RemovalCheck, Worktree, WorktreeCreateRequest, WorktreePreflight, WorktreePrepareResult, WorktreeSetupInfo, WorktreeStatus } from './worktrees';
 import type {
   Account,
   AgentDetection,
@@ -84,6 +84,10 @@ export const api = {
     trackOperation(invoke<{ retired: boolean; directoryRemoved: boolean; branchRemoved: boolean; conversations: number; warning: string | null }>('worktree_remove', { id, deleteDir, deleteBranch }), 'worktrees', 'worktree'),
   worktreeRepair: (id: string, path: string) => trackOperation(invoke<Worktree>('worktree_repair', { id, path }), 'worktrees', 'worktree'),
   worktreeIntegration: (id: string) => invoke<Integration>('worktree_integration', { id }),
+  /** 1.0.27: archivos que se copian y scripts de setup/teardown del proyecto (ajustes locales). */
+  worktreeSetupConfig: (projectId: string) => invoke<WorktreeSetupInfo>('worktree_setup_config', { projectId }),
+  worktreePrepare: (id: string, runSetup: boolean) => invoke<WorktreePrepareResult>('worktree_prepare', { id, runSetup }),
+  worktreeTeardown: (id: string) => invoke<HookReport | null>('worktree_teardown', { id }),
   renameConversation: (id: string, title: string) => invoke<void>('rename_conversation', { id, title }),
   deleteConversation: (id: string) => invoke<void>('delete_conversation', { id }),
   listMessages: (conversationId: string) =>
@@ -156,6 +160,8 @@ export const api = {
   pickAttachments: (title: string) => invoke<string[]>('pick_attachments', { title }),
   /** Guarda una imagen pegada (base64) y devuelve su ruta, ya autorizada como adjunto. */
   savePastedImage: (data: string) => invoke<string>('save_pasted_image', { data }),
+  /** 1.0.27: guarda un pegado largo como `.txt` limpio y devuelve su ruta, ya autorizada como adjunto. */
+  savePastedText: (text: string) => invoke<string>('save_pasted_text', { text }),
   /** Editar y reenviar: descarta el mensaje del usuario y todo lo posterior. Devuelve cuántos se descartaron. */
   truncateConversation: (conversationId: string, messageId: string) =>
     invoke<number>('truncate_conversation', { conversationId, messageId }),

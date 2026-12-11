@@ -357,7 +357,7 @@ impl LivePreview {
 
     fn snapshot(&self, space: &str, preview: Option<&Preview>) -> Value {
         let server = self.servers.view(space).map(|s| json!({
-            "running": s.running, "urls": s.urls, "exitCode": s.exit_code, "command": s.command, "lineCount": s.lines.len(), "revision": s.revision,
+            "running": s.running, "urls": s.urls, "exitCode": s.exit_code, "command": s.command, "lineCount": s.lines.len(), "revision": s.revision, "port": s.port,
         }));
         let Some(p) = preview else { return json!({ "space": space, "alive": false, "serverOnly": true, "server": server }); };
         let d = p.data.lock();

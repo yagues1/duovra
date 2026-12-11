@@ -8,6 +8,7 @@ import { catalogModels, useStore } from '../../state/store';
 import { Mascot } from '../mascot/Mascot';
 import { confirmDialog } from '../ui/Dialog';
 import { tr } from '../../i18n';
+import { composerShortcutLabel } from '../../lib/shortcuts';
 import { trBackend } from '../../i18n/backend';
 import { useTargetCatalog } from '../../hooks/useAgentCatalog';
 import { permissionsFor, permissionSummary } from '../../lib/permissions';
@@ -221,6 +222,10 @@ export function QueueTray({ conversationId, queue, active, focusComposer }: {
           })}
         </ol>
         <div className="queue-footer">
+          {!!pending.length && <span className="queue-keys">
+            <span><kbd>{composerShortcutLabel('queueRecall')}</kbd> {tr('edita el último')}</span>
+            <span><kbd>{composerShortcutLabel('queuePromote')}</kbd> {tr('adelanta el primero')}</span>
+          </span>}
           {pause ? <button type="button" className="btn" disabled={working || pause === 'storage' || pending.some((row) => row.state === 'blocked' || row.state === 'review')}
             onClick={() => void resume()}>{tr('Reanudar cola')}</button>
             : <button type="button" className="btn" disabled={working} onClick={() => void change({ type: 'pause' }, tr('Cola pausada'))}>{tr('Pausar cola')}</button>}

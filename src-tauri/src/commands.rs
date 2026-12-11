@@ -563,7 +563,6 @@ pub fn save_pasted_image(app: AppHandle, grants: State<'_, crate::grants::Attach
     use base64::Engine;
     use std::hash::{Hash, Hasher};
     const MAX_BYTES: usize = 25 * 1024 * 1024;
-    const KEPT: usize = 40;
     if data.len() > MAX_BYTES / 3 * 4 + 4 {
         return Err("La imagen pegada es demasiado grande (máximo 25 MB).".into());
     }
@@ -572,29 +571,79 @@ pub fn save_pasted_image(app: AppHandle, grants: State<'_, crate::grants::Attach
     let mut png = std::io::Cursor::new(Vec::new());
     image.write_to(&mut png, image::ImageFormat::Png).map_err(e)?;
     let png = png.into_inner();
-    let dir = match crate::qa_isolation::current() {
-        Some(session) => session.root.join("cache/pasted"),
-        None => app.path().app_cache_dir().map_err(e)?.join("pasted"),
-    };
-    std::fs::create_dir_all(&dir).map_err(e)?;
+    let dir = pasted_dir(&app)?;
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     png.hash(&mut hasher);
     let path = dir.join(format!("captura-{:016x}.png", hasher.finish()));
     if !path.exists() {
         std::fs::write(&path, &png).map_err(e)?;
     }
-    // Retira las antiguas; un borrador que aún las cite mostrará «No encontrado».
-    if let Ok(entries) = std::fs::read_dir(&dir) {
+    prune_pasted(&dir, &path);
+    grants.0.grant([path.clone()]);
+    Ok(path.to_string_lossy().into_owned())
+}
+
+/// Pegado largo como adjunto de texto (1.0.27). Se limpia (saltos de línea `\n`, sin secuencias ANSI
+/// ni caracteres de control salvo el tabulador), se guarda como `.txt` en la misma caché que las
+/// capturas pegadas, con nombre por contenido, y queda autorizado como adjunto.
+#[tauri::command]
+pub fn save_pasted_text(app: AppHandle, grants: State<'_, crate::grants::Attachments>, text: String) -> Res<String> {
+    use std::hash::{Hash, Hasher};
+    const MAX_BYTES: usize = 16 * 1024 * 1024;
+    if text.len() > MAX_BYTES {
+        return Err("El texto pegado es demasiado grande (máximo 16 MB).".into());
+    }
+    let clean = clean_pasted_text(&text);
+    if clean.trim().is_empty() {
+        return Err("El texto pegado está vacío.".into());
+    }
+    let dir = pasted_dir(&app)?;
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    clean.hash(&mut hasher);
+    let path = dir.join(format!("pegado-{:016x}.txt", hasher.finish()));
+    if !path.exists() {
+        std::fs::write(&path, clean.as_bytes()).map_err(e)?;
+    }
+    prune_pasted(&dir, &path);
+    grants.0.grant([path.clone()]);
+    Ok(path.to_string_lossy().into_owned())
+}
+
+pub(crate) fn clean_pasted_text(text: &str) -> String {
+    let unified = text.replace("\r\n", "\n").replace('\r', "\n");
+    let mut out = String::with_capacity(unified.len() + 1);
+    for line in unified.split('\n') {
+        let line = crate::live_preview::server::strip_ansi(line);
+        out.extend(line.chars().filter(|c| *c == '\t' || !c.is_control()));
+        out.push('\n');
+    }
+    let trimmed = out.trim_end_matches('\n').len();
+    out.truncate(trimmed);
+    out.push('\n');
+    out
+}
+
+fn pasted_dir(app: &AppHandle) -> Res<PathBuf> {
+    let dir = match crate::qa_isolation::current() {
+        Some(session) => session.root.join("cache/pasted"),
+        None => app.path().app_cache_dir().map_err(e)?.join("pasted"),
+    };
+    std::fs::create_dir_all(&dir).map_err(e)?;
+    Ok(dir)
+}
+
+/// Conserva solo los pegados más recientes; un borrador que aún cite uno retirado mostrará «No encontrado».
+fn prune_pasted(dir: &std::path::Path, keep: &std::path::Path) {
+    const KEPT: usize = 40;
+    if let Ok(entries) = std::fs::read_dir(dir) {
         let mut files: Vec<(std::time::SystemTime, PathBuf)> = entries.flatten()
             .filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path())))
             .collect();
         files.sort_by(|a, b| b.0.cmp(&a.0));
         for (_, old) in files.iter().skip(KEPT) {
-            if *old != path { let _ = std::fs::remove_file(old); }
+            if old != keep { let _ = std::fs::remove_file(old); }
         }
     }
-    grants.0.grant([path.clone()]);
-    Ok(path.to_string_lossy().into_owned())
 }
 
 /// Editar y reenviar (1.0.23): descarta el mensaje del usuario y todo lo posterior. El reenvío lo hace la interfaz.
@@ -635,6 +684,15 @@ mod grant_tests {
         grants.0.grant([file.clone()]);
         assert!(account_dir(&grants, file.to_str().unwrap()).is_err(), "un archivo no es una carpeta");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// 1.0.27: un pegado largo se guarda limpio: saltos `\n`, sin ANSI ni caracteres de control
+    /// (salvo el tabulador) y con un único salto final.
+    #[test]
+    fn el_texto_pegado_se_guarda_limpio() {
+        let raw = "línea 1\r\n\u{1b}[31mrojo\u{1b}[0m\tcol\rfin\u{0}\u{7}\n\n\n";
+        assert_eq!(clean_pasted_text(raw), "línea 1\nrojo\tcol\nfin\n");
+        assert_eq!(clean_pasted_text("sin salto"), "sin salto\n");
     }
 
     #[test]
@@ -798,7 +856,11 @@ pub(crate) async fn remove_worktree(studio: &Studio, servers: &crate::live_previ
         }
         if delete_branch {
             let branch = worktree.branch.as_deref().ok_or("Este worktree no tiene una rama propia.")?;
-            match wt::delete_branch(&repo, branch).await {
+            let deleted = match (check.integrated, check.branch_tip.as_deref()) {
+                (Some(_), Some(tip)) => wt::delete_integrated_branch(&repo, branch, tip).await,
+                _ => wt::delete_branch(&repo, branch).await,
+            };
+            match deleted {
                 Ok(()) => branch_removed = true,
                 Err(err) if directory_removed => warning = Some(e(err)),
                 Err(err) => return Err(e(err)),
@@ -835,6 +897,72 @@ pub async fn worktree_integration(studio: S<'_>, id: String) -> Res<wt::Integrat
     let worktree = studio.db.get_worktree(&id).map_err(e)?;
     let repo = repo_for_project(&studio, &worktree.project_id).await?;
     wt::integration(&repo, &worktree.path).await.map_err(e)
+}
+
+// ---------- Preparación de worktrees (1.0.27) ----------
+
+use crate::worktree_setup as setup;
+
+fn setup_config(studio: &Studio, project_id: &str) -> setup::SetupConfig {
+    setup::SetupConfig::from_setting(studio.db.get_setting(&format!("{}{project_id}", setup::SETTING_PREFIX)))
+}
+
+/// Configuración guardada del proyecto, patrones de `.worktreeinclude` y efectivos.
+#[tauri::command]
+pub async fn worktree_setup_config(studio: S<'_>, project_id: String) -> Res<Value> {
+    let config = setup_config(&studio, &project_id);
+    let repo = repo_for_project(&studio, &project_id).await?;
+    let file_patterns = crate::workspace::Workspace::open(&repo.main.to_string_lossy())
+        .map(|main| setup::include_file_patterns(&main)).unwrap_or_default();
+    let effective = setup::effective_patterns(&config, &file_patterns);
+    Ok(json!({ "config": config, "filePatterns": file_patterns, "effective": effective,
+        "defaults": setup::DEFAULT_INCLUDE, "port": crate::live_preview::server::assigned_port(&project_id) }))
+}
+
+fn hook_progress(app: &AppHandle, worktree_id: &str, phase: &'static str) -> impl Fn(&str) + Send + Sync + 'static {
+    use tauri::Emitter;
+    let (app, id) = (app.clone(), worktree_id.to_owned());
+    move |line: &str| { let _ = app.emit("worktree-setup", json!({ "worktreeId": id, "phase": phase, "line": line })); }
+}
+
+/// Prepara un worktree recién creado: copia los archivos ignorados configurados desde el directorio
+/// principal y ejecuta el script de setup si existe y se pide. El progreso llega como `worktree-setup`.
+#[tauri::command]
+pub async fn worktree_prepare(app: AppHandle, studio: S<'_>, id: String, run_setup: bool) -> Res<Value> {
+    use tauri::Emitter;
+    let worktree = studio.db.get_worktree(&id).map_err(e)?;
+    let config = setup_config(&studio, &worktree.project_id);
+    let repo = repo_for_project(&studio, &worktree.project_id).await?;
+    if wt::same_path(&worktree.path, &repo.main.to_string_lossy()) {
+        return Err("Es el directorio principal del repositorio.".into());
+    }
+    let main = crate::workspace::Workspace::open(&repo.main.to_string_lossy()).map_err(e)?;
+    let target = crate::workspace::Workspace::open(&worktree.path).map_err(e)?;
+    let patterns = setup::effective_patterns(&config, &setup::include_file_patterns(&main));
+    let _ = app.emit("worktree-setup", json!({ "worktreeId": id, "phase": "copy", "line": null }));
+    let files = setup::candidates(&repo.main, &patterns).await.map_err(e)?;
+    let copy = tauri::async_runtime::spawn_blocking(move || setup::copy_files(&main, &target, &files)).await.map_err(e)?;
+    let port = crate::live_preview::server::assigned_port(&id);
+    let hook = if run_setup && !config.setup.is_empty() {
+        let _ = app.emit("worktree-setup", json!({ "worktreeId": id, "phase": "setup", "line": null }));
+        Some(setup::run_hook(std::path::Path::new(&worktree.path), &config.setup, port, hook_progress(&app, &id, "setup")).await.map_err(e)?)
+    } else { None };
+    Ok(json!({ "copy": copy, "setup": hook, "port": port }))
+}
+
+/// Ejecuta el script de teardown del proyecto en el worktree, antes de eliminar su carpeta.
+#[tauri::command]
+pub async fn worktree_teardown(app: AppHandle, studio: S<'_>, id: String) -> Res<Option<setup::HookReport>> {
+    let worktree = studio.db.get_worktree(&id).map_err(e)?;
+    let config = setup_config(&studio, &worktree.project_id);
+    if config.teardown.is_empty() || !std::path::Path::new(&worktree.path).is_dir() {
+        return Ok(None);
+    }
+    if worktree_running(&studio, &id) {
+        return Err("Hay un agente trabajando en este worktree. Detén la ejecución antes de eliminarlo.".into());
+    }
+    let port = crate::live_preview::server::assigned_port(&id);
+    setup::run_hook(std::path::Path::new(&worktree.path), &config.teardown, port, hook_progress(&app, &id, "teardown")).await.map(Some).map_err(e)
 }
 
 // ---------- Context Engine 2.0 (1.0.11) ----------

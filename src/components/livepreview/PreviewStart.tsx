@@ -6,7 +6,7 @@ import { spaceOf } from '../../lib/worktrees';
 import { api, errorText } from '../../lib/ipc';
 import { detectedUrls, lpApi, shortUrl } from '../../lib/livePreview';
 import { confirmDialog } from '../ui/Dialog';
-import { serverCandidates } from './serverCandidates';
+import { assignedPort, serverCandidates } from './serverCandidates';
 import { devScripts, packageManager, scanTargets, type DevScript } from './devServer';
 import { tr } from '../../i18n';
 
@@ -30,7 +30,9 @@ export function PreviewStart({ space, navigate, failure, busy }: {
   const server = useLivePreview((s) => s.live[space]?.server);
   const announced = server?.urls ?? NONE;
   // Clave estable: el streaming del chat cambia `messages` a menudo, pero no las direcciones.
-  const candidateKey = useMemo(() => scanTargets(serverCandidates(announced, sameSpace ? detectedUrls(messages) : [])).join('|'), [messages, sameSpace, announced]);
+  // 1.0.27: primero el puerto asignado al espacio (el que reciben el servidor y los scripts como PORT).
+  const port = server?.port ?? assignedPort(space);
+  const candidateKey = useMemo(() => scanTargets(serverCandidates(announced, sameSpace ? detectedUrls(messages) : [], port)).join('|'), [messages, sameSpace, announced, port]);
   const [listening, setListening] = useState<string[] | null>(null);
   const [tick, setTick] = useState(0);
   const [waiting, setWaiting] = useState<number | null>(null);

@@ -2,12 +2,12 @@
 // Un lote solo lleva un UUID aleatorio propio (deduplicación de sus reintentos), la versión pública, su
 // categoría y agregados diarios: ningún identificador de instalación, usuario, sesión ni equipo, ni horas.
 export const SCHEMA = 2;
-export const VERSION = "1.0.26";
-// Versiones publicadas que pueden enviar lotes: 1.0.12 a 1.0.25 y la nueva (las instalaciones
+export const VERSION = "1.0.27";
+// Versiones publicadas que pueden enviar lotes: 1.0.12 a 1.0.26 y la nueva (las instalaciones
 // antiguas siguen enviando hasta actualizarse y la nueva conserva los agregados pendientes con su
 // versión de origen).
 // Cualquier otra se rechaza con «version».
-export const VERSIONS = Object.freeze(["1.0.12", "1.0.13", "1.0.14", "1.0.15", "1.0.16", "1.0.17", "1.0.18", "1.0.19", "1.0.20", "1.0.21", "1.0.22", "1.0.23", "1.0.24", "1.0.25", VERSION]);
+export const VERSIONS = Object.freeze(["1.0.12", "1.0.13", "1.0.14", "1.0.15", "1.0.16", "1.0.17", "1.0.18", "1.0.19", "1.0.20", "1.0.21", "1.0.22", "1.0.23", "1.0.24", "1.0.25", "1.0.26", VERSION]);
 export const LIVE_DAYS = 82;
 export const MAX_EVENTS = 100;
 export const MAX_BODY_BYTES = 32_768;

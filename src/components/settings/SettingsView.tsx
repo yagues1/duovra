@@ -53,6 +53,7 @@ import { asLanguagePref, LANGUAGE_KEY, tr, type LanguagePref } from '../../i18n'
 import { UpdateSettings, useDistribution } from '../distribution/Distribution';
 import { SPRING } from '../../lib/motion';
 import { modLabel, withMod } from '../../lib/platform';
+import { composerShortcutLabel } from '../../lib/shortcuts';
 import { AgentCapabilities } from './AgentCapabilities';
 import { ContextSettings } from './ContextSettings';
 import { readingOptions, type MascotMotion, type ReadingSize } from '../../lib/appearance';
@@ -1205,7 +1206,10 @@ function ShortcutsSection() {
       <ShortcutList />
       <Card title={tr('Cuadro de escritura')}>
         <div className="kbd-list">
-          {([[tr('Enviar mensaje'), enterSends ? 'Enter' : withMod('Enter')], [tr('Nueva línea'), enterSends ? tr('Mayús+Enter') : 'Enter']] as [string, string][]).map(([label, keys]) => (
+          {([[tr('Enviar mensaje'), enterSends ? 'Enter' : withMod('Enter')], [tr('Nueva línea'), enterSends ? tr('Mayús+Enter') : 'Enter'],
+            [tr('Pegar texto largo en línea (sin adjuntarlo)'), composerShortcutLabel('pasteInline')],
+            [tr('Editar el último mensaje de la cola'), composerShortcutLabel('queueRecall')],
+            [tr('Adelantar y enviar ya el primero de la cola (Codex)'), composerShortcutLabel('queuePromote')]] as [string, string][]).map(([label, keys]) => (
             <div key={label}><span>{label}</span><span className="kbd">{keys}</span></div>
           ))}
         </div>

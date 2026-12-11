@@ -5,11 +5,15 @@ import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, typ
 import { useShallow } from 'zustand/react/shallow';
 import { canDispatch, catalogModels, draftOf, draftStillIs, useStore, workModeFor } from '../../state/store';
 import type { AgentId, Conversation, ModelCatalog } from '../../lib/types';
-import { AGENT_NAME, effortLabel } from '../../lib/format';
+import { AGENT_NAME, basename, effortLabel } from '../../lib/format';
 import { RUNNABLE_IDS } from '../../lib/providers';
 import { modPressed } from '../../lib/platform';
 import { api, errorText } from '../../lib/ipc';
-import { classifyAttachment, onlyImageNames, summarize, type AttachmentMeta, type Classified } from '../../lib/attachments';
+import { classifyAttachment, onlyImageNames, pasteTreatment, summarize, utf8Bytes, type AttachmentMeta, type Classified } from '../../lib/attachments';
+import { lastQueued, oldestQueued, promoteProblem, recallDraft } from '../../lib/queueShortcuts';
+import { composerShortcutLabel, matchesComposerShortcut } from '../../lib/shortcuts';
+import { lastMentionedFile, snippetVariables, type SnippetVars } from '../../lib/snippets';
+import { activeFile } from '../../lib/activeFile';
 import { MenuItem, MenuLabel, Popover } from '../ui/Popover';
 import { Mascot } from '../mascot/Mascot';
 import { AgentActivity } from '../chat/AgentActivity';
@@ -30,7 +34,7 @@ import { EffortMenu } from './EffortMenu';
 import { QueueTray } from './QueueTray';
 import { PermissionMenu, shieldFor } from './PermissionMenu';
 import { permissionsFor, permissionSummary, samePermissions } from '../../lib/permissions';
-import { rootOf, spaceOf } from '../../lib/worktrees';
+import { fmtBytes, rootOf, spaceOf } from '../../lib/worktrees';
 import { useLivePreview } from '../../state/livePreview';
 import { contextText, refAttachments, type PreviewRef } from '../../lib/livePreview';
 import { PreviewNote } from '../livepreview/PreviewNote';
@@ -268,7 +272,30 @@ export const Composer = memo(function Composer({ conv, attachments, setAttachmen
       focusInput();
     },
   };
-  const suggestions = useComposerSuggestions({ text, projectId: spaceOf(conv), field: ta, update: updateText, suspended: picker !== null || reviewOpen || sendMenuOpen, slash });
+  /** Última selección no vacía del cuadro de texto: valor de `{selection}` en los snippets (1.0.27). */
+  const lastSelection = useRef('');
+  const snippetVars = async (body: string): Promise<SnippetVars> => {
+    const needed = snippetVariables(body);
+    const space = spaceOf(conv);
+    const vars: SnippetVars = {};
+    if (needed.includes('selection')) { vars.selection = lastSelection.current; lastSelection.current = ''; }
+    if (needed.includes('file')) vars.file = activeFile(space) ?? lastMentionedFile(ta.current?.value ?? text) ?? '';
+    if (needed.includes('branch')) {
+      const worktree = useStore.getState().worktrees.find((w) => w.id === space);
+      vars.branch = worktree?.branch ?? (await api.gitStatus(space).catch(() => null))?.branch ?? '';
+    }
+    if (needed.includes('clipboard')) {
+      vars.clipboard = await navigator.clipboard.readText().catch(() => {
+        useStore.getState().toast(tr('No se pudo leer el portapapeles: {clipboard} queda vacío.'), 'error');
+        return '';
+      });
+    }
+    return vars;
+  };
+  const suggestions = useComposerSuggestions({
+    text, projectId: spaceOf(conv), field: ta, update: updateText, suspended: picker !== null || reviewOpen || sendMenuOpen, slash,
+    snippetProject: conv.projectId, snippetVars,
+  });
 
   // Peticiones externas (avisos de error, comandos): abren el selector o panel correspondiente.
   const request = useStore((s) => (s.composerRequest?.conversationId === conv.id ? s.composerRequest : null));
@@ -405,16 +432,51 @@ export const Composer = memo(function Composer({ conv, attachments, setAttachmen
     setPicker(null);
   };
 
+  /** Momento del último Mod+Shift+V: el pegado que sigue va en línea aunque sea largo (1.0.27). */
+  const inlinePaste = useRef(0);
+  /** Inserta texto en la selección actual del cuadro de texto, como haría un pegado. */
+  const insertAtSelection = (value: string) => {
+    const el = ta.current;
+    if (!el) return;
+    const { selectionStart: start, selectionEnd: end } = el;
+    const next = el.value.slice(0, start) + value + el.value.slice(end);
+    updateText(next);
+    requestAnimationFrame(() => { el.focus({ preventScroll: true }); el.setSelectionRange(start + value.length, start + value.length); });
+  };
+  /** Pegado largo (≥ 32 KiB) → adjunto `.txt` limpio en la caché de Duovra, ya autorizado. */
+  const attachPastedText = (value: string) => {
+    void api.savePastedText(value).then(
+      (path) => {
+        if (useStore.getState().activeConversationId !== conv.id) return;
+        setAttachments((a) => [...new Set([...a, path])]);
+        useStore.getState().toast(tr('Texto largo adjuntado como {name} ({size}). {keys} lo pega en línea.', {
+          name: basename(path), size: fmtBytes(utf8Bytes(value)), keys: composerShortcutLabel('pasteInline'),
+        }));
+      },
+      (error) => useStore.getState().toast(tr('No se pudo adjuntar el texto pegado: {error}', { error: errorText(error) }), 'error'),
+    );
+  };
+
   /**
    * Ctrl+V (⌘V en macOS) con una imagen (captura de pantalla): se guarda en la caché de Duovra y se
    * adjunta. macOS suele acompañar la imagen de un `text/plain` (el nombre del archivo): ese texto no
    * se pega; cualquier otro texto se pega como siempre, junto a la imagen adjunta.
+   * 1.0.27: un texto de 32 KiB o más se adjunta como `.txt`, salvo que se pegue con Mod+Shift+V.
    */
   const onPaste = (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
     const data = event.clipboardData;
     if (!data) return;
+    const armedAt = inlinePaste.current;
+    inlinePaste.current = 0;
     const images = [...data.files].filter((file) => file.type.startsWith('image/'));
-    if (!images.length) return;
+    if (!images.length) {
+      const plain = data.getData('text/plain');
+      if (pasteTreatment(plain, armedAt) === 'attach') {
+        event.preventDefault();
+        attachPastedText(plain);
+      }
+      return;
+    }
     if (onlyImageNames(data.getData('text/plain'), images.map((file) => file.name))) event.preventDefault();
     void Promise.all(images.map(async (file) => api.savePastedImage(await fileBase64(file)))).then(
       (paths) => {
@@ -422,6 +484,58 @@ export const Composer = memo(function Composer({ conv, attachments, setAttachmen
       },
       (error) => useStore.getState().toast(tr('No se pudo adjuntar la imagen pegada: {error}', { error: errorText(error) }), 'error'),
     );
+  };
+
+  /** Alt+↑ (1.0.27): retira de la cola el último encargo pendiente y lo devuelve al compositor para editarlo. */
+  const recalling = useRef(false);
+  const recallQueued = async () => {
+    const state = useStore.getState();
+    const last = lastQueued(state.queues[conv.id]?.entries);
+    if (!last) return void state.toast(tr('No hay mensajes en cola para editar.'));
+    if (recalling.current) return;
+    recalling.current = true;
+    try {
+      if (!await state.updateQueue(conv.id, { type: 'remove', id: last.id })) return;
+      restoreToComposer(last.input.request.text, last.input.request.attachments);
+      state.toast(tr('Mensaje recuperado de la cola para editarlo'));
+    } finally {
+      recalling.current = false;
+    }
+  };
+  /** Devuelve un encargo al compositor (delante de lo ya escrito), con sus adjuntos. */
+  const restoreToComposer = (recalled: string, files: string[]) => {
+    updateText(recallDraft(recalled, ta.current?.value ?? text));
+    if (files.length) setAttachments((a) => [...new Set([...a, ...files])]);
+    requestAnimationFrame(() => { const el = ta.current; if (el) { el.focus({ preventScroll: true }); el.setSelectionRange(recalled.length, recalled.length); } });
+  };
+
+  /**
+   * Mod+Shift+Enter (1.0.27): adelanta el encargo más antiguo de la cola y lo envía ya al turno activo
+   * con la intervención nativa (`steer_run`). Se retira de la cola antes de intervenir (así no puede
+   * empezar también como turno nuevo); si la intervención falla, vuelve al compositor y no se pierde.
+   */
+  const promoteQueued = async () => {
+    const state = useStore.getState();
+    const oldest = oldestQueued(state.queues[conv.id]?.entries);
+    const problem = promoteProblem(oldest, steerRun);
+    if (problem?.kind === 'empty') return void state.toast(tr('No hay mensajes en cola para adelantar.'));
+    if (problem?.kind === 'noSteer') return void state.toast(tr('Adelantar un mensaje de la cola necesita un turno de Codex activo que admita intervenir.'), 'error');
+    if (problem?.kind === 'agent') return void state.toast(tr('El mensaje más antiguo de la cola es para {agent}: solo se puede adelantar en un turno de Codex.', { agent: AGENT_NAME[problem.agent] }), 'error');
+    if (!oldest || !steerRun || submitting.current) return;
+    const { text: queued, attachments: files } = oldest.input.request;
+    submitting.current = true;
+    setSending(true);
+    try {
+      if (!await state.updateQueue(conv.id, { type: 'remove', id: oldest.id })) return;
+      if (!await steer(steerRun, queued, files)) {
+        restoreToComposer(queued, files);
+        state.toast(tr('No se pudo adelantar el mensaje: vuelve a estar en el compositor.'), 'error');
+      }
+    } finally {
+      submitting.current = false;
+      lastSubmit.current = Date.now();
+      setSending(false);
+    }
   };
 
   const attach = async () => {
@@ -532,10 +646,38 @@ export const Composer = memo(function Composer({ conv, attachments, setAttachmen
           onPaste={onPaste}
           onFocus={suggestions.onFocus}
           onBlur={suggestions.onBlur}
-          onSelect={(event) => suggestions.selectCaret(event.currentTarget)}
+          onSelect={(event) => {
+            const el = event.currentTarget;
+            if (el.selectionEnd > el.selectionStart) lastSelection.current = el.value.slice(el.selectionStart, el.selectionEnd);
+            suggestions.selectCaret(el);
+          }}
           aria-controls={suggestions.controls}
           aria-activedescendant={suggestions.activeDescendant}
           onKeyDown={(e) => {
+            // 1.0.27 · Mod+Shift+V: el pegado que sigue va en línea aunque sea largo. Si el sistema no
+            // lanza el evento de pegado (macOS no asocia ⇧⌘V a pegar), se lee el portapapeles.
+            if (matchesComposerShortcut(e.nativeEvent, 'pasteInline')) {
+              const at = Date.now();
+              inlinePaste.current = at;
+              window.setTimeout(() => {
+                if (inlinePaste.current !== at) return;
+                inlinePaste.current = 0;
+                void navigator.clipboard.readText().then((value) => { if (value) insertAtSelection(value); },
+                  () => useStore.getState().toast(tr('No se pudo leer el portapapeles.'), 'error'));
+              }, 150);
+              return;
+            }
+            // 1.0.27 · Cola: Alt+↑ recupera el último encargo para editarlo; Mod+Shift+Enter adelanta el más antiguo.
+            if (!e.nativeEvent.isComposing && matchesComposerShortcut(e.nativeEvent, 'queueRecall')) {
+              e.preventDefault();
+              void recallQueued();
+              return;
+            }
+            if (!e.nativeEvent.isComposing && matchesComposerShortcut(e.nativeEvent, 'queuePromote')) {
+              e.preventDefault();
+              void promoteQueued();
+              return;
+            }
             if (suggestions.onKey(e)) return;
             // Quitar el comando preparado: Escape, o Retroceso al principio del borrador.
             if (armed && (e.key === 'Escape' || (e.key === 'Backspace' && e.currentTarget.selectionStart === 0 && e.currentTarget.selectionEnd === 0))) {

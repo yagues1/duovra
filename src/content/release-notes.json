@@ -2,6 +2,75 @@
   "$comment": "Fuente única de las notas de versión (es/en). Genera CHANGELOG.md con scripts/release/release-notes.mjs write.",
   "releases": [
     {
+      "version": "1.0.27",
+      "title": {
+        "es": "Worktrees listos",
+        "en": "Ready Worktrees"
+      },
+      "items": [
+        {
+          "title": {
+            "es": "Worktrees listos para trabajar.",
+            "en": "Worktrees ready to work."
+          },
+          "body": {
+            "es": "Al crear un worktree, Duovra puede copiar los archivos ignorados por Git que necesitas, como los .env* (por defecto) o los que indiques con patrones o en un archivo .worktreeinclude, y ejecutar después un comando de setup. Al eliminarlo puede ejecutar antes un comando de teardown; si falla, no se borra nada. La copia nunca sigue enlaces ni sale del proyecto y conserva los permisos de cada archivo. Se configura por proyecto al crear el worktree y se guarda en Duovra, no en el repositorio.",
+            "en": "When you create a worktree, Duovra can copy the Git-ignored files you need, such as .env* files (by default) or the ones you list with patterns or in a .worktreeinclude file, and then run a setup command. When you delete it, it can run a teardown command first; if that fails, nothing is deleted. Copying never follows links or leaves the project and keeps each file’s permissions. It is set per project when you create the worktree and stored in Duovra, not in the repository."
+          }
+        },
+        {
+          "title": {
+            "es": "Limpieza que reconoce squash y rebase.",
+            "en": "Cleanup that recognizes squash and rebase."
+          },
+          "body": {
+            "es": "Al limpiar o eliminar worktrees, Duovra detecta las ramas cuyos cambios ya están en la rama principal aunque se integraran con una fusión squash o un rebase, y permite borrar la carpeta y la rama con seguridad.",
+            "en": "When you clean up or delete worktrees, Duovra detects branches whose changes are already in the main branch even if they were integrated with a squash merge or a rebase, and lets you delete the folder and the branch safely."
+          }
+        },
+        {
+          "title": {
+            "es": "Un puerto propio por worktree.",
+            "en": "A port of its own for each worktree."
+          },
+          "body": {
+            "es": "Cada espacio de trabajo recibe un puerto estable entre 20000 y 29999. Live Preview y los scripts de setup y teardown lo reciben como DUOVRA_PORT y PORT, así que varios worktrees pueden tener su servidor en marcha a la vez sin chocar. Si otro espacio ya lo está usando, Duovra elige otro libre.",
+            "en": "Each workspace gets a stable port between 20000 and 29999. Live Preview and the setup and teardown scripts receive it as DUOVRA_PORT and PORT, so several worktrees can run their servers at the same time without clashing. If another workspace is already using it, Duovra picks a free one."
+          }
+        },
+        {
+          "title": {
+            "es": "Pegados largos como adjunto.",
+            "en": "Long pastes as attachments."
+          },
+          "body": {
+            "es": "Al pegar un texto de 32 KiB o más en el compositor, Duovra lo adjunta como un archivo .txt limpio en lugar de llenar el mensaje. Si prefieres pegarlo en línea, usa Ctrl+Shift+V (⌘+Shift+V en macOS).",
+            "en": "When you paste 32 KiB of text or more into the composer, Duovra attaches it as a clean .txt file instead of filling the message. If you would rather paste it inline, use Ctrl+Shift+V (⌘+Shift+V on macOS)."
+          }
+        },
+        {
+          "title": {
+            "es": "Atajos para la cola.",
+            "en": "Queue shortcuts."
+          },
+          "body": {
+            "es": "Alt+↑ (⌥+↑ en macOS) recupera el último mensaje en cola para editarlo en el compositor. Ctrl+Shift+Enter (⌘+Shift+Enter en macOS) adelanta el mensaje más antiguo y lo envía ya al turno activo de Codex que admita intervenir; nunca cambia el agente que elegiste al encolarlo.",
+            "en": "Alt+↑ (⌥+↑ on macOS) takes the last queued message back into the composer for editing. Ctrl+Shift+Enter (⌘+Shift+Enter on macOS) sends the oldest queued message right away into an active Codex turn that accepts steering; it never changes the agent you chose when queuing it."
+          }
+        },
+        {
+          "title": {
+            "es": "Snippets por proyecto y con variables.",
+            "en": "Per-project snippets with variables."
+          },
+          "body": {
+            "es": "Los snippets pueden ser globales o solo de un proyecto, y en Ajustes puedes filtrarlos por ámbito. Al insertarlos se sustituyen {branch} por la rama actual, {file} por el archivo abierto o el último mencionado, {selection} por el texto seleccionado y {clipboard} por el portapapeles.",
+            "en": "Snippets can be global or limited to one project, and you can filter them by scope in Settings. When inserted, {branch} becomes the current branch, {file} the open or last mentioned file, {selection} the selected text and {clipboard} the clipboard contents."
+          }
+        }
+      ]
+    },
+    {
       "version": "1.0.26",
       "title": {
         "es": "Fluidez",
