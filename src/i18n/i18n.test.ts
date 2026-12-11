@@ -38,7 +38,7 @@ describe('catálogo inglés', () => {
 
   it('no deja nombres accesibles ni títulos literales sin traducir (DUO-AUD-0053)', () => {
     // Nombres propios, ejemplos técnicos y marcas no se traducen.
-    const allowed = new Set(['Codex', 'Claude Code', 'Worktrees', 'http://localhost:5173', 'npm run dev']);
+    const allowed = new Set(['Codex', 'Claude Code', 'Worktrees', 'http://localhost:5173', 'npm run dev', 'npm ci', 'docker compose down']);
     const offenders: string[] = [];
     for (const [file, code] of FILES) {
       if (!file.endsWith('.tsx')) continue;

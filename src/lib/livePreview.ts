@@ -13,7 +13,7 @@ export interface LpNav {
   error?: string | null;
 }
 export interface LpNotice { seq: number; kind: 'navigation' | 'popup' | 'download' | 'permission'; detail: string }
-export interface LpServerBrief { running: boolean; urls: string[]; exitCode: number | null; command: string; lineCount: number; revision?: number }
+export interface LpServerBrief { running: boolean; urls: string[]; exitCode: number | null; command: string; lineCount: number; revision?: number; port?: number | null }
 export interface LpSummary {
   space: string;
   alive: boolean;

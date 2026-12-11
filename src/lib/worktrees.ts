@@ -76,6 +76,63 @@ export interface RemovalCheck {
   branchNote: string | null;
   exclusiveCommits: number;
   conversations: number;
+  /** 1.0.27: sus cambios ya están en la rama principal por squash o rebase (se puede borrar). */
+  integrated?: 'squash' | 'rebase' | null;
+  branchTip?: string | null;
+}
+
+/** 1.0.27: preparación de worktrees por proyecto (ajuste local `worktrees.setup.<id>`). */
+export interface WorktreeSetupConfig {
+  include: string[];
+  setup: string;
+  teardown: string;
+}
+
+export const WORKTREE_SETUP_PREFIX = 'worktrees.setup.';
+
+export interface WorktreeSetupInfo {
+  config: WorktreeSetupConfig;
+  /** Patrones leídos de `.worktreeinclude` en la raíz del proyecto. */
+  filePatterns: string[];
+  /** Patrones que se aplicarán: los configurados (o `.env*`) y los del archivo. */
+  effective: string[];
+  defaults: string[];
+}
+
+export interface HookReport {
+  command: string;
+  code: number | null;
+  timedOut: boolean;
+  tail: string[];
+}
+
+export interface WorktreePrepareResult {
+  copy: { copied: string[]; skipped: string[]; bytes: number };
+  setup: HookReport | null;
+  port: number;
+}
+
+/** Evento `worktree-setup`: fase actual y, si la hay, una línea de salida del script. */
+export interface WorktreeSetupEvent {
+  worktreeId: string;
+  phase: 'copy' | 'setup' | 'teardown';
+  line: string | null;
+}
+
+/** Texto del área de patrones (uno por línea) → lista limpia, sin vacíos, comentarios ni duplicados. */
+export function parseIncludePatterns(text: string): string[] {
+  const out: string[] = [];
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (line && !line.startsWith('#') && line.length <= 200 && !out.includes(line)) out.push(line);
+  }
+  return out.slice(0, 50);
+}
+
+/** Un comando de setup/teardown válido: una sola línea y como mucho 400 caracteres. */
+export function validHookCommand(command: string): boolean {
+  const trimmed = command.trim();
+  return trimmed.length <= 400 && !/[\r\n\0]/.test(trimmed);
 }
 
 export interface Integration {

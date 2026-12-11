@@ -52,6 +52,33 @@ export function onlyImageNames(text: string, names: readonly string[]): boolean 
   });
 }
 
+/**
+ * 1.0.27: un pegado de texto de 32 KiB o más (en UTF-8) se adjunta como `.txt` en lugar de volcarse
+ * en el cuadro de texto. `Mod+Shift+V` lo pega en línea igualmente.
+ */
+export const LONG_PASTE_BYTES = 32 * 1024;
+
+export function utf8Bytes(text: string): number {
+  return new TextEncoder().encode(text).length;
+}
+
+export function isLongPaste(text: string): boolean {
+  // Atajo barato: por debajo de 8 192 caracteres nunca llega a 32 KiB (como mucho 4 bytes por carácter).
+  return text.length * 4 >= LONG_PASTE_BYTES && utf8Bytes(text) >= LONG_PASTE_BYTES;
+}
+
+/** Ventana tras Mod+Shift+V en la que el pegado siguiente va en línea. */
+export const INLINE_PASTE_MS = 1000;
+
+/**
+ * Qué hacer con el texto de un pegado sin imágenes: `attach` (adjunto `.txt`) si alcanza 32 KiB y no
+ * se pidió pegar en línea con Mod+Shift+V (`inlineArmedAt`, momento del atajo), `text` en otro caso.
+ */
+export function pasteTreatment(text: string, inlineArmedAt: number, now = Date.now()): 'attach' | 'text' {
+  const inline = inlineArmedAt > 0 && now - inlineArmedAt < INLINE_PASTE_MS;
+  return !inline && isLongPaste(text) ? 'attach' : 'text';
+}
+
 function mb(n: number) {
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }

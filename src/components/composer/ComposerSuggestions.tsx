@@ -9,7 +9,7 @@ import { slashEntries, slashToken, type CommandContext, type CommandSpec, type S
 import { AGENT_NAME } from '../../lib/format';
 import { api, errorText, type WorkspaceListing } from '../../lib/ipc';
 import { useStore } from '../../state/store';
-import { applySnippet, matchSnippets, parseSnippets, snippetPreview, snippetToken, SNIPPETS_SETTING, type Snippet } from '../../lib/snippets';
+import { applySnippet, matchSnippets, parseSnippets, snippetPreview, snippetsFor, snippetToken, snippetVariables, SNIPPETS_SETTING, type Snippet, type SnippetVars } from '../../lib/snippets';
 import { tr } from '../../i18n';
 
 export interface SuggestionToken { mode: 'command' | 'snippet' | 'file'; start: number; end: number; query: string }
@@ -60,9 +60,13 @@ interface Option {
   snippet?: Snippet;
 }
 
-export function useComposerSuggestions({ text, projectId, field, update, suspended, slash }: {
+export function useComposerSuggestions({ text, projectId, field, update, suspended, slash, snippetProject, snippetVars }: {
   text: string; projectId: string; field: RefObject<HTMLTextAreaElement | null>; update: (value: string) => void; suspended: boolean;
   slash: SlashMenu;
+  /** 1.0.27: proyecto cuyos snippets «Solo este proyecto» se ofrecen además de los globales. */
+  snippetProject?: string;
+  /** 1.0.27: valores de `{branch}`, `{file}`, `{selection}` y `{clipboard}` para un cuerpo concreto. */
+  snippetVars?: (body: string) => Promise<SnippetVars>;
 }) {
   const id = useId();
   const panelOpen = useStore((s) => s.panel.open);
@@ -72,7 +76,7 @@ export function useComposerSuggestions({ text, projectId, field, update, suspend
   const [chosen, setChosen] = useState(0);
   const [cache, setCache] = useState<{ listing?: WorkspaceListing; at: number; error?: string }>();
   const storedSnippets = useStore((s) => s.settings[SNIPPETS_SETTING]);
-  const snippets = useMemo(() => parseSnippets(storedSnippets), [storedSnippets]);
+  const snippets = useMemo(() => snippetsFor(parseSnippets(storedSnippets), snippetProject), [storedSnippets, snippetProject]);
   const rawToken = caret >= 0 && !suspended && focused ? suggestionToken(text, caret, snippets) : null;
   // Ayuda (`/help`): el menú lista todos los comandos, también los no disponibles con su motivo.
   const token = rawToken ?? (slash.help && focused && !suspended ? { mode: 'command' as const, start: 0, end: 0, query: '' } : null);
@@ -186,16 +190,24 @@ export function useComposerSuggestions({ text, projectId, field, update, suspend
     if (!item || item.disabled || !token || !mode || (mode === 'file' && query !== token.query.trim())) return;
     if (item.snippet) {
       // Solo inserta texto (sin enviar): sustituye «/disparador» y deja el cursor en `$CURSOR` o al final.
-      const next = applySnippet(text, token.start, token.end, item.snippet.body);
-      setDismissed(next.text);
-      setCaret(-1);
-      update(next.text);
-      requestAnimationFrame(() => {
-        const element = field.current;
-        if (!element) return;
-        element.focus({ preventScroll: true });
-        element.setSelectionRange(next.caret, next.caret);
-      });
+      const { body } = item.snippet;
+      const { start, end } = token;
+      const insert = (vars: SnippetVars) => {
+        // Si el borrador cambió mientras se leían las variables (rama, portapapeles), no se toca.
+        if (field.current && field.current.value !== text) return;
+        const next = applySnippet(text, start, end, body, vars);
+        setDismissed(next.text);
+        setCaret(-1);
+        update(next.text);
+        requestAnimationFrame(() => {
+          const element = field.current;
+          if (!element) return;
+          element.focus({ preventScroll: true });
+          element.setSelectionRange(next.caret, next.caret);
+        });
+      };
+      if (snippetVars && snippetVariables(body).length) void snippetVars(body).then(insert, () => insert({}));
+      else insert({});
       return;
     }
     if (mode === 'command') {

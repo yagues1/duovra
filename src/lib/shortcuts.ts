@@ -132,3 +132,26 @@ export function checkBinding(id: string, combo: Combo, bindings: Record<string, 
   const other = Object.entries(bindings).find(([other, c]) => other !== id && c && comboId(c) === comboId(combo));
   return other ? { kind: 'conflict', with: other[0] } : null;
 }
+
+/**
+ * 1.0.27: atajos fijos del compositor (no personalizables). `Ctrl` es la tecla principal del sistema.
+ * - `pasteInline`: pega el portapapeles en línea aunque sea un texto largo.
+ * - `queueRecall`: recupera el último mensaje encolado para editarlo en el compositor.
+ * - `queuePromote`: adelanta el mensaje más antiguo de la cola y lo envía ya al turno activo.
+ */
+export const COMPOSER_SHORTCUTS = {
+  pasteInline: 'Ctrl+Shift+V',
+  queueRecall: 'Alt+ArrowUp',
+  queuePromote: 'Ctrl+Shift+Enter',
+} as const;
+
+export type ComposerShortcut = keyof typeof COMPOSER_SHORTCUTS;
+
+export function matchesComposerShortcut(event: KeyInfo, id: ComposerShortcut): boolean {
+  return matchesCombo(event, parseCombo(COMPOSER_SHORTCUTS[id])!);
+}
+
+/** Texto visible del atajo del compositor (`⌥↑` en macOS, `Alt+↑` en Windows y Linux). */
+export function composerShortcutLabel(id: ComposerShortcut): string {
+  return formatCombo(parseCombo(COMPOSER_SHORTCUTS[id])!);
+}

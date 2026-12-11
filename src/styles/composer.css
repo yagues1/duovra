@@ -434,6 +434,9 @@
 .queue-recovery { padding-block: 4px; }
 .queue-footer { justify-content: end; padding: 4px 8px 6px; }
 .queue-footer .btn { min-height: 28px; padding: 3px 8px; font-size: var(--fs-xs); }
+/* 1.0.27: pistas de teclado discretas de la cola (Alt+↑ / Mod+Shift+Enter). */
+.queue-keys { margin-right: auto; display: inline-flex; flex-wrap: wrap; gap: 2px 10px; color: var(--text-faint, var(--text-tertiary)); font-size: var(--fs-xs); }
+.queue-keys kbd { font: inherit; font-family: var(--font-mono, ui-monospace, monospace); font-size: 0.92em; opacity: 0.85; }
 .queue-editor { display: grid; gap: 6px; color: var(--text-primary); }
 .queue-editor .input { width: 100%; min-height: 60px; resize: vertical; }
 .queue-editor-options { flex-wrap: wrap; justify-content: space-between; }

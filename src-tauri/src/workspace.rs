@@ -207,6 +207,51 @@ impl Workspace {
         Ok(Some(Document { path, relative: slash(&relative), revision, size, truncated: size > MAX_FILE as u64, binary, content, image }))
     }
 
+    /// 1.0.27: abre un archivo regular de la raíz para copiarlo, con las mismas comprobaciones que el
+    /// visor (sin saltos de carpeta, sin enlaces ni puntos de montaje en el camino, ruta final y
+    /// hardlinks dentro de la raíz). Devuelve el descriptor y sus metadatos.
+    pub fn open_file(&self, path: &str) -> Result<(File, Metadata)> {
+        let relative = self.relative(path, false)?;
+        let full = self.existing(&relative)?;
+        let file = self.open_checked(&full)?;
+        let meta = file.metadata()?;
+        if !meta.is_file() {
+            bail!("La ruta no corresponde a un archivo regular");
+        }
+        Ok((file, meta))
+    }
+
+    /// 1.0.27: crea un archivo nuevo dentro de la raíz. Las carpetas intermedias se crean una a una
+    /// comprobando que ninguna es un enlace; nunca sobrescribe (`create_new`) y valida la ruta final
+    /// del descriptor ya abierto.
+    pub fn create_file(&self, path: &str) -> Result<File> {
+        let relative = self.relative(path, false)?;
+        let parent = relative.parent().unwrap_or(Path::new(""));
+        let mut dir = self.0.clone();
+        for component in parent.components() {
+            dir.push(component);
+            match fs::symlink_metadata(&dir) {
+                Ok(meta) if linked(&meta) => bail!("La ruta pasa por un enlace o punto de montaje"),
+                Ok(meta) if !meta.is_dir() => bail!("Una carpeta del destino es un archivo"),
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => fs::create_dir(&dir).context("No se pudo crear la carpeta de destino")?,
+                Err(error) => return Err(error).context("No se pudo leer la ruta"),
+            }
+        }
+        let target = self.resolve(&relative, true)?;
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
+        }
+        let file = options.open(&target).context("El archivo de destino ya existe o no se puede crear")?;
+        #[cfg(any(windows, unix))]
+        self.check_handle(&file, &target)?;
+        Ok(file)
+    }
+
     /// Abre un archivo ya resuelto y valida el descriptor (DUO-SEC-0008): ruta final dentro de la
     /// raíz autorizada y, si el archivo tiene varios nombres, todos dentro del proyecto.
     fn open_checked(&self, path: &Path) -> Result<File> {

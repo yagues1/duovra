@@ -25,6 +25,7 @@ mod telemetry;
 mod util;
 mod workspace;
 mod worktrees;
+mod worktree_setup;
 mod window_geometry;
 
 use std::sync::Arc;
@@ -209,6 +210,9 @@ pub fn run() {
             commands::worktree_remove,
             commands::worktree_repair,
             commands::worktree_integration,
+            commands::worktree_setup_config,
+            commands::worktree_prepare,
+            commands::worktree_teardown,
             commands::forget_provider_session,
             commands::memory_list,
             commands::queue_overview,
@@ -269,6 +273,7 @@ pub fn run() {
             commands::inspect_attachments,
             commands::pick_attachments,
             commands::save_pasted_image,
+            commands::save_pasted_text,
             commands::truncate_conversation,
             export::export_conversation,
             backup::backup_create,

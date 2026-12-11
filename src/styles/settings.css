@@ -1322,4 +1322,7 @@
 .snippet-trigger .input { font-family: var(--font-mono); }
 .snippet-body { min-height: 96px; resize: vertical; font-family: var(--font-mono); font-size: 12.5px; line-height: 1.5; }
 .snippet-problem { margin: 0; color: var(--danger); font-size: 12.5px; }
+/* 1.0.27: filtro por ámbito y etiqueta discreta de los snippets de un proyecto. */
+.snippet-filter { margin: 8px 0 6px; }
+.snippet-scope { flex: none; max-width: 140px; overflow: hidden; padding: 1px 7px; border-radius: 999px; background: rgb(255 255 255 / .05); color: var(--text-tertiary); font-size: 11.5px; text-overflow: ellipsis; white-space: nowrap; }
 @container (max-width: 520px) { .snippet-form-row { grid-template-columns: minmax(0, 1fr); gap: 4px; } .snippet-form-row > label { padding-top: 0; } }

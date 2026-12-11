@@ -7,8 +7,10 @@ import { CircleAlert, Copy, FolderOpen, GitBranch, Info, TriangleAlert } from 'l
 import { api, errorText } from '../../lib/ipc';
 import type { Project } from '../../lib/types';
 import {
-  fmtBytes, type GitWorktree, type RemovalCheck, type Worktree, type WorktreeCreateRequest, type WorktreePreflight, type WorktreeStatus,
+  fmtBytes, type GitWorktree, type HookReport, type RemovalCheck, type Worktree, type WorktreeCreateRequest, type WorktreePreflight, type WorktreePrepareResult,
+  type WorktreeSetupInfo, type WorktreeStatus,
 } from '../../lib/worktrees';
+import { configOf, draftOf, HookLog, HookSummary, sameConfig, saveSetupConfig, SetupSection, setupProblem, useSetupLog, type SetupDraft } from './WorktreeSetup';
 import { useStore } from '../../state/store';
 import { cleanupCandidates, cleanupVerdict, preselected, type CleanupVerdict } from '../../lib/worktreeCleanup';
 import { tr } from '../../i18n';
@@ -109,6 +111,18 @@ function CreateDialog({ project, close, onCreated }: { project: Project; close: 
   const [check, setCheck] = useState<WorktreePreflight | null>(null);
   const [checking, setChecking] = useState(false);
   const [creating, setCreating] = useState(false);
+  // 1.0.27: preparación (archivos ignorados que se copian y scripts del proyecto).
+  const [setupInfo, setSetupInfo] = useState<WorktreeSetupInfo | null>(null);
+  const [setupDraft, setSetupDraft] = useState<SetupDraft>({ include: '', setup: '', teardown: '' });
+  const [runSetup, setRunSetup] = useState(true);
+  const [prepared, setPrepared] = useState<{ worktree: Worktree; result: WorktreePrepareResult | null; error: string | null } | null>(null);
+  const [preparingId, setPreparingId] = useState<string | null>(null);
+  const log = useSetupLog(preparingId);
+  const fieldId = useId();
+
+  useEffect(() => {
+    api.worktreeSetupConfig(project.id).then((info) => { setSetupInfo(info); setSetupDraft(draftOf(info.config)); }, () => undefined);
+  }, [project.id]);
 
   useEffect(() => {
     api.worktreePreflight(project.id).then((p) => {
@@ -152,16 +166,34 @@ function CreateDialog({ project, close, onCreated }: { project: Project; close: 
     setPath(join(picked, slugify(name)));
   };
 
+  const open = async (worktree: Worktree) => {
+    close();
+    toast(tr('Worktree «{name}» creado', { name: worktree.label }));
+    if (onCreated) onCreated(worktree);
+    else await selectSpace(project.id, worktree.id);
+  };
+
   const submit = async () => {
-    if (!check || check.errors.length || checking || creating) return;
+    if (!check || check.errors.length || checking || creating || setupProblem(setupDraft)) return;
     setCreating(true);
     try {
+      // La configuración de preparación se guarda en Duovra (no en el repositorio) solo si cambió.
+      const config = configOf(setupDraft);
+      if (setupInfo && !sameConfig(config, setupInfo.config)) await saveSetupConfig(project.id, config);
       const worktree = await api.worktreeCreate(project.id, request);
       upsert(worktree);
-      close();
-      toast(tr('Worktree «{name}» creado', { name: worktree.label }));
-      if (onCreated) onCreated(worktree);
-      else await selectSpace(project.id, worktree.id);
+      // Copia de ignorados y setup: el progreso se muestra en el propio diálogo.
+      setPreparingId(worktree.id);
+      let result: WorktreePrepareResult | null = null;
+      let error: string | null = null;
+      try {
+        result = await api.worktreePrepare(worktree.id, runSetup && !!config.setup);
+      } catch (err) {
+        error = errorText(err);
+      }
+      const quiet = !error && result && !result.copy.copied.length && !result.copy.skipped.length && !result.setup;
+      if (quiet) return void await open(worktree);
+      setPrepared({ worktree, result, error });
     } catch (err) {
       setCheck({ ...(check ?? pf!), errors: [errorText(err)], warnings: [] });
     } finally {
@@ -169,12 +201,34 @@ function CreateDialog({ project, close, onCreated }: { project: Project; close: 
     }
   };
 
-  const fieldId = useId();
+  if (prepared || preparingId) {
+    const result = prepared?.result;
+    return (
+      <Shell title={tr('Preparando «{name}»', { name: prepared?.worktree.label ?? request.name })} close={() => { if (prepared) void open(prepared.worktree); }} wide
+        footer={<button type="button" className="btn btn-primary" data-autofocus disabled={!prepared} onClick={() => prepared && void open(prepared.worktree)}>
+          {prepared ? tr('Abrir el worktree') : tr('Preparando…')}
+        </button>}>
+        <div className="wt-form">
+          <HookLog phase={log.phase} lines={log.lines} running={!prepared} />
+          {result && <>
+            <p className="wt-note"><Info size={13} aria-hidden /><span>{result.copy.copied.length
+              ? tr('Copiados {n} archivo(s) ignorados ({size}).', { n: result.copy.copied.length, size: fmtBytes(result.copy.bytes) })
+              : tr('No había archivos ignorados que copiar.')} {tr('Puerto del worktree: {port}.', { port: result.port })}</span></p>
+            {result.copy.copied.length > 0 && <ul className="wt-copied">{result.copy.copied.slice(0, 20).map((path) => <li key={path}>{path}</li>)}</ul>}
+            {result.setup && <HookSummary kind="setup" report={result.setup} />}
+          </>}
+          {result && <Problems errors={[]} warnings={result.copy.skipped.map((line) => tr('No se copió {item}', { item: trBackend(line) }))} />}
+          {prepared?.error && <Problems errors={[tr('El worktree se creó, pero no se pudo preparar: {error}', { error: trBackend(prepared.error) })]} warnings={[]} />}
+        </div>
+      </Shell>
+    );
+  }
+
   return (
     <Shell title={tr('Crear worktree en {project}', { project: project.name })} close={close} wide
       footer={<>
         <button type="button" className="btn" onClick={close}>{tr('Cancelar')}</button>
-        <button type="button" className="btn btn-primary" disabled={!pf || checking || creating || !check || check.errors.length > 0} onClick={() => void submit()}>
+        <button type="button" className="btn btn-primary" disabled={!pf || checking || creating || !check || check.errors.length > 0 || !!setupProblem(setupDraft)} onClick={() => void submit()}>
           {creating ? tr('Creando…') : tr('Crear worktree')}
         </button>
       </>}>
@@ -223,8 +277,9 @@ function CreateDialog({ project, close, onCreated }: { project: Project; close: 
             <span>{newBranch
               ? tr('El worktree parte de «{base}», no de los cambios sin commit del directorio principal.', { base })
               : tr('El worktree contendrá la rama «{branch}» tal y como está en Git, no los cambios sin commit del directorio principal.', { branch })}
-              {' '}{tr('Comparte los objetos de Git del repositorio: no instala dependencias ni copia archivos .env.')}</span>
+              {' '}{tr('Comparte los objetos de Git del repositorio. Solo se copian los archivos ignorados y se ejecuta el setup que configures abajo.')}</span>
           </p>
+          {setupInfo && <SetupSection info={setupInfo} draft={setupDraft} onDraft={setSetupDraft} runSetup={runSetup} onRunSetup={setRunSetup} />}
           {check && (check.freeBytes != null || check.estimatedBytes != null) && (
             <p className="wt-meta">
               {check.estimatedBytes != null && tr('Archivos versionados: ~{size}', { size: fmtBytes(check.estimatedBytes) })}
@@ -345,13 +400,38 @@ function RemoveDialog({ worktree, close }: { worktree: Worktree; close: () => vo
   const [deleteDir, setDeleteDir] = useState(false);
   const [deleteBranch, setDeleteBranch] = useState(false);
   const [working, setWorking] = useState(false);
+  // 1.0.27: script de teardown del proyecto, antes de eliminar la carpeta.
+  const [teardown, setTeardown] = useState('');
+  const [runTeardown, setRunTeardown] = useState(true);
+  const [tearing, setTearing] = useState(false);
+  const [teardownReport, setTeardownReport] = useState<HookReport | null>(null);
+  const log = useSetupLog(worktree.id);
   useEffect(() => {
     api.worktreeRemovalCheck(worktree.id).then(setCheck, (err) => setError(errorText(err)));
-  }, [worktree.id]);
+    api.worktreeSetupConfig(worktree.projectId).then((info) => setTeardown(info.config.teardown), () => undefined);
+  }, [worktree.id, worktree.projectId]);
   const branchAllowed = !!check?.canDeleteBranch && (deleteDir || !check.exists);
+  const withTeardown = deleteDir && !!teardown && runTeardown && !!check?.exists;
   const submit = async () => {
     setWorking(true);
     try {
+      if (withTeardown) {
+        setTearing(true);
+        setTeardownReport(null);
+        const report = await api.worktreeTeardown(worktree.id).finally(() => setTearing(false));
+        setTeardownReport(report);
+        if (report && (report.code !== 0 || report.timedOut)) {
+          setError(tr('El teardown falló: no se eliminó nada. Revisa su salida o desactívalo para continuar.'));
+          return;
+        }
+        // El teardown pudo dejar archivos: se vuelve a comprobar antes de eliminar.
+        const fresh = await api.worktreeRemovalCheck(worktree.id);
+        setCheck(fresh);
+        if (!fresh.canRemoveDir) {
+          setError(tr('Tras el teardown, la carpeta ya no se puede eliminar sin perder información.'));
+          return;
+        }
+      }
       const result = await api.worktreeRemove(worktree.id, deleteDir, deleteBranch && branchAllowed);
       if (!result.retired) {
         setError(tr('La operación quedó incompleta. Comprueba de nuevo el estado del worktree.') + (result.warning ? ' ' + trBackend(result.warning) : ''));
@@ -400,6 +480,14 @@ function RemoveDialog({ worktree, close }: { worktree: Worktree; close: () => vo
           {deleteDir && <p className="wt-note wt-delete-consequence" role="status"><TriangleAlert size={13} aria-hidden />
             <span>{tr('Se eliminará la carpeta {path}. Esta acción no se puede deshacer desde Duovra.', { path: worktree.path })}</span>
           </p>}
+          {deleteDir && teardown && check.exists && (
+            <label className="wt-check">
+              <input type="checkbox" checked={runTeardown} disabled={working} onChange={(event) => setRunTeardown(event.target.checked)} />
+              <span><strong>{tr('Ejecutar antes el teardown')}</strong> · <code className="wt-path">{teardown}</code></span>
+            </label>
+          )}
+          {(tearing || log.lines.length > 0) && <HookLog phase="teardown" lines={log.lines} running={tearing} />}
+          {teardownReport && <HookSummary kind="teardown" report={teardownReport} />}
           {check.branch && (
             <label className="wt-check" data-disabled={!branchAllowed || undefined}>
               <input type="checkbox" checked={deleteBranch && branchAllowed} disabled={!branchAllowed} onChange={(event) => setDeleteBranch(event.target.checked)} />
@@ -432,6 +520,12 @@ function CleanupDialog({ project, close }: { project: Project; close: () => void
   const [confirming, setConfirming] = useState(false);
   const [working, setWorking] = useState(false);
   const [failures, setFailures] = useState<string[]>([]);
+  // 1.0.27: teardown del proyecto antes de eliminar cada carpeta.
+  const [teardown, setTeardown] = useState('');
+  const [tearingDown, setTearingDown] = useState<string | null>(null);
+  useEffect(() => {
+    api.worktreeSetupConfig(project.id).then((info) => setTeardown(info.config.teardown), () => undefined);
+  }, [project.id]);
   const back = useRef<HTMLButtonElement>(null);
   // Al pedir la confirmación, el foco va a «Volver»: dos Intro seguidos nunca eliminan nada.
   useEffect(() => { if (confirming) back.current?.focus(); }, [confirming]);
@@ -467,6 +561,14 @@ function CleanupDialog({ project, close }: { project: Project; close: () => void
       const verdict = row.verdict;
       if (!verdict.removable) continue;
       try {
+        if (teardown && verdict.deleteDir) {
+          setTearingDown(row.worktree.label);
+          const report = await api.worktreeTeardown(row.worktree.id).finally(() => setTearingDown(null));
+          if (report && (report.code !== 0 || report.timedOut)) {
+            failed.push(`${row.worktree.label}: ${tr('El teardown falló: no se eliminó nada. Revisa su salida o desactívalo para continuar.')}`);
+            continue;
+          }
+        }
         const result = await api.worktreeRemove(row.worktree.id, verdict.deleteDir, verdict.deleteBranch);
         if (result.retired) {
           retire(row.worktree.id, result.conversations > 0);
@@ -490,6 +592,8 @@ function CleanupDialog({ project, close }: { project: Project; close: () => void
   const toggle = (id: string, on: boolean) => setChosen((set) => { const next = new Set(set); if (on) next.add(id); else next.delete(id); return next; });
   const describe = (verdict: CleanupVerdict) => !verdict.removable ? null
     : verdict.missing ? tr('La carpeta ya no existe: se retira la referencia.')
+      : verdict.merged && verdict.integrated === 'squash' ? tr('Limpio y fusionado por squash: se eliminan la carpeta y la rama.')
+      : verdict.merged && verdict.integrated === 'rebase' ? tr('Limpio y fusionado por rebase: se eliminan la carpeta y la rama.')
       : verdict.merged ? tr('Limpio y fusionado: se eliminan la carpeta y la rama.')
         : tr('Limpio, rama sin fusionar: se elimina la carpeta y la rama se conserva.');
   return (
@@ -500,7 +604,7 @@ function CleanupDialog({ project, close }: { project: Project; close: () => void
         </button>
         {removable.length > 0 && (confirming
           ? <button key="confirm" type="button" className="btn btn-danger" disabled={working || !selected.length} onClick={() => void submit()}>
-            {working ? tr('Eliminando…') : tr('Confirmar y eliminar {n}', { n: selected.length })}
+            {tearingDown ? tr('Teardown en {name}…', { name: tearingDown }) : working ? tr('Eliminando…') : tr('Confirmar y eliminar {n}', { n: selected.length })}
           </button>
           : <button key="review" type="button" className="btn btn-primary" data-autofocus disabled={!selected.length} onClick={() => setConfirming(true)}>
             {tr('Eliminar seleccionados ({n})', { n: selected.length })}

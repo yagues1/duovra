@@ -539,6 +539,11 @@ pub struct RemovalCheck {
     pub branch_note: Option<String>,
     pub exclusive_commits: i64,
     pub conversations: i64,
+    /// 1.0.27: la rama tiene commits propios, pero sus cambios ya están en la rama del directorio
+    /// principal por `squash` o `rebase`. Se puede borrar de forma segura.
+    pub integrated: Option<&'static str>,
+    /// Commit de la rama comprobado (para borrarla solo si no ha cambiado desde la comprobación).
+    pub branch_tip: Option<String>,
 }
 
 /// Archivos ignorados que no se pueden regenerar y suelen contener datos o secretos.
@@ -611,7 +616,20 @@ pub async fn removal_check(repo: &Repo, path: &str, branch: Option<&str>, usage:
             let exclude = format!("--exclude={branch}");
             let count = git_ok(&repo.main, &["rev-list", "--count", &format!("refs/heads/{branch}"), "--not", &exclude, "--branches", "--remotes"]).await?;
             check.exclusive_commits = count.trim().parse().unwrap_or(0);
-            if check.exclusive_commits > 0 {
+            let integrated = match (&repo.branch, check.exclusive_commits > 0) {
+                (Some(base), true) => integrated_into(&repo.main, base, branch).await.unwrap_or(None),
+                _ => None,
+            };
+            if let (Some(kind), Some(base)) = (integrated, repo.branch.as_deref()) {
+                check.integrated = Some(kind);
+                check.branch_tip = git_ok(&repo.main, &["rev-parse", "--verify", &format!("refs/heads/{branch}")]).await.ok().map(|s| s.trim().to_owned());
+                check.can_delete_branch = check.branch_tip.is_some();
+                check.branch_note = Some(if kind == "squash" {
+                    format!("Sus cambios ya están en «{base}» (fusión squash): se puede borrar.")
+                } else {
+                    format!("Sus cambios ya están en «{base}» (rebase): se puede borrar.")
+                });
+            } else if check.exclusive_commits > 0 {
                 check.branch_note = Some(format!("La rama tiene {} commit(s) que no están en ninguna otra rama: se conservará.", check.exclusive_commits));
             } else {
                 check.can_delete_branch = true;
@@ -619,6 +637,46 @@ pub async fn removal_check(repo: &Repo, path: &str, branch: Option<&str>, usage:
         }
     }
     Ok(check)
+}
+
+/// 1.0.27: los cambios de `branch` ya están en `base` aunque sus commits no sean antecesores (por eso
+/// `git branch -d` no los reconoce). Solo lectura sobre ramas y directorios; como `merge-tree`, puede
+/// escribir objetos sueltos en la base de Git. Devuelve `squash` o `rebase`.
+pub async fn integrated_into(dir: &Path, base: &str, branch: &str) -> Result<Option<&'static str>> {
+    let (base_ref, branch_ref) = (format!("refs/heads/{base}"), format!("refs/heads/{branch}"));
+    // 1. Rebase o cherry-pick: cada commit propio tiene un parche equivalente en la base (`-`).
+    let cherry = git_ok(dir, &["cherry", &base_ref, &branch_ref]).await?;
+    let lines: Vec<&str> = cherry.lines().filter(|l| !l.trim().is_empty()).collect();
+    if !lines.is_empty() && lines.iter().all(|l| l.starts_with('-')) {
+        return Ok(Some("rebase"));
+    }
+    // 2. Fusionar la rama en la base no cambiaría nada: el árbol resultante es el de la base.
+    if let Ok(out) = git(dir, &["merge-tree", "--write-tree", "--no-messages", &base_ref, &branch_ref], QUICK).await {
+        let base_tree = git_ok(dir, &["rev-parse", &format!("{base_ref}^{{tree}}")]).await?;
+        if out.code == Some(0) && out.stdout.lines().next().map(str::trim) == Some(base_tree.trim()) {
+            return Ok(Some("squash"));
+        }
+    }
+    // 3. Squash con cambios posteriores en la base: el parche acumulado de la rama (un commit temporal
+    //    sin referencia, desde la base común) tiene un equivalente en la base.
+    let merge_base = git_ok(dir, &["merge-base", &base_ref, &branch_ref]).await?;
+    let tree = git_ok(dir, &["rev-parse", &format!("{branch_ref}^{{tree}}")]).await?;
+    let squashed = git(dir, &["-c", "user.name=Duovra", "-c", "user.email=duovra@localhost.invalid",
+        "commit-tree", tree.trim(), "-p", merge_base.trim(), "-m", "duovra: comprobación de squash"], QUICK).await?.ok()?;
+    let cherry = git_ok(dir, &["cherry", &base_ref, squashed.trim()]).await?;
+    if cherry.trim_start().starts_with('-') {
+        return Ok(Some("squash"));
+    }
+    Ok(None)
+}
+
+/// Borra una rama integrada por squash o rebase (1.0.27). `git branch -d` no la reconoce como
+/// fusionada, así que se usa `git update-ref -d` con el commit comprobado: si la rama cambió desde la
+/// comprobación, Git se niega y no se pierde nada.
+pub async fn delete_integrated_branch(repo: &Repo, branch: &str, tip: &str) -> Result<()> {
+    git_ok(&repo.main, &["update-ref", "-d", &format!("refs/heads/{branch}"), tip]).await
+        .map_err(|e| anyhow!("Git no borró la rama: {e}"))?;
+    Ok(())
 }
 
 /// `git worktree remove` sin `--force`: Git vuelve a negarse si hay cambios o archivos sin seguimiento.
@@ -834,6 +892,65 @@ mod tests {
         // Una salida dentro del límite sigue completa.
         let small = git(&repo, &["cat-file", "-t", &id], Duration::from_secs(30)).await.unwrap();
         assert_eq!(small.stdout.trim(), "blob");
+    }
+
+    /// 1.0.27: una rama fusionada por squash o por rebase se reconoce como integrada (aunque `git
+    /// branch -d` no la vea fusionada) y se borra con el commit comprobado; una rama con trabajo
+    /// propio no se marca y se conserva.
+    #[tokio::test]
+    async fn ramas_fusionadas_por_squash_o_rebase() {
+        let sb = Sandbox::new();
+        let main = sb.repo();
+        let commit = |dir: &Path, file: &str, text: &str, msg: &str| {
+            std::fs::write(dir.join(file), text).unwrap();
+            sb.git(dir, &["add", "."]);
+            sb.git(dir, &["commit", "-q", "-m", msg]);
+        };
+        // Squash: dos commits en la rama; la base recibe un único commit equivalente y otro cambio después.
+        sb.git(&main, &["checkout", "-q", "-b", "feat/squash"]);
+        commit(&main, "a.txt", "uno\n", "a1");
+        commit(&main, "a.txt", "uno\ndos\n", "a2");
+        sb.git(&main, &["checkout", "-q", "main"]);
+        sb.git(&main, &["merge", "-q", "--squash", "feat/squash"]);
+        sb.git(&main, &["-c", "user.name=QA", "-c", "user.email=qa@duovra.invalid", "commit", "-q", "-m", "squash"]);
+        commit(&main, "README.md", "demo\nposterior\n", "posterior");
+        // Rebase: los commits se reaplican en la base (otros hashes, mismos parches).
+        sb.git(&main, &["checkout", "-q", "-b", "feat/rebase", "HEAD~2"]);
+        commit(&main, "b.txt", "b\n", "b1");
+        sb.git(&main, &["checkout", "-q", "main"]);
+        sb.git(&main, &["-c", "user.name=QA", "-c", "user.email=qa@duovra.invalid", "cherry-pick", "feat/rebase"]);
+        // Squash de dos commits con cambios posteriores sobre las mismas líneas en la base (la fusión
+        // simulada choca y ningún commit suelto tiene equivalente: solo lo detecta el parche acumulado).
+        sb.git(&main, &["checkout", "-q", "-b", "feat/tocada"]);
+        commit(&main, "c.txt", "c\n", "c1");
+        commit(&main, "e.txt", "e\n", "e1");
+        sb.git(&main, &["checkout", "-q", "main"]);
+        sb.git(&main, &["merge", "-q", "--squash", "feat/tocada"]);
+        sb.git(&main, &["-c", "user.name=QA", "-c", "user.email=qa@duovra.invalid", "commit", "-q", "-m", "squash c"]);
+        commit(&main, "c.txt", "c cambiada\n", "c2");
+        // Trabajo propio sin integrar.
+        sb.git(&main, &["checkout", "-q", "-b", "feat/propia"]);
+        commit(&main, "d.txt", "d\n", "d1");
+        sb.git(&main, &["checkout", "-q", "main"]);
+
+        assert_eq!(integrated_into(&main, "main", "feat/squash").await.unwrap(), Some("squash"));
+        assert_eq!(integrated_into(&main, "main", "feat/rebase").await.unwrap(), Some("rebase"));
+        assert_eq!(integrated_into(&main, "main", "feat/tocada").await.unwrap(), Some("squash"));
+        assert_eq!(integrated_into(&main, "main", "feat/propia").await.unwrap(), None);
+
+        let repo = repo_of(&main.to_string_lossy()).await.unwrap();
+        let check = removal_check(&repo, &sb.0.join("no-existe").to_string_lossy(), Some("feat/squash"), (0, 0, 0), false).await.unwrap();
+        assert!(check.exclusive_commits > 0);
+        assert_eq!(check.integrated, Some("squash"));
+        assert!(check.can_delete_branch, "{:?}", check.branch_note);
+        assert!(delete_branch(&repo, "feat/squash").await.is_err(), "git branch -d no la reconoce como fusionada");
+        // Si la rama cambió después de comprobarla, no se borra.
+        assert!(delete_integrated_branch(&repo, "feat/squash", "0000000000000000000000000000000000000001").await.is_err());
+        delete_integrated_branch(&repo, "feat/squash", check.branch_tip.as_deref().unwrap()).await.unwrap();
+        assert!(git(&main, &["rev-parse", "--verify", "--quiet", "refs/heads/feat/squash"], QUICK).await.unwrap().code != Some(0));
+
+        let own = removal_check(&repo, &sb.0.join("no-existe").to_string_lossy(), Some("feat/propia"), (0, 0, 0), false).await.unwrap();
+        assert!(own.integrated.is_none() && !own.can_delete_branch);
     }
 
     #[tokio::test]

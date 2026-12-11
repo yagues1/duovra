@@ -5,6 +5,12 @@ import { getLocale } from './index';
  * completo y conservan los detalles variables, como rutas, modelos y errores de las CLIs.
  */
 const BACKEND_EN: Record<string, string> = {
+  // 1.0.27 · Pegados largos y preparación de worktrees
+  'El texto pegado es demasiado grande (máximo 16 MB).': 'The pasted text is too large (16 MB maximum).',
+  'El texto pegado está vacío.': 'The pasted text is empty.',
+  'Es el directorio principal del repositorio.': 'It is the repository’s main directory.',
+  'La carpeta del worktree no existe.': 'The worktree folder does not exist.',
+  'El comando no es válido.': 'The command is not valid.',
   // 1.0.24 · Cuota de Google
   'Antigravity CLI no respondió a tiempo al leer la cuota (timeout).': 'Antigravity CLI did not respond in time while reading the quota (timeout).',
   'Antigravity CLI no pudo leer la cuota: el servicio respondió 503 (temporal).': 'Antigravity CLI could not read the quota: the service returned 503 (temporary).',
@@ -228,6 +234,17 @@ const BACKEND_EN: Record<string, string> = {
 };
 
 const BACKEND_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
+  // 1.0.27 · Ramas integradas por squash/rebase y preparación de worktrees
+  [/^Sus cambios ya están en «([\s\S]+)» \(fusión squash\): se puede borrar\.$/, 'Its changes are already in “$1” (squash merge): it can be deleted.'],
+  [/^Sus cambios ya están en «([\s\S]+)» \(rebase\): se puede borrar\.$/, 'Its changes are already in “$1” (rebase): it can be deleted.'],
+  [/^No se pudo iniciar el comando: ([\s\S]+)$/, 'The command could not be started: $1'],
+  [/^Git no pudo listar los archivos ignorados: ([\s\S]+)$/, 'Git could not list the ignored files: $1'],
+  [/^([\s\S]+): supera (\d+) MB$/, '$1: larger than $2 MB'],
+  [/^([\s\S]+): se alcanzó el límite total de (\d+) MB$/, '$1: the $2 MB total limit was reached'],
+  [/^(\d+): se alcanzó el máximo de (\d+) archivos$/, '$1: the $2-file maximum was reached'],
+  [/^([\s\S]+): El archivo de destino ya existe o no se puede crear$/, '$1: the destination file already exists or cannot be created'],
+  [/^([\s\S]+): La ruta pasa por un enlace o punto de montaje$/, '$1: the path goes through a link or mount point'],
+  [/^([\s\S]+): El archivo tiene otro nombre fuera del proyecto \(hardlink\)$/, '$1: the file has another name outside the project (hardlink)'],
   // 1.0.19 · Google
   [/^Orchestrator delega en el ejecutor (.+)\.$/, 'Orchestrator delegates to the $1 executor.'],
   [/^Perfil de permisos de Google no admitido: (.+)$/, 'Unsupported Google permission profile: $1'],
