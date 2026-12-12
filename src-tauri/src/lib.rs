@@ -8,6 +8,7 @@
 
 mod agents;
 mod backup;
+mod badge;
 mod background_images;
 mod commands;
 mod db;
@@ -270,6 +271,11 @@ pub fn run() {
             commands::workspace_git_status,
             commands::workspace_git_diff,
             commands::workspace_git_apply,
+            commands::workspace_git_branch,
+            commands::workspace_git_commit_diff,
+            commands::gh_available,
+            commands::workspace_gh_pr,
+            commands::set_attention_badge,
             commands::inspect_attachments,
             commands::pick_attachments,
             commands::save_pasted_image,

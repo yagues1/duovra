@@ -480,7 +480,7 @@ pub async fn decide_plan(
 
 // ---------- Archivos (panel de consulta) ----------
 
-use crate::workspace::{DiffScope, Document, GitAction, GitDiff, GitStatus, Listing, Workspace};
+use crate::workspace::{BranchReview, DiffScope, Document, GitAction, GitDiff, GitOptions, GitOutcome, GitStatus, Listing, Workspace};
 
 /// Raíz de un espacio de Workbench: el id de un proyecto (directorio principal) o de un worktree.
 fn project_path(studio: &Studio, space_id: &str) -> Res<String> {
@@ -512,9 +512,48 @@ pub async fn workspace_git_status(studio: S<'_>, project_id: String, untracked: 
 }
 
 #[tauri::command]
-pub async fn workspace_git_apply(studio: S<'_>, project_id: String, action: GitAction, paths: Vec<String>) -> Res<()> {
+pub async fn workspace_git_apply(studio: S<'_>, project_id: String, action: GitAction, paths: Vec<String>, options: Option<GitOptions>) -> Res<GitOutcome> {
     let root = project_path(&studio, &project_id)?;
-    Workspace::open(&root).map_err(e)?.git_apply(action, &paths).await.map_err(e)
+    let ws = Workspace::open(&root).map_err(e)?;
+    let options = options.unwrap_or_default();
+    match action {
+        GitAction::Commit => Ok(GitOutcome { commit: Some(ws.git_commit(&options.message, options.allow_default_branch).await.map_err(e)?), push: None }),
+        GitAction::Push => Ok(GitOutcome { commit: None, push: Some(ws.git_push(options.confirmed).await.map_err(e)?) }),
+        _ => ws.git_apply(action, &paths).await.map(|_| GitOutcome::default()).map_err(e),
+    }
+}
+
+/// Revisión de la rama actual frente a su base (1.0.28): archivos y commits propios.
+#[tauri::command]
+pub async fn workspace_git_branch(studio: S<'_>, project_id: String) -> Res<BranchReview> {
+    let root = project_path(&studio, &project_id)?;
+    Workspace::open(&root).map_err(e)?.git_branch_review().await.map_err(e)
+}
+
+#[tauri::command]
+pub async fn workspace_git_commit_diff(studio: S<'_>, project_id: String, sha: String) -> Res<GitDiff> {
+    let root = project_path(&studio, &project_id)?;
+    Workspace::open(&root).map_err(e)?.git_commit_diff(&sha).await.map_err(e)
+}
+
+/// `true` si GitHub CLI (`gh`) está instalado: solo entonces se ofrece «Crear PR» (1.0.28).
+#[tauri::command]
+pub async fn gh_available() -> Res<bool> {
+    Ok(tauri::async_runtime::spawn_blocking(|| crate::detect::gh_executable().is_some()).await.map_err(e)?)
+}
+
+/// Abre el formulario de PR de GitHub en el navegador (`gh pr create --web`). No crea nada por sí
+/// mismo: el usuario revisa y envía el PR en GitHub.
+#[tauri::command]
+pub async fn workspace_gh_pr(studio: S<'_>, project_id: String) -> Res<()> {
+    let root = project_path(&studio, &project_id)?;
+    crate::detect::gh_pr_create_web(std::path::Path::new(&root)).await.map_err(e)
+}
+
+/// Contador del icono de la aplicación con las sesiones que esperan al usuario (1.0.28).
+#[tauri::command]
+pub fn set_attention_badge(window: tauri::WebviewWindow, count: u32) {
+    crate::badge::apply(&window, count);
 }
 
 #[tauri::command]

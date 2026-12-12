@@ -1,9 +1,10 @@
 import { ChevronDown, ChevronUp, Columns2, Rows3 } from 'lucide-react';
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import type { DiffLine } from '../../lib/diff';
-import { changeBlocks, splitRows } from '../../lib/splitDiff';
+import { isCodeLine, selectionBounds, type LineSelection } from '../../lib/reviewComments';
+import { changeBlocks, splitRowOf, splitRows, type Cell as SplitCell } from '../../lib/splitDiff';
 import { useStore } from '../../state/store';
-import { MAX_LINES } from './DiffParts';
+import { DiffCommentBox, MAX_LINES } from './DiffParts';
 import { tr } from '../../i18n';
 
 const SPLIT_MIN = 640;
@@ -13,8 +14,11 @@ const MODE_SETTING = 'ui.workbenchDiffMode';
 /**
  * Visor de diffs de Workbench (1.0.22): resaltado verde/rojo, navegación entre bloques de cambios y
  * vista dividida cuando el panel es ancho (≥ 640 px). La preferencia de vista se recuerda.
+ *
+ * 1.0.28: con `commentPath`, un clic en el número de una línea la selecciona (Mayús + clic amplía el
+ * rango) y abre un comentario de revisión que se añade al borrador del compositor.
  */
-export function DiffViewer({ lines, toolbar }: { lines: DiffLine[]; toolbar?: ReactNode }) {
+export function DiffViewer({ lines, toolbar, commentPath }: { lines: DiffLine[]; toolbar?: ReactNode; commentPath?: string }) {
   const host = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
@@ -35,6 +39,21 @@ export function DiffViewer({ lines, toolbar }: { lines: DiffLine[]; toolbar?: Re
   const blocks = useMemo(() => changeBlocks(shown), [shown]);
   const blockAt = useMemo(() => new Map(blocks.map((line, n) => [line, n])), [blocks]);
   const rows = useMemo(() => split ? splitRows(shown) : [], [split, shown]);
+  const [selection, setSelection] = useState<LineSelection | null>(null);
+  useEffect(() => { setSelection(null); }, [lines, commentPath]);
+  const bounds = selection ? selectionBounds(selection) : null;
+  const selected = (i: number | undefined) => !!bounds && i != null && i >= bounds[0] && i <= bounds[1] || undefined;
+  const boxAfter = bounds ? split ? splitRowOf(rows, bounds[1]) : bounds[1] : -1;
+  const pick = (event: MouseEvent<HTMLDivElement>) => {
+    if (!commentPath) return;
+    const target = (event.target as HTMLElement).closest<HTMLElement>('[data-ln]');
+    const index = target ? Number(target.dataset.ln) : NaN;
+    if (!Number.isInteger(index) || !isCodeLine(shown[index])) return;
+    setSelection((current) => event.shiftKey && current ? { anchor: current.anchor, focus: index } : { anchor: index, focus: index });
+  };
+  const box = selection && commentPath
+    ? <DiffCommentBox path={commentPath} lines={shown} selection={selection} close={() => setSelection(null)} />
+    : null;
   const go = (delta: number) => {
     if (!blocks.length) return;
     const next = (current + delta + blocks.length) % blocks.length;
@@ -57,33 +76,39 @@ export function DiffViewer({ lines, toolbar }: { lines: DiffLine[]; toolbar?: Re
           onClick={() => void useStore.getState().setSetting(MODE_SETTING, 'split')}><Columns2 size={13} aria-hidden /></button>
       </span>
     </div>
-    <div ref={body} className="dv-body diff-view selectable" data-split={split || undefined}>
+    <div ref={body} className="dv-body diff-view selectable" data-split={split || undefined} data-commentable={commentPath ? true : undefined} onClick={pick}>
       {lines.length > MAX_LINES && <p className="workspace-note">{tr('Se muestran las primeras {n} líneas.', { n: MAX_LINES })}</p>}
       {split ? <Chunks count={rows.length} render={(i) => {
         const row = rows[i];
         if (row.kind !== 'pair') return <div key={i} className="dv-hunk" data-type={row.kind}>{row.text}</div>;
-        return <div key={i} className="dv-split" data-block={row.block}>
-          <Cell cell={row.left} />
-          <Cell cell={row.right} />
-        </div>;
+        return <Fragment key={i}>
+          <div className="dv-split" data-block={row.block}>
+            <Cell cell={row.left} selected={selected(row.left?.line)} />
+            <Cell cell={row.right} selected={selected(row.right?.line)} />
+          </div>
+          {i === boxAfter && box}
+        </Fragment>;
       }} /> : <Chunks count={shown.length} render={(i) => {
         const l = shown[i];
         const block = blockAt.get(i) ?? -1;
         if (l.type === 'hunk' || l.type === 'meta') return <div key={i} className="dv-hunk" data-type={l.type}>{l.text}</div>;
-        return <div key={i} className="diff-line" data-type={l.type} data-block={block >= 0 ? block : undefined}>
-          <span className="code-no">{l.oldNo ?? ''}</span>
-          <span className="code-no">{l.newNo ?? ''}</span>
-          <span className="code-text"><span className="diff-sign">{l.type === 'add' ? '+' : l.type === 'del' ? '−' : ' '}</span>{l.text}</span>
-        </div>;
+        return <Fragment key={i}>
+          <div className="diff-line" data-type={l.type} data-block={block >= 0 ? block : undefined} data-selected={selected(i)}>
+            <span className="code-no" data-ln={i}>{l.oldNo ?? ''}</span>
+            <span className="code-no" data-ln={i}>{l.newNo ?? ''}</span>
+            <span className="code-text"><span className="diff-sign">{l.type === 'add' ? '+' : l.type === 'del' ? '−' : ' '}</span>{l.text}</span>
+          </div>
+          {i === boxAfter && box}
+        </Fragment>;
       }} />}
     </div>
   </div>;
 }
 
-function Cell({ cell }: { cell: { no: number | null; text: string; type: 'add' | 'del' | 'ctx' } | null }) {
+function Cell({ cell, selected }: { cell: SplitCell; selected?: boolean }) {
   if (!cell) return <div className="dv-cell" data-type="empty"><span className="code-no" /><span className="code-text" /></div>;
-  return <div className="dv-cell diff-line" data-type={cell.type}>
-    <span className="code-no">{cell.no ?? ''}</span>
+  return <div className="dv-cell diff-line" data-type={cell.type} data-selected={selected}>
+    <span className="code-no" data-ln={cell.line}>{cell.no ?? ''}</span>
     <span className="code-text">{cell.text || ' '}</span>
   </div>;
 }

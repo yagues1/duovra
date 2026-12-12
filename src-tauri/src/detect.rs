@@ -138,6 +138,81 @@ pub fn git_executable() -> anyhow::Result<PathBuf> {
     Ok(exe)
 }
 
+/// Primer ejecutable `name` que exista en `dirs`, en orden.
+fn find_in(dirs: &[PathBuf], name: &str) -> Option<PathBuf> {
+    dirs.iter().map(|dir| dir.join(name)).find(|path| path.is_file())
+}
+
+/// GitHub CLI (`gh`), opcional (1.0.28): solo con él se ofrece «Crear PR». Se busca en el PATH de
+/// los procesos hijos y en las carpetas habituales de instalación. En sesiones de QA aisladas nunca
+/// se usa.
+pub fn gh_executable() -> Option<PathBuf> {
+    if crate::qa_isolation::current().is_some() {
+        return None;
+    }
+    #[cfg(windows)]
+    {
+        if let Ok(path) = which::which("gh.exe") {
+            return Some(path);
+        }
+        let mut dirs = Vec::new();
+        for var in ["ProgramFiles", "ProgramW6432"] {
+            if let Some(base) = std::env::var_os(var) {
+                dirs.push(PathBuf::from(base).join("GitHub CLI"));
+            }
+        }
+        if let Some(local) = dirs::data_local_dir() {
+            dirs.push(local.join("Programs").join("GitHub CLI"));
+        }
+        find_in(&dirs, "gh.exe")
+    }
+    #[cfg(unix)]
+    {
+        which("gh").ok().or_else(|| find_in(&unix_path::candidate_dirs(), "gh"))
+    }
+}
+
+/// `gh pr create --web` en `dir`: abre el formulario del PR en el navegador. Sin preguntas
+/// interactivas (`GH_PROMPT_DISABLED`); los errores de `gh` se devuelven tal cual.
+pub async fn gh_pr_create_web(dir: &std::path::Path) -> anyhow::Result<()> {
+    use anyhow::{anyhow, bail, Context};
+    let exe = gh_executable().context("GitHub CLI (gh) no está instalado.")?;
+    let mut command = hidden_command(&exe);
+    command.current_dir(dir).args(["pr", "create", "--web"])
+        .env("GH_PROMPT_DISABLED", "1").env("GH_NO_UPDATE_NOTIFIER", "1").env("NO_COLOR", "1")
+        .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    // Si `gh` termina con normalidad, el navegador que haya abierto sigue vivo (el árbol se libera).
+    let out = tokio::time::timeout(Duration::from_secs(30), crate::process_tree::output(&mut command)).await
+        .map_err(|_| anyhow!("GitHub CLI tardó demasiado en responder"))?
+        .context("No se pudo iniciar GitHub CLI")?;
+    if !out.status.success() {
+        let error = String::from_utf8_lossy(&out.stderr);
+        let error: String = error.trim().chars().take(600).collect();
+        bail!("GitHub CLI: {}", if error.is_empty() { "no se pudo abrir el PR" } else { &error });
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod gh_tests {
+    use super::*;
+
+    #[test]
+    fn gh_se_detecta_solo_si_el_ejecutable_existe() {
+        let dir = std::env::temp_dir().join(format!("duovra-gh-{}", crate::util::new_id()));
+        std::fs::create_dir_all(dir.join("bin")).unwrap();
+        let name = if cfg!(windows) { "gh.exe" } else { "gh" };
+        let dirs = vec![dir.join("vacia"), dir.join("bin")];
+        assert_eq!(find_in(&dirs, name), None);
+        // Una carpeta con ese nombre no cuenta como ejecutable.
+        std::fs::create_dir_all(dir.join("vacia").join(name)).unwrap();
+        assert_eq!(find_in(&dirs, name), None);
+        std::fs::write(dir.join("bin").join(name), b"").unwrap();
+        assert_eq!(find_in(&dirs, name), Some(dir.join("bin").join(name)));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
 #[cfg(unix)]
 mod unix_path {
     use std::{

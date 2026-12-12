@@ -626,7 +626,20 @@ export function install(native = false) {
             entries: a.untracked === false ? mockGit.filter((e) => e.worktree !== '?') : a.untracked === true ? mockGit.filter((e) => e.worktree === '?') : mockGit };
         case 'workspace_git_diff':
           return { diff: '@@ -1,3 +1,7 @@\n export function suma(a, b) {\n   return a + b;\n }\n+\n+export function resta(a, b) {\n+  return a - b;\n+}\n', limited: false };
+        // 1.0.28: revisión de rama, commit y push simulados para la vista de Cambios.
+        case 'workspace_git_branch':
+          return { base: 'main', branch: 'feat/resta', limited: false, files: [{ path: 'math.js', index: 'M', worktree: '.' }],
+            commits: [{ sha: 'a1b2c3d4e5f6a7b8c9d0a1b2c3d4e5f6a7b8c9d0', short: 'a1b2c3d', author: 'Demo', time: Math.floor(Date.now() / 1000) - 3600, subject: 'feat: añade resta' }] };
+        case 'workspace_git_commit_diff':
+          return { diff: '--- a/math.js\n+++ b/math.js\n@@ -1,3 +1,7 @@\n export function suma(a, b) {\n   return a + b;\n }\n+\n+export function resta(a, b) {\n+  return a - b;\n+}\n', limited: false };
+        case 'gh_available':
+          return false;
         case 'workspace_git_apply': {
+          if (a.action === 'commit') {
+            for (const e of [...mockGit]) if (e.index !== '.') { if (e.worktree === '.') mockGit.splice(mockGit.indexOf(e), 1); else e.index = '.'; }
+            return { commit: { committed: true, defaultBranch: null, sha: 'f00ba12' } };
+          }
+          if (a.action === 'push') return { push: { branch: 'feat/resta', remote: 'origin', upstreamCreated: false } };
           for (const path of a.paths as string[]) {
             const e = mockGit.find((x) => x.path === path);
             if (!e) continue;
@@ -634,7 +647,7 @@ export function install(native = false) {
             else if (a.action === 'unstage') { e.worktree = e.index === 'A' ? '?' : 'M'; e.index = '.'; }
             else mockGit.splice(mockGit.indexOf(e), 1);
           }
-          return null;
+          return {};
         }
         default:
           return null;
