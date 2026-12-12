@@ -2,6 +2,28 @@
 
 All notable changes to Duovra are documented here. Older entries keep their original language.
 
+## 1.0.28
+
+**Review**
+
+### Español
+
+- **Revisa la rama completa.** En Workbench › Cambios, el nuevo selector «Cambios locales · Rama · Commits» muestra todo lo que aporta la rama frente a su base (git diff <base>...HEAD), sin lo que la base avanzó por su lado, y la lista de commits propios con el diff de cada uno. La base es la misma que usa la integración de worktrees: la rama del directorio principal o, si no la hay, la rama por defecto del remoto o main/master.
+- **Comentarios en líneas del diff.** Haz clic en el número de una línea del visor de diff para comentarla, o usa Mayús + clic para elegir un rango, en vista unificada o dividida. El comentario se añade al borrador del compositor como ruta:línea (o ruta:inicio-fin) con el fragmento citado y nunca se envía solo, así que puedes reunir varios antes de lanzar el turno.
+- **Commit, push y PR desde Cambios.** Confirma los archivos preparados con un mensaje sin salir de Duovra; si estás en la rama por defecto (main, master o la de origin/HEAD), Duovra te avisa y pide confirmación antes de hacer el commit. El push siempre pide confirmación, usa el upstream de la rama (o publica en origin) y nunca se fuerza. Si tienes GitHub CLI (gh) instalado, «Crear PR» abre el formulario del pull request en el navegador; sin gh, el botón no aparece.
+- **Revisar con el otro agente.** Desde el menú de un worktree o la vista Rama, una acción prepara en el borrador una revisión de código del diff de la rama dirigida al otro proveedor (Claude ↔ Codex), con el comando exacto del diff y la lista de archivos, y selecciona ese agente en el compositor. No envía nada ni encadena turnos entre agentes: tú revisas el borrador y decides.
+- **Contador de atención en el icono.** El icono de Duovra muestra cuántas conversaciones te esperan: aprobaciones, planes o preguntas pendientes y colas en pausa. En macOS aparece en el Dock y en Linux en los lanzadores compatibles; en Windows, como un pequeño indicador sobre el icono de la barra de tareas. En los escritorios que no lo admiten simplemente no se muestra.
+- **Iconos de cuota sin tooltip.** Al pasar el ratón por los iconos circulares de cuota de Claude, Codex y Google ya no aparece un tooltip flotante que tapaba o cortaba la tarjeta detallada. Un clic sigue abriendo y cerrando la tarjeta completa, y los lectores de pantalla conservan toda la información.
+
+### English
+
+- **Review the whole branch.** In Workbench › Changes, the new “Local changes · Branch · Commits” selector shows everything the branch adds against its base (git diff <base>...HEAD), without what the base moved on its own, plus the list of the branch’s own commits with the diff of each one. The base is the same one worktree integration uses: the main directory’s branch or, if there is none, the remote’s default branch or main/master.
+- **Comments on diff lines.** Click a line number in the diff viewer to comment on it, or Shift + click to pick a range, in unified or split view. The comment is added to the composer draft as path:line (or path:start-end) with the quoted snippet and is never sent on its own, so you can gather several before starting the turn.
+- **Commit, push and PR from Changes.** Commit the staged files with a message without leaving Duovra; if you are on the default branch (main, master or the one origin/HEAD points to), Duovra warns you and asks for confirmation before committing. Pushing always asks for confirmation, uses the branch’s upstream (or publishes to origin) and is never forced. If GitHub CLI (gh) is installed, “Create PR” opens the pull request form in the browser; without gh, the button does not appear.
+- **Review with the other agent.** From a worktree’s menu or the Branch view, one action prepares a code review of the branch diff in the draft, addressed to the other provider (Claude ↔ Codex), with the exact diff command and the list of files, and selects that agent in the composer. It sends nothing and never chains turns between agents: you review the draft and decide.
+- **Attention count on the app icon.** Duovra’s icon shows how many conversations are waiting for you: pending approvals, plans or questions and paused queues. On macOS it appears on the Dock and on Linux in compatible launchers; on Windows, as a small badge over the taskbar icon. Desktops that do not support it simply do not show it.
+- **Quota icons without a tooltip.** Hovering over the round quota icons for Claude, Codex and Google no longer shows a floating tooltip that covered or clipped the detailed card. A click still opens and closes the full card, and screen readers keep all the information.
+
 ## 1.0.27
 
 **Ready Worktrees**
