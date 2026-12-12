@@ -58,7 +58,6 @@ export const ContextIndicator = memo(function ContextIndicator({ conv, agent, bu
         data-known={arc ? true : undefined}
         data-busy={compacting || undefined}
         aria-label={label}
-        data-tip={label}
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
@@ -142,13 +141,12 @@ function ContextAlert({ conv, agent, busy, percent }: { conv: Conversation; agen
     if (capability === undefined) void refreshCapabilities(agent);
   }, [capability, agent, refreshCapabilities]);
   const value = fmtPercent(percent);
-  const tip = reason ?? tr('{agent} resumirá su propia sesión con su mecanismo nativo y consumirá uso de tu cuenta.', { agent: AGENT_NAME[agent] });
   return (
     <span className="ctx-alert" data-tone={percent >= 90 ? 'danger' : 'warn'} role="status"
       aria-label={tr('Contexto casi lleno: {percent} % ocupado', { percent: value })}>
       <TriangleAlert size={12} aria-hidden />
       <span className="ctx-alert-pct" aria-hidden>{value} %</span>
-      <button type="button" className="ctx-alert-action" disabled={!!reason} data-tip={tip}
+      <button type="button" className="ctx-alert-action" disabled={!!reason}
         aria-label={tr('Compactar el contexto de {agent}', { agent: AGENT_NAME[agent] })}
         onClick={() => void compact(conv.id, agent)}>
         <Shrink size={12} aria-hidden />{tr('Compactar')}

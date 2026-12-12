@@ -46,7 +46,7 @@ export function TurnActivity({ items, run, turnLive = !!run, messageId, message 
         </span>
         {live && summary.operations > 0 && <span className="turn-op-count">{summary.operations === 1 ? tr('1 operación') : tr('{n} operaciones', { n: summary.operations })}</span>}
         {failed > 0 && <span className="activity-alert"><CircleAlert size={12} aria-hidden /> {failed === 1 ? tr('1 incidencia') : tr('{n} incidencias', { n: failed })}</span>}
-        {imageCount > 0 && <span className="activity-meta activity-images-pill" data-tip={imageCount === 1 ? tr('Imagen de herramienta') : tr('Adjuntos de imágenes')}><ImageIcon size={11} aria-hidden /> {imageCount}</span>}
+        {imageCount > 0 && <span className="activity-meta activity-images-pill"><ImageIcon size={11} aria-hidden /> {imageCount}</span>}
         {!live && summary.durationMs ? <span className="activity-meta">{fmtDuration(summary.durationMs)}</span> : null}
         {items.length > 0 && <ChevronRight size={13} className="activity-chev" aria-hidden />}
       </button>

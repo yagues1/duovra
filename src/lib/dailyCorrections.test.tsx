@@ -23,7 +23,8 @@ describe('Fase 5 · contratos de presentación', () => {
     const markup = renderToStaticMarkup(<Markdown text={text} />);
     expect((markup.match(/<(?:button|a)\b/g) ?? [])).toHaveLength(1);
     if (text.includes('`')) expect(markup).toContain('<code>');
-    if (text.includes('docs/a.ts#')) expect(markup).toContain('data-tip="docs/a.ts"');
+    // 1.0.29: sin tooltip al pasar el ratón (ni `data-tip` ni `title` nativo).
+    expect(markup).not.toMatch(/\s(data-tip|title)=/);
   });
   it.each(['es', 'en'] as const)('DX-13: cuatro causas reales compartidas en %s', (locale) => {
     setLocale(locale);

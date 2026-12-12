@@ -41,7 +41,6 @@ export function CopyButton({ text, label = tr('Copiar'), announcement }: { text:
       type="button"
       style={{ width: 26, height: 26 }}
       aria-label={label}
-      data-tip={label}
       onClick={() => {
         void navigator.clipboard.writeText(text).then(() => {
           setDone(true);
@@ -132,7 +131,7 @@ function MermaidFence({ code, complete }: { code: string; complete: boolean }) {
     {showing && <button className="code-copy" type="button" aria-label={tr('Ajustar diagrama')} aria-pressed={fit} onClick={() => setFit((value) => !value)}>
       <Maximize size={13} aria-hidden />
     </button>}
-    <button className="code-copy" type="button" aria-label={tr('Ampliar diagrama en Workbench')} data-tip={tr('Ampliar diagrama en Workbench')}
+    <button className="code-copy" type="button" aria-label={tr('Ampliar diagrama en Workbench')}
       onClick={() => openVisualTab({ kind: 'mermaid', text: code }, 'Diagrama Mermaid')}>
       <Maximize2 size={13} aria-hidden />
     </button>
@@ -190,7 +189,7 @@ const MarkdownCode: NonNullable<Components['code']> = ({ className, children, no
   const resolved = !insideLink && m && /[\\/.]/.test(text) ? localLink(text.trim(), source.basePath) : undefined;
   if (resolved) {
     return (
-      <button type="button" className="file-ref" data-tip={tr('Abrir en Workbench')} onClick={() => openFileTab(resolved.path, resolved.line, !resolved.line && !!visualFile(resolved.path))}>
+      <button type="button" className="file-ref" onClick={() => openFileTab(resolved.path, resolved.line, !resolved.line && !!visualFile(resolved.path))}>
         <code>{text}<PanelRightOpen size={11} className="ml-1 inline align-[-1px] opacity-70" aria-hidden /></code>
       </button>
     );
@@ -203,7 +202,7 @@ function PreviewLinkAction({ url }: { url: string }) {
   const space = useStore(activeSpace);
   if (!space) return null;
   const label = tr('Abrir en Live Preview');
-  return <button type="button" className="lp-link-action" aria-label={`${label}: ${url}`} data-tip={label}
+  return <button type="button" className="lp-link-action" aria-label={`${label}: ${url}`}
     onClick={() => {
       useLivePreview.getState().requestOpen(space, url);
       useStore.getState().openPanel('preview');
@@ -255,7 +254,7 @@ function MarkdownLink({ href, children }: { href?: string; children?: ReactNode 
   const { basePath } = useContext(MarkdownSource);
   children = <InsideLink.Provider value={true}>{children}</InsideLink.Provider>;
   const local = href ? localLink(href, basePath) : undefined;
-  if (local) return <button type="button" className="file-ref" data-tip={local.path}
+  if (local) return <button type="button" className="file-ref"
     onClick={() => openFileTab(local.path, local.line, !local.line)}>{children}</button>;
   return <><a href={href} onClick={(event) => {
     event.preventDefault();

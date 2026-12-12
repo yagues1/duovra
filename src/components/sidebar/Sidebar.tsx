@@ -6,7 +6,7 @@ import { isListed, useStore } from '../../state/store';
 import type { Conversation, Project } from '../../lib/types';
 import { Popover, MenuItem, MenuSeparator } from '../ui/Popover';
 import { confirmDialog, promptDialog } from '../ui/Dialog';
-import { AGENT_NAME, displayTitle, fmtRelative, fmtShortRelative } from '../../lib/format';
+import { AGENT_NAME, displayTitle, fmtShortRelative } from '../../lib/format';
 import { shortcutBindings } from '../../lib/actions';
 import { matchesCombo } from '../../lib/shortcuts';
 import { Mascot } from '../mascot/Mascot';
@@ -88,7 +88,7 @@ function useWaiting(): ReadonlySet<string> {
 function WaitDot({ count }: { count: number }) {
   if (!count) return null;
   const label = count === 1 ? tr('1 conversación espera tu respuesta') : tr('{n} conversaciones esperan tu respuesta', { n: count });
-  return <span className="tree-wait" role="status" aria-label={label} data-tip={label} />;
+  return <span className="tree-wait" role="status" aria-label={label} />;
 }
 
 /**
@@ -241,7 +241,7 @@ function Full() {
 
       <div className="side-section">
         <span>{tr('Proyectos')}</span>
-        <button className="side-section-btn" aria-label={tr('Añadir carpeta')} data-tip={tr('Añadir carpeta como proyecto')} onClick={() => void addProject()}>
+        <button className="side-section-btn" aria-label={tr('Añadir carpeta')} onClick={() => void addProject()}>
           <FolderPlus size={14} strokeWidth={1.7} />
         </button>
       </div>
@@ -277,7 +277,7 @@ function Full() {
                   <span className="tree-project-ic" aria-hidden>
                     {open ? <FolderOpen size={15} strokeWidth={1.7} /> : <Folder size={15} strokeWidth={1.7} />}
                   </span>
-                  <span className="tree-project-name truncate" data-tip={p.name} data-tip-truncated>{p.name}</span>
+                  <span className="tree-project-name truncate">{p.name}</span>
                   {!open && <WaitDot count={conversations.filter((c) => c.projectId === p.id && waiting.has(c.id) && isListed(c)).length} />}
                   <span className="tree-count">{total || ''}</span>
                 </button>
@@ -395,7 +395,7 @@ function TreeActions({ label, open, menuId, onClick }: {
 }) {
   return (
     <button type="button" className="tree-actions" aria-label={label} aria-haspopup="menu" aria-expanded={open}
-      aria-controls={open ? menuId : undefined} data-open={open || undefined} data-tip={label}
+      aria-controls={open ? menuId : undefined} data-open={open || undefined}
       onClick={(event) => onClick(event.currentTarget)}>
       <Ellipsis size={15} aria-hidden />
     </button>
@@ -441,9 +441,6 @@ function ConversationRow({ conv, open, menuId, onMenu }: {
   const select = useStore((s) => s.selectConversation);
   const origin = conv.origin && 'kind' in conv.origin ? conv.origin : null;
   const kind = origin?.kind ?? null;
-  const originTip = origin?.kind === 'fork'
-    ? `${displayTitle(conv.title)}\n${tr('Bifurcada de «{original}»', { original: displayTitle(origin.title) })}`
-    : origin?.kind === 'import' ? `${displayTitle(conv.title)}\n${tr('Importada de {agent}', { agent: AGENT_NAME[origin.agent] })}` : null;
   return (
     <div className="tree-row" data-active={active || undefined} onContextMenu={(event) => openContext(event, onMenu)}>
       <button
@@ -468,11 +465,11 @@ function ConversationRow({ conv, open, menuId, onMenu }: {
           {running && <span className="sr-only">{AGENT_NAME[running]} {phase && TURN_LABEL[phase]}</span>}
           {kind && <span className="sr-only">{kind === 'fork' ? tr('Bifurcada') : tr('Importada')}</span>}
           {asks && <span className="sr-only">{tr('Espera tu respuesta')}</span>}
-          <span className="truncate" data-tip={originTip ?? displayTitle(conv.title)} data-tip-truncated={originTip ? undefined : true}>{displayTitle(conv.title)}</span>
+          <span className="truncate">{displayTitle(conv.title)}</span>
           {conv.pinnedAt && <Pin size={10} strokeWidth={2} className="tree-conv-pin" aria-label={tr('Fijada')} />}
         </span>
         <span className="tree-conv-time relative" aria-hidden={Boolean(running) || undefined}>
-          {waiting ? <span className="tree-busy" data-waiting>{phase === 'waiting' ? tr('permiso') : tr('espera')}</span> : running ? <span className="tree-busy">{phase === 'stopping' ? tr('parando') : tr('activo')}</span> : <time data-tip={fmtRelative(conv.updatedAt)}>{fmtShortRelative(conv.updatedAt)}</time>}
+          {waiting ? <span className="tree-busy" data-waiting>{phase === 'waiting' ? tr('permiso') : tr('espera')}</span> : running ? <span className="tree-busy">{phase === 'stopping' ? tr('parando') : tr('activo')}</span> : <time>{fmtShortRelative(conv.updatedAt)}</time>}
         </span>
       </button>
       <TreeActions label={tr('Acciones de {name}', { name: conv.title })} open={open} menuId={menuId}
@@ -524,12 +521,12 @@ function WorktreeNode({ worktree: w, conversations, menu, menuId, projectOpen, s
         >
           <span className="tree-chev" aria-hidden><ChevronRight size={11} strokeWidth={2.2} /></span>
           <GitBranch size={13} strokeWidth={1.8} className="tree-worktree-ic" aria-hidden />
-          <span className="tree-worktree-name truncate" data-tip={`${w.label}${w.branch ? ` · ${w.branch}` : ''}\n${w.path}`}>{w.label}</span>
+          <span className="tree-worktree-name truncate">{w.label}</span>
           {w.branch && w.branch !== w.label && <span className="tree-worktree-branch truncate">{w.branch}</span>}
           {state && <span className="tree-worktree-state">{state}</span>}
           {!open && <WaitDot count={conversations.filter((c) => waiting.has(c.id)).length} />}
           {!state && pending > 0 && (
-            <span className="tree-dirty" aria-label={tr('{n} cambios pendientes', { n: pending })} data-tip={tr('{n} cambios pendientes', { n: pending })} />
+            <span className="tree-dirty" aria-label={tr('{n} cambios pendientes', { n: pending })} />
           )}
         </button>
         {!w.retired && <TreeActions label={tr('Acciones de {name}', { name: w.label })} open={actionsOpen} menuId={menuId}

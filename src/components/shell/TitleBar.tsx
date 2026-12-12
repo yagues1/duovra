@@ -66,7 +66,7 @@ export function TitleBar() {
       style={{ height: 'var(--titlebar-h)' }}
     >
       <div ref={leading} className="titlebar-leading" data-tauri-drag-region>
-        <span className="brand" data-tauri-drag-region title={qaMode === 'fixture' ? 'Proveedores simulados' : qaMode ? 'Proveedores reales' : appVersion ? `Duovra ${appVersion}` : undefined}>
+        <span className="brand" data-tauri-drag-region>
           <img src={duovraMark} alt="" width={16} height={16} draggable={false} />
           <span className="brand-name">Duovra{edition && ' ' + edition}</span>
         </span>
@@ -82,8 +82,6 @@ export function TitleBar() {
           aria-expanded={open}
           aria-label={tr('Proyecto y conversación: {location}', { location: fullLabel })}
           data-space={spaceName ? '' : undefined}
-          data-tip={fullLabel}
-          data-tip-side="bottom"
         >
           <Folder size={14} strokeWidth={1.7} className="capsule-folder" aria-hidden />
           <span className="capsule-seg capsule-project">{projectName}</span>
@@ -182,8 +180,6 @@ export function TitleBar() {
             className="btn-icon titlebar-workbench"
             aria-controls={panel.open ? 'workbench' : undefined}
             aria-label={panel.open ? tr('Ocultar Workbench') : tr('Mostrar Workbench')}
-            data-tip={panel.open ? tr('Ocultar Workbench') : tr('Mostrar Workbench')}
-            data-tip-side="bottom"
             aria-expanded={panel.open}
             onClick={togglePanel}
           >

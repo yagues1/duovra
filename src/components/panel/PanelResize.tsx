@@ -38,7 +38,6 @@ export function PanelResizeHandle({ panel, preview }: { panel: React.RefObject<H
   return <div className="panel-resize" role="separator" aria-orientation="vertical" tabIndex={0}
     aria-label={tr('Cambiar el ancho de Workbench')} aria-valuemin={PANEL_MIN} aria-valuemax={panelMax(viewport().width)} aria-valuenow={width || undefined}
     data-dragging={dragging || undefined}
-    data-tip={tr('Arrastra para cambiar el ancho · doble clic: ancho automático')} data-tip-side="left"
     onPointerDown={(event) => {
       if (event.button !== 0) return;
       event.preventDefault();
@@ -77,7 +76,7 @@ export function PanelResizeHandle({ panel, preview }: { panel: React.RefObject<H
 export function PanelWidthToggle() {
   const half = useStore((s) => s.settings[HALF_SETTING] === true);
   const label = half ? tr('Ancho estándar') : tr('Vista amplia (50 %)');
-  return <button type="button" className="btn-icon" aria-pressed={half} aria-label={label} data-tip={label}
+  return <button type="button" className="btn-icon" aria-pressed={half} aria-label={label}
     onClick={() => void useStore.getState().setSetting(HALF_SETTING, !half)}>
     {half ? <PanelRight size={14} aria-hidden /> : <Columns2 size={14} aria-hidden />}
   </button>;

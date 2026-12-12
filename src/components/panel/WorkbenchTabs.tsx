@@ -109,9 +109,6 @@ export function WorkbenchTabs({ baseId, items, active, icons, changeCount, alert
         data-opened={item.opened || undefined}
         data-first-opened={firstOpened || undefined}
         data-compact={compact || undefined}
-        data-tip={compact ? label(item) : item.opened ? item.description ?? label(item) : undefined}
-        data-tip-truncated={!compact && item.opened && !item.description ? true : undefined}
-        data-tip-side="bottom"
         onClick={() => select(item.id)}
         onKeyDown={(event) => {
           if (event.key === 'Delete' && item.opened && item.id) {
@@ -145,7 +142,7 @@ export function WorkbenchTabs({ baseId, items, active, icons, changeCount, alert
       </div>
       {hiddenItems.length > 0 && <>
         <button ref={overflowButton} type="button" className="panel-tabs-more" aria-haspopup="menu" aria-expanded={menu}
-          aria-label={tr('{n} pestañas más', { n: hiddenItems.length })} data-tip={tr('{n} pestañas más', { n: hiddenItems.length })}
+          aria-label={tr('{n} pestañas más', { n: hiddenItems.length })}
           onClick={() => setMenu((open) => !open)}>
           <span className="font-mono">+{hiddenItems.length}</span><ChevronDown size={12} aria-hidden />
         </button>

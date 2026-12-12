@@ -18,7 +18,6 @@ import { WorktreeDialogHost } from './components/worktrees/WorktreeDialogs';
 import { MessageMenuHost } from './components/context/MessageMenu';
 import { SessionDialogHost } from './components/sessions/SessionDialogHost';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
-import { TooltipHost } from './components/ui/Tooltip';
 import { Intro } from './components/shell/Intro';
 import { DistributionProvider } from './components/distribution/Distribution';
 import { CommandPalette } from './components/ui/CommandPalette';
@@ -210,7 +209,6 @@ export default function App() {
         {ready && palette && <CommandPalette close={() => setPalette(false)} />}
         {ready && <ActivityCenterHost />}
         {ready && <AttentionBadge />}
-        <TooltipHost />
         <Intro reduced={effective === 'reduced'} />
         {ready && !bootError && <TelemetryNotice />}
       </div>

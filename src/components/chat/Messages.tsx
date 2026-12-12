@@ -61,12 +61,12 @@ export const UserBubble = memo(function UserBubble({ m, root }: { m: Message; ro
         {m.attachments && m.attachments.length > 0 && (
           <div className="bubble-files">
             {m.attachments.map((a, i) => a.projectReference || (visualFile(a.path) === 'svg' && relativeTo(a.path, root) !== a.path) ? (
-              <button key={i} className="bubble-file" type="button" data-tip={a.path}
+              <button key={i} className="bubble-file" type="button"
                 aria-label={tr('Abrir {name} en Workbench', { name: a.name })} onClick={() => openFileTab(a.path, undefined, !!visualFile(a.path))}>
                 <FileText size={12} aria-hidden /> <span className="truncate">{a.name}</span>
               </button>
             ) : (
-              <span key={i} className="bubble-file" data-tip={a.path}>
+              <span key={i} className="bubble-file">
                 {a.image ? <ImageIcon size={12} /> : <FileText size={12} />} <span className="truncate">{a.name}</span>
               </span>
             ))}
@@ -76,12 +76,12 @@ export const UserBubble = memo(function UserBubble({ m, root }: { m: Message; ro
       <div className="msg-user-meta">
         {editable && !editing && (
           <button type="button" className="msg-user-edit" onClick={() => setEditing(true)}
-            aria-label={tr('Editar y reenviar este mensaje')} data-tip={tr('Editar y reenviar')}>
+            aria-label={tr('Editar y reenviar este mensaje')}>
             <Pencil size={11} aria-hidden /> {tr('Editar')}
           </button>
         )}
         {note?.mode === 'shared' && !!note.messages && (
-          <span className="context-note" tabIndex={0} data-tip={tr('El agente recibió estos intercambios porque su sesión no los había visto')}>
+          <span className="context-note" tabIndex={0}>
             <Layers size={11} />
             {note.messages === 1 ? tr('Contexto compartido: {n} mensaje', { n: note.messages }) : tr('Contexto compartido: {n} mensajes', { n: note.messages })}
             {note.agents && note.agents.length > 0 && ' ' + tr('de {agents}', { agents: note.agents.map((a) => AGENT_NAME[a]).join(tr(' y ')) })}
@@ -90,16 +90,16 @@ export const UserBubble = memo(function UserBubble({ m, root }: { m: Message; ro
         )}
         {note?.purpose && <span className="context-note"><BookMarked size={11} />{tr('Encargo de memoria')}</span>}
         {note?.mode === 'shared' && !!note.memories && (
-          <span className="context-note" tabIndex={0} data-tip={tr('Recuerdos e instrucciones de la memoria compartida que la sesión no tenía')}>
+          <span className="context-note" tabIndex={0}>
             <BookMarked size={11} />{note.memories === 1 ? tr('{n} recuerdo', { n: note.memories }) : tr('{n} recuerdos', { n: note.memories })}
           </span>
         )}
-        {note?.rebuilt && <span className="context-note" tabIndex={0} data-tip={tr('La sesión nativa anterior no estaba disponible: se reconstruyó una nueva con el contexto compartido. No es la sesión original.')}>{tr('Sesión reconstruida')}</span>}
+        {note?.rebuilt && <span className="context-note" tabIndex={0}>{tr('Sesión reconstruida')}</span>}
         {note?.mode === 'shared' && note.state === 'uncertain' && (
-          <span className="context-note" data-tone="warn" tabIndex={0} data-tip={tr('No se pudo confirmar que el agente recibiera el contexto. Se reenviará avisando de posibles duplicados; el mensaje no se repite.')}>{tr('Entrega sin confirmar')}</span>
+          <span className="context-note" data-tone="warn" tabIndex={0}>{tr('Entrega sin confirmar')}</span>
         )}
         {note?.mode === 'shared' && note.state === 'notSent' && (
-          <span className="context-note" tabIndex={0} data-tip={tr('El proveedor no aceptó el turno: el contexto compartido se volverá a preparar en el próximo mensaje.')}>{tr('Contexto no entregado')}</span>
+          <span className="context-note" tabIndex={0}>{tr('Contexto no entregado')}</span>
         )}
         {note?.steer && <span className="context-note">
           {note.steer === 'accepted' ? tr('Intervención aceptada por Codex') : tr('Intervención sin confirmar')}
@@ -183,7 +183,7 @@ export function ChangesSummary({ items }: { items: TimelineItem[] }) {
       <WindowedList items={visible} rowHeight={30} label={tr('Archivos del turno')} render={(c) => {
         const label = <>
           <FileText size={12} className="faint" aria-hidden />
-          <span className="min-w-0 flex-1 truncate text-left font-mono text-[12px]" data-tip={c.path === TURN_DIFF_PATH ? undefined : c.path}>{c.path === TURN_DIFF_PATH ? turnDiffTitle(changeInfo(c)) : relativeTo(c.path, root)}</span>
+          <span className="min-w-0 flex-1 truncate text-left font-mono text-[12px]">{c.path === TURN_DIFF_PATH ? turnDiffTitle(changeInfo(c)) : relativeTo(c.path, root)}</span>
           <ChangeStats info={changeInfo(c)} />
         </>;
         // Sin texto que mostrar (binario o sin ninguna fuente de diff): fila discreta, sin acción.
@@ -372,7 +372,7 @@ function UsageLine({ m }: { m: Message }) {
   if (u.costUsd != null) parts.push(tr('≈ {cost} USD (estimación de la CLI)', { cost: u.costUsd.toFixed(u.costUsd < 0.1 ? 3 : 2) }));
   return (
     <span className="turn-usage">
-      {u.inputTokens != null && <span tabIndex={0} data-tip={tr('Tokens de entrada informados por la CLI para este turno. Pueden incluir lecturas de caché y varias solicitudes al modelo.')}>
+      {u.inputTokens != null && <span tabIndex={0}>
         {tr('{n} entrada del turno', { n: fmtTokens(u.inputTokens) })}
       </span>}
       {parts.map((p) => (
@@ -396,7 +396,7 @@ function AnswerCopy({ text }: { text: string }) {
   const label = done ? tr('Respuesta copiada') : tr('Copiar respuesta');
   return (
     <>
-      <button type="button" className="answer-copy" data-done={done || undefined} aria-label={label} data-tip={label}
+      <button type="button" className="answer-copy" data-done={done || undefined} aria-label={label}
         onClick={() => {
           navigator.clipboard.writeText(text).then(
             () => setDone(true),
@@ -447,7 +447,7 @@ export const AssistantMessage = memo(function AssistantMessage({ m, run }: { m: 
       <header className="turn-head">
         <span className="turn-name">{AGENT_NAME[agent]}</span>
         {showModel && (
-          <span className="turn-chip" data-tip={tr('Modelo exacto usado en este mensaje')}>
+          <span className="turn-chip">
             {showModel}
             {m.effort && <span className="turn-chip-effort"> · {effortLabel(m.effort).toLowerCase()}</span>}
           </span>

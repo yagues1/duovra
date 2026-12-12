@@ -77,10 +77,10 @@ export function SnippetSettings() {
               <code>/{snippet.trigger}</code>
               <span>{snippet.description || snippetPreview(snippet.body)}</span>
             </div>
-            {snippet.projectId && <span className="snippet-scope" data-tip={tr('Solo en {project}', { project: projectName(snippet.projectId) })}>{projectName(snippet.projectId)}</span>}
-            <button type="button" className="btn-icon" aria-label={tr('Editar /{trigger}', { trigger: snippet.trigger })} data-tip={tr('Editar')}
+            {snippet.projectId && <span className="snippet-scope">{projectName(snippet.projectId)}</span>}
+            <button type="button" className="btn-icon" aria-label={tr('Editar /{trigger}', { trigger: snippet.trigger })}
               onClick={() => { setDraft({ ...snippet }); setProblem(null); }}><Pencil size={14} aria-hidden /></button>
-            <button type="button" className="btn-icon" aria-label={tr('Eliminar /{trigger}', { trigger: snippet.trigger })} data-tip={tr('Eliminar')}
+            <button type="button" className="btn-icon" aria-label={tr('Eliminar /{trigger}', { trigger: snippet.trigger })}
               onClick={() => void remove(snippet)}><Trash2 size={14} aria-hidden /></button>
           </li>
         ))}

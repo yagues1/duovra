@@ -299,7 +299,7 @@ export function UpdateDockButton() {
   const label = status === 'ready' ? tr('Duovra {version} lista para instalar', { version: update.version }) : tr('Actualización disponible · {version}', { version: update.version });
   return (
     <button type="button" className="dock-btn studio-action" data-update-link aria-haspopup="dialog" aria-label={label}
-      data-tip={label} data-tip-side="right" onClick={() => open('update')}>
+      onClick={() => open('update')}>
       <ArrowDownToLine size={20} strokeWidth={1.6} aria-hidden />
       <span className="studio-update-dot" aria-hidden />
     </button>

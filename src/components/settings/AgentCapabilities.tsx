@@ -143,7 +143,7 @@ function AgentReport({ agent }: { agent: AgentId }) {
                   {LABEL[c.id]?.() ?? c.id}
                   <span className="caps-level">{LEVEL[c.level]?.() ?? c.level}</span>
                 </span>
-                <span className="caps-source selectable" data-tip={[c.source, c.note].filter(Boolean).join(' · ')}>{c.source}</span>
+                <span className="caps-source selectable">{c.source}</span>
                 <span className="caps-badges">
                   <span className="caps-col-label">{tr('Proveedor')}</span>
                   <Badge tone={STATUS[c.status]?.tone ?? 'neutral'}>{STATUS[c.status]?.label() ?? c.status}</Badge>

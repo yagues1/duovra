@@ -290,7 +290,7 @@ export function ReportDialog({ info, onClose }: { info?: DistributionInfo; onClo
                       <div className="report-capture-title">{tr('Captura preparada')}</div>
                       <div className="studio-dialog-note">{tr('JPEG sin metadatos. Se guarda de forma privada.')}</div>
                     </div>
-                    <button type="button" id={`${uid}-capture`} className="btn-icon" aria-label={tr('Quitar la captura')} data-tip={tr('Quitar la captura')} onClick={removeCapture}><X size={15} /></button>
+                    <button type="button" id={`${uid}-capture`} className="btn-icon" aria-label={tr('Quitar la captura')} onClick={removeCapture}><X size={15} /></button>
                   </div>
                 ) : (
                   <button type="button" id={`${uid}-capture`} className="report-drop" disabled={preparing} onClick={() => fileRef.current?.click()}>

@@ -10,7 +10,7 @@ import { tr } from '../../i18n';
 /** A partir de este tamaño de catálogo aparece la búsqueda. */
 const SEARCH_FROM = 8;
 
-/** Niveles compatibles en una línea corta: «Bajo – Máximo». La lista completa va en el tooltip. */
+/** Niveles compatibles en una línea corta: «Bajo – Máximo». */
 function effortSummary(m: ModelInfo): string | null {
   if (!m.efforts.length) return null;
   if (m.efforts.length === 1) return effortLabel(m.efforts[0]);
@@ -134,8 +134,8 @@ export function ModelPicker({ conv, onDone }: { conv: Conversation; onDone: () =
           )}
           {(efforts || m.fast || m.alias) && (
             <span className="mp-model-meta">
-              {efforts && <span data-tip={m.efforts.map((e) => effortLabel(e)).join(' · ')}>{efforts}</span>}
-              {m.alias && m.exact && <span className="mp-tag" data-tip={tr('Alias que el proveedor resuelve a {exact}', { exact: m.exact })}>{tr('Alias')}</span>}
+              {efforts && <span>{efforts}</span>}
+              {m.alias && m.exact && <span className="mp-tag">{tr('Alias')}</span>}
               {m.fast && <span className="mp-tag">{tr('Rápido')}</span>}
             </span>
           )}
@@ -193,7 +193,7 @@ export function ModelPicker({ conv, onDone }: { conv: Conversation; onDone: () =
                 <ChevronRight size={14} aria-hidden />
               </button>
             )}
-            <div className="mp-source" data-stale={catalog.stale || undefined} data-tip={catalog.stale ? catalog.staleReason : undefined}>
+            <div className="mp-source" data-stale={catalog.stale || undefined}>
               {tr('Fuente: {source}', { source: catalog.source })}
               {catalog.stale
                 ? ' · ' + tr('datos desactualizados')

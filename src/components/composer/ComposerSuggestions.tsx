@@ -285,7 +285,7 @@ export function useComposerSuggestions({ text, projectId, field, update, suspend
         return <div key={item.id} role="presentation">
           {first && <div className="suggestion-group" role="presentation">{groupLabel(item.group)}</div>}
           <div id={id + '-' + index} role="option" aria-selected={index === optionIndex}
-            aria-disabled={item.disabled || undefined} className="productivity-option" title={item.detail}
+            aria-disabled={item.disabled || undefined} className="productivity-option"
             onMouseDown={(event) => event.preventDefault()} onClick={() => pick(item)}>
             {mode === 'file' ? <FileCode2 size={14} aria-hidden /> : item.snippet ? <ScrollText size={14} aria-hidden /> : <Terminal size={14} aria-hidden />}
             <div className="productivity-option-text"><strong>{item.label}</strong><small>{item.detail}</small></div>

@@ -154,11 +154,11 @@ export function RightPanel({ mode }: { mode: 'inline' | 'overlay' }) {
       <div className="panel-head">
         <h2 id={id + '-title'} className="panel-title">Workbench</h2>
         <div className="flex items-center gap-1">
-          {tab && <button className="btn-icon" aria-label={tr('Cerrar pestaña {title}', { title: tabLabel ?? tab.title })} data-tip={tr('Cerrar pestaña')} onClick={() => { closeTab(tab.id); focusActive(); }}>
+          {tab && <button className="btn-icon" aria-label={tr('Cerrar pestaña {title}', { title: tabLabel ?? tab.title })} onClick={() => { closeTab(tab.id); focusActive(); }}>
             <PanelTopClose size={14} aria-hidden />
           </button>}
           <PanelWidthToggle />
-          <button ref={closeButton} className="btn-icon" aria-label={tr('Cerrar Workbench')} data-tip={`${tr('Cerrar Workbench')} (Esc)`} onClick={close}>
+          <button ref={closeButton} className="btn-icon" aria-label={tr('Cerrar Workbench')} onClick={close}>
             <X size={16} aria-hidden />
           </button>
         </div>
@@ -351,8 +351,8 @@ function Toolbar({ title, sub, children }: { title: string; sub?: string; childr
   return (
     <div className="workspace-toolbar">
       <div className="workspace-toolbar-title">
-        <strong title={title}>{title}</strong>
-        {sub && sub !== title && <small title={sub}>{sub}</small>}
+        <strong>{title}</strong>
+        {sub && sub !== title && <small>{sub}</small>}
       </div>
       {children}
     </div>
@@ -408,7 +408,7 @@ function FileView({ path, projectId, line, initialPreview }: { path: string; pro
   const kind = visualFile(path);
   const fileActions = file && <>
     <CopyButton text={file.relative} label={tr('Copiar ruta relativa')} />
-    <button className="btn-icon" aria-label={tr('Mostrar en el Explorador')} data-tip={tr('Mostrar en el Explorador')}
+    <button className="btn-icon" aria-label={tr('Mostrar en el Explorador')}
       onClick={() => void revealItemInDir(file.path).catch((error) => useStore.getState().toast(errorText(error), 'error'))}>
       <FolderOpen size={14} aria-hidden />
     </button>

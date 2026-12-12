@@ -428,9 +428,9 @@ function ServerChip({ space }: { space: string }) {
   return (
     <div className="lp-server-chip" role="status" aria-label={tr('Servidor en marcha en {port}', { port: label })}>
       <span className="lp-dot" aria-hidden />
-      <button type="button" className="lp-server-port" data-tip={server.command || tr('Servidor iniciado por Duovra')}
+      <button type="button" className="lp-server-port"
         onClick={() => useLivePreview.getState().setDrawer(space, 'server')}>{label}</button>
-      <button type="button" className="lp-server-stop" disabled={stopping} data-tip={tr('Cierra el servidor y todos sus subprocesos')}
+      <button type="button" className="lp-server-stop" disabled={stopping}
         onClick={async () => { setStopping(true); await stopServer(space); setStopping(false); }}>
         <Square size={10} aria-hidden />{stopping ? tr('Deteniendo…') : tr('Detener servidor')}
       </button>
@@ -491,16 +491,15 @@ function ToolStrip({ space, drawer, toggleDrawer, responsive, setResponsive, vie
     <div className="lp-tools" role="toolbar" aria-label={tr('Herramientas de Live Preview')}>
       <div className="lp-seg lp-sizes" role="radiogroup" aria-label={tr('Tamaño de la vista')}>
         {QUICK_SIZES.map((q) => <button key={q.id} type="button" role="radio" aria-checked={quick === q.id}
-          data-tip={'width' in q ? `${q.label()} · ${q.width}px` : `${q.label()} · 100 %`}
           onClick={() => setViewport('width' in q ? { mode: 'device', device: 'custom', width: q.width, height: q.height, landscape: false, scale: 'fit' } : { mode: 'fill' })}>
           <q.Icon size={13} aria-hidden /><span className="sr-only">{q.label()}</span>
         </button>)}
-        <button type="button" role="radio" aria-checked={quick === 'custom' || responsive} aria-label={tr('Más tamaños')} data-tip={tr('Más tamaños y escala')}
+        <button type="button" role="radio" aria-checked={quick === 'custom' || responsive} aria-label={tr('Más tamaños')}
           onClick={() => { if (!responsive && viewport.mode === 'fill') setViewport({ mode: 'device' }); setResponsive(!responsive); }}>
           <SlidersHorizontal size={12} aria-hidden />
         </button>
       </div>
-      <span className="lp-size-chip" aria-live="polite" data-tip={tr('Dimensiones actuales de la página')}>{dims}</span>
+      <span className="lp-size-chip" aria-live="polite">{dims}</span>
       <span className="lp-tools-sep" aria-hidden />
       <div className="lp-tool-group" role="group" aria-label={tr('Inspección')}>
       {devTools && <>
@@ -522,7 +521,7 @@ function ToolStrip({ space, drawer, toggleDrawer, responsive, setResponsive, vie
       )}
       </div>
       {devTools && errors > 0 && <button type="button" className="lp-errors" onClick={() => void sendErrors()}
-        aria-label={tr('Enviar {n} errores de consola al agente', { n: errors })} data-tip={tr('Enviar el error y la URL actual al chat activo')}>
+        aria-label={tr('Enviar {n} errores de consola al agente', { n: errors })}>
         <Bug size={12} aria-hidden /><b>{errors > 99 ? '99+' : errors}</b><span>{tr('Enviar error al agente')}</span>
       </button>}
       <div className="lp-tool-group lp-diagnostics" role="group" aria-label={tr('Diagnóstico')}>
@@ -558,7 +557,7 @@ function ResponsiveBar({ viewport, fitted, set, mobile, setMobile }: {
         {DEVICES.map((d) => {
           const Icon = DEVICE_ICON[d.kind];
           const on = viewport.device === d.id;
-          return <button key={d.id} type="button" role="radio" aria-checked={on} data-tip={`${deviceName(d.id)} · ${d.width}×${d.height}`}
+          return <button key={d.id} type="button" role="radio" aria-checked={on}
             onClick={() => set({ device: d.id, width: d.width, height: d.height })}><Icon size={13} aria-hidden /><span className="sr-only">{deviceName(d.id)}</span></button>;
         })}
         <button type="button" role="radio" aria-checked={viewport.device === 'custom'} onClick={() => set({ device: 'custom' })}>{tr('Personalizado')}</button>
@@ -576,7 +575,7 @@ function ResponsiveBar({ viewport, fitted, set, mobile, setMobile }: {
         </select>
         <span className="lp-size" aria-live="polite">{fitted.width}×{fitted.height} · {Math.round(fitted.scale * 100)} %</span>
       </div>
-      <label className="lp-check" data-tip={tr('Cambia el agente de usuario y simula eventos táctiles. Recarga la página.')}>
+      <label className="lp-check">
         <input type="checkbox" checked={mobile} onChange={(e) => setMobile(e.target.checked)} />
         {tr('Emular táctil')}
       </label>
@@ -677,11 +676,11 @@ function DetachedNote({ space }: { space: string }) {
 
 
 export function IconButton({ label, onClick, disabled, children, expandControl }: { label: string; onClick: () => void; disabled?: boolean; children: ReactNode; expandControl?: boolean }) {
-  return <button type="button" className="btn-icon lp-icon" aria-label={label} data-tip={label} data-lp-expand={expandControl || undefined} disabled={disabled} onClick={onClick}>{children}</button>;
+  return <button type="button" className="btn-icon lp-icon" aria-label={label} data-lp-expand={expandControl || undefined} disabled={disabled} onClick={onClick}>{children}</button>;
 }
 
 function ToolButton({ label, onClick, on, children }: { label: string; onClick: () => void; on?: boolean; children: ReactNode }) {
-  return <button type="button" className="lp-tool" aria-label={label} data-tip={label} aria-pressed={on ?? undefined} onClick={onClick}>{children}</button>;
+  return <button type="button" className="lp-tool" aria-label={label} aria-pressed={on ?? undefined} onClick={onClick}>{children}</button>;
 }
 
 export function Badge({ tone, children }: { tone?: 'error' | 'warn'; children: ReactNode }) {

@@ -1,5 +1,5 @@
 import { ArrowLeft, AtSign, Bot, ChevronRight, Folder, GitBranch, GitCommitHorizontal, GitCompare, GitPullRequestArrow, Minus, PanelRightOpen, Plus, Trash2, Undo2, Upload } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import { CopyButton } from '../chat/Markdown';
 import { openDiffTab } from '../chat/TimelineItems';
 import { api, errorText, type BranchCommit, type BranchReview, type GitAction, type GitEntry, type GitScope } from '../../lib/ipc';
@@ -107,10 +107,16 @@ export function WorkspaceGit({ projectId, result, refresh, latest, root }: {
   return <div className="workspace-view wg">
     <div className="wf-toolbar">
       <GitBranch size={14} aria-hidden className="wf-root-ic" />
-      <span className="wg-branch" data-tip={status?.repository ? status.branch : undefined}>{status?.repository ? status.branch : tr('Repositorio Git')}</span>
+      <span className="wg-branch">{status?.repository ? status.branch : tr('Repositorio Git')}</span>
       {status?.initial && <span className="wf-meta">{tr('Rama sin commits')}</span>}
+      {/* 1.0.29: el ámbito comparte fila con la rama; ya no se apila una tercera barra de pestañas. */}
+      {mode === 'git' && status?.repository && <div className="wg-scope" role="radiogroup" aria-label={tr('Ámbito del diff')}>
+        {([['local', tr('Cambios locales')], ['branch', tr('Rama')], ['commits', tr('Commits')]] as const).map(([id, label]) =>
+          <button key={id} type="button" role="radio" aria-checked={view === id} onClick={() => setView(id)}>{label}</button>)}
+      </div>}
       <RefreshButton label={tr('Actualizar Git')} onClick={refreshAll} />
     </div>
+    <div className="wg-nav">
     <div className="wg-switch" role="tablist" aria-label={tr('Origen de los cambios')}>
       <button type="button" role="tab" aria-selected={mode === 'turn'} onClick={() => setMode('turn')} disabled={!latest?.changes.length}>
         <Bot size={13} aria-hidden />{tr('Último turno')}<span className="atl-pill-n">{turnCount}</span>
@@ -119,10 +125,7 @@ export function WorkspaceGit({ projectId, result, refresh, latest, root }: {
         <GitBranch size={13} aria-hidden />{tr('Estado de Git')}<span className="atl-pill-n">{status?.repository ? atLeast(groups.tracked, trackedLimited) : '—'}</span>
       </button>
     </div>
-    {mode === 'git' && status?.repository && <div className="wg-scope" role="radiogroup" aria-label={tr('Ámbito del diff')}>
-      {([['local', tr('Cambios locales')], ['branch', tr('Rama')], ['commits', tr('Commits')]] as const).map(([id, label]) =>
-        <button key={id} type="button" role="radio" aria-checked={view === id} onClick={() => setView(id)}>{label}</button>)}
-    </div>}
+    </div>
     <div className="workspace-scroll" aria-busy={result.pending || busy || undefined}>
       {mode === 'turn' ? <TurnList latest={latest} root={root} select={(change) => setSelected({ kind: 'turn', change })} />
       : view !== 'local' && status?.repository ? <BranchView projectId={projectId} root={root} view={view} revision={branchRevision}
@@ -131,11 +134,6 @@ export function WorkspaceGit({ projectId, result, refresh, latest, root }: {
         {result.error && <p className="workspace-note" role="status">{result.error} {result.retryTracked && <RefreshButton label={tr('Reintentar seguidos')} onClick={result.retryTracked} />}</p>}
         {status && !status.repository && <p className="workspace-note">{tr('La carpeta no pertenece a un repositorio Git.')}</p>}
         {status?.repository && <>
-          <dl className="wg-counts">
-            <div data-tone="staged"><dt>{tr('Preparados')}</dt><dd>{groups.staged.length}</dd></div>
-            <div data-tone="unstaged"><dt>{tr('Sin preparar')}</dt><dd>{groups.unstaged.length}</dd></div>
-            <div data-tone="untracked"><dt>{tr('Sin seguimiento')}</dt><dd>{result.untrackedPending ? '…' : result.untrackedError ? '—' : atLeast(groups.untrackedCount, result.untrackedLimited)}</dd></div>
-          </dl>
           {result.reconciling && <p className="workspace-note" role="status">{tr('Comprobando rutas con cambios de ámbito…')}</p>}
           {result.reconciliationError && <p className="workspace-note" role="status">{tr('No se pudo confirmar el estado de algunas rutas.')}</p>}
           {status.limited && <p className="workspace-note">{tr('La lista está limitada.')}</p>}
@@ -149,7 +147,8 @@ export function WorkspaceGit({ projectId, result, refresh, latest, root }: {
               onClick={() => void apply('discard', groups.unstaged.map((e) => e.path), 'unstaged')} />
             <GroupButton icon={<Plus size={12} />} label={tr('Preparar todo')} disabled={busy} onClick={() => void apply('stage', groups.unstaged.map((e) => e.path))} />
           </>}><WindowedList items={groups.unstaged} rowHeight={30} label={tr('Sin preparar (unstaged)')} render={row('unstaged')} /></GitGroup>}
-          {(result.untrackedPending || result.untrackedError || groups.untrackedCount > 0) && <GitGroup title={tr('Sin seguimiento')} count={groups.untrackedCount}
+          {(result.untrackedPending || result.untrackedError || groups.untrackedCount > 0) && <GitGroup title={tr('Sin seguimiento')}
+            count={result.untrackedPending ? '…' : result.untrackedError ? '—' : atLeast(groups.untrackedCount, result.untrackedLimited)}
             open={showUntracked} toggle={() => setShowUntracked((v) => !v)} actions={groups.untrackedCount > 0 ? <>
               <GroupButton icon={<Plus size={12} />} label={tr('Preparar todo')} disabled={busy}
                 onClick={() => void apply('stage', groups.untracked.filter((e) => !e.path.endsWith('/')).map((e) => e.path))} />
@@ -164,7 +163,7 @@ export function WorkspaceGit({ projectId, result, refresh, latest, root }: {
 }
 
 function GitGroup({ title, count, actions, open = true, toggle, children }: {
-  title: string; count: number; actions?: React.ReactNode; open?: boolean; toggle?: () => void; children: React.ReactNode;
+  title: string; count: number | string; actions?: React.ReactNode; open?: boolean; toggle?: () => void; children: React.ReactNode;
 }) {
   return <section className="wg-group" role="group" aria-label={title}>
     <header className="wg-group-head">
@@ -179,7 +178,8 @@ function GitGroup({ title, count, actions, open = true, toggle, children }: {
 }
 
 function GroupButton({ icon, label, onClick, disabled, tone }: { icon: React.ReactNode; label: string; onClick: () => void; disabled?: boolean; tone?: 'danger' }) {
-  return <button type="button" className="wg-action" data-tone={tone} disabled={disabled} onClick={onClick}>{icon}<span>{label}</span></button>;
+  // Con poco ancho la etiqueta se oculta: el nombre accesible no depende de ella.
+  return <button type="button" className="wg-action" data-tone={tone} aria-label={label} disabled={disabled} onClick={onClick}>{icon}<span>{label}</span></button>;
 }
 
 function GitRow({ entry, scope, busy, open, apply }: {
@@ -190,26 +190,26 @@ function GitRow({ entry, scope, busy, open, apply }: {
   const name = basename(entry.path.replace(/\/$/, ''));
   const { Icon, tone } = fileKind(name);
   const folder = entry.path.replace(/\/$/, '').includes('/') ? entry.path.slice(0, entry.path.replace(/\/$/, '').lastIndexOf('/')) : '';
-  if (nested) return <div className="workspace-row wf-row" data-nested title={tr('Carpeta con su propio repositorio Git; su contenido no se enumera.')}>
+  if (nested) return <div className="workspace-row wf-row" data-nested>
     <span className="git-nested"><Folder size={14} aria-hidden /><span className="workspace-name">{entry.path}</span></span>
     <CopyButton text={entry.path} label={tr('Copiar ruta de {name}', { name: entry.path })} />
   </div>;
   return <div className="workspace-row wf-row wg-row">
-    <button type="button" title={entry.path} onClick={open}>
+    <button type="button" onClick={open}>
       <Icon size={14} aria-hidden className="wf-ic" data-tone={tone} />
       <span className="workspace-name">{name}</span>
       {folder && <span className="wf-detail">{folder}</span>}
-      {status && <span className="wf-git" data-tone={status.tone} title={status.label} aria-label={status.label}>{status.letter}</span>}
+      {status && <span className="wf-git" data-tone={status.tone} aria-label={status.label}>{status.letter}</span>}
     </button>
     <span className="wf-actions">
       {scope !== 'staged' && <button type="button" className="btn-icon" disabled={busy} aria-label={scope === 'untracked' ? tr('Eliminar {name}', { name }) : tr('Descartar cambios de {name}', { name })}
-        data-tip={scope === 'untracked' ? tr('Eliminar archivo') : tr('Descartar cambios')} onClick={() => void apply('discard', [entry.path], scope)}>
+        onClick={() => void apply('discard', [entry.path], scope)}>
         {scope === 'untracked' ? <Trash2 size={13} aria-hidden /> : <Undo2 size={13} aria-hidden />}
       </button>}
       {scope === 'staged'
-        ? <button type="button" className="btn-icon" disabled={busy} aria-label={tr('Quitar {name} del índice', { name })} data-tip={tr('Quitar del índice (unstage)')}
+        ? <button type="button" className="btn-icon" disabled={busy} aria-label={tr('Quitar {name} del índice', { name })}
           onClick={() => void apply('unstage', [entry.path])}><Minus size={14} aria-hidden /></button>
-        : <button type="button" className="btn-icon" disabled={busy} aria-label={tr('Preparar {name}', { name })} data-tip={tr('Preparar (stage)')}
+        : <button type="button" className="btn-icon" disabled={busy} aria-label={tr('Preparar {name}', { name })}
           onClick={() => void apply('stage', [entry.path])}><Plus size={14} aria-hidden /></button>}
     </span>
   </div>;
@@ -231,11 +231,11 @@ const scopeName = (scope: GitScope) => ({ staged: tr('Preparado (staged)'), unst
 function PaneHead({ back, path, sub, children }: { back: () => void; path: string; sub: string; children?: React.ReactNode }) {
   const { Icon, tone } = fileKind(basename(path));
   return <div className="wf-toolbar">
-    <button type="button" className="btn-icon" aria-label={tr('Volver a la lista')} data-tip={tr('Volver a la lista (Esc)')} onClick={back} autoFocus>
+    <button type="button" className="btn-icon" aria-label={tr('Volver a la lista')} onClick={back} autoFocus>
       <ArrowLeft size={14} aria-hidden />
     </button>
     <Icon size={14} aria-hidden className="wf-ic" data-tone={tone} />
-    <span className="wf-peek-title" data-tip={path}><strong>{basename(path)}</strong><small>{sub}</small></span>
+    <span className="wf-peek-title"><strong>{basename(path)}</strong><small>{sub}</small></span>
     {children}
   </div>;
 }
@@ -270,7 +270,7 @@ function GitDiffPane({ projectId, path, scope, back, busy, apply }: {
               <button type="button" className="wg-action" disabled={busy} onClick={() => void apply('stage', [path])}><Plus size={12} aria-hidden /><span>{tr('Preparar')}</span></button>
             </>}
           <CopyButton text={patch.diff} label={tr('Copiar diff Git')} />
-          <button type="button" className="btn-icon" aria-label={tr('Mencionar {name} en el chat', { name: basename(path) })} data-tip={tr('Insertar @ruta en el chat')}
+          <button type="button" className="btn-icon" aria-label={tr('Mencionar {name} en el chat', { name: basename(path) })}
             onClick={() => mentionInChat(path)}><AtSign size={13} aria-hidden /></button>
           <RefreshButton label={tr('Recargar diff Git')} onClick={() => setRevision((n) => n + 1)} />
         </span>} />}</>}
@@ -290,7 +290,7 @@ function TurnDiffPane({ change, root, back }: { change: FileChange; root?: strin
     <div className="min-h-0 flex-1 overflow-auto">
       <DiffNotice info={info} />
       {lines.length > 0 && <DiffViewer lines={lines} commentPath={isFile ? relativeTo(change.path, root) : undefined} toolbar={<span className="dv-actions">
-        <button type="button" className="btn-icon" aria-label={tr('Abrir en una pestaña')} data-tip={tr('Abrir en una pestaña')} onClick={() => openDiffTab(change)}>
+        <button type="button" className="btn-icon" aria-label={tr('Abrir en una pestaña')} onClick={() => openDiffTab(change)}>
           <PanelRightOpen size={13} aria-hidden />
         </button>
       </span>} />}
@@ -307,6 +307,10 @@ function CommitBar({ projectId, branch, staged, busy, setBusy, done }: {
   projectId: string; branch: string | null; staged: number; busy: boolean; setBusy: (busy: boolean) => void; done: () => void;
 }) {
   const [message, setMessage] = useState('');
+  // Plegado (1.0.29): el campo solo se despliega con archivos preparados o al pulsar «Commit…».
+  const [open, setOpen] = useState<boolean | null>(null);
+  const expanded = open ?? staged > 0;
+  const fieldId = useId();
   const gh = useGhAvailable();
   const toast = useStore.getState().toast;
   const run = async (task: () => Promise<void>) => {
@@ -334,6 +338,7 @@ function CommitBar({ projectId, branch, staged, busy, setBusy, done }: {
     }
     if (outcome.committed) {
       setMessage('');
+      setOpen(null);
       toast(tr('Commit {sha} creado', { sha: outcome.sha ?? '' }));
     }
   });
@@ -353,22 +358,32 @@ function CommitBar({ projectId, branch, staged, busy, setBusy, done }: {
     await api.ghPrCreate(projectId);
     toast(tr('Formulario del PR abierto en el navegador'));
   });
-  return <section className="wg-commit" aria-label={tr('Commit y push')}>
-    <textarea rows={2} value={message} disabled={busy} onChange={(e) => setMessage(e.target.value)} aria-label={tr('Mensaje del commit')}
-      placeholder={staged ? tr('Mensaje del commit') : tr('Prepara archivos para hacer commit')}
-      onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && staged && message.trim()) { e.preventDefault(); void commit(); } }} />
-    {isDefaultBranch(branch) && staged > 0 && <p className="wg-commit-warn" role="note">{tr('Estás en la rama por defecto «{branch}».', { branch: branch! })}</p>}
-    <span className="wg-commit-actions">
-      <button type="button" className="wg-action" data-tone="primary" disabled={busy || !staged || !message.trim() || !branch} onClick={() => void commit()}>
-        <GitCommitHorizontal size={12} aria-hidden /><span>{staged ? tr('Commit ({n})', { n: staged }) : tr('Commit')}</span>
+  return <section className="wg-commit" aria-label={tr('Commit y push')} data-expanded={expanded || undefined}>
+    <div className="wg-commit-bar">
+      <button type="button" className="wg-action" aria-expanded={expanded} aria-controls={fieldId} disabled={busy && !expanded}
+        onClick={() => setOpen(!expanded)}>
+        <GitCommitHorizontal size={12} aria-hidden /><span>{tr('Commit…')}</span>
       </button>
       <button type="button" className="wg-action" disabled={busy || !branch} onClick={() => void push()}>
-        <Upload size={12} aria-hidden /><span>{tr('Push…')}</span>
+        <Upload size={12} aria-hidden /><span>{tr('Push')}</span>
       </button>
       {gh && <button type="button" className="wg-action" disabled={busy || !branch} onClick={() => void pr()}>
         <GitPullRequestArrow size={12} aria-hidden /><span>{tr('Crear PR')}</span>
       </button>}
-    </span>
+    </div>
+    {expanded && <div className="wg-commit-compose" id={fieldId}>
+      <textarea rows={1} value={message} disabled={busy} onChange={(e) => setMessage(e.target.value)} aria-label={tr('Mensaje del commit')}
+        autoFocus={open === true}
+        placeholder={staged ? tr('Mensaje del commit') : tr('Prepara archivos para hacer commit')}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape' && !message) { e.preventDefault(); setOpen(false); }
+          if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && staged && message.trim()) { e.preventDefault(); void commit(); }
+        }} />
+      <button type="button" className="wg-action" data-tone="primary" disabled={busy || !staged || !message.trim() || !branch} onClick={() => void commit()}>
+        <span>{staged ? tr('Commit ({n})', { n: staged }) : tr('Commit')}</span>
+      </button>
+    </div>}
+    {expanded && isDefaultBranch(branch) && <p className="wg-commit-warn" role="note">{tr('Estás en la rama por defecto «{branch}».', { branch: branch! })}</p>}
   </section>;
 }
 
@@ -434,7 +449,7 @@ function CommitDiffPane({ projectId, commit, back }: { projectId: string; commit
   const lines = useMemo(() => parseUnified(patch?.diff ?? ''), [patch]);
   return <div className="workspace-view wf-peek" onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); back(); } }}>
     <div className="wf-toolbar">
-      <button type="button" className="btn-icon" aria-label={tr('Volver a la lista')} data-tip={tr('Volver a la lista (Esc)')} onClick={back} autoFocus>
+      <button type="button" className="btn-icon" aria-label={tr('Volver a la lista')} onClick={back} autoFocus>
         <ArrowLeft size={14} aria-hidden />
       </button>
       <GitCommitHorizontal size={14} aria-hidden className="wf-ic" />

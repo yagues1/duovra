@@ -153,7 +153,7 @@ function NetRow({ space, entry }: { space: string; entry: NetEntry }) {
     <div className="lp-net" role="row" data-failed={entry.failed || undefined}>
       <span className="lp-net-status" role="cell">{entry.status ?? (entry.failed ? '✕' : entry.done ? '—' : '…')}</span>
       <span className="lp-net-method" role="cell">{entry.method}</span>
-      <span className="lp-net-url" role="cell" title={entry.error ? `${entry.url}\n${entry.error}` : entry.url}>{shortUrl(entry.url, 64)}</span>
+      <span className="lp-net-url" role="cell">{shortUrl(entry.url, 64)}</span>
       <span className="lp-net-kind" role="cell">{entry.kind}</span>
       <span className="lp-net-time" role="cell">{entry.durationMs != null ? `${Math.round(entry.durationMs)} ms` : ''}</span>
       <span className="lp-row-actions" role="cell">

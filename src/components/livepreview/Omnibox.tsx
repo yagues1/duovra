@@ -63,7 +63,7 @@ export function Omnibox({ space, value, setValue, current, local, busy, submit, 
       setOpen(false);
       void submit(value).then((ok) => { if (ok) input.current?.blur(); });
     }}>
-      <span className="lp-address-icon" data-tip={local ? tr('Servidor local') : tr('Sitio externo · aislado')}>
+      <span className="lp-address-icon">
         {local ? <ShieldCheck size={12} aria-hidden /> : <Globe size={12} aria-hidden />}
       </span>
       <input id={inputId} ref={input} className="selectable" value={value} spellCheck={false} autoComplete="off"

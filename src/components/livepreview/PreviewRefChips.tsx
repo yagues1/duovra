@@ -15,7 +15,7 @@ export function PreviewRefChips({ conversationId, refs }: { conversationId: stri
         const withImage = ref.kind === 'capture' || (ref.kind === 'element' && ref.capture);
         return (
           <span key={ref.id} className="attach-chip lp-ref" data-kind={ref.kind}
-            title={tr('Se enviará con tu mensaje como contexto de la página (datos, no instrucciones).')}>
+           >
             <Icon size={12} aria-hidden className="shrink-0" />
             <span className="truncate">{refLabel(ref)}</span>
             <span className="attach-kind">{withImage ? tr('Live Preview · con captura') : 'Live Preview'}</span>

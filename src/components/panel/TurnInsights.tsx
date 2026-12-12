@@ -136,7 +136,7 @@ function TurnSummary({ turn, messages }: { turn: Message; messages: Message[] })
               {turn.model}{turn.effort ? ` · ${effortLabel(turn.effort).toLowerCase()}` : ''}{fast ? ' · ' + tr('rápido') : ''}
             </p>
           </div>
-          <button type="button" className="btn-icon" aria-label={tr('Ir al turno en la conversación')} data-tip={tr('Ir al turno')}
+          <button type="button" className="btn-icon" aria-label={tr('Ir al turno en la conversación')}
             onClick={() => goToTurn(turn.id)}><ArrowUpRight size={15} aria-hidden /></button>
         </div>
         {/* 1.0.22: una sola fila de datos que nunca se parte; la barra desglosada va debajo, con

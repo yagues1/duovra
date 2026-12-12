@@ -70,9 +70,9 @@ export function WorkspaceFiles({ active, projectId, git, refreshGit }: { active:
   <div className="workspace-view wf" hidden={!!peek}>
     <div className="wf-toolbar">
       <FolderOpen size={14} aria-hidden className="wf-root-ic" />
-      <span className="wf-root" data-tip={root} dir="ltr">{root ? middleTrim(root) : tr('Proyecto')}</span>
+      <span className="wf-root" dir="ltr">{root ? middleTrim(root) : tr('Proyecto')}</span>
       {root && <CopyButton text={root} label={tr('Copiar ruta del proyecto')} />}
-      <button type="button" className="btn-icon" aria-label={tr('Contraer carpetas')} data-tip={tr('Contraer carpetas')}
+      <button type="button" className="btn-icon" aria-label={tr('Contraer carpetas')}
         disabled={!!flat} onClick={() => setCollapse((n) => n + 1)}><ChevronsDownUp size={14} aria-hidden /></button>
       <RefreshButton label={tr('Actualizar archivos')} onClick={refresh} />
     </div>
@@ -85,7 +85,7 @@ export function WorkspaceFiles({ active, projectId, git, refreshGit }: { active:
         {query && <button type="button" className="wf-clear" aria-label={tr('Borrar búsqueda')} onClick={() => { setQuery(''); search.current?.focus(); }}><X size={12} aria-hidden /></button>}
       </label>
       <button type="button" className="atl-pill" aria-pressed={onlyChanged} disabled={!changedPaths.length && !onlyChanged}
-        onClick={() => setOnlyChanged((v) => !v)} data-tip={tr('Solo archivos con cambios en Git')}>
+        onClick={() => setOnlyChanged((v) => !v)}>
         {tr('Modificados')}<span className="atl-pill-n">{changedPaths.length}</span>
       </button>
     </div>
@@ -108,16 +108,16 @@ const FileRow = memo(function FileRow({ path, name, detail, git, open }: { path:
   const { Icon, tone } = fileKind(name);
   const status = gitLetter(git);
   return <div className="workspace-row wf-row" data-changed={status ? true : undefined}>
-    <button type="button" title={path} onClick={open} onPointerDown={(e) => beginWorkbenchDrag(e, path, name, mentionInChat)}>
+    <button type="button" onClick={open} onPointerDown={(e) => beginWorkbenchDrag(e, path, name, mentionInChat)}>
       <Icon size={14} aria-hidden className="wf-ic" data-tone={tone} />
       <span className="workspace-name">{name}</span>
       {detail && <span className="wf-detail">{detail}</span>}
-      {status && <span className="wf-git" data-tone={status.tone} title={status.label} aria-label={status.label}>{status.letter}</span>}
+      {status && <span className="wf-git" data-tone={status.tone} aria-label={status.label}>{status.letter}</span>}
     </button>
     <span className="wf-actions">
-      <button type="button" className="btn-icon" aria-label={tr('Mencionar {name} en el chat', { name })} data-tip={tr('Insertar @ruta en el chat')}
+      <button type="button" className="btn-icon" aria-label={tr('Mencionar {name} en el chat', { name })}
         onClick={() => mentionInChat(path)}><AtSign size={13} aria-hidden /></button>
-      <button type="button" className="btn-icon" aria-label={tr('Copiar ruta de {name}', { name })} data-tip={tr('Copiar ruta relativa')}
+      <button type="button" className="btn-icon" aria-label={tr('Copiar ruta de {name}', { name })}
         onClick={() => copyPath(path)}><Copy size={13} aria-hidden /></button>
     </span>
   </div>;
@@ -144,7 +144,7 @@ function Directory({ active, projectId, path, revision, collapse, changes, open 
         const expanded = opened.has(entry.path);
         return <li key={entry.path}>
           <div className="workspace-row wf-row" data-changed={changes.folders.has(entry.path) || undefined}>
-            <button type="button" title={entry.path} aria-expanded={expanded}
+            <button type="button" aria-expanded={expanded}
               onPointerDown={(e) => beginWorkbenchDrag(e, entry.path + '/', entry.name, mentionInChat)} onClick={() => {
               setVisited((old) => old.has(entry.path) ? old : new Set(old).add(entry.path));
               setOpened((old) => {
@@ -156,12 +156,12 @@ function Directory({ active, projectId, path, revision, collapse, changes, open 
               <ChevronRight size={13} className="workspace-chevron" aria-hidden />
               {expanded ? <FolderOpen size={14} aria-hidden className="wf-ic" data-tone="folder" /> : <Folder size={14} aria-hidden className="wf-ic" data-tone="folder" />}
               <span className="workspace-name">{entry.name}</span>
-              {changes.folders.has(entry.path) && <span className="workspace-dot" title={tr('Contiene cambios')} aria-label={tr('Contiene cambios')} />}
+              {changes.folders.has(entry.path) && <span className="workspace-dot" aria-label={tr('Contiene cambios')} />}
             </button>
             <span className="wf-actions">
-              <button type="button" className="btn-icon" aria-label={tr('Mencionar {name} en el chat', { name: entry.name })} data-tip={tr('Insertar @ruta en el chat')}
+              <button type="button" className="btn-icon" aria-label={tr('Mencionar {name} en el chat', { name: entry.name })}
                 onClick={() => mentionInChat(entry.path + '/')}><AtSign size={13} aria-hidden /></button>
-              <button type="button" className="btn-icon" aria-label={tr('Copiar ruta de {name}', { name: entry.name })} data-tip={tr('Copiar ruta relativa')}
+              <button type="button" className="btn-icon" aria-label={tr('Copiar ruta de {name}', { name: entry.name })}
                 onClick={() => copyPath(entry.path)}><Copy size={13} aria-hidden /></button>
             </span>
           </div>
@@ -192,20 +192,20 @@ function FilePeek({ projectId, path, git, back }: { projectId: string; path: str
   const lines = file && !file.binary ? file.content.split('\n').length : 0;
   return <div className="workspace-view wf wf-peek" onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); back(); } }}>
     <div className="wf-toolbar">
-      <button type="button" className="btn-icon" aria-label={tr('Volver al árbol')} data-tip={tr('Volver al árbol (Esc)')} onClick={back} autoFocus>
+      <button type="button" className="btn-icon" aria-label={tr('Volver al árbol')} onClick={back} autoFocus>
         <ArrowLeft size={14} aria-hidden />
       </button>
       <Icon size={14} aria-hidden className="wf-ic" data-tone={tone} />
-      <span className="wf-peek-title" data-tip={path}>
+      <span className="wf-peek-title">
         <strong>{basename(path)}</strong>
         {path.includes('/') && <small>{path.slice(0, path.lastIndexOf('/'))}</small>}
       </span>
-      {status && <span className="wf-git" data-tone={status.tone} title={status.label}>{status.letter}</span>}
+      {status && <span className="wf-git" data-tone={status.tone}>{status.letter}</span>}
       {lines > 0 && <span className="wf-meta">{tr('{n} líneas', { n: lines })}</span>}
-      <button type="button" className="btn-icon" aria-label={tr('Mencionar {name} en el chat', { name: basename(path) })} data-tip={tr('Insertar @ruta en el chat')}
+      <button type="button" className="btn-icon" aria-label={tr('Mencionar {name} en el chat', { name: basename(path) })}
         onClick={() => mentionInChat(path)}><AtSign size={13} aria-hidden /></button>
       {file && !file.binary && <CopyButton text={file.content} label={tr('Copiar contenido')} />}
-      <button type="button" className="btn-icon" aria-label={tr('Abrir en una pestaña')} data-tip={tr('Abrir en una pestaña')} onClick={() => openFileTab(path)}>
+      <button type="button" className="btn-icon" aria-label={tr('Abrir en una pestaña')} onClick={() => openFileTab(path)}>
         <PanelRightOpen size={13} aria-hidden />
       </button>
       <RefreshButton label={tr('Recargar archivo')} onClick={() => setRevision((n) => n + 1)} />

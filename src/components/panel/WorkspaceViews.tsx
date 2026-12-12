@@ -19,7 +19,7 @@ export function useWorkspaceQuery<T>(read: () => Promise<T>, revision = 0, activ
 }
 
 export function RefreshButton({ onClick, label }: { onClick: () => void; label: string }) {
-  return <button type="button" className="btn-icon" onClick={onClick} aria-label={label} data-tip={label}>
+  return <button type="button" className="btn-icon" onClick={onClick} aria-label={label}>
     <RefreshCw size={14} aria-hidden />
   </button>;
 }

@@ -148,7 +148,6 @@ html, body, #root {
 .btn-primary:hover { color: var(--accent-ink); }
 .switch[data-on] .switch-knob { background: var(--accent-ink); }
 .surface-popup { border-color: var(--border); background: var(--glass-strong); -webkit-backdrop-filter: var(--blur-pane); backdrop-filter: var(--blur-pane); }
-.tooltip { border-color: var(--border); }
 
 /* ── Ajustes ── */
 .settings-dialog { border-radius: 18px; }

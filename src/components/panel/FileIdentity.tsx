@@ -26,7 +26,7 @@ export function fileIdentity(path: string, paths: readonly string[] = [], root?:
 /** Nombre prioritario, contexto mínimo en colisiones y ruta efectiva consultable. */
 export function FileIdentity({ path, root, paths }: { path: string; root?: string; paths?: readonly string[] }) {
   const { name, context } = fileIdentity(path, paths, root);
-  return <span className="workspace-file-label" title={path}>
+  return <span className="workspace-file-label">
     <strong>{name}</strong>{context && <small> · {context}</small>}
   </span>;
 }

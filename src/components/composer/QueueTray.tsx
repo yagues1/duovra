@@ -133,7 +133,7 @@ export function QueueTray({ conversationId, queue, active, focusComposer }: {
         {next ? <>
           <span className="queue-next-label">{attention ? tr('Revisar') : tr('Siguiente')}</span>
           <span aria-hidden className="queue-next-agent"><Mascot agent={next.input.request.agent} state="idle" size={16} animated={false} /></span>
-          <span className="queue-next-text" title={next.input.request.text}>{firstLine(next)}</span>
+          <span className="queue-next-text">{firstLine(next)}</span>
         </> : <span className="queue-next-text">{tr('Cola de mensajes')}</span>}
         {more > 0 && <span className="queue-more">{more === 1 ? tr('+1 pendiente') : tr('+{n} pendientes', { n: more })}</span>}
         {pause && <span className="queue-paused">{tr('Pausada')}</span>}
@@ -164,7 +164,7 @@ export function QueueTray({ conversationId, queue, active, focusComposer }: {
                   <span className="queue-position" aria-hidden>{pos < 0 ? '•' : pos + 1}</span>
                   <span aria-hidden><Mascot agent={request.agent} state="idle" size={20} animated={false} /></span>
                   <span className="queue-entry-agent">{AGENT_NAME[request.agent]}</span>
-                  <span className="queue-entry-config" title={target.label}>{request.model}
+                  <span className="queue-entry-config">{request.model}
                     {(request.effort ?? row.input.effectiveEffort) && ' · ' + effortLabel((request.effort ?? row.input.effectiveEffort)!)}
                     {request.speed && request.speed !== 'default' && ' · ' + tr('rápido')}
                     {request.permissions && ' · ' + permissionSummary(request.agent, request.permissions)}</span>
@@ -288,7 +288,7 @@ function QueueEditor({ entry, onClose }: { entry: QueueEntry; onClose: () => voi
       <textarea id={id} ref={input} className="input" rows={3} value={request.text} onChange={(event) => patch({ text: event.target.value })} />
       {!!request.attachments.length && <ul className="queue-edit-files">
         {request.attachments.map((path) => <li key={path}>
-          <span title={path}>{path}</span>
+          <span>{path}</span>
           <button type="button" className="btn-icon" aria-label={tr('Quitar adjunto {path}', { path })} onClick={() =>
             patch({ attachments: request.attachments.filter((item) => item !== path) })}><Trash2 size={13} aria-hidden /></button>
         </li>)}

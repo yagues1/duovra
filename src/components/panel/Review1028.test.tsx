@@ -36,7 +36,7 @@ describe('1.0.28 · selector de ámbito del diff en Cambios', () => {
   it('muestra commit y push; el aviso de rama por defecto solo en main/master con algo preparado', () => {
     const feature = renderToStaticMarkup(<WorkspaceGit projectId="p" result={status('feat/x', 2)} refresh={() => {}} />);
     expect(feature).toContain('Commit (2)');
-    expect(feature).toContain('Push…');
+    expect(feature).toContain('>Push<');
     expect(feature).not.toContain('rama por defecto');
     // Sin `gh` detectado (estado inicial), «Crear PR» no aparece.
     expect(feature).not.toContain('Crear PR');
@@ -44,6 +44,33 @@ describe('1.0.28 · selector de ámbito del diff en Cambios', () => {
     expect(main).toContain('Estás en la rama por defecto «main».');
     expect(renderToStaticMarkup(<WorkspaceGit projectId="p" result={status('main', 0)} refresh={() => {}} />)).not.toContain('Estás en la rama por defecto');
     expect([isDefaultBranch('main'), isDefaultBranch('master'), isDefaultBranch('feat/main'), isDefaultBranch(null)]).toEqual([true, true, false, false]);
+  });
+
+  it('1.0.29: barra de commit en una línea; el mensaje solo se despliega con archivos preparados', () => {
+    const idle = renderToStaticMarkup(<WorkspaceGit projectId="p" result={status('feat/x', 0)} refresh={() => {}} />);
+    const bar = idle.match(/<div class="wg-commit-bar">([\s\S]*?)<\/div>/)?.[1] ?? '';
+    expect([...bar.matchAll(/<span>([^<]+)<\/span>/g)].map((m) => m[1])).toEqual(['Commit…', 'Push']);
+    expect(bar).toContain('aria-expanded="false"');
+    expect(idle).not.toContain('<textarea');
+    const staged = renderToStaticMarkup(<WorkspaceGit projectId="p" result={status('feat/x', 2)} refresh={() => {}} />);
+    expect(staged).toContain('aria-expanded="true"');
+    expect(staged).toMatch(/<div class="wg-commit-compose" id="[^"]+"><textarea rows="1"/);
+  });
+
+  it('1.0.29: sin tarjetas de contadores y con el ámbito en la fila de la rama', () => {
+    const html = renderToStaticMarkup(<WorkspaceGit projectId="p" result={status('feat/x', 2)} refresh={() => {}} />);
+    expect(html).not.toContain('wg-counts');
+    // Los recuentos siguen en la cabecera de cada lista.
+    expect(html).toMatch(/<h4>Preparados \(staged\)<\/h4><span class="atl-pill-n">2<\/span>/);
+    expect(html).toMatch(/<h4>Sin preparar \(unstaged\)<\/h4><span class="atl-pill-n">1<\/span>/);
+    // Dos filas como máximo: rama + ámbito + actualizar, y debajo el origen (turno o Git).
+    const toolbar = html.match(/<div class="wf-toolbar">([\s\S]*?)<div class="wg-nav">/)?.[1] ?? '';
+    expect(toolbar).toContain('class="wg-branch">feat/x<');
+    expect(toolbar).toContain('role="radiogroup"');
+    expect(toolbar).not.toContain('role="tablist"');
+    expect(html.match(/role="(tablist|radiogroup)"/g)).toHaveLength(2);
+    // Las acciones de grupo conservan su nombre aunque la etiqueta se oculte por falta de ancho.
+    expect(html).toContain('aria-label="Quitar todo"');
   });
 
   it('fuera de un repositorio no ofrece el selector', () => {

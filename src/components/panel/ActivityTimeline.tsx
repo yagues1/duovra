@@ -75,7 +75,7 @@ const Row = memo(function Row({ row, root, live, nested = false }: { row: Activi
   return <li className="atl-item" data-kind={row.kind} data-failed={row.failed || row.declined || undefined} data-nested={nested || undefined}>
     <button type="button" className="atl-row" aria-expanded={open} aria-label={label} onClick={() => setOpen((v) => !v)}>
       <span className="atl-ic" aria-hidden><Icon size={13} /></span>
-      <code className="atl-target" data-tip={row.path ? relativeTo(row.path, root) : row.target} data-tip-truncated>{row.target || verb(row.kind)}</code>
+      <code className="atl-target">{row.target || verb(row.kind)}</code>
       {duration && <span className="atl-meta">{duration}</span>}
       <StatusMark row={row} />
       <ChevronRight size={12} className="atl-chev" aria-hidden />

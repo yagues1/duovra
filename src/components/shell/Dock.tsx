@@ -36,7 +36,7 @@ export function Dock({ openPalette }: { openPalette: () => void }) {
   return (
     <nav className="dock" aria-label={tr('Navegación global')}>
       <div className="dock-scroll">
-        <button type="button" id="conversation-nav-toggle" className="dock-btn" aria-pressed={navShown} aria-label={navLabel} data-tip={shortcutLabel('nav') ? `${navLabel} (${shortcutLabel('nav')})` : navLabel} data-tip-side="right" onClick={toggleNav}>
+        <button type="button" id="conversation-nav-toggle" className="dock-btn" aria-pressed={navShown} aria-label={navLabel} onClick={toggleNav}>
           <PanelLeft size={20} strokeWidth={1.6} aria-hidden />
           {!navShown && waiting > 0 && <span className="dock-wait" aria-hidden />}
           {!navShown && waiting > 0 && <span className="sr-only">{waiting === 1 ? tr('1 conversación espera tu respuesta') : tr('{n} conversaciones esperan tu respuesta', { n: waiting })}</span>}
@@ -45,7 +45,7 @@ export function Dock({ openPalette }: { openPalette: () => void }) {
         <DockLink label={tr('Conversación')} current={view === 'chat' && !settingsOpen} onClick={() => setView('chat')}>
           <MessageCircle size={20} strokeWidth={1.6} aria-hidden />
         </DockLink>
-        <DockLink label={tr('Estadísticas')} shortcut={shortcutLabel('statistics')} current={view === 'stats' && !settingsOpen} onClick={() => setView('stats')}>
+        <DockLink label={tr('Estadísticas')} current={view === 'stats' && !settingsOpen} onClick={() => setView('stats')}>
           <ChartNoAxesCombined size={20} strokeWidth={1.6} aria-hidden />
         </DockLink>
       </div>
@@ -56,7 +56,7 @@ export function Dock({ openPalette }: { openPalette: () => void }) {
         <UpdateDockButton />
         <SupportLink />
         <HelpMenu openPalette={openPalette} />
-        <DockLink label={tr('Ajustes')} shortcut={shortcutLabel('settings')} current={settingsOpen} onClick={() => setView('settings')}>
+        <DockLink label={tr('Ajustes')} current={settingsOpen} onClick={() => setView('settings')}>
           <Settings size={20} strokeWidth={1.6} aria-hidden />
         </DockLink>
       </div>
@@ -64,9 +64,9 @@ export function Dock({ openPalette }: { openPalette: () => void }) {
   );
 }
 
-function DockLink({ label, shortcut, current, onClick, children }: { label: string; shortcut?: string; current: boolean; onClick: () => void; children: React.ReactNode }) {
+function DockLink({ label, current, onClick, children }: { label: string; current: boolean; onClick: () => void; children: React.ReactNode }) {
   return (
-    <button type="button" className="dock-btn" aria-label={label} data-tip={shortcut ? `${label} (${shortcut})` : label} data-tip-side="right"
+    <button type="button" className="dock-btn" aria-label={label}
       aria-current={current ? 'page' : undefined} data-active={current || undefined} onClick={onClick}>
       {children}
     </button>
@@ -82,7 +82,7 @@ function HelpMenu({ openPalette }: { openPalette: () => void }) {
   const label = tr('Ayuda');
   return (
     <>
-      <button ref={ref} type="button" className="dock-btn" aria-label={label} data-tip={label} data-tip-side="right"
+      <button ref={ref} type="button" className="dock-btn" aria-label={label}
         aria-haspopup="menu" aria-expanded={open} data-active={open || undefined} onClick={() => setOpen((o) => !o)}>
         <CircleHelp size={20} strokeWidth={1.6} aria-hidden />
       </button>

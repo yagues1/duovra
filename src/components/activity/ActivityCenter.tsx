@@ -185,7 +185,7 @@ const Row = memo(function Row({ row, insights, close }: { row: CenterRow; insigh
       </button>
       {row.run && !row.run.stopping && !row.run.persistencePending && (
         <button type="button" className="btn-icon ac-stop" aria-label={tr('Detener la ejecución de «{title}»', { title: displayTitle(conv.title) })}
-          data-tip={tr('Detener')} onClick={() => void cancel(row.conversationId)}>
+          onClick={() => void cancel(row.conversationId)}>
           <CircleStop size={15} aria-hidden />
         </button>
       )}
