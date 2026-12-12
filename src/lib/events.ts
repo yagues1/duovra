@@ -10,11 +10,16 @@ type DeltaEv = Extract<RunEvent, { type: 'delta' | 'output' }>;
 
 export async function subscribeRunEvents(): Promise<() => void> {
   let queue: DeltaEv[] = [];
+  // 1.0.30: un delta pendiente por ejecución, elemento y tipo. Entre dos eventos que no son deltas, el
+  // orden solo importa dentro de cada elemento (y la primera aparición fija dónde se crea): fusionar
+  // los deltas intercalados de varias ejecuciones o elementos deja un `set()` por elemento y fotograma.
+  let pending = new Map<string, DeltaEv>();
   let frame = 0;
   const flush = () => {
     frame = 0;
     const batch = queue;
     queue = [];
+    pending = new Map();
     const handle = useStore.getState().handleRunEvent;
     for (const ev of batch) handle(ev);
   };
@@ -22,11 +27,16 @@ export async function subscribeRunEvents(): Promise<() => void> {
   const unlisten = await listen<RunEvent>('run-event', ({ payload }) => {
     if (payload.type === 'delta' || payload.type === 'output') {
       // Fusiona al recibir: la ventana minimizada puede tardar en entregar el siguiente fotograma.
-      const last = queue.at(-1);
-      if (last && last.type === payload.type && last.itemId === payload.itemId && last.runId === payload.runId) {
+      const key = `${payload.type}\0${payload.runId}\0${payload.itemId}`;
+      const queued = pending.get(key);
+      if (queued) {
         // La salida de comandos se acota ya en la cola (DUO-AUD-0079); el texto de respuesta no.
-        last.delta = payload.type === 'output' ? capLiveOutput(last.delta + payload.delta) : last.delta + payload.delta;
-      } else queue.push({ ...payload });
+        queued.delta = payload.type === 'output' ? capLiveOutput(queued.delta + payload.delta) : queued.delta + payload.delta;
+      } else {
+        const ev = { ...payload };
+        queue.push(ev);
+        pending.set(key, ev);
+      }
       if (!frame) frame = requestAnimationFrame(flush);
       return;
     }
@@ -44,6 +54,7 @@ export async function subscribeRunEvents(): Promise<() => void> {
     unlisten();
     cancelAnimationFrame(frame);
     queue = [];
+    pending = new Map();
   };
 }
 

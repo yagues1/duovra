@@ -17,6 +17,7 @@ import { tr, useTr } from '../../i18n';
 import { isLocalUrl } from '../../lib/livePreview';
 import { useLivePreview } from '../../state/livePreview';
 import { fileTabPath, localLink } from '../../lib/localLinks';
+import { markdownBlocks } from '../../lib/markdownBlocks';
 
 const InteractiveFence = lazy(() => import('../widgets/InteractiveFence'));
 
@@ -311,17 +312,34 @@ function useSmoothText(text: string, streaming: boolean): string {
 }
 
 const markdownPlugins = [remarkGfm];
+const urlTransform: NonNullable<Parameters<typeof ReactMarkdown>[0]['urlTransform']> = (url, key, node) =>
+  key === 'href' && node.tagName === 'a' && localLink(url) ? url : defaultUrlTransform(url);
+
+/**
+ * 1.0.30: el texto se pinta por bloques estables (`lib/markdownBlocks`). Los bloques cerrados no se
+ * vuelven a analizar mientras llega la respuesta; solo el último. El HTML es el mismo que con un único
+ * análisis, también al terminar, así que nada se vuelve a montar (diagramas, widgets) al cerrar el turno.
+ */
 const MarkdownBody = memo(function MarkdownBody({ text, streaming, basePath }: { text: string; streaming: boolean; basePath: string }) {
+  const blocks = useMemo(() => markdownBlocks(text), [text]);
+  return (
+    <div className="md">
+      {blocks.map((block, index) => (
+        <MarkdownBlock key={index} text={block} streaming={streaming && index === blocks.length - 1} basePath={basePath} />
+      ))}
+    </div>
+  );
+});
+
+const MarkdownBlock = memo(function MarkdownBlock({ text, streaming, basePath }: { text: string; streaming: boolean; basePath: string }) {
+  // Cada bloque memorizado se suscribe al idioma: sus etiquetas se traducen sin volver a analizar el resto.
   useTr();
   const source = useMemo(() => ({ text, streaming, basePath }), [text, streaming, basePath]);
   return (
-    <div className="md">
-      <MarkdownSource.Provider value={source}>
-        <ReactMarkdown remarkPlugins={markdownPlugins} components={components}
-          urlTransform={(url, key, node) => key === 'href' && node.tagName === 'a' && localLink(url) ? url : defaultUrlTransform(url)}>
-          {text}
-        </ReactMarkdown>
-      </MarkdownSource.Provider>
-    </div>
+    <MarkdownSource.Provider value={source}>
+      <ReactMarkdown remarkPlugins={markdownPlugins} components={components} urlTransform={urlTransform}>
+        {text}
+      </ReactMarkdown>
+    </MarkdownSource.Provider>
   );
 });

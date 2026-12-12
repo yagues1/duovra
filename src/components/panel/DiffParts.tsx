@@ -17,7 +17,8 @@ export const MAX_LINES = 6_000;
 /** Filas de un diff unificado: número antiguo, número nuevo, signo y texto. */
 export function DiffRows({ lines }: { lines: DiffLine[] }) {
   const [selectText, setSelectText] = useState(false);
-  const text = useMemo(() => lines.map((l) => (l.type === 'add' ? '+' : l.type === 'del' ? '-' : l.type === 'ctx' ? ' ' : '') + l.text).join('\n'), [lines]);
+  // Solo el modo de selección necesita el texto completo: un diff vivo no se vuelve a unir en cada render.
+  const text = useMemo(() => selectText ? lines.map((l) => (l.type === 'add' ? '+' : l.type === 'del' ? '-' : l.type === 'ctx' ? ' ' : '') + l.text).join('\n') : '', [lines, selectText]);
   return <div className="diff-view selectable virtual-diff">
     {lines.length > 21 && <button type="button" className="changes-all" aria-pressed={selectText} onClick={() => setSelectText((value) => !value)}>
       {selectText ? tr('Ver líneas del diff') : tr('Seleccionar texto completo')}
