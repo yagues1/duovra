@@ -1862,14 +1862,24 @@ fn strip_noise_blocks(text: &str) -> String {
     for tag in BLOCKS {
         let open = format!("<{tag}");
         let close = format!("</{tag}>");
-        while let Some(start) = s.find(&open) {
-            let after = &s[start + open.len()..];
-            if !after.starts_with(['>', ' ']) {
-                break;
+        // 1.0.30: una etiqueta que solo empieza igual (`<systemd>`, `<contextual>`) se salta; antes
+        // detenía la búsqueda y el bloque real posterior quedaba en el título con su contenido.
+        let mut from = 0;
+        while let Some(found) = s[from..].find(&open) {
+            let start = from + found;
+            if !s[start + open.len()..].starts_with(['>', ' ']) {
+                from = start + open.len();
+                continue;
             }
             match s[start..].find(&close) {
-                Some(end) => s.replace_range(start..start + end + close.len(), " "),
-                None => s.truncate(start),
+                Some(end) => {
+                    s.replace_range(start..start + end + close.len(), " ");
+                    from = start;
+                }
+                None => {
+                    s.truncate(start);
+                    break;
+                }
             }
         }
     }
@@ -2116,6 +2126,9 @@ mod tests {
             "Necesito que revises el flujo de autenticación completo."
         );
         assert_eq!(auto_title("Mira <img src=x> esto"), "Mira esto");
+        // 1.0.30: una etiqueta que solo empieza igual no impide quitar el bloque real posterior.
+        assert_eq!(auto_title("<contextual-note> <context>secreto del sistema</context>Revisa el login"), "Revisa el login");
+        assert_eq!(auto_title("Usa <systemd> y <system>no mostrar</system> ahora"), "Usa y ahora");
     }
 
     #[test]
