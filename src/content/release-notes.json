@@ -2,6 +2,45 @@
   "$comment": "Fuente única de las notas de versión (es/en). Genera CHANGELOG.md con scripts/release/release-notes.mjs write.",
   "releases": [
     {
+      "version": "1.0.29",
+      "title": {
+        "es": "Pulido de interfaz",
+        "en": "UI Polish"
+      },
+      "items": [
+        {
+          "title": {
+            "es": "Sin tooltips al pasar el ratón.",
+            "en": "No tooltips on hover."
+          },
+          "body": {
+            "es": "Se retiran los globos flotantes que aparecían al pasar el ratón por botones, iconos, pestañas y filas de archivos. Tapaban o cortaban el contenido cercano. Los controles sin texto visible conservan su nombre para lectores de pantalla.",
+            "en": "The floating bubbles that appeared when hovering over buttons, icons, tabs and file rows are removed. They covered or clipped nearby content. Controls without visible text keep their name for screen readers."
+          }
+        },
+        {
+          "title": {
+            "es": "Estado de Git más compacto.",
+            "en": "More compact Git status."
+          },
+          "body": {
+            "es": "En Workbench › Cambios, la cabecera ocupa dos filas: la rama con el ámbito a la derecha y, debajo, el origen del cambio. Desaparecen las tarjetas de contadores, porque cada lista ya muestra su número. La barra de commit tiene una línea con Commit…, Push y Crear PR (si GitHub CLI está instalado); el mensaje se despliega al preparar archivos o al pulsar Commit…. Las rutas largas se recortan al final, sin cortar el nombre de las carpetas.",
+            "en": "In Workbench › Changes, the header takes two rows: the branch with the scope on the right and, underneath, the source of the changes. The counter cards are gone, since each list already shows its number. The commit bar fits on one line with Commit…, Push and Create PR (if GitHub CLI is installed); the message field expands when files are staged or when you press Commit…. Long paths are trimmed at the end, without cutting folder names."
+          }
+        },
+        {
+          "title": {
+            "es": "Archivos del turno en una línea.",
+            "en": "Turn files on one line."
+          },
+          "body": {
+            "es": "En la pestaña Actividad, cada archivo modificado del turno ocupa una sola línea aunque su nombre sea largo: se recorta con puntos suspensivos y no se solapa con la fila siguiente. La etiqueta «Estadísticas parciales» pasa a una insignia compacta («Parcial») que no ocupa media fila.",
+            "en": "In the Activity tab, each file changed in the turn takes a single line even when its name is long: it is trimmed with an ellipsis and no longer overlaps the next row. The “Partial statistics” label becomes a compact badge (“Partial”) that no longer takes half a row."
+          }
+        }
+      ]
+    },
+    {
       "version": "1.0.28",
       "title": {
         "es": "Revisión",

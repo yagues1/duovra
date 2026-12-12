@@ -2,6 +2,22 @@
 
 All notable changes to Duovra are documented here. Older entries keep their original language.
 
+## 1.0.29
+
+**UI Polish**
+
+### Español
+
+- **Sin tooltips al pasar el ratón.** Se retiran los globos flotantes que aparecían al pasar el ratón por botones, iconos, pestañas y filas de archivos. Tapaban o cortaban el contenido cercano. Los controles sin texto visible conservan su nombre para lectores de pantalla.
+- **Estado de Git más compacto.** En Workbench › Cambios, la cabecera ocupa dos filas: la rama con el ámbito a la derecha y, debajo, el origen del cambio. Desaparecen las tarjetas de contadores, porque cada lista ya muestra su número. La barra de commit tiene una línea con Commit…, Push y Crear PR (si GitHub CLI está instalado); el mensaje se despliega al preparar archivos o al pulsar Commit…. Las rutas largas se recortan al final, sin cortar el nombre de las carpetas.
+- **Archivos del turno en una línea.** En la pestaña Actividad, cada archivo modificado del turno ocupa una sola línea aunque su nombre sea largo: se recorta con puntos suspensivos y no se solapa con la fila siguiente. La etiqueta «Estadísticas parciales» pasa a una insignia compacta («Parcial») que no ocupa media fila.
+
+### English
+
+- **No tooltips on hover.** The floating bubbles that appeared when hovering over buttons, icons, tabs and file rows are removed. They covered or clipped nearby content. Controls without visible text keep their name for screen readers.
+- **More compact Git status.** In Workbench › Changes, the header takes two rows: the branch with the scope on the right and, underneath, the source of the changes. The counter cards are gone, since each list already shows its number. The commit bar fits on one line with Commit…, Push and Create PR (if GitHub CLI is installed); the message field expands when files are staged or when you press Commit…. Long paths are trimmed at the end, without cutting folder names.
+- **Turn files on one line.** In the Activity tab, each file changed in the turn takes a single line even when its name is long: it is trimmed with an ellipsis and no longer overlaps the next row. The “Partial statistics” label becomes a compact badge (“Partial”) that no longer takes half a row.
+
 ## 1.0.28
 
 **Review**
