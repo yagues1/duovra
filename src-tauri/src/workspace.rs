@@ -485,6 +485,7 @@ impl Workspace {
         }).collect())
     }
 
+    #[cfg(test)]
     pub async fn git_status(&self) -> Result<GitStatus> {
         self.git_status_kind(None).await
     }

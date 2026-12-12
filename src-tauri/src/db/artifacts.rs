@@ -491,6 +491,7 @@ impl Db {
         tx.commit()?; Ok(owner)
     }
 
+    #[cfg(test)]
     pub fn read_tool_artifact(&self, id: &str, conversation: &str, message: &str, space: &str) -> Result<Value> {
         self.read_tool_artifact_kind(id, conversation, message, space, false)
     }

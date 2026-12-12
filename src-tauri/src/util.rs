@@ -101,6 +101,7 @@ pub fn cli_value<'a>(name: &str, value: &'a str) -> anyhow::Result<&'a str> {
 /// Línea de órdenes de `cmd.exe` para una consola visible que ejecuta `program` y queda abierta.
 /// La ruta va entre comillas, de modo que `&`, `^`, `|`, `<`, `>` y los espacios son literales;
 /// `%` se expandiría incluso entre comillas, así que en ese caso no se usa intérprete (`None`).
+#[cfg(any(windows, test))]
 pub fn console_command_line(program: &std::path::Path, args: &[&str], title: &str) -> Option<String> {
     let path = program.to_str()?;
     if path.contains(['%', '"']) || path.chars().any(char::is_control) || !args.iter().all(|a| plain(a)) || !plain(title) {

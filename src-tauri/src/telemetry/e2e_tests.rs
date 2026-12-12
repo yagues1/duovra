@@ -4,6 +4,7 @@
 use super::*;
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
+#[cfg(windows)]
 use serde_json::json;
 
 struct Reception { child: Child, port: u16 }
@@ -247,6 +248,7 @@ fn process_counters() -> (u64, usize, usize) {
     (t(k) + t(u), m.ws, m.peak)
 }
 
+#[cfg(windows)]
 fn dir_bytes(dir: &Path) -> u64 {
     std::fs::read_dir(dir).map(|r| r.flatten().filter_map(|e| e.metadata().ok()).filter(|m| m.is_file()).map(|m| m.len()).sum()).unwrap_or(0)
 }
@@ -316,6 +318,7 @@ fn medicion_ab_del_cliente_de_telemetria() {
     println!("DUOVRA-AB {report}");
 }
 
+#[cfg(windows)]
 fn chrono_like_now() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) }
 
 /// Costes unitarios del cliente (no es una prueba de regresión: `--ignored`). Separa la carga

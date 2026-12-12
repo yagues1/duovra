@@ -13,6 +13,7 @@ pub enum Provider {
 }
 
 impl Provider {
+    #[cfg(test)]
     pub const ALL: [Provider; 3] = [Provider::Claude, Provider::Codex, Provider::Google];
 
     pub fn parse(id: &str) -> Option<Provider> {

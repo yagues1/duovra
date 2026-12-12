@@ -851,6 +851,7 @@ pub fn usage_metrics_for(result: &Value, session: Option<&str>, model: Option<&s
     metrics
 }
 
+#[cfg(test)]
 pub fn usage_metrics(result: &Value, session: Option<&str>) -> Value {
     usage_metrics_for(result, session, None, None)
 }

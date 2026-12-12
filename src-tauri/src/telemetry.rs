@@ -851,6 +851,8 @@ fn validated_endpoint(raw: &str) -> Option<Url> {
 // ventanas ni rutas. La CPU se normaliza por la capacidad lógica disponible.
 #[derive(Default)]
 struct BackendSampler {
+    // Solo `sample` (Windows) mide la CPU del proceso propio.
+    #[cfg_attr(not(windows), allow(dead_code))]
     previous: Option<(Instant,u64)>,
 }
 impl BackendSampler {
