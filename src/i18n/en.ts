@@ -2401,4 +2401,16 @@ export const EN: Record<string, string> = {
   "Las imágenes y los documentos se adjuntan; los archivos y carpetas de código del proyecto se mencionan con su @ruta.": "Images and documents are attached; the project's code files and folders are mentioned by their @path.",
   "No se pudo adjuntar la imagen pegada: {error}": "Could not attach the pasted image: {error}",
   "No se pudo leer la imagen.": "Could not read the image.",
+  // 1.0.30 · Contexto
+  "{agent} compactó automáticamente su contexto: de {before} a {after} tokens.": "{agent} automatically compacted its context: from {before} to {after} tokens.",
+  "{agent} compactó automáticamente su contexto nativo.": "{agent} automatically compacted its native context.",
+  "El contexto de {agent} está casi lleno ({percent} %). Compacta o empieza una conversación nueva antes de la siguiente tarea larga.": "{agent}’s context is nearly full ({percent}%). Compact it or start a new conversation before the next long task.",
+  "El contexto de {agent} está casi lleno ({percent} %). Continúa en una conversación nueva antes de la siguiente tarea larga.": "{agent}’s context is nearly full ({percent}%). Continue in a new conversation before the next long task.",
+  "{agent} ya usa el {percent} % de su ventana de contexto.": "{agent} is already using {percent}% of its context window.",
+  "«{title}»: {text}": "“{title}”: {text}",
+  "Contexto de {agent}: al menos {percent} % ocupado": "{agent} context: at least {percent}% used",
+  "Duovra todavía no puede compactar el contexto de {agent}. Si se llena, continúa en una conversación nueva.": "Duovra cannot compact {agent}’s context yet. If it fills up, continue in a new conversation.",
+  "Contexto casi lleno: al menos {percent} % ocupado": "Context nearly full: at least {percent}% used",
+  "Al menos {percent} % ocupado": "At least {percent}% used",
+  "Estimación mínima: {agent} solo informó del consumo total del turno.": "Minimum estimate: {agent} only reported the turn’s total usage.",
 };

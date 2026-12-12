@@ -5,7 +5,10 @@ import {
   AUTO_COMPACT_MAX_TOKENS,
   AUTO_COMPACT_MIN_TOKENS,
   AUTO_COMPACT_THRESHOLD_KEY,
+  contextAlertTransition,
+  contextLevel,
   contextNearlyFull,
+  CONTEXT_DANGER_PERCENT,
   CONTEXT_WARN_PERCENT,
   liveContext,
   memoryRequestText,
@@ -14,6 +17,8 @@ import {
   prefsOf,
   readAutoCompactConfig,
   ringArc,
+  sameModel,
+  type ContextLevel,
   type Memory,
 } from './context';
 
@@ -95,9 +100,9 @@ describe('preferencias de transferencia', () => {
 
 describe('contexto en vivo (1.0.14)', () => {
   it('usa la ventana del propio turno en vivo (Codex, Claude y Google)', () => {
-    expect(liveContext({ contextTokens: 47_500, contextWindow: 475_000 }, 'gpt-6-luna', null)).toEqual({ tokens: 47_500, window: 475_000, percent: 10 });
-    expect(liveContext({ contextTokens: 20_000, contextWindow: 200_000 }, 'claude-haiku-5-5', null)).toEqual({ tokens: 20_000, window: 200_000, percent: 10 });
-    expect(liveContext({ contextTokens: 150_000, contextWindow: 1_000_000 }, 'gemini-4-neon', null)).toEqual({ tokens: 150_000, window: 1_000_000, percent: 15 });
+    expect(liveContext({ contextTokens: 47_500, contextWindow: 475_000 }, 'gpt-6-luna', null)).toEqual({ tokens: 47_500, window: 475_000, percent: 10, estimate: null });
+    expect(liveContext({ contextTokens: 20_000, contextWindow: 200_000 }, 'claude-haiku-5-5', null)).toEqual({ tokens: 20_000, window: 200_000, percent: 10, estimate: null });
+    expect(liveContext({ contextTokens: 150_000, contextWindow: 1_000_000 }, 'gemini-4-neon', null)).toEqual({ tokens: 150_000, window: 1_000_000, percent: 15, estimate: null });
   });
   it('con Claude, toma la última ventana conocida solo si es del mismo modelo', () => {
     const known = { contextWindow: 1_000_000, model: 'claude-opus-5-5' };
@@ -142,5 +147,52 @@ describe('aviso preventivo de contexto (1.0.26)', () => {
     expect(contextNearlyFull(null)).toBe(false);
     expect(contextNearlyFull(undefined)).toBe(false);
     expect(contextNearlyFull(Number.NaN)).toBe(false);
+  });
+});
+
+describe('avisos de umbral de contexto (1.0.30)', () => {
+  it('clasifica la ocupación en niveles y nunca sin dato fiable', () => {
+    expect(CONTEXT_DANGER_PERCENT).toBe(90);
+    expect(contextLevel(null)).toBeNull();
+    expect(contextLevel(Number.POSITIVE_INFINITY)).toBeNull();
+    expect(contextLevel(79.9)).toBe('ok');
+    expect(contextLevel(80)).toBe('warn');
+    expect(contextLevel(89.9)).toBe('warn');
+    expect(contextLevel(90)).toBe('danger');
+  });
+
+  it('avisa solo al subir de nivel y se rearma al bajar', () => {
+    let level: ContextLevel | undefined;
+    const step = (percent: number | null) => {
+      const t = contextAlertTransition(level, percent);
+      level = t.level;
+      return t.notify;
+    };
+    expect(step(40)).toBeNull();
+    expect(step(81)).toBe('warn');
+    expect(step(85)).toBeNull();
+    expect(step(null)).toBeNull();
+    expect(level).toBe('warn');
+    expect(step(92)).toBe('danger');
+    expect(step(99)).toBeNull();
+    // Tras compactar, la ocupación baja: el aviso queda rearmado.
+    expect(step(12)).toBeNull();
+    expect(step(83)).toBe('warn');
+  });
+
+  it('salta directamente a «danger» si la primera lectura ya supera el 90 %', () => {
+    expect(contextAlertTransition(undefined, 95)).toEqual({ notify: 'danger', level: 'danger' });
+  });
+
+  it('propaga la marca de cota inferior y descarta valores no finitos', () => {
+    expect(liveContext({ contextTokens: 300_000, contextWindow: 1_000_000, contextEstimate: 'lowerBound' }, 'gemini-4-neon', null))
+      .toEqual({ tokens: 300_000, window: 1_000_000, percent: 30, estimate: 'lowerBound' });
+    expect(liveContext({ contextTokens: Number.NaN, contextWindow: 10 }, 'x', null)).toBeNull();
+  });
+
+  it('reconoce el mismo modelo con alias o esfuerzo en el identificador', () => {
+    expect(sameModel('gemini-4-neon', 'gemini-4-neon-high')).toBe(true);
+    expect(sameModel('claude-opus-5-5[1m]', 'Claude-Opus-5-5')).toBe(true);
+    expect(sameModel('gemini-4-neon', 'gemini-4-lumen')).toBe(false);
   });
 });

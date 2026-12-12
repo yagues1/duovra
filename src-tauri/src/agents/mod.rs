@@ -29,7 +29,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
@@ -422,6 +422,9 @@ pub struct Run {
     ready: AtomicBool,
     steerable: AtomicBool,
     quota_exhausted: AtomicBool,
+    /// Compactaciones nativas observadas durante este turno (1.0.30). Cada una abre una época nueva
+    /// del medidor de contexto: su primera lectura puede ser menor que la anterior.
+    compaction_epoch: AtomicU32,
 }
 
 impl Run {
@@ -922,6 +925,7 @@ impl Studio {
             ready: AtomicBool::new(false),
             steerable: AtomicBool::new(false),
             quota_exhausted: AtomicBool::new(false),
+            compaction_epoch: AtomicU32::new(0),
         });
         let account_label = run.account_id.as_ref().and_then(|id| {
             self.db.list_accounts().ok()?.into_iter().find(|a| &a.id == id).map(|a| a.label)
@@ -1091,12 +1095,15 @@ impl Studio {
         self.emit(json!({ "type": "session", "runId": run.id, "sessionId": session_id }));
     }
 
-    pub fn set_usage(&self, run: &Run, usage: Value) {
-        let compacted = run.delivery.lock().compacted;
+    pub fn set_usage(&self, run: &Run, mut usage: Value) {
+        let epoch = run.compaction_epoch.load(Ordering::SeqCst);
+        if epoch > 0 && usage.is_object() {
+            usage["compactionEpoch"] = json!(epoch);
+        }
         let merged = {
             let mut state = run.state.lock();
             if run.is_finished() { return; }
-            let merged = merge_live_usage(&state.usage, usage, compacted);
+            let merged = merge_live_usage(&state.usage, usage);
             if state.usage == merged { return; }
             state.usage = merged.clone();
             if let Err(err) = self.db.checkpoint_metrics(&run.message_id, &merged) {
@@ -1653,19 +1660,32 @@ pub struct NativeFork {
 }
 
 /// Evita que eventos intermedios con `0`, `null` o deltas parciales reduzcan el medidor de ventana
-/// de contexto o borren `contextWindow`/`sessionId` dentro del mismo turno no compactado.
-pub(crate) fn merge_live_usage(prev: &Value, mut next: Value, compacted: bool) -> Value {
+/// de contexto o borren `contextWindow`/`sessionId` dentro del mismo turno.
+///
+/// 1.0.30: una compactación nativa observada en el turno abre una época nueva (`compactionEpoch`,
+/// la marca `Studio::set_usage`). La primera lectura de una época posterior sustituye a la anterior
+/// aunque sea menor, o la deja desconocida si el proveedor no informó de la ocupación tras compactar;
+/// dentro de cada época rige la misma protección. Antes la bajada dependía del ajuste «reenviar tras
+/// compactar» y la interfaz nunca recibía la marca, así que el medidor se quedaba en el valor previo.
+pub(crate) fn merge_live_usage(prev: &Value, mut next: Value) -> Value {
     if !next.is_object() || !prev.is_object() {
         return next;
     }
-    if !compacted {
-        let prev_ctx = insights::number(&prev["contextTokens"]).filter(|n| *n > 0);
-        let next_ctx = insights::number(&next["contextTokens"]).filter(|n| *n > 0);
-        if let Some(p) = prev_ctx {
-            if next_ctx.is_none_or(|n| n < p) {
+    let epoch = |v: &Value| insights::number(&v["compactionEpoch"]).filter(|n| *n > 0).unwrap_or(0);
+    let (prev_epoch, next_epoch) = (epoch(prev), epoch(&next));
+    if next_epoch < prev_epoch {
+        next["compactionEpoch"] = json!(prev_epoch);
+    }
+    let positive = |v: &Value| insights::number(&v["contextTokens"]).filter(|n| *n > 0);
+    if next_epoch <= prev_epoch {
+        if let Some(p) = positive(prev) {
+            if positive(&next).is_none_or(|n| n < p) {
                 next["contextTokens"] = json!(p);
             }
         }
+    } else if positive(&next).is_none() {
+        // Tras compactar sin lectura del proveedor, la ocupación es desconocida (nunca 0 inventado).
+        next["contextTokens"] = Value::Null;
     }
     if insights::number(&next["contextWindow"]).filter(|n| *n > 0).is_none() {
         if let Some(w) = insights::number(&prev["contextWindow"]).filter(|n| *n > 0) {
@@ -2120,18 +2140,29 @@ mod tests {
             "sessionId": "s-1"
         });
         // Evento parcial con 0 y sin contextWindow/sessionId: conserva valores anteriores
-        let drop_zero = merge_live_usage(&prev, json!({ "contextTokens": 0, "outputTokens": 120 }), false);
+        let drop_zero = merge_live_usage(&prev, json!({ "contextTokens": 0, "outputTokens": 120 }));
         assert_eq!(drop_zero["contextTokens"], 48_000);
         assert_eq!(drop_zero["contextWindow"], 200_000);
         assert_eq!(drop_zero["sessionId"], "s-1");
 
         // Evento con valor inferior: no retrocede salvo compactación
-        let lower = merge_live_usage(&prev, json!({ "contextTokens": 1_200 }), false);
+        let lower = merge_live_usage(&prev, json!({ "contextTokens": 1_200 }));
         assert_eq!(lower["contextTokens"], 48_000);
 
-        // Con compactación explícita sí puede descender
-        let compacted = merge_live_usage(&prev, json!({ "contextTokens": 12_000 }), true);
+        // Una época de compactación posterior sí puede descender…
+        let compacted = merge_live_usage(&prev, json!({ "contextTokens": 12_000, "compactionEpoch": 1 }));
         assert_eq!(compacted["contextTokens"], 12_000);
+        assert_eq!(compacted["compactionEpoch"], 1);
+        // …y dentro de esa época vuelve a ser monótona y conserva la marca.
+        let same_epoch = merge_live_usage(&compacted, json!({ "contextTokens": 0, "outputTokens": 9 }));
+        assert_eq!(same_epoch["contextTokens"], 12_000);
+        assert_eq!(same_epoch["compactionEpoch"], 1);
+        // Tras compactar sin lectura del proveedor (Codex), la ocupación queda desconocida, no a 0.
+        let unknown = merge_live_usage(&prev, json!({ "contextTokens": null, "compactionEpoch": 1 }));
+        assert!(unknown["contextTokens"].is_null());
+        assert_eq!(unknown["contextWindow"], 200_000);
+        let next = merge_live_usage(&unknown, json!({ "contextTokens": 9_000, "compactionEpoch": 1 }));
+        assert_eq!(next["contextTokens"], 9_000);
     }
 
     #[tokio::test]

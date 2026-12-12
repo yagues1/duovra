@@ -3,7 +3,7 @@
 // provocar un render por token.
 import { listen } from './tauriTransport';
 import { useStore, type RunEvent } from '../state/store';
-import { useContextStore } from '../state/context';
+import { noteContextUsage, useContextStore } from '../state/context';
 import { capLiveOutput } from './liveOutput';
 
 type DeltaEv = Extract<RunEvent, { type: 'delta' | 'output' }>;
@@ -37,6 +37,8 @@ export async function subscribeRunEvents(): Promise<() => void> {
     }
     useStore.getState().handleRunEvent(payload);
     if (payload.type === 'compaction' || payload.type === 'finished') useContextStore.getState().onRunEvent(payload);
+    // 1.0.30: avisos de umbral de contexto con cada lectura de uso del turno (Claude, Codex y Google).
+    if (payload.type === 'usage') noteContextUsage(payload.conversationId);
   });
   return () => {
     unlisten();

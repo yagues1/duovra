@@ -77,22 +77,42 @@ const LEGACY_SECTION: Record<string, SettingsSection> = {
   conversations: 'agents', workflow: 'agents', context: 'models',
 };
 
+/**
+ * Fusiona un evento `usage` con el uso en vivo del turno (mismas reglas que `merge_live_usage` en Rust).
+ *
+ * - Dentro de una misma época, la ocupación (`contextTokens`) no retrocede ni se borra con eventos
+ *   parciales (`0`, `null`).
+ * - 1.0.30: una compactación nativa del turno sube `compactionEpoch`; la primera lectura de la época
+ *   nueva sustituye a la anterior aunque sea menor (o la deja desconocida). Antes la interfaz esperaba
+ *   una marca `compacted` que el backend nunca enviaba y el medidor quedaba en el valor previo.
+ */
 export function mergeRunUsage(
   prev: Usage | null | undefined,
   next: Usage | null | undefined,
 ): Usage | null {
   if (!next || typeof next !== 'object') return prev ?? null;
   if (!prev || typeof prev !== 'object') return next;
-  const prevRec = prev as Usage & { maxOutputTokens?: number | null; sessionId?: string | null };
-  const nextRec = next as Usage & { maxOutputTokens?: number | null; sessionId?: string | null; compacted?: boolean };
-  const merged: Usage & { maxOutputTokens?: number | null; sessionId?: string | null; compacted?: boolean } = {
-    ...prevRec,
-    ...nextRec,
-  };
-  const prevCtx = typeof prevRec.contextTokens === 'number' && prevRec.contextTokens > 0 ? prevRec.contextTokens : null;
-  const nextCtx = typeof nextRec.contextTokens === 'number' && nextRec.contextTokens > 0 ? nextRec.contextTokens : null;
-  if (nextRec.compacted !== true && prevCtx !== null && (nextCtx === null || nextCtx < prevCtx)) {
-    merged.contextTokens = prevCtx;
+  type Live = Usage & { maxOutputTokens?: number | null; sessionId?: string | null; compacted?: boolean };
+  const prevRec = prev as Live;
+  const nextRec = next as Live;
+  const merged: Live = { ...prevRec, ...nextRec };
+  const epochOf = (u: Live) => (typeof u.compactionEpoch === 'number' && u.compactionEpoch > 0 ? u.compactionEpoch : 0);
+  const prevEpoch = epochOf(prevRec);
+  // Marca heredada: equivale a una época posterior.
+  const nextEpoch = nextRec.compacted === true ? Math.max(epochOf(nextRec), prevEpoch + 1) : epochOf(nextRec);
+  if (nextEpoch < prevEpoch) merged.compactionEpoch = prevEpoch;
+  else if (nextEpoch > epochOf(nextRec)) merged.compactionEpoch = nextEpoch;
+  const positive = (n: unknown) => (typeof n === 'number' && Number.isFinite(n) && n > 0 ? n : null);
+  const prevCtx = positive(prevRec.contextTokens);
+  const nextCtx = positive(nextRec.contextTokens);
+  if (nextEpoch <= prevEpoch) {
+    if (prevCtx !== null && (nextCtx === null || nextCtx < prevCtx)) {
+      merged.contextTokens = prevCtx;
+      // La lectura que se conserva mantiene su propia naturaleza (exacta o estimada).
+      merged.contextEstimate = prevRec.contextEstimate ?? null;
+    }
+  } else if (nextCtx === null) {
+    merged.contextTokens = null;
   }
   if (!(typeof nextRec.contextWindow === 'number' && nextRec.contextWindow > 0) && typeof prevRec.contextWindow === 'number' && prevRec.contextWindow > 0) {
     merged.contextWindow = prevRec.contextWindow;

@@ -359,35 +359,53 @@ fn first_num(v: &Value, keys: &[&str]) -> Option<i64> {
     keys.iter().find_map(|k| super::insights::number(&v[*k]))
 }
 
+// 1.0.30: claves de tokens reconocidas. Además de las de `agy` (snake_case, Fase 2B) se leen las de la
+// API de Gemini (`usageMetadata`: `promptTokenCount`, `candidatesTokenCount`, `totalTokenCount`,
+// `cachedContentTokenCount`, `thoughtsTokenCount`) y las de las estadísticas de Gemini CLI (`cached`).
+// Antes, un uso con esa forma no movía el medidor de contexto ni disparaba sus avisos.
+const INPUT_KEYS: [&str; 6] = ["input_tokens", "prompt_token_count", "inputTokens", "promptTokenCount", "prompt_tokens", "promptTokens"];
+const OUTPUT_KEYS: [&str; 6] = ["output_tokens", "candidates_token_count", "outputTokens", "candidatesTokenCount", "completion_tokens", "candidatesTokens"];
+const TOTAL_KEYS: [&str; 4] = ["total_tokens", "total_token_count", "totalTokens", "totalTokenCount"];
+const CACHE_READ_KEYS: [&str; 7] = ["cache_read_tokens", "cache_read_input_tokens", "cached_content_token_count", "cachedInputTokens", "cachedContentTokenCount", "cached_tokens", "cached"];
+const CACHE_WRITE_KEYS: [&str; 3] = ["cache_creation_tokens", "cache_creation_input_tokens", "cacheWriteInputTokens"];
+const THINKING_KEYS: [&str; 5] = ["thinking_tokens", "thoughts_token_count", "reasoningTokens", "thoughtsTokenCount", "thoughts_tokens"];
+const CONTEXT_KEYS: [&str; 3] = ["context_tokens", "last_input_tokens", "contextTokens"];
+const WINDOW_KEYS: [&str; 5] = ["context_window", "model_context_window", "max_context_tokens", "contextWindow", "inputTokenLimit"];
+/// Objetos que pueden contener el uso de tokens en un evento de `agy`.
+const USAGE_CONTAINERS: [&str; 7] = ["usage", "token_usage", "usage_metadata", "usageMetadata", "metrics", "stats", "tokenUsage"];
+
+fn has_token_counts(u: &Value) -> bool {
+    [&INPUT_KEYS[..], &OUTPUT_KEYS[..], &TOTAL_KEYS[..], &CONTEXT_KEYS[..]].iter().any(|keys| first_num(u, keys).is_some())
+}
+
+/// Uso de un `result` (o de cualquier evento): el primer contenedor con recuentos de tokens.
+fn usage_object(v: &Value) -> &Value {
+    USAGE_CONTAINERS.iter().map(|k| &v[*k]).find(|u| u.is_object() && has_token_counts(u)).unwrap_or(&Value::Null)
+}
+
+/// ¿La caché va aparte de la entrada (estilo Anthropic) o incluida en ella (estilo Gemini)? Se decide
+/// por el total cuando lo hay: cuadra con `entrada + caché + salida` o con `entrada + salida` (con o
+/// sin los tokens de razonamiento, que la API de Gemini incluye en `totalTokenCount` y `agy` no).
+/// Una entrada menor que la lectura de caché solo es posible si va aparte.
+fn cache_is_additive(input: Option<i64>, read: i64, write: i64, output: Option<i64>, thinking: Option<i64>, total: Option<i64>) -> bool {
+    let Some(i) = input else { return false };
+    if read <= 0 && write <= 0 { return false; }
+    if i < read { return true; }
+    let (o, t) = (output.unwrap_or(0), thinking.unwrap_or(0));
+    let Some(tot) = total else { return false };
+    let additive = i.saturating_add(read).saturating_add(write).saturating_add(o);
+    let inclusive = i.saturating_add(o);
+    let add_match = tot == additive || tot == additive.saturating_add(t);
+    let inc_match = tot == inclusive || tot == inclusive.saturating_add(t);
+    if add_match != inc_match { return add_match; }
+    // Sin coincidencia exacta: solo se suma la caché si el total no cabe de otro modo (nunca sobrestima).
+    !inc_match && tot.saturating_sub(t) > inclusive && additive <= tot.saturating_sub(t)
+}
+
 fn extract_usage_payload(sources: &[&Value], fallback_window: Option<i64>) -> Option<Value> {
-    let mut found: Option<Value> = None;
-    for src in sources {
-        for key in ["usage", "token_usage", "usage_metadata", "metrics"] {
-            if src[key].is_object() {
-                found = Some(src[key].clone());
-                break;
-            }
-        }
-        if found.is_some() { break; }
-    }
-    let mut u = found?;
-    let has_token = first_num(&u, &[
-        "input_tokens", "prompt_token_count", "inputTokens",
-        "output_tokens", "candidates_token_count", "outputTokens",
-        "total_tokens", "total_token_count", "totalTokens",
-        "context_tokens", "last_input_tokens", "contextTokens",
-    ]).is_some();
-    if !has_token { return None; }
-    if first_num(&u, &["context_window", "model_context_window", "max_context_tokens", "contextWindow"]).is_none() {
-        for src in sources {
-            if let Some(w) = first_num(src, &["context_window", "model_context_window", "max_context_tokens", "contextWindow"]).filter(|n| *n > 0) {
-                u["context_window"] = json!(w);
-                break;
-            }
-        }
-    }
-    if first_num(&u, &["context_window", "model_context_window", "max_context_tokens", "contextWindow"]).is_none() {
-        if let Some(w) = fallback_window.filter(|n| *n > 0) {
+    let mut u = sources.iter().map(|src| usage_object(src)).find(|u| u.is_object())?.clone();
+    if first_num(&u, &WINDOW_KEYS).is_none() {
+        if let Some(w) = sources.iter().find_map(|src| first_num(src, &WINDOW_KEYS).filter(|n| *n > 0)).or(fallback_window.filter(|n| *n > 0)) {
             u["context_window"] = json!(w);
         }
     }
@@ -400,6 +418,8 @@ pub struct StreamParser {
     model: Option<String>,
     context_window: Option<i64>,
     max_context_tokens: Option<i64>,
+    /// Algún paso comunicó su propio uso: su ocupación describe la ventana mejor que el `result`.
+    live_context: bool,
     tool_names: HashMap<String, String>,
     tool_inputs: HashMap<String, Value>,
     pub got_result: bool,
@@ -412,6 +432,7 @@ impl StreamParser {
             self.context_window = Some(w);
         }
         if let Some(ctx) = super::insights::number(&metrics["contextTokens"]).filter(|n| *n > 0) {
+            self.live_context = true;
             let best = self.max_context_tokens.map_or(ctx, |prev| prev.max(ctx));
             self.max_context_tokens = Some(best);
             if ctx < best {
@@ -421,11 +442,16 @@ impl StreamParser {
             u["context_tokens"] = json!(best);
         }
         if let Some(w) = self.context_window {
-            if first_num(&u, &["context_window", "model_context_window", "max_context_tokens", "contextWindow"]).is_none() {
+            if first_num(&u, &WINDOW_KEYS).is_none() {
                 u["context_window"] = json!(w);
             }
         }
         u
+    }
+
+    /// Ocupación más alta que comunicaron los pasos de este proceso (si alguno lo hizo).
+    pub fn live_context_tokens(&self) -> Option<i64> {
+        self.live_context.then_some(self.max_context_tokens).flatten()
     }
     /// Procesa una línea NDJSON. Devuelve los efectos como elementos para poder probarlo sin Tauri.
     pub fn parse(&mut self, msg: &Value) -> Vec<Effect> {
@@ -435,7 +461,7 @@ impl StreamParser {
                 let init = &msg["init"];
                 let model = str_field(init, &["model"]).map(str::to_owned);
                 self.model = model.clone();
-                self.context_window = first_num(init, &["context_window", "model_context_window", "max_context_tokens", "contextWindow"])
+                self.context_window = first_num(init, &WINDOW_KEYS)
                     .filter(|n| *n > 0)
                     .or_else(|| model.as_deref().and_then(model_context_window));
                 out.push(Effect::Init {
@@ -454,16 +480,19 @@ impl StreamParser {
                     out.push(Effect::Usage(self.track_usage(u)));
                 }
             }
-            Some("usage" | "token_usage") => {
-                if let Some(u) = extract_usage_payload(&[msg], self.context_window).or_else(|| {
-                    first_num(msg, &["input_tokens", "prompt_token_count", "output_tokens", "total_tokens", "context_tokens"]).map(|_| msg.clone())
-                }) {
+            Some("usage" | "token_usage" | "usage_metadata" | "usageMetadata") => {
+                if let Some(u) = extract_usage_payload(&[msg], self.context_window).or_else(|| has_token_counts(msg).then(|| msg.clone())) {
                     out.push(Effect::Usage(self.track_usage(u)));
                 }
             }
             Some("result") => {
                 self.got_result = true;
-                out.push(Effect::Result(msg["result"].clone()));
+                let mut result = msg["result"].clone();
+                // 1.0.30: la ocupación medida en vivo acompaña al resultado (ver `usage_metrics_for`).
+                if let (Some(live), true) = (self.live_context_tokens(), result.is_object()) {
+                    result["_duovraLiveContext"] = json!(live);
+                }
+                out.push(Effect::Result(result));
             }
             _ => {}
         }
@@ -549,32 +578,26 @@ fn build_usage_metrics(
     turns: Value,
     partial: bool,
 ) -> Value {
-    let input = first_num(u, &["input_tokens", "prompt_token_count", "inputTokens"]);
-    let read = first_num(u, &["cache_read_tokens", "cache_read_input_tokens", "cached_content_token_count", "cachedInputTokens"]);
-    let write = first_num(u, &["cache_creation_tokens", "cache_creation_input_tokens", "cacheWriteInputTokens"]);
-    let output = first_num(u, &["output_tokens", "candidates_token_count", "outputTokens"]);
-    let thinking = first_num(u, &["thinking_tokens", "thoughts_token_count", "reasoningTokens"]);
-    let raw_total = first_num(u, &["total_tokens", "total_token_count", "totalTokens"]);
+    let input = first_num(u, &INPUT_KEYS);
+    let read = first_num(u, &CACHE_READ_KEYS);
+    let write = first_num(u, &CACHE_WRITE_KEYS);
+    let output = first_num(u, &OUTPUT_KEYS);
+    let thinking = first_num(u, &THINKING_KEYS);
+    let raw_total = first_num(u, &TOTAL_KEYS);
     let cache_read = read.unwrap_or(0);
     let cache_write = write.unwrap_or(0);
     let additive_input = input.and_then(|i| i.checked_add(cache_read)).and_then(|i| i.checked_add(cache_write));
-    let cache_is_additive = (cache_read > 0 || cache_write > 0)
-        && input.is_some_and(|i| {
-            i < cache_read
-                || raw_total.zip(output).zip(additive_input).is_some_and(|((tot, out_n), add_in)| {
-                    tot > i.saturating_add(out_n) && add_in.saturating_add(out_n) <= tot
-                })
-        });
-    let full_input = if cache_is_additive { additive_input } else { input };
+    let additive = cache_is_additive(input, cache_read, cache_write, output, thinking, raw_total);
+    let full_input = if additive { additive_input } else { input };
     let total = raw_total.or_else(|| full_input.zip(output).and_then(|(i, o)| i.checked_add(o)));
-    let context_tokens = first_num(u, &["context_tokens", "last_input_tokens", "contextTokens"])
+    let context_tokens = first_num(u, &CONTEXT_KEYS)
         .filter(|n| *n > 0)
         .or_else(|| full_input.filter(|n| *n > 0));
-    let context_window = first_num(u, &["context_window", "model_context_window", "max_context_tokens", "contextWindow"])
+    let context_window = first_num(u, &WINDOW_KEYS)
         .filter(|n| *n > 0)
         .or(fallback_window)
         .or_else(|| model.and_then(model_context_window));
-    let fresh = if cache_is_additive {
+    let fresh = if additive {
         input
     } else {
         input.and_then(|i| i.checked_sub(cache_read).filter(|x| *x >= 0))
@@ -592,7 +615,7 @@ fn build_usage_metrics(
 }
 
 pub fn live_usage_metrics(raw: &Value, session: Option<&str>, model: Option<&str>, fallback_window: Option<i64>) -> Option<Value> {
-    let u = if raw["usage"].is_object() { &raw["usage"] } else { raw };
+    let u = match usage_object(raw) { Value::Null => raw, u => u };
     let metrics = build_usage_metrics(u, session, model, fallback_window, None, Value::Null, true);
     if metrics["contextTokens"].is_null() && metrics["outputTokens"].is_null() && metrics["totalTokens"].is_null() {
         return None;
@@ -602,13 +625,31 @@ pub fn live_usage_metrics(raw: &Value, session: Option<&str>, model: Option<&str
 
 /// Métricas normalizadas del `result` (mismo formato que Claude y Codex). `cache_read_tokens` se
 /// considera incluida en `input_tokens` (`total = input + output` en la respuesta real de la Fase 2B).
+///
+/// 1.0.30: con varias llamadas al modelo en el turno (`num_turns > 1`) el `result` resume todo el
+/// turno, como el de Claude Code: su entrada no es la ocupación de la ventana. Se usa, por orden, la
+/// ocupación explícita del proveedor, la medida en vivo por los pasos y, si no hay ninguna, la media
+/// por llamada como **cota inferior** marcada (`contextEstimate: "lowerBound"`): nunca avisa de más.
+/// Con una sola llamada (caso verificado en la Fase 2B) la entrada del `result` es la ocupación exacta.
 pub fn usage_metrics_for(result: &Value, session: Option<&str>, model: Option<&str>, fallback_window: Option<i64>) -> Value {
-    let u = &result["usage"];
-    let input = first_num(u, &["input_tokens", "prompt_token_count", "inputTokens"]);
-    let output = first_num(u, &["output_tokens", "candidates_token_count", "outputTokens"]);
+    let u = usage_object(result);
+    let input = first_num(u, &INPUT_KEYS);
+    let output = first_num(u, &OUTPUT_KEYS);
     let duration_ms = result["duration_seconds"].as_f64().map(|s| (s * 1000.0).round() as i64);
     let partial = input.is_none() || output.is_none() || result["status"] != "SUCCESS";
-    build_usage_metrics(u, session, model, fallback_window, duration_ms, result["num_turns"].clone(), partial)
+    let mut metrics = build_usage_metrics(u, session, model, fallback_window, duration_ms, result["num_turns"].clone(), partial);
+    let explicit = first_num(u, &CONTEXT_KEYS).filter(|n| *n > 0);
+    let live = super::insights::number(&result["_duovraLiveContext"]).filter(|n| *n > 0);
+    let calls = super::insights::number(&result["num_turns"]).filter(|n| *n > 1);
+    if let (None, Some(calls)) = (explicit, calls) {
+        if let Some(live) = live {
+            metrics["contextTokens"] = json!(live);
+        } else if let Some(ctx) = super::insights::number(&metrics["contextTokens"]).filter(|n| *n > 0) {
+            metrics["contextTokens"] = json!((ctx + calls - 1) / calls);
+            metrics["contextEstimate"] = json!("lowerBound");
+        }
+    }
+    metrics
 }
 
 pub fn usage_metrics(result: &Value, session: Option<&str>) -> Value {
@@ -1177,5 +1218,75 @@ mod tests {
         let m2 = live_usage_metrics(u2, Some("g2"), Some("gemini-4-neon-high"), None).unwrap();
         assert_eq!(m2["contextTokens"], 42000);
         assert_eq!(m2["contextWindow"], 1_000_000);
+    }
+    // ---------- 1.0.30: contexto de Google ----------
+
+    fn usage_of(fx: &[Effect]) -> Value {
+        let Some(Effect::Usage(raw)) = fx.iter().find(|e| matches!(e, Effect::Usage(_))) else { panic!("sin uso: {fx:?}") };
+        live_usage_metrics(raw, Some("g"), Some("gemini-4-neon-high"), None).expect("métricas")
+    }
+
+    #[test]
+    fn uso_con_forma_usage_metadata_de_gemini_mueve_el_medidor() {
+        let mut p = StreamParser::default();
+        let _ = p.parse(&line(r#"{"event":"init","conversation_id":"g","init":{"model":"gemini-4-neon-high"}}"#));
+        // Forma de la API de Gemini: la caché va incluida en `promptTokenCount` y el total suma el razonamiento.
+        let fx = p.parse(&line(r#"{"event":"step_update","step_update":{"step_index":1,"state":"ACTIVE","step_type":"agent_response","text_delta":"a","usageMetadata":{"promptTokenCount":50000,"cachedContentTokenCount":10000,"candidatesTokenCount":400,"thoughtsTokenCount":80,"totalTokenCount":50480}}}"#));
+        let m = usage_of(&fx);
+        assert_eq!(m["contextTokens"], 50_000);
+        assert_eq!(m["cachedInputTokens"], 10_000);
+        assert_eq!(m["freshInputTokens"], 40_000);
+        assert_eq!(m["reasoningTokens"], 80);
+        assert_eq!(m["outputTokens"], 400);
+        assert_eq!(m["contextWindow"], 1_000_000);
+        // Evento de uso suelto con la misma forma.
+        let fx = p.parse(&line(r#"{"event":"usageMetadata","promptTokenCount":61000,"candidatesTokenCount":10,"totalTokenCount":61010}"#));
+        assert_eq!(usage_of(&fx)["contextTokens"], 61_000);
+    }
+
+    #[test]
+    fn la_cache_incluida_con_razonamiento_no_se_suma_dos_veces() {
+        // Antes: con el razonamiento dentro del total, una caché pequeña se sumaba como si fuera aparte.
+        let u = json!({"promptTokenCount":50000,"cachedContentTokenCount":50,"candidatesTokenCount":400,"thoughtsTokenCount":80,"totalTokenCount":50480});
+        let m = build_usage_metrics(&u, None, Some("gemini-4-neon"), None, None, Value::Null, true);
+        assert_eq!(m["contextTokens"], 50_000);
+        assert_eq!(m["freshInputTokens"], 49_950);
+        // Caché aparte (estilo Anthropic) con el total que lo confirma.
+        let add = json!({"input_tokens":2000,"cache_read_tokens":30000,"output_tokens":100,"total_tokens":32100});
+        assert_eq!(build_usage_metrics(&add, None, None, None, None, Value::Null, true)["contextTokens"], 32_000);
+        assert!(cache_is_additive(Some(10), 500, 0, Some(1), None, None), "entrada menor que la caché: va aparte");
+        assert!(!cache_is_additive(Some(500), 0, 0, Some(1), None, Some(501)));
+    }
+
+    #[test]
+    fn un_turno_de_varios_pasos_usa_la_ocupacion_en_vivo_y_no_el_acumulado() {
+        let mut p = StreamParser::default();
+        let _ = p.parse(&line(r#"{"event":"init","conversation_id":"g3","init":{"model":"gemini-4-neon-high"}}"#));
+        let _ = p.parse(&line(r#"{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"tool","tool_info":{"tool_name":"read_file","tool_input":{"file_path":"a"},"usage":{"input_tokens":30000,"output_tokens":20,"total_tokens":30020}}}}"#));
+        let _ = p.parse(&line(r#"{"event":"step_update","step_update":{"step_index":2,"state":"DONE","step_type":"agent_response","text_delta":"ok","usage":{"input_tokens":42000,"output_tokens":50,"total_tokens":42050}}}"#));
+        let fx = p.parse(&line(r#"{"event":"result","result":{"conversation_id":"g3","status":"SUCCESS","num_turns":3,"usage":{"input_tokens":114000,"output_tokens":120,"total_tokens":114120}}}"#));
+        let Effect::Result(r) = &fx[0] else { panic!() };
+        let m = usage_metrics_for(r, Some("g3"), Some("gemini-4-neon-high"), None);
+        assert_eq!(m["contextTokens"], 42_000, "la ocupación es la del último paso, no la suma del turno");
+        assert_eq!(m["inputTokens"], 114_000, "el consumo del turno se conserva para Estadísticas");
+        assert!(m["contextEstimate"].is_null());
+    }
+
+    #[test]
+    fn un_turno_de_varios_pasos_sin_uso_en_vivo_da_una_cota_inferior_marcada() {
+        let mut p = StreamParser::default();
+        let fx = p.parse(&line(r#"{"event":"result","result":{"conversation_id":"g4","status":"SUCCESS","num_turns":4,"usage":{"input_tokens":160002,"output_tokens":300,"total_tokens":160302}}}"#));
+        let Effect::Result(r) = &fx[0] else { panic!() };
+        let m = usage_metrics_for(r, Some("g4"), Some("gemini-4-neon-high"), None);
+        assert_eq!(m["contextTokens"], 40_001);
+        assert_eq!(m["contextEstimate"], "lowerBound");
+        // Una sola llamada (Fase 2B): la entrada es la ocupación exacta.
+        let single = usage_metrics_for(&json!({"status":"SUCCESS","num_turns":1,"usage":{"input_tokens":16928,"output_tokens":36,"total_tokens":16964}}), None, None, None);
+        assert_eq!(single["contextTokens"], 16_928);
+        assert!(single["contextEstimate"].is_null());
+        // El resultado con `usageMetadata` también se lee.
+        let camel = usage_metrics_for(&json!({"status":"SUCCESS","num_turns":1,"usageMetadata":{"promptTokenCount":900,"candidatesTokenCount":10,"totalTokenCount":910}}), None, None, None);
+        assert_eq!(camel["contextTokens"], 900);
+        assert_eq!(camel["partial"], false);
     }
 }

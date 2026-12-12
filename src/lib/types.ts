@@ -136,6 +136,10 @@ export interface Usage {
   reasoningTokens?: number | null;
   contextTokens?: number | null;
   contextWindow?: number | null;
+  /** 1.0.30: compactaciones nativas observadas en el turno; cada una permite que el medidor baje. */
+  compactionEpoch?: number | null;
+  /** 1.0.30: la ocupación no es exacta (Google con varias llamadas y sin uso por paso: cota inferior). */
+  contextEstimate?: 'lowerBound' | null;
   costUsd?: number | null;
   costKind?: 'estimate' | 'reported';
   durationMs?: number;

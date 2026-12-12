@@ -610,14 +610,17 @@ impl StreamParser {
                     }
                 }
                 Some("compact_boundary") => {
-                    self.context_tokens = None;
-                    self.step = None;
                     let meta = &msg["compact_metadata"];
+                    let post = insights::number(&meta["post_tokens"]).filter(|n| *n > 0);
+                    // 1.0.30: la ocupación tras compactar es la que comunica la CLI (`post_tokens`); hasta
+                    // la siguiente petición no hay otra lectura, y la anterior ya no describe la ventana.
+                    self.context_tokens = post;
+                    self.step = None;
                     studio.native_compacted(run, json!({
                         "trigger": meta["trigger"].as_str().unwrap_or("auto"),
-                        "preTokens": insights::number(&meta["pre_tokens"]), "postTokens": insights::number(&meta["post_tokens"]),
+                        "preTokens": insights::number(&meta["pre_tokens"]), "postTokens": post,
                     }));
-                    studio.update_insights(run, json!({ "compacted": true, "lastInputTokens": null }));
+                    studio.update_insights(run, json!({ "compacted": true, "lastInputTokens": post }));
                     studio.item(run, json!({ "id": new_id(), "kind": "notice", "status": "completed", "text": "Claude Code compactó el contexto de la sesión." }));
                 }
                 Some("task_started" | "task_updated" | "task_notification" | "task_progress") => {
@@ -1791,6 +1794,7 @@ b
             ready: std::sync::atomic::AtomicBool::new(false),
             steerable: std::sync::atomic::AtomicBool::new(false),
             quota_exhausted: std::sync::atomic::AtomicBool::new(false),
+            compaction_epoch: std::sync::atomic::AtomicU32::new(0),
         });
         let (tx, _rx) = mpsc::unbounded_channel();
         let mut parser = StreamParser { context_window: model_context_window("haiku"), ..Default::default() };
@@ -1815,6 +1819,26 @@ b
         // En el parser, un paso menor también sustituye al anterior (no es un máximo acumulado); el
         // Studio solo impide que baje dentro de un turno sin compactar (`merge_live_usage`).
         assert_eq!(parser.step_tokens("msg_inc_3", &json!({"input_tokens":5,"cache_read_input_tokens":100,"output_tokens":1})), Some(106));
+
+        // 1.0.30: compactación automática a mitad de turno. El medidor baja al instante a `post_tokens`
+        // (también con «reenviar tras compactar» desactivado), la interfaz recibe la época nueva y la
+        // siguiente petición, menor que la de antes de compactar, sí se refleja.
+        sim.studio.db.set_setting("context.resendAfterCompaction", &json!(false)).unwrap();
+        parser.handle(&sim.studio, &run, &tx, json!({"type":"stream_event","event":{"type":"message_start","message":{"id":"msg_big","model":"claude-haiku-5-5","usage":{"input_tokens":2000,"cache_read_input_tokens":180000,"cache_creation_input_tokens":0,"output_tokens":1}}}}));
+        assert_eq!(run.state.lock().usage["contextTokens"], 182_001);
+        parser.handle(&sim.studio, &run, &tx, json!({"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"auto","pre_tokens":182001,"post_tokens":13186}}));
+        let after = run.state.lock().usage.clone();
+        assert_eq!(after["contextTokens"], 13_186, "la ocupación tras compactar sustituye a la anterior");
+        assert_eq!(after["compactionEpoch"], 1);
+        assert_eq!(after["contextWindow"], 200_000);
+        assert!(!run.delivery.lock().compacted, "el reenvío sigue desactivado: solo cambia el medidor");
+        parser.handle(&sim.studio, &run, &tx, json!({"type":"stream_event","event":{"type":"message_start","message":{"id":"msg_after","model":"claude-haiku-5-5","usage":{"input_tokens":400,"cache_read_input_tokens":13000,"cache_creation_input_tokens":0,"output_tokens":2}}}}));
+        assert_eq!(run.state.lock().usage["contextTokens"], 13_402);
+        // Dentro de la época nueva vuelve a regir la protección contra bajadas.
+        parser.handle(&sim.studio, &run, &tx, json!({"type":"stream_event","event":{"type":"message_start","message":{"id":"msg_tiny","model":"claude-haiku-5-5","usage":{"input_tokens":1,"output_tokens":1}}}}));
+        assert_eq!(run.state.lock().usage["contextTokens"], 13_402);
+        let session = sim.studio.db.get_provider_session(&run.conversation_id, "claude").unwrap().unwrap();
+        assert_eq!(session.native_context["compaction"]["postTokens"], 13_186);
         let _ = std::fs::remove_dir_all(&sim.dir);
     }
 }
