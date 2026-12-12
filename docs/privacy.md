@@ -1,8 +1,8 @@
 # Política de privacidad / Privacy policy — Duovra
 
-**Versión 2.1 para Duovra 1.0.12.** Cubre la aplicación de escritorio Duovra (estadísticas de uso, reportes de errores y actualizaciones) y la web oficial `duovra.pages.dev`. Este documento describe el tratamiento implementado; no constituye una certificación de cumplimiento jurídico.
+**Versión 2.1 para Duovra 1.0.12.** Cubre la aplicación de escritorio Duovra (estadísticas de uso, reportes de errores y actualizaciones) y la web oficial `duovra.dev`. Este documento describe el tratamiento implementado; no constituye una certificación de cumplimiento jurídico.
 
-Publicada en la web oficial: [español](https://duovra.pages.dev/privacidad) · [English](https://duovra.pages.dev/en/privacy). / *Published on the official website in Spanish and English.*
+Publicada en la web oficial: [español](https://duovra.dev/privacidad) · [English](https://duovra.dev/en/privacy). / *Published on the official website in Spanish and English.*
 
 *Fecha de entrada en vigor: 29 de noviembre de 2026.*
 
@@ -58,7 +58,7 @@ Si la búsqueda automática de actualizaciones está activada, Duovra consulta a
 
 ### 6. Web oficial
 
-La web oficial `duovra.pages.dev` es un sitio estático alojado en **Cloudflare, Inc.**, que actúa como **encargado del tratamiento** (apartado 7). Para entregar las páginas y proteger el servicio, Cloudflare trata tu dirección IP y los datos técnicos de la petición (navegador, página solicitada, fecha). Duovra no activa registros de acceso, analítica de Cloudflare ni ninguna otra medición, y no recibe esos datos. Base jurídica: interés legítimo en ofrecer la web de forma segura (art. 6.1.f RGPD).
+La web oficial `duovra.dev` es un sitio estático alojado en **Cloudflare, Inc.**, que actúa como **encargado del tratamiento** (apartado 7). Para entregar las páginas y proteger el servicio, Cloudflare trata tu dirección IP y los datos técnicos de la petición (navegador, página solicitada, fecha). Duovra no activa registros de acceso, analítica de Cloudflare ni ninguna otra medición, y no recibe esos datos. Base jurídica: interés legítimo en ofrecer la web de forma segura (art. 6.1.f RGPD).
 
 La web **no usa cookies, analítica ni herramientas de medición**, no carga recursos de terceros, no tiene formularios y no recoge datos personales. Los enlaces de descarga llevan a GitHub, y los enlaces de apoyo (Ko-fi y Giveth) abren esas plataformas, que tratan tus datos según sus propias condiciones; Duovra no recibe información de tus visitas ni de tus aportaciones salvo lo que esas plataformas muestren públicamente. Las aportaciones son donaciones voluntarias: no dan acceso a funciones, ventajas ni contenidos.
 
@@ -139,7 +139,7 @@ If automatic update checks are enabled, Duovra checks the public latest-version 
 
 ### 6. Official website
 
-The official website `duovra.pages.dev` is a static site hosted by **Cloudflare, Inc.**, acting as **processor** (section 7). To deliver the pages and protect the service, Cloudflare processes your IP address and technical request data (browser, requested page, date). Duovra does not enable access logs, Cloudflare analytics or any other measurement, and does not receive that data. Legal basis: legitimate interest in offering the website securely (GDPR Art. 6(1)(f)).
+The official website `duovra.dev` is a static site hosted by **Cloudflare, Inc.**, acting as **processor** (section 7). To deliver the pages and protect the service, Cloudflare processes your IP address and technical request data (browser, requested page, date). Duovra does not enable access logs, Cloudflare analytics or any other measurement, and does not receive that data. Legal basis: legitimate interest in offering the website securely (GDPR Art. 6(1)(f)).
 
 The website **uses no cookies, analytics or measurement tools**, loads no third-party resources, has no forms and collects no personal data. Download links lead to GitHub, and support links (Ko-fi and Giveth) open those platforms, which process your data under their own terms; Duovra receives no information about your visits or contributions beyond what those platforms show publicly. Contributions are voluntary donations: they give no access to features, perks or content.
 
