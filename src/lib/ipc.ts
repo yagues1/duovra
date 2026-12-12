@@ -61,8 +61,13 @@ export interface WorkspaceDocument {
 }
 export interface GitEntry { path: string; index: string; worktree: string }
 export interface GitStatus { repository: boolean; branch: string; initial: boolean; limited: boolean; entries: GitEntry[] }
-export type GitScope = 'staged' | 'unstaged' | 'untracked';
+export type GitScope = 'staged' | 'unstaged' | 'untracked' | 'branch';
 export type GitAction = 'stage' | 'unstage' | 'discard';
+/** 1.0.28: revisión de la rama actual frente a su base. */
+export interface BranchCommit { sha: string; short: string; author: string; time: number; subject: string }
+export interface BranchReview { base: string; branch: string | null; files: GitEntry[]; commits: BranchCommit[]; limited: boolean }
+export interface CommitOutcome { committed: boolean; defaultBranch: string | null; sha: string | null }
+export interface PushOutcome { branch: string; remote: string; upstreamCreated: boolean }
 
 export const api = {
   bootstrap: () => invoke<Bootstrap>('bootstrap'),
@@ -176,6 +181,17 @@ export const api = {
     invoke<{ diff: string; limited: boolean }>('workspace_git_diff', { projectId, path, scope }),
   /** 1.0.22: preparar, quitar del índice o descartar cambios de rutas concretas. */
   gitApply: (projectId: string, action: GitAction, paths: string[]) => invoke<void>('workspace_git_apply', { projectId, action, paths }),
+  /** 1.0.28: commit de lo preparado. En la rama por defecto devuelve `defaultBranch` sin confirmar salvo autorización. */
+  gitCommit: (projectId: string, message: string, allowDefaultBranch = false) =>
+    invoke<{ commit: CommitOutcome }>('workspace_git_apply', { projectId, action: 'commit', paths: [], options: { message, allowDefaultBranch } }).then((r) => r.commit),
+  /** 1.0.28: push de la rama actual; el backend exige `confirmed`. Nunca forzado. */
+  gitPush: (projectId: string) =>
+    invoke<{ push: PushOutcome }>('workspace_git_apply', { projectId, action: 'push', paths: [], options: { confirmed: true } }).then((r) => r.push),
+  gitBranchReview: (projectId: string) => invoke<BranchReview>('workspace_git_branch', { projectId }),
+  gitCommitDiff: (projectId: string, sha: string) => invoke<{ diff: string; limited: boolean }>('workspace_git_commit_diff', { projectId, sha }),
+  ghAvailable: () => invoke<boolean>('gh_available'),
+  ghPrCreate: (projectId: string) => invoke<void>('workspace_gh_pr', { projectId }),
+  setAttentionBadge: (count: number) => invoke<void>('set_attention_badge', { count }),
   /** Ruta del archivo escrito, o `null` si el usuario cancela el selector. */
   exportConversation: (id: string, options?: ExportOptions) => trackOperation(invoke<string | null>('export_conversation', { id, options: options ?? null }), 'export', 'export'),
   // Session Manager (1.0.11, fase 3)

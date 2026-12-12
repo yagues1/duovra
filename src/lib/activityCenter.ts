@@ -94,6 +94,18 @@ export function centerSummary(rows: readonly CenterRow[]) {
   };
 }
 
+/**
+ * Contador del icono de la aplicación (1.0.28): conversaciones que esperan al usuario. Cuentan las
+ * aprobaciones, planes y preguntas pendientes y las colas en pausa (`queue_overview`), que no avanzan
+ * sin él. Una conversación cuenta una sola vez aunque reúna varios motivos.
+ */
+export function attentionBadgeCount(
+  runs: Record<string, RunView>, pendingInteractions: Record<string, number>, queues: readonly QueueOverview[],
+): number {
+  return centerRows(runs, pendingInteractions, [...queues], [])
+    .filter((r) => r.status === 'approval' || r.status === 'answer' || r.queuePaused).length;
+}
+
 /** Fuentes que comunican la lista completa en cada actualización: solo con ellas se conoce el total. */
 export function isCompleteList(source: string): boolean {
   return source.includes('TodoWrite') || source.includes('turn/plan/updated');

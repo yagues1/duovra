@@ -419,6 +419,12 @@ impl Workspace {
     }
 
     async fn command(&self, config: &[String], args: &[&str], limit: usize) -> Result<GitOutput> {
+        self.run(config, args, limit, Duration::from_secs(8), false).await
+    }
+
+    /// `network`: solo `push` (1.0.28) puede usar transportes; el resto de consultas los bloquea.
+    /// Commit y push ejecutan los hooks del usuario, por eso admiten un tiempo mayor.
+    async fn run(&self, config: &[String], args: &[&str], limit: usize, timeout: Duration, network: bool) -> Result<GitOutput> {
         let exe = crate::detect::git_executable()?;
         let mut command = if let Some(session)=crate::qa_isolation::current() {session.workspace_git(&exe)?} else {crate::util::hidden_command(&exe)};
         for (key, _) in std::env::vars_os() {
@@ -430,7 +436,8 @@ impl Workspace {
             .env("GIT_TERMINAL_PROMPT", "0").env("GIT_OPTIONAL_LOCKS", "0")
             .env("GIT_NO_LAZY_FETCH", "1").env("LC_ALL", "C")
             .args(["--no-pager", "--no-optional-locks", "--literal-pathspecs", "-c", "core.fsmonitor=false",
-                "-c", "core.untrackedCache=false", "-c", "diff.ignoreSubmodules=all", "-c", "protocol.allow=never"])
+                "-c", "core.untrackedCache=false", "-c", "diff.ignoreSubmodules=all"])
+            .args(if network { &[][..] } else { &["-c", "protocol.allow=never"][..] })
             .args(config).args(args)
             .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = crate::process_tree::spawn(&mut command).context("No se pudo iniciar Git")?;
@@ -438,7 +445,7 @@ impl Workspace {
         let mut stderr = child.stderr.take().unwrap().take(8192);
         let mut data = Vec::new();
         let mut errors = Vec::new();
-        let status = tokio::time::timeout(Duration::from_secs(8), async {
+        let status = tokio::time::timeout(timeout, async {
             let read = tokio::try_join!(
                 async {
                     if stdout.read_to_end(&mut data).await? > limit {
@@ -550,8 +557,15 @@ impl Workspace {
         let filters = self.filters().await?;
         let mut args = vec!["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames",
             "--ignore-submodules=all", "--relative", "--no-prefix"];
-        if matches!(scope, DiffScope::Staged) {
-            args.push("--cached");
+        let range;
+        match scope {
+            DiffScope::Staged => args.push("--cached"),
+            DiffScope::Branch => {
+                // Diff de tres puntos: lo que la rama aporta desde su base común, sin lo que avanzó la base.
+                range = format!("{}...HEAD", self.branch_base().await?.0);
+                args.push(&range);
+            }
+            _ => {}
         }
         let path = slash(&relative);
         if matches!(scope, DiffScope::Untracked) {
@@ -587,6 +601,114 @@ impl Workspace {
         Ok(GitDiff { diff: String::from_utf8_lossy(&out.data).into_owned(), limited: out.limited })
     }
 
+    /// Rama actual (`None` con HEAD separado).
+    async fn current_branch(&self) -> Result<Option<String>> {
+        let out = self.command(&[], &["symbolic-ref", "-q", "--short", "HEAD"], 8192).await?;
+        Ok((out.code == Some(0)).then(|| String::from_utf8_lossy(&out.data).trim().to_owned()).filter(|b| !b.is_empty()))
+    }
+
+    /// Rama base para revisar la rama actual (1.0.28): el mismo cálculo que la integración de
+    /// worktrees ([`crate::worktrees::base_branch`]). Devuelve `(base, rama actual)`.
+    async fn branch_base(&self) -> Result<(String, Option<String>)> {
+        let current = self.current_branch().await?;
+        let repo = crate::worktrees::repo_of(&self.0.to_string_lossy()).await?;
+        let base = crate::worktrees::base_branch(&repo, current.as_deref()).await
+            .context("No hay una rama base con la que comparar (ni la del directorio principal, ni main/master).")?;
+        if base.starts_with('-') { bail!("Nombre de rama base no válido."); }
+        Ok((base, current))
+    }
+
+    /// Revisión de la rama (1.0.28): archivos que cambian respecto a la base (`base...HEAD`) y
+    /// commits propios de la rama (`base..HEAD`). Solo lectura.
+    pub async fn git_branch_review(&self) -> Result<BranchReview> {
+        let (base, branch) = self.branch_base().await?;
+        let filters = self.filters().await?;
+        let range = format!("{base}...HEAD");
+        let out = self.command(&filters, &["diff", "--name-status", "-z", "--no-renames", "--ignore-submodules=all",
+            "--relative", &range, "--"], MAX_DIFF).await?.checked()?;
+        let mut review = BranchReview { base: base.clone(), branch, files: Vec::new(), commits: Vec::new(), limited: out.limited };
+        let fields: Vec<&[u8]> = out.data.split(|&c| c == 0).filter(|f| !f.is_empty()).collect();
+        for pair in fields.chunks(2) {
+            let [status, path] = pair else { review.limited = true; break };
+            let (Ok(status), Ok(path)) = (std::str::from_utf8(status), std::str::from_utf8(path)) else { review.limited = true; continue };
+            if self.relative(path, false).is_err() { review.limited = true; continue; }
+            if review.files.len() == MAX_ENTRIES { review.limited = true; break; }
+            review.files.push(GitEntry { path: path.into(), index: status.get(..1).unwrap_or("M").into(), worktree: ".".into() });
+        }
+        let log = self.command(&[], &["log", "--no-color", "-n", "200", "--format=%H%x1f%h%x1f%an%x1f%at%x1f%s%x1e",
+            &format!("{base}..HEAD"), "--"], MAX_DIFF).await?.checked()?;
+        review.limited |= log.limited;
+        review.commits = parse_commits(&String::from_utf8_lossy(&log.data));
+        Ok(review)
+    }
+
+    /// Diff completo de un commit de la rama (1.0.28), relativo al espacio.
+    pub async fn git_commit_diff(&self, sha: &str) -> Result<GitDiff> {
+        if !valid_sha(sha) { bail!("Identificador de commit no válido."); }
+        let filters = self.filters().await?;
+        let out = self.command(&filters, &["show", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames",
+            "--ignore-submodules=all", "--relative", "--no-prefix", "--format=", sha, "--"], MAX_DIFF).await?.checked()?;
+        Ok(GitDiff { diff: String::from_utf8_lossy(&out.data).into_owned(), limited: out.limited })
+    }
+
+    /// Ramas por defecto del repositorio: `main`, `master` y la que apunta `origin/HEAD`.
+    async fn is_default_branch(&self, branch: &str) -> Result<bool> {
+        let remote = self.command(&[], &["symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"], 8192).await?;
+        let remote = String::from_utf8_lossy(&remote.data);
+        Ok(is_default_branch(branch, remote.trim().strip_prefix("origin/")))
+    }
+
+    /// Commit de los archivos preparados (1.0.28). En la rama por defecto no confirma nada salvo que
+    /// `allow_default_branch` lo autorice: devuelve `default_branch` para que la interfaz avise.
+    pub async fn git_commit(&self, message: &str, allow_default_branch: bool) -> Result<CommitOutcome> {
+        let message = commit_message(message)?;
+        let Some(branch) = self.current_branch().await? else {
+            bail!("HEAD está separado: crea o cambia a una rama antes de hacer commit.");
+        };
+        let status = self.git_status_kind(Some(false)).await?;
+        if !status.repository { bail!("La carpeta no pertenece a un repositorio Git."); }
+        if status.entries.iter().any(|e| e.index == "U" || e.worktree == "U" || (e.index == "A" && e.worktree == "A") || (e.index == "D" && e.worktree == "D")) {
+            bail!("Hay conflictos sin resolver: resuélvelos antes de hacer commit.");
+        }
+        // `diff --cached --quiet`: 1 si hay cambios preparados en todo el repositorio, no solo en esta carpeta.
+        let staged = self.command(&[], &["diff", "--cached", "--quiet", "--ignore-submodules=all"], 8192).await?;
+        match staged.code {
+            Some(1) => {}
+            Some(0) => bail!("No hay cambios preparados para el commit."),
+            _ => bail!("Git: {}", staged.error),
+        }
+        if !allow_default_branch && self.is_default_branch(&branch).await? {
+            return Ok(CommitOutcome { committed: false, default_branch: Some(branch), sha: None });
+        }
+        self.run(&[], &["commit", "-q", "--no-edit", "-m", &message], 32_768, Duration::from_secs(120), false).await?.checked()?;
+        let head = self.command(&[], &["rev-parse", "--short", "HEAD"], 8192).await?.checked()?;
+        Ok(CommitOutcome { committed: true, default_branch: None, sha: Some(String::from_utf8_lossy(&head.data).trim().to_owned()) })
+    }
+
+    /// Push de la rama actual (1.0.28), solo con confirmación explícita y nunca forzado. Usa el
+    /// upstream configurado; sin él, publica la rama en `origin` (o en el único remoto) con `-u`.
+    pub async fn git_push(&self, confirmed: bool) -> Result<PushOutcome> {
+        if !confirmed { bail!("El push necesita confirmación explícita."); }
+        let Some(branch) = self.current_branch().await? else {
+            bail!("HEAD está separado: no hay una rama que enviar.");
+        };
+        let upstream = self.command(&[], &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"], 8192).await?;
+        let upstream = (upstream.code == Some(0)).then(|| String::from_utf8_lossy(&upstream.data).trim().to_owned()).filter(|u| !u.is_empty());
+        let (remote, args): (String, Vec<String>) = if let Some(upstream) = &upstream {
+            (upstream.split('/').next().unwrap_or_default().to_owned(), vec!["push".into(), "-q".into()])
+        } else {
+            let remotes = self.command(&[], &["remote"], 8192).await?.checked()?;
+            let remotes: Vec<String> = String::from_utf8_lossy(&remotes.data).lines().map(str::to_owned).collect();
+            let Some(remote) = push_remote(&remotes) else {
+                bail!("La rama no tiene upstream y no hay un remoto «origin»: configúralo desde la terminal.");
+            };
+            (remote.clone(), vec!["push".into(), "-q".into(), "--set-upstream".into(), remote, format!("HEAD:refs/heads/{branch}")])
+        };
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        self.run(&[], &args, 32_768, Duration::from_secs(120), true).await?.checked()?;
+        Ok(PushOutcome { branch, remote, upstream_created: upstream.is_none() })
+    }
+
     async fn mutate(&self, args: &[&str]) -> Result<()> {
         self.command(&[], args, 32_768).await?.checked().map(|_| ())
     }
@@ -595,6 +717,7 @@ impl Workspace {
     /// Rechaza repositorios con filtros (LFS, clean/smudge): Duovra los neutraliza al leer, y
     /// escribir sin ellos guardaría contenido distinto del que Git espera.
     pub async fn git_apply(&self, action: GitAction, paths: &[String]) -> Result<()> {
+        if matches!(action, GitAction::Commit | GitAction::Push) { bail!("Commit y push usan su propia operación."); }
         if paths.is_empty() { bail!("Selecciona al menos un archivo."); }
         if paths.len() > MAX_ENTRIES { bail!("Demasiadas rutas para una sola operación Git."); }
         for path in paths {
@@ -647,6 +770,7 @@ impl Workspace {
                 }
                 Ok(())
             }
+            GitAction::Commit | GitAction::Push => unreachable!("rechazado al inicio"),
         }
     }
 }
@@ -830,6 +954,10 @@ pub enum GitAction {
     Stage,
     Unstage,
     Discard,
+    /// 1.0.28: confirma los archivos preparados ([`Workspace::git_commit`]).
+    Commit,
+    /// 1.0.28: envía la rama al remoto ([`Workspace::git_push`]).
+    Push,
 }
 
 #[derive(serde::Deserialize)]
@@ -838,6 +966,104 @@ pub enum DiffScope {
     Staged,
     Unstaged,
     Untracked,
+    /// 1.0.28: cambios de la rama respecto a su base (`git diff <base>...HEAD`).
+    Branch,
+}
+
+/// Opciones de commit y push desde Cambios (1.0.28).
+#[derive(serde::Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct GitOptions {
+    pub message: String,
+    pub allow_default_branch: bool,
+    pub confirmed: bool,
+}
+
+#[derive(Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct GitOutcome {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub commit: Option<CommitOutcome>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub push: Option<PushOutcome>,
+}
+
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitOutcome {
+    pub committed: bool,
+    /// Rama por defecto en la que se pidió el commit sin autorizarlo: no se confirmó nada.
+    pub default_branch: Option<String>,
+    pub sha: Option<String>,
+}
+
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct PushOutcome {
+    pub branch: String,
+    pub remote: String,
+    pub upstream_created: bool,
+}
+
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct BranchCommit {
+    sha: String,
+    short: String,
+    author: String,
+    /// Segundos desde la época.
+    time: i64,
+    subject: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BranchReview {
+    base: String,
+    branch: Option<String>,
+    files: Vec<GitEntry>,
+    commits: Vec<BranchCommit>,
+    limited: bool,
+}
+
+const MAX_COMMIT_MESSAGE: usize = 20_000;
+
+/// Mensaje de commit validado: sin espacios sobrantes, no vacío, sin NUL y con un tamaño razonable.
+fn commit_message(message: &str) -> Result<String> {
+    let message = message.trim();
+    if message.is_empty() { bail!("Escribe un mensaje para el commit."); }
+    if message.contains('\0') { bail!("El mensaje del commit contiene caracteres no válidos."); }
+    if message.len() > MAX_COMMIT_MESSAGE { bail!("El mensaje del commit es demasiado largo."); }
+    Ok(message.to_owned())
+}
+
+fn is_default_branch(branch: &str, remote_head: Option<&str>) -> bool {
+    matches!(branch, "main" | "master") || remote_head.is_some_and(|head| !head.is_empty() && head == branch)
+}
+
+/// Remoto para publicar una rama sin upstream: `origin` o, si solo hay uno, ese.
+fn push_remote(remotes: &[String]) -> Option<String> {
+    let remotes: Vec<&String> = remotes.iter().filter(|r| !r.trim().is_empty() && !r.starts_with('-')).collect();
+    remotes.iter().find(|r| r.as_str() == "origin").or(if remotes.len() == 1 { remotes.first() } else { None }).map(|r| r.to_string())
+}
+
+fn valid_sha(sha: &str) -> bool {
+    (4..=64).contains(&sha.len()) && sha.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn parse_commits(log: &str) -> Vec<BranchCommit> {
+    log.split('\u{1e}').filter_map(|record| {
+        let mut fields = record.trim_start_matches(['\r', '\n']).splitn(5, '\u{1f}');
+        let sha = fields.next()?.to_owned();
+        if !valid_sha(&sha) { return None; }
+        Some(BranchCommit {
+            sha,
+            short: fields.next()?.to_owned(),
+            author: fields.next()?.to_owned(),
+            time: fields.next()?.parse().unwrap_or(0),
+            subject: fields.next()?.trim_end().to_owned(),
+        })
+    }).collect()
 }
 
 #[derive(Serialize)]
@@ -1188,5 +1414,110 @@ mod tests {
         fs::write(fixture.0.join("data.bin"), "x").unwrap();
         assert!(ws.git_apply(GitAction::Stage, &["data.bin".into()]).await.is_err());
         ws.git_apply(GitAction::Stage, &[".gitattributes".into()]).await.map_err(|e| format!("{e:#}")).unwrap();
+    }
+
+    fn commit_all(fixture: &Fixture, dir: &Path, message: &str) {
+        let output = Command::new("git").current_dir(dir).args(["-c", "user.name=QA", "-c", "user.email=qa@example.test",
+            "-c", "commit.gpgsign=false", "-c", "core.hooksPath=.git/disabled", "commit", "-q", "-m", message]).output().unwrap();
+        assert!(output.status.success(), "{} ({})", String::from_utf8_lossy(&output.stderr), fixture.0.display());
+    }
+
+    #[test]
+    fn duovra_1028_validaciones_de_commit_y_push() {
+        assert!(commit_message("   ").is_err());
+        assert!(commit_message("a\0b").is_err());
+        assert!(commit_message(&"x".repeat(MAX_COMMIT_MESSAGE + 1)).is_err());
+        assert_eq!(commit_message("  feat: algo \n").unwrap(), "feat: algo");
+        assert!(is_default_branch("main", None) && is_default_branch("master", None));
+        assert!(is_default_branch("develop", Some("develop")));
+        assert!(!is_default_branch("feat/x", Some("develop")) && !is_default_branch("feat/x", Some("")));
+        let remotes = |list: &[&str]| list.iter().map(|r| r.to_string()).collect::<Vec<_>>();
+        assert_eq!(push_remote(&remotes(&["upstream", "origin"])).as_deref(), Some("origin"));
+        assert_eq!(push_remote(&remotes(&["fork"])).as_deref(), Some("fork"));
+        assert_eq!(push_remote(&remotes(&["a", "b"])), None);
+        assert_eq!(push_remote(&remotes(&["--upload-pack=x"])), None);
+        assert!(valid_sha("abc123f") && !valid_sha("HEAD") && !valid_sha("--all") && !valid_sha("abc"));
+        let commits = parse_commits(&format!("{}\u{1f}aaaaaaa\u{1f}QA\u{1f}1700000000\u{1f}feat: uno\u{1e}\n--x\u{1f}b\u{1f}c\u{1f}0\u{1f}malo\u{1e}\n", "a".repeat(40)));
+        assert_eq!(commits.len(), 1);
+        assert_eq!((commits[0].short.as_str(), commits[0].time, commits[0].subject.as_str()), ("aaaaaaa", 1_700_000_000, "feat: uno"));
+    }
+
+    #[tokio::test]
+    async fn duovra_1028_diff_de_rama_commits_commit_y_push() {
+        let fixture = Fixture::new();
+        let remote = Fixture::new();
+        Command::new("git").current_dir(&remote.0).args(["init", "-q", "--bare", "-b", "main"]).output().unwrap();
+        let repo = fixture.0.join("repo");
+        fs::create_dir(&repo).unwrap();
+        let git = |args: &[&str]| {
+            let out = Command::new("git").current_dir(&repo).args(args).output().unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        };
+        git(&["init", "-q", "-b", "main"]);
+        fs::write(repo.join("base.txt"), "uno\n").unwrap();
+        git(&["add", "."]);
+        commit_all(&fixture, &repo, "base");
+        // Un worktree en su propia rama: la base es la rama del directorio principal.
+        let tree = fixture.0.join("tree");
+        git(&["worktree", "add", "-q", "-b", "feat/review", tree.to_str().unwrap()]);
+        fs::write(tree.join("base.txt"), "uno\ndos\n").unwrap();
+        fs::write(tree.join("nuevo.txt"), "hola\n").unwrap();
+        Command::new("git").current_dir(&tree).args(["add", "."]).output().unwrap();
+        commit_all(&fixture, &tree, "feat: rama");
+        // La base avanza por su lado: el diff de tres puntos no lo incluye.
+        fs::write(repo.join("solo-main.txt"), "x\n").unwrap();
+        git(&["add", "."]);
+        commit_all(&fixture, &repo, "main avanza");
+        let ws = Workspace::open(tree.to_str().unwrap()).unwrap();
+        let review = ws.git_branch_review().await.map_err(|e| format!("{e:#}")).unwrap();
+        assert_eq!(review.base, "main");
+        assert_eq!(review.branch.as_deref(), Some("feat/review"));
+        let mut files: Vec<_> = review.files.iter().map(|f| (f.path.as_str(), f.index.as_str())).collect();
+        files.sort();
+        assert_eq!(files, [("base.txt", "M"), ("nuevo.txt", "A")]);
+        assert_eq!(review.commits.len(), 1);
+        assert_eq!(review.commits[0].subject, "feat: rama");
+        let diff = ws.git_diff("base.txt", DiffScope::Branch).await.unwrap().diff;
+        assert!(diff.contains("+dos"), "{diff}");
+        assert!(ws.git_diff("solo-main.txt", DiffScope::Branch).await.unwrap().diff.is_empty());
+        let shown = ws.git_commit_diff(&review.commits[0].sha).await.unwrap().diff;
+        assert!(shown.contains("+hola") && shown.contains("+dos"));
+        assert!(ws.git_commit_diff("--all").await.is_err());
+
+        // El propio directorio principal en `main` no se compara consigo mismo: sin base, error claro.
+        let main_ws = Workspace::open(repo.to_str().unwrap()).unwrap();
+        assert!(main_ws.git_branch_review().await.is_err());
+
+        // Commit: mensaje obligatorio, algo preparado y aviso en la rama por defecto.
+        assert!(ws.git_commit("feat: vacío", false).await.is_err());
+        fs::write(tree.join("nuevo.txt"), "hola\nadiós\n").unwrap();
+        ws.git_apply(GitAction::Stage, &["nuevo.txt".into()]).await.unwrap();
+        assert!(ws.git_commit("  ", false).await.is_err());
+        let config = |dir: &Path| for (k, v) in [("user.name", "QA"), ("user.email", "qa@example.test"), ("commit.gpgsign", "false"), ("core.hooksPath", ".git/disabled")] {
+            Command::new("git").current_dir(dir).args(["config", k, v]).output().unwrap();
+        };
+        config(&tree);
+        let done = ws.git_commit("feat: segundo", false).await.map_err(|e| format!("{e:#}")).unwrap();
+        assert!(done.committed && done.sha.is_some());
+        assert_eq!(ws.git_branch_review().await.unwrap().commits.len(), 2);
+        fs::write(repo.join("base.txt"), "cambio en main\n").unwrap();
+        main_ws.git_apply(GitAction::Stage, &["base.txt".into()]).await.unwrap();
+        let blocked = main_ws.git_commit("fix: directo", false).await.unwrap();
+        assert!(!blocked.committed && blocked.default_branch.as_deref() == Some("main"));
+        assert!(main_ws.git_status().await.unwrap().entries.iter().any(|e| e.path == "base.txt" && e.index == "M"));
+        config(&repo);
+        assert!(main_ws.git_commit("fix: directo", true).await.unwrap().committed);
+        assert!(main_ws.git_apply(GitAction::Commit, &[]).await.is_err());
+
+        // Push: confirmación explícita; sin upstream publica en `origin` con `-u`; luego usa el upstream.
+        assert!(ws.git_push(false).await.is_err());
+        assert!(ws.git_push(true).await.is_err(), "sin remotos no hay destino");
+        git(&["remote", "add", "origin", remote.0.to_str().unwrap()]);
+        let pushed = ws.git_push(true).await.map_err(|e| format!("{e:#}")).unwrap();
+        assert!(pushed.upstream_created && pushed.remote == "origin" && pushed.branch == "feat/review");
+        let remote_ref = Command::new("git").current_dir(&remote.0).args(["rev-parse", "refs/heads/feat/review"]).output().unwrap();
+        assert!(remote_ref.status.success());
+        let again = ws.git_push(true).await.map_err(|e| format!("{e:#}")).unwrap();
+        assert!(!again.upstream_created);
     }
 }

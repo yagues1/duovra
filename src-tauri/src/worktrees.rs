@@ -739,10 +739,36 @@ pub struct Integration {
     pub conflicts_checked: bool,
 }
 
+/// Rama base contra la que se integra (o revisa) `current` (1.0.28). Es la rama del directorio
+/// principal, como en [`integration`]; si coincide con `current` (se revisa el propio directorio
+/// principal) o está separada, se usa la rama por defecto del remoto (`origin/HEAD`) o `main`/`master`.
+pub async fn base_branch(repo: &Repo, current: Option<&str>) -> Option<String> {
+    if let Some(branch) = repo.branch.as_deref().filter(|b| Some(*b) != current) {
+        return Some(branch.to_owned());
+    }
+    let exists = |name: String| async move {
+        git(&repo.main, &["rev-parse", "--verify", "-q", &format!("refs/heads/{name}")], QUICK).await
+            .is_ok_and(|out| out.code == Some(0)).then_some(name)
+    };
+    if let Ok(remote) = git_ok(&repo.main, &["symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"]).await {
+        if let Some(name) = remote.trim().strip_prefix("origin/").filter(|n| !n.is_empty() && Some(*n) != current) {
+            if let Some(found) = exists(name.to_owned()).await { return Some(found); }
+            return Some(format!("origin/{name}"));
+        }
+    }
+    for name in ["main", "master"] {
+        if Some(name) != current {
+            if let Some(found) = exists(name.to_owned()).await { return Some(found); }
+        }
+    }
+    None
+}
+
 pub async fn integration(repo: &Repo, path: &str) -> Result<Integration> {
     let st = status(path).await?;
+    let target = base_branch(repo, st.branch.as_deref()).await;
     let mut info = Integration {
-        source: st.branch.clone(), target: repo.branch.clone(), changed: st.changed, untracked: st.untracked,
+        source: st.branch.clone(), target, changed: st.changed, untracked: st.untracked,
         files: st.files.into_iter().take(25).collect(), ..Default::default()
     };
     if let (Some(source), Some(target)) = (&info.source, &info.target) {

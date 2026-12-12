@@ -1,6 +1,8 @@
-import { FileText, SquareArrowOutUpRight } from 'lucide-react';
+import { FileText, MessageSquarePlus, SquareArrowOutUpRight } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { TURN_DIFF_PATH, type DiffLine } from '../../lib/diff';
+import { lineReference, reviewComment, type LineSelection } from '../../lib/reviewComments';
+import { useStore } from '../../state/store';
 import { basename } from '../../lib/format';
 import type { FileChange } from '../../lib/types';
 import { openDiffTab } from '../chat/TimelineItems';
@@ -72,4 +74,47 @@ export function InlineChanges({ changes, root }: { changes: FileChange[]; root?:
       </section>}
     </div>
   );
+}
+
+/**
+ * Añade un comentario de revisión al borrador de la conversación abierta (1.0.28). No lo envía:
+ * se pueden acumular varios antes de lanzar el turno. Devuelve `false` si no hay conversación o
+ * el comentario está vacío.
+ */
+export function addReviewComment(path: string, lines: readonly DiffLine[], selection: LineSelection, note: string): boolean {
+  const state = useStore.getState();
+  const text = reviewComment(path, lines, selection, note);
+  if (!text) return false;
+  const id = state.activeConversationId;
+  if (!id || !state.conversations.some((c) => c.id === id)) {
+    state.toast(tr('Abre una conversación para añadir comentarios de revisión.'), 'error');
+    return false;
+  }
+  state.injectDraft(id, text);
+  state.toast(tr('Comentario añadido al borrador'));
+  return true;
+}
+
+/** Cuadro de comentario bajo la última línea seleccionada del visor de diff. */
+export function DiffCommentBox({ path, lines, selection, close }: {
+  path: string; lines: readonly DiffLine[]; selection: LineSelection; close: () => void;
+}) {
+  const [note, setNote] = useState('');
+  const reference = lineReference(path, lines, selection);
+  const submit = () => { if (addReviewComment(path, lines, selection, note)) close(); };
+  return <div className="dv-comment" role="group" aria-label={tr('Comentario de revisión')}
+    onKeyDown={(e) => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
+      else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); submit(); }
+    }}>
+    <span className="dv-comment-ref">{reference}</span>
+    <textarea autoFocus rows={2} value={note} onChange={(e) => setNote(e.target.value)} aria-label={tr('Comentario para {ref}', { ref: reference ?? path })}
+      placeholder={tr('Comentario para el agente…')} />
+    <span className="dv-comment-actions">
+      <button type="button" className="wg-action" onClick={close}>{tr('Cancelar')}</button>
+      <button type="button" className="wg-action" data-tone="primary" disabled={!note.trim()} onClick={submit}>
+        <MessageSquarePlus size={12} aria-hidden /><span>{tr('Añadir al borrador')}</span>
+      </button>
+    </span>
+  </div>;
 }

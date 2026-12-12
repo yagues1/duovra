@@ -458,7 +458,7 @@ function FileView({ path, projectId, line, initialPreview }: { path: string; pro
   );
 }
 
-const gitView = (scope: GitScope) => ({ staged: tr('Preparado (staged)'), unstaged: tr('Sin preparar (unstaged)'), untracked: tr('Sin seguimiento') })[scope];
+const gitView = (scope: GitScope) => ({ staged: tr('Preparado (staged)'), unstaged: tr('Sin preparar (unstaged)'), untracked: tr('Sin seguimiento'), branch: tr('Cambios de la rama') })[scope];
 
 function GitDiffView({ projectId, path, scope }: { projectId: string; path: string; scope: GitScope }) {
   const [revision, setRevision] = useState(0);

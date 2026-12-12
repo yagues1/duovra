@@ -153,29 +153,19 @@ export function quotaAge(at: number | null, now = Date.now()): string {
   return tr('Actualizado hace {n} h', { n: Math.round(s / 3600) });
 }
 
-/** Reloj que solo avanza mientras el orbe está bajo el puntero o con foco (tooltip vivo). */
-function useHoverClock() {
-  const [now, setNow] = useState(Date.now);
-  const [active, setActive] = useState(false);
-  useEffect(() => {
-    if (!active) return;
-    setNow(Date.now());
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [active]);
-  return { now, on: () => { setNow(Date.now()); setActive(true); }, off: () => setActive(false) };
-}
-
+/**
+ * Sin tooltip al pasar el puntero (1.0.28): ni `data-tip` ni `title`, para que nada tape ni corte la
+ * tarjeta de cuota que abre el clic. El nombre accesible completo va en `aria-label`.
+ */
 function HaloOrb({ agent, summary, detail }: { agent: AgentId; summary: QuotaSummary; detail: Detail }) {
   const ref = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
-  const clock = useHoverClock();
   const point = useMemo(() => (open ? besideDock(ref.current, 'bottom') : undefined), [open]);
   const general = summary.windows.filter((w) => w.scope !== 'specific');
   const weekly = general.find((w) => w.windowDurationMins === 10080);
   const outer = general.find((w) => w !== weekly);
   const inner = weekly ?? general[1];
-  const label = `${orbLabel(agent, summary)} · ${quotaAge(quotaUpdatedAt(agent), clock.now)}`;
+  const label = `${orbLabel(agent, summary)} · ${quotaAge(quotaUpdatedAt(agent))}`;
   const showData = summary.windows.length > 0;
   const outerExhausted = !!(showData && outer && windowBlocked(outer, summary));
   const innerExhausted = !!(showData && inner && windowBlocked(inner, summary));
@@ -185,8 +175,8 @@ function HaloOrb({ agent, summary, detail }: { agent: AgentId; summary: QuotaSum
   return (
     <>
       <button ref={ref} type="button" className="halo-orb" data-agent={agent} data-state={summary.state} data-blocked={summary.weeklyBlocked || undefined}
-        data-tone={showData ? summary.tone ?? undefined : undefined} aria-label={label} data-tip={label} data-tip-side="right"
-        aria-haspopup="dialog" aria-expanded={open} data-active={open || undefined} onPointerEnter={clock.on} onPointerLeave={clock.off} onFocus={clock.on} onBlur={clock.off}
+        data-tone={showData ? summary.tone ?? undefined : undefined} aria-label={label}
+        aria-haspopup="dialog" aria-expanded={open} data-active={open || undefined}
         onClick={() => {
           // El clic es también una lectura forzada: inmediata, sin debounce ni espera al sondeo.
           if (!open) void forceQuotaRefresh(agent);

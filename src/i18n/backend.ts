@@ -5,6 +5,25 @@ import { getLocale } from './index';
  * completo y conservan los detalles variables, como rutas, modelos y errores de las CLIs.
  */
 const BACKEND_EN: Record<string, string> = {
+  // 1.0.28 · Revisión: rama, commit, push y PR
+  'No hay una rama base con la que comparar (ni la del directorio principal, ni main/master).': 'There is no base branch to compare against (neither the main directory’s branch nor main/master).',
+  'Nombre de rama base no válido.': 'Invalid base branch name.',
+  'Identificador de commit no válido.': 'Invalid commit identifier.',
+  'HEAD está separado: crea o cambia a una rama antes de hacer commit.': 'HEAD is detached: create or switch to a branch before committing.',
+  'La carpeta no pertenece a un repositorio Git.': 'The folder is not part of a Git repository.',
+  'Hay conflictos sin resolver: resuélvelos antes de hacer commit.': 'There are unresolved conflicts: resolve them before committing.',
+  'No hay cambios preparados para el commit.': 'There are no staged changes to commit.',
+  'El push necesita confirmación explícita.': 'Pushing needs explicit confirmation.',
+  'HEAD está separado: no hay una rama que enviar.': 'HEAD is detached: there is no branch to push.',
+  'La rama no tiene upstream y no hay un remoto «origin»: configúralo desde la terminal.': 'The branch has no upstream and there is no “origin” remote: set it up from the terminal.',
+  'Commit y push usan su propia operación.': 'Commit and push use their own operation.',
+  'Escribe un mensaje para el commit.': 'Write a commit message.',
+  'El mensaje del commit contiene caracteres no válidos.': 'The commit message contains invalid characters.',
+  'El mensaje del commit es demasiado largo.': 'The commit message is too long.',
+  'GitHub CLI (gh) no está instalado.': 'GitHub CLI (gh) is not installed.',
+  'GitHub CLI tardó demasiado en responder': 'GitHub CLI took too long to respond',
+  'No se pudo iniciar GitHub CLI': 'GitHub CLI could not be started',
+  'GitHub CLI: no se pudo abrir el PR': 'GitHub CLI: the pull request could not be opened',
   // 1.0.27 · Pegados largos y preparación de worktrees
   'El texto pegado es demasiado grande (máximo 16 MB).': 'The pasted text is too large (16 MB maximum).',
   'El texto pegado está vacío.': 'The pasted text is empty.',
@@ -285,6 +304,7 @@ const BACKEND_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
   [/^Referencia inválida: ([\s\S]+)$/, 'Invalid reference: $1'],
   [/^No se pudo resolver la referencia: ([\s\S]+)$/, 'The reference could not be resolved: $1'],
   [/^La referencia no es un archivo: ([\s\S]+)$/, 'The reference is not a file: $1'],
+  [/^GitHub CLI: ([\s\S]+)$/, 'GitHub CLI: $1'],
   [/^No se pudo validar la configuración de filtros Git: ([\s\S]+)$/, 'The Git filter configuration could not be validated: $1'],
   [/^La carpeta de la cuenta «([\s\S]+)» ya no está disponible\.$/, 'The folder for the “$1” account is no longer available.'],
   [/^(Codex|Claude Code) no informó una identidad verificable para «([\s\S]+)»\. Revisa el inicio de sesión\.$/, '$1 did not report a verifiable identity for “$2”. Check your sign-in.'],

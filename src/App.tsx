@@ -32,6 +32,7 @@ import { initTelemetry, recordTelemetryFeature, recordTelemetryLanguage, telemet
 import { TelemetryNotice } from './components/settings/TelemetryPrivacy';
 import { useActivityCenter } from './state/activityCenter';
 import { ActivityCenterHost } from './components/activity/ActivityCenter';
+import { AttentionBadge } from './hooks/useAttentionBadge';
 
 const viewName = (view: View) => (view === 'chat' ? tr('la conversación') : view === 'news' ? tr('Novedades') : view === 'stats' ? tr('Estadísticas') : tr('Proyectos y conversaciones'));
 const SettingsDialog = lazy(() => import('./components/settings/SettingsView').then((m) => ({ default: m.SettingsDialog })));
@@ -208,6 +209,7 @@ export default function App() {
         {ready && <SessionDialogHost />}
         {ready && palette && <CommandPalette close={() => setPalette(false)} />}
         {ready && <ActivityCenterHost />}
+        {ready && <AttentionBadge />}
         <TooltipHost />
         <Intro reduced={effective === 'reduced'} />
         {ready && !bootError && <TelemetryNotice />}

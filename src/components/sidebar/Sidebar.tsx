@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'motion/react';
-import { Archive, ArchiveRestore, ArrowDownToLine, Eraser, ChevronRight, Copy, CornerUpLeft, Ellipsis, FileDown, Folder, FolderInput, FolderOpen, GitBranch, GitBranchPlus, GitFork, GitMerge, HardDrive, History, FolderPlus, MessageSquare, MessageSquarePlus, Pencil, Pin, PinOff, Trash2, Wrench, X } from 'lucide-react';
+import { Archive, ArchiveRestore, ArrowDownToLine, Eraser, ChevronRight, Copy, CornerUpLeft, Ellipsis, FileDown, Folder, FolderInput, FolderOpen, GitBranch, GitBranchPlus, GitCompare, GitFork, GitMerge, HardDrive, History, FolderPlus, MessageSquare, MessageSquarePlus, Pencil, Pin, PinOff, Trash2, Wrench, X } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { revealItemInDir } from '@tauri-apps/plugin-opener';
 import { isListed, useStore } from '../../state/store';
@@ -19,7 +19,7 @@ import { SPRING } from '../../lib/motion';
 import { tr } from '../../i18n';
 import type { Worktree } from '../../lib/worktrees';
 import { openWorktreeDialog } from '../worktrees/WorktreeDialogs';
-import { copyWorktreePath, prepareIntegrationFlow, renameWorktreeFlow, repairWorktreeFlow } from '../worktrees/worktreeActions';
+import { copyWorktreePath, prepareIntegrationFlow, renameWorktreeFlow, repairWorktreeFlow, reviewWithOtherAgentFlow } from '../worktrees/worktreeActions';
 import { openSessionDialog } from '../sessions/SessionDialogHost';
 import { openOriginal, setArchived, setPinned } from '../sessions/sessionActions';
 
@@ -348,6 +348,8 @@ function Full() {
             <MenuItem icon={<Copy size={14} />} label={tr('Copiar ruta')} onSelect={() => menuAction(() => copyWorktreePath(menu.worktree))} />
             <MenuItem icon={<GitMerge size={14} />} label={tr('Preparar integración')} disabled={!menu.worktree.exists}
               onSelect={() => menuAction(() => prepareIntegrationFlow(menu.worktree))} />
+            <MenuItem icon={<GitCompare size={14} />} label={tr('Revisar con el otro agente')} disabled={!menu.worktree.exists}
+              onSelect={() => menuAction(() => reviewWithOtherAgentFlow(menu.worktree))} />
             {!menu.worktree.exists && (
               <MenuItem icon={<Wrench size={14} />} label={tr('Reparar ubicación…')} onSelect={() => menuAction(() => repairWorktreeFlow(menu.worktree))} />
             )}

@@ -138,3 +138,26 @@ describe('Halo conserva precisión e identidad de cuota', () => {
     }
   });
 });
+
+describe('1.0.28 · orbes de cuota sin tooltip al pasar el ratón', () => {
+  it('Claude, Codex y Google no llevan title ni data-tip; conservan aria-label y abren la tarjeta con el clic', () => {
+    useStore.setState({ detection: null, ready: false, settings: { 'accounts.active.codex': 'work' }, accountChanges: {} });
+    useQuota.setState({ codex: { ...originalQuota.codex, accountId: 'work', data: { primary: { usedPercent: 40 } } } });
+    for (const locale of ['es', 'en'] as const) {
+      setLocale(locale);
+      const html = renderToStaticMarkup(<QuotaOrbs />);
+      const orbs = [...html.matchAll(/<button[^>]*class="halo-orb"[^>]*>/g)].map((m) => m[0]);
+      expect(orbs.map((o) => /data-agent="(\w+)"/.exec(o)?.[1])).toEqual(['claude', 'codex', 'google']);
+      for (const orb of orbs) {
+        expect(orb).not.toMatch(/\stitle=/);
+        expect(orb).not.toMatch(/\sdata-tip/);
+        expect(orb).toMatch(/\saria-label="[^"]+"/);
+        // El clic sigue siendo el único modo de abrir la tarjeta completa (diálogo), cerrada de inicio.
+        expect(orb).toContain('aria-haspopup="dialog"');
+        expect(orb).toContain('aria-expanded="false"');
+      }
+      // Ningún descendiente del orbe aporta un tooltip nativo (<title> de SVG incluido).
+      expect(html).not.toMatch(/<title>/);
+    }
+  });
+});
