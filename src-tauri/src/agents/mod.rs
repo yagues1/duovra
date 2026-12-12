@@ -452,12 +452,20 @@ pub enum PendingApproval {
         /// Clave de esta solicitud en la sesión de Claude (ver `Studio::session_grant_key`).
         grant: Option<String>,
     },
+    /// 1.0.30: operación que bloqueó la política del turno de Antigravity CLI. La decisión vuelve al
+    /// adaptador, que reanuda la conversación con la puerta abierta o cierra el turno con un aviso.
+    Google {
+        run_id: String,
+        reply: UnboundedSender<String>,
+        /// Clave de la puerta en esta sesión (sin ella no se ofrece «en esta sesión»).
+        grant: Option<String>,
+    },
 }
 
 impl PendingApproval {
     fn run_id(&self) -> &str {
         match self {
-            PendingApproval::Codex { run_id, .. } | PendingApproval::Claude { run_id, .. } => run_id,
+            PendingApproval::Codex { run_id, .. } | PendingApproval::Claude { run_id, .. } | PendingApproval::Google { run_id, .. } => run_id,
         }
     }
 
@@ -467,6 +475,11 @@ impl PendingApproval {
             Self::Claude { suggestions, .. } => match decision {
                 "accept" | "decline" => true,
                 "acceptForSession" => suggestions.as_array().is_some_and(|items| !items.is_empty()),
+                _ => false,
+            },
+            Self::Google { grant, .. } => match decision {
+                "accept" | "decline" => true,
+                "acceptForSession" => grant.is_some(),
                 _ => false,
             },
         }
@@ -1233,6 +1246,15 @@ impl Studio {
                 // canal cerrado nunca deja una autorización que no llegó a entregarse.
                 let mut grants = self.session_grants.lock();
                 let sent = stdin.send(line.to_string()).map_err(|_| anyhow!("El proceso de Claude Code ya terminó"));
+                if sent.is_ok() && decision == "acceptForSession" {
+                    if let Some(key) = grant { grants.insert(key); }
+                }
+                sent
+            }
+            PendingApproval::Google { reply, grant, .. } => {
+                // Igual que en Claude: la autorización de sesión solo queda si la respuesta llegó.
+                let mut grants = self.session_grants.lock();
+                let sent = reply.send(decision.to_owned()).map_err(|_| anyhow!("Antigravity CLI ya no espera esta respuesta"));
                 if sent.is_ok() && decision == "acceptForSession" {
                     if let Some(key) = grant { grants.insert(key); }
                 }

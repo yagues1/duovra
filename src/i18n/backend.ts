@@ -5,6 +5,15 @@ import { getLocale } from './index';
  * completo y conservan los detalles variables, como rutas, modelos y errores de las CLIs.
  */
 const BACKEND_EN: Record<string, string> = {
+  // 1.0.30 · Permisos de Google en el sistema de aprobaciones
+  'La política de permisos de este turno impidió a Antigravity modificar archivos. Si lo permites, Duovra reanuda la tarea en la misma conversación y Antigravity podrá modificar archivos del proyecto hasta que termine.': 'This turn’s permission policy prevented Antigravity from modifying files. If you allow it, Duovra resumes the task in the same conversation and Antigravity can modify project files until it finishes.',
+  'La política de permisos de este turno impidió a Antigravity ejecutar comandos. Si lo permites, Duovra reanuda la tarea en la misma conversación y Antigravity podrá ejecutar comandos hasta que termine.': 'This turn’s permission policy prevented Antigravity from running commands. If you allow it, Duovra resumes the task in the same conversation and Antigravity can run commands until it finishes.',
+  'La política de permisos de este turno impidió a Antigravity usar herramientas MCP. Si lo permites, Duovra reanuda la tarea en la misma conversación y Antigravity podrá usar herramientas MCP hasta que termine.': 'This turn’s permission policy prevented Antigravity from using MCP tools. If you allow it, Duovra resumes the task in the same conversation and Antigravity can use MCP tools until it finishes.',
+  'La política de permisos de este turno impidió a Antigravity leer URL. Si lo permites, Duovra reanuda la tarea en la misma conversación y Antigravity podrá leer URL hasta que termine.': 'This turn’s permission policy prevented Antigravity from reading URLs. If you allow it, Duovra resumes the task in the same conversation and Antigravity can read URLs until it finishes.',
+  'La política de permisos de este turno impidió a Antigravity acceder a archivos fuera de la carpeta del proyecto. Si lo permites, Duovra reanuda la tarea en la misma conversación y Antigravity podrá hacerlo hasta que termine.': 'This turn’s permission policy prevented Antigravity from accessing files outside the project folder. If you allow it, Duovra resumes the task in the same conversation and Antigravity can do so until it finishes.',
+  'Antigravity no informó de su conversación: Duovra no puede reanudar la tarea con el permiso. Cambia el perfil de permisos de Google y vuelve a enviarla.': 'Antigravity did not report its conversation: Duovra cannot resume the task with the permission. Change the Google permission profile and send it again.',
+  'Antigravity CLI esperaba una aprobación que no puede pedirse sin terminal.': 'Antigravity CLI was waiting for an approval that cannot be requested without a terminal.',
+  'Antigravity CLI ya no espera esta respuesta': 'Antigravity CLI is no longer waiting for this answer',
   // 1.0.28 · Revisión: rama, commit, push y PR
   'No hay una rama base con la que comparar (ni la del directorio principal, ni main/master).': 'There is no base branch to compare against (neither the main directory’s branch nor main/master).',
   'Nombre de rama base no válido.': 'Invalid base branch name.',
@@ -252,7 +261,26 @@ const BACKEND_EN: Record<string, string> = {
   'Otra ejecución empezó en esta conversación. El mensaje sigue en el compositor.': 'Another run started in this conversation. The message is still in the composer.',
 };
 
-const BACKEND_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
+/** Operaciones de las puertas de permisos de Google (`Gate::action` en `google.rs`). */
+const GOOGLE_ACTIONS: Record<string, string> = {
+  'modificar archivos': 'modify files',
+  'ejecutar comandos': 'run commands',
+  'usar herramientas MCP': 'use MCP tools',
+  'leer URL': 'read URLs',
+  'acceder a archivos fuera del proyecto': 'access files outside the project',
+};
+const GOOGLE_ACTION = `(${Object.keys(GOOGLE_ACTIONS).join('|')})`;
+const googleAction = (template: string) => (_: string, action: string) => template.replace('$1', GOOGLE_ACTIONS[action] ?? action);
+
+const BACKEND_PATTERNS: ReadonlyArray<readonly [RegExp, string | ((match: string, ...groups: string[]) => string)]> = [
+  // 1.0.30 · Permisos de Google
+  [new RegExp(`^Duovra permite ${GOOGLE_ACTION} sin volver a preguntar: ya lo aprobaste en esta sesión\\.$`), googleAction('Duovra allows Antigravity to $1 without asking again: you already approved it in this session.')],
+  [new RegExp(`^Duovra reanuda la tarea de Antigravity con permiso para ${GOOGLE_ACTION}\\.$`), googleAction('Duovra resumes the Antigravity task with permission to $1.')],
+  [new RegExp(`^Rechazaste el permiso para ${GOOGLE_ACTION}: Antigravity terminó el turno sin hacerlo\\.$`), googleAction('You declined permission to $1: Antigravity ended the turn without doing it.')],
+  [/^Antigravity bloqueó «([\s\S]+?)» por su propia política, no por el perfil de permisos de Duovra\. Revisa la configuración de Antigravity CLI o pide otra forma de hacerlo\.$/, 'Antigravity blocked “$1” by its own policy, not by Duovra’s permission profile. Check the Antigravity CLI configuration or ask for another way to do it.'],
+  [/^Antigravity CLI denegó una operación que necesitaba aprobación\. Revisa el perfil de permisos de Google en Ajustes\. Detalle: ([\s\S]+)$/, 'Antigravity CLI denied an operation that needed approval. Check the Google permission profile in Settings. Detail: $1'],
+  [/^Duovra dejó de reanudar la tarea: Antigravity siguió encontrando operaciones bloqueadas tras (\d+) permisos\.$/, 'Duovra stopped resuming the task: Antigravity kept hitting blocked operations after $1 permissions.'],
+  [/^Antigravity CLI se quedó esperando una aprobación que no puede pedirse sin terminal \(([\s\S]+)\)\. Duovra detuvo el proceso: cambia el perfil de permisos de Google o reformula la tarea\.$/, 'Antigravity CLI kept waiting for an approval that cannot be requested without a terminal ($1). Duovra stopped the process: change the Google permission profile or rephrase the task.'],
   // 1.0.27 · Ramas integradas por squash/rebase y preparación de worktrees
   [/^Sus cambios ya están en «([\s\S]+)» \(fusión squash\): se puede borrar\.$/, 'Its changes are already in “$1” (squash merge): it can be deleted.'],
   [/^Sus cambios ya están en «([\s\S]+)» \(rebase\): se puede borrar\.$/, 'Its changes are already in “$1” (rebase): it can be deleted.'],
@@ -323,5 +351,7 @@ export function trBackend(message: string): string {
   if (detail) return `${trBackend(detail[1])}\n\nProvider detail: ${detail[2]}`;
   if (Object.hasOwn(BACKEND_EN, message)) return BACKEND_EN[message];
   const translation = BACKEND_PATTERNS.find(([pattern]) => pattern.test(message));
-  return translation ? message.replace(...translation) : message;
+  if (!translation) return message;
+  const [pattern, replacement] = translation;
+  return typeof replacement === 'string' ? message.replace(pattern, replacement) : message.replace(pattern, replacement);
 }

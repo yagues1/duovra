@@ -10,8 +10,13 @@
 //! - **Modelos:** el catálogo sale de `agy models` (`id<TAB>etiqueta`). El esfuerzo va en el propio
 //!   identificador (`gemini-4-neon-high`); Orchestrator (`gemini-pro-orchestrator-*`) no admite esfuerzo.
 //! - **Permisos:** en modo headless `agy` no ofrece un canal de aprobación interactivo verificado:
-//!   lo no aprobable se deniega. Duovra fija la política por turno con `--settings` (reglas `deny`
-//!   verificadas en la Fase 2B) y `--mode`, y muestra cada denegación en la cronología.
+//!   lo no aprobable se deniega (en silencio: sale con 0 y avisa por stderr). Duovra fija la política
+//!   por turno con `--settings` (reglas `deny` verificadas en la Fase 2B) y `--mode`. Desde 1.0.30,
+//!   cada operación bloqueada por esa política se convierte en una solicitud del sistema de
+//!   aprobaciones de Duovra (permitir una vez, en esta sesión o rechazar) y, si se permite, el turno
+//!   continúa en la misma conversación (`--conversation`) con esa puerta abierta. Lo que bloquea la
+//!   propia CLI (no el perfil de Duovra) y las esperas de aprobación imposibles se explican siempre
+//!   en la cronología: el turno nunca se detiene sin aviso.
 //! - **Cancelación:** se termina el árbol de procesos (Job Object) y el turno queda interrumpido.
 //! - **Cuota:** `agy usage --json` (sin prompt ni turnos), ventanas de 5 h y semanal por grupo.
 //!
@@ -139,18 +144,93 @@ async fn run_short(exe: &Path, args: &[&str], timeout: Duration) -> Result<Strin
 
 // ---------- Permisos ----------
 
+/// Puertas que la política de un turno de Google puede cerrar (1.0.30). Cada una corresponde a una
+/// regla de `--settings` verificada en la Fase 2B (`write_file(*)`, `command(*)`, `mcp(*)`,
+/// `read_url(*)`) o a `allowNonWorkspaceAccess`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Gate { Write, Command, Mcp, Web, Workspace }
+
+impl Gate {
+    pub const ALL: [Gate; 5] = [Gate::Write, Gate::Command, Gate::Mcp, Gate::Web, Gate::Workspace];
+
+    fn rule(self) -> Option<&'static str> {
+        match self {
+            Gate::Write => Some("write_file(*)"),
+            Gate::Command => Some("command(*)"),
+            Gate::Mcp => Some("mcp(*)"),
+            Gate::Web => Some("read_url(*)"),
+            Gate::Workspace => None,
+        }
+    }
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Gate::Write => "write",
+            Gate::Command => "command",
+            Gate::Mcp => "mcp",
+            Gate::Web => "web",
+            Gate::Workspace => "workspace",
+        }
+    }
+
+    /// Operación en infinitivo para los avisos (con traducción exacta en `src/i18n/backend.ts`).
+    fn action(self) -> &'static str {
+        match self {
+            Gate::Write => "modificar archivos",
+            Gate::Command => "ejecutar comandos",
+            Gate::Mcp => "usar herramientas MCP",
+            Gate::Web => "leer URL",
+            Gate::Workspace => "acceder a archivos fuera del proyecto",
+        }
+    }
+
+    /// Lo mismo, en la petición de continuación que recibe el modelo.
+    fn prompt_action(self) -> &'static str {
+        match self {
+            Gate::Write => "writing files",
+            Gate::Command => "running shell commands",
+            Gate::Mcp => "using MCP tools",
+            Gate::Web => "reading URLs",
+            Gate::Workspace => "accessing files outside the workspace",
+        }
+    }
+
+    /// Motivo de la solicitud: qué se bloqueó y qué alcance tiene permitirlo.
+    fn reason(self) -> &'static str {
+        match self {
+            Gate::Write => "La política de permisos de este turno impidió a Antigravity modificar archivos. Si lo permites, Duovra reanuda la tarea en la misma conversación y Antigravity podrá modificar archivos del proyecto hasta que termine.",
+            Gate::Command => "La política de permisos de este turno impidió a Antigravity ejecutar comandos. Si lo permites, Duovra reanuda la tarea en la misma conversación y Antigravity podrá ejecutar comandos hasta que termine.",
+            Gate::Mcp => "La política de permisos de este turno impidió a Antigravity usar herramientas MCP. Si lo permites, Duovra reanuda la tarea en la misma conversación y Antigravity podrá usar herramientas MCP hasta que termine.",
+            Gate::Web => "La política de permisos de este turno impidió a Antigravity leer URL. Si lo permites, Duovra reanuda la tarea en la misma conversación y Antigravity podrá leer URL hasta que termine.",
+            Gate::Workspace => "La política de permisos de este turno impidió a Antigravity acceder a archivos fuera de la carpeta del proyecto. Si lo permites, Duovra reanuda la tarea en la misma conversación y Antigravity podrá hacerlo hasta que termine.",
+        }
+    }
+}
+
+/// Puertas que cierra el perfil de Duovra: las únicas que Duovra puede volver a abrir con permiso.
+pub fn profile_gates(mode: &str, read_only: bool) -> Vec<Gate> {
+    if read_only || mode == "readOnly" {
+        Gate::ALL.to_vec()
+    } else if mode == "acceptEdits" {
+        vec![Gate::Command, Gate::Mcp, Gate::Workspace]
+    } else {
+        vec![Gate::Workspace]
+    }
+}
+
 /// Ajustes de sesión (`--settings`, nunca se guardan en el perfil del usuario). La forma de las reglas
 /// `deny` y `toolPermission: request-review` se verificó en la Fase 2B con 1.5.25.
+#[cfg(test)]
 pub fn session_settings(mode: &str, read_only: bool) -> String {
-    let deny: &[&str] = if read_only || mode == "readOnly" {
-        &["write_file(*)", "command(*)", "mcp(*)", "read_url(*)"]
-    } else if mode == "acceptEdits" {
-        &["command(*)", "mcp(*)"]
-    } else {
-        &[]
-    };
+    session_settings_with(mode, read_only, &[])
+}
+
+/// Política del turno con las puertas que el usuario abrió desde Duovra (1.0.30).
+pub fn session_settings_with(mode: &str, read_only: bool, open: &[Gate]) -> String {
+    let closed: Vec<Gate> = profile_gates(mode, read_only).into_iter().filter(|g| !open.contains(g)).collect();
+    let deny: Vec<&str> = closed.iter().filter_map(|g| g.rule()).collect();
     json!({
-        "toolPermission": "request-review", "allowNonWorkspaceAccess": false, "useG1Credits": false,
+        "toolPermission": "request-review", "allowNonWorkspaceAccess": !closed.contains(&Gate::Workspace), "useG1Credits": false,
         "permissions": { "deny": deny },
     }).to_string()
 }
@@ -162,6 +242,18 @@ fn cli_mode(mode: &str, read_only: bool) -> Option<&'static str> {
         "acceptEdits" => Some("accept-edits"),
         "auto" => Some("auto"),
         _ => None,
+    }
+}
+
+/// `--mode` con puertas abiertas: sin modo que las apruebe, `request-review` las volvería a denegar
+/// en headless. Las reglas `deny` de lo que sigue cerrado mantienen el límite.
+fn cli_mode_with(mode: &str, read_only: bool, open: &[Gate]) -> Option<&'static str> {
+    if open.iter().any(|g| *g != Gate::Write) {
+        return Some("auto");
+    }
+    match cli_mode(mode, read_only) {
+        None if open.contains(&Gate::Write) => Some("accept-edits"),
+        other => other,
     }
 }
 
@@ -347,12 +439,70 @@ fn step_status(state: &str) -> &'static str {
     }
 }
 
+/// Texto del error de una herramienta (mensaje y tipo), tal como lo comunica la CLI.
+fn error_text(info: &Value) -> String {
+    let error = &info["error"];
+    [str_field(error, &["message", "error_message", "detail"]), error.as_str()].into_iter().flatten()
+        .collect::<Vec<_>>().join(" ")
+}
+
+/// Texto que describe una denegación por permisos (regla `deny`, revisión o acceso fuera del proyecto).
+fn denial_text(text: &str) -> bool {
+    let text = text.to_ascii_lowercase();
+    ["denied", "deny", "not allowed", "not permitted", "permission", "approval", "outside the workspace", "outside of the workspace", "non-workspace"]
+        .iter().any(|k| text.contains(k))
+}
+
 /// Error de herramienta que procede de la política de permisos del turno (regla `deny`).
 fn denied(info: &Value) -> bool {
-    let error = &info["error"];
-    let text = [str_field(error, &["message", "error_message", "detail"]), error.as_str()].into_iter().flatten()
-        .collect::<Vec<_>>().join(" ").to_ascii_lowercase();
-    text.contains("denied") || text.contains("deny") || text.contains("not allowed") || text.contains("permission")
+    let kind = str_field(&info["error"], &["type", "code"]).unwrap_or_default().to_ascii_uppercase();
+    kind.contains("PERMISSION") || kind.contains("DENIED") || denial_text(&error_text(info))
+}
+
+/// Estados de paso que indican una espera de aprobación (no verificados en 1.5.25: se leen de forma
+/// tolerante). En headless nadie puede responderla, así que Duovra no la deja esperar para siempre.
+fn waiting_state(state: &str) -> bool {
+    let state = state.to_ascii_uppercase();
+    ["WAIT", "PENDING", "REVIEW", "APPROVAL", "CONFIRM"].iter().any(|k| state.contains(k))
+}
+
+/// Puerta de la política a la que pertenece una herramienta bloqueada (si Duovra la reconoce).
+pub fn gate_of(item: &Value, detail: &str) -> Option<Gate> {
+    let detail = detail.to_ascii_lowercase();
+    if detail.contains("workspace") || detail.contains("outside the project") || detail.contains("outside of the project") {
+        return Some(Gate::Workspace);
+    }
+    let tool = item["providerTool"].as_str().or_else(|| item["tool"].as_str()).unwrap_or_default().to_ascii_lowercase();
+    match item["kind"].as_str().unwrap_or_default() {
+        "command" => Some(Gate::Command),
+        "file_change" => Some(Gate::Write),
+        "web_search" => Some(Gate::Web),
+        _ if tool.starts_with("mcp") || tool.contains("mcp_") => Some(Gate::Mcp),
+        _ if item["tool"] == "WebFetch" || tool.contains("url") || tool.contains("fetch") => Some(Gate::Web),
+        _ if item["tool"] == "Write" || item["tool"] == "Edit"
+            || ["write", "edit", "replace", "create", "delete", "remove", "move", "rename"].iter().any(|w| tool.contains(w)) => Some(Gate::Write),
+        _ => None,
+    }
+}
+
+/// Puerta que menciona una línea de stderr (las denegaciones silenciosas solo avisan por ahí).
+fn gate_in_text(text: &str) -> Option<Gate> {
+    let text = text.to_ascii_lowercase();
+    if text.contains("workspace") || text.contains("outside") { return Some(Gate::Workspace); }
+    if text.contains("mcp") { return Some(Gate::Mcp); }
+    if ["run_command", "command", "shell"].iter().any(|k| text.contains(k)) { return Some(Gate::Command); }
+    if ["read_url", "url", "fetch"].iter().any(|k| text.contains(k)) { return Some(Gate::Web); }
+    if ["write", "edit", "replace"].iter().any(|k| text.contains(k)) { return Some(Gate::Write); }
+    None
+}
+
+/// Operación que la política del turno bloqueó (de un paso del stream o de una línea de stderr).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Blocked {
+    pub gate: Option<Gate>,
+    /// Elemento normalizado de la cronología (`Null` si solo se supo por stderr).
+    pub item: Value,
+    pub detail: String,
 }
 
 fn first_num(v: &Value, keys: &[&str]) -> Option<i64> {
@@ -423,9 +573,49 @@ pub struct StreamParser {
     tool_names: HashMap<String, String>,
     tool_inputs: HashMap<String, Value>,
     pub got_result: bool,
+    /// Prefijo de los elementos de esta pasada (`g-` en la primera; `g1-`, `g2-`… al continuar tras
+    /// un permiso), para que una reanudación nunca pise la cronología anterior.
+    prefix: Option<String>,
+    /// 1.0.30: operaciones que denegó la política del turno, en orden y sin repetir paso.
+    pub blocked: Vec<Blocked>,
+    /// Herramienta en un estado de espera de aprobación (ver `waiting_state`).
+    waiting: Option<Value>,
 }
 
 impl StreamParser {
+    /// Parser de una pasada concreta del turno (0 = la primera).
+    pub fn for_pass(pass: usize) -> Self {
+        Self { prefix: (pass > 0).then(|| format!("g{pass}-")), ..Self::default() }
+    }
+
+    pub fn prefix(&self) -> &str {
+        self.prefix.as_deref().unwrap_or("g-")
+    }
+
+    /// Hay una herramienta esperando una aprobación que nadie puede dar en headless.
+    pub fn waiting(&self) -> bool {
+        self.waiting.is_some()
+    }
+
+    /// La espera no avanzó: Duovra detiene el proceso y la trata como una operación bloqueada.
+    /// Devuelve el elemento actualizado para la cronología.
+    pub fn stall(&mut self) -> Option<Value> {
+        let mut item = self.waiting.take()?;
+        let detail = "Antigravity CLI esperaba una aprobación que no puede pedirse sin terminal.".to_owned();
+        item["status"] = json!("declined");
+        let field = if item["kind"] == "command" { "output" } else { "result" };
+        item[field] = json!(detail);
+        self.note_blocked(&item, detail);
+        Some(item)
+    }
+
+    fn note_blocked(&mut self, item: &Value, detail: String) {
+        if self.blocked.iter().any(|b| b.item["id"] == item["id"]) {
+            return;
+        }
+        self.blocked.push(Blocked { gate: gate_of(item, &detail), item: item.clone(), detail });
+    }
+
     fn track_usage(&mut self, mut u: Value) -> Value {
         let metrics = build_usage_metrics(&u, None, self.model.as_deref(), self.context_window, None, Value::Null, true);
         if let Some(w) = super::insights::number(&metrics["contextWindow"]).filter(|n| *n > 0) {
@@ -501,7 +691,7 @@ impl StreamParser {
 
     fn step(&mut self, su: &Value, out: &mut Vec<Effect>) {
         let index = su["step_index"].as_i64().map(|n| n.to_string()).or_else(|| str_field(su, &["step_id"]).map(str::to_owned)).unwrap_or_default();
-        let id = format!("g-{index}");
+        let id = format!("{}{index}", self.prefix());
         let state = su["state"].as_str().unwrap_or("ACTIVE");
         // Ejecutor interno de Orchestrator: solo si el stream lo expone (1.5.25 no lo hizo en la Fase 2B).
         if let Some(executor) = str_field(su, &["orchestrator_executor_model", "executor", "subagent_name"]) {
@@ -539,7 +729,8 @@ impl StreamParser {
                 self.tool_inputs.insert(id.clone(), merged_input.clone());
                 let mut item = normalize_tool(&id, &name, &merged_input);
                 let status = step_status(state);
-                item["status"] = json!(if status == "failed" && denied(&info) { "declined" } else { status });
+                let blocked = status == "failed" && denied(&info);
+                item["status"] = json!(if blocked { "declined" } else { status });
                 if status != "running" {
                     let field = if item["kind"] == "command" { "output" } else { "result" };
                     let text = output_text(&info).or_else(|| info["error"].is_null().then_some(String::new()))
@@ -551,6 +742,14 @@ impl StreamParser {
                     }
                 }
                 if let Some(executor) = &self.executor { item["executor"] = json!(executor); }
+                if blocked {
+                    self.note_blocked(&item, error_text(&info));
+                }
+                if status == "running" && waiting_state(state) {
+                    self.waiting = Some(item.clone());
+                } else if self.waiting.as_ref().is_some_and(|w| w["id"] == item["id"]) {
+                    self.waiting = None;
+                }
                 out.push(Effect::Item(item));
             }
             _ => {}
@@ -658,6 +857,12 @@ pub fn usage_metrics(result: &Value, session: Option<&str>) -> Value {
 
 // ---------- Ejecución ----------
 
+/// Reanudaciones como máximo tras conceder permisos en un mismo turno (evita bucles si la CLI sigue
+/// denegando lo que Duovra ya abrió).
+const MAX_CONTINUATIONS: usize = 3;
+/// Silencio tolerado mientras una herramienta espera una aprobación imposible en headless.
+const WAIT_STALL: Duration = if cfg!(test) { Duration::from_millis(400) } else { Duration::from_secs(12) };
+
 pub async fn execute(studio: Arc<Studio>, job: RunJob) -> Result<()> {
     let run = job.run.clone();
     if run.cancel_requested.load(Ordering::SeqCst) {
@@ -671,19 +876,259 @@ pub async fn execute(studio: Arc<Studio>, job: RunJob) -> Result<()> {
     let read_only = run.plan_mode;
     let requested = run.resolved_request_model.clone().unwrap_or_else(|| run.model.clone());
     let model = model_arg(&requested, run.effective_effort.as_deref());
-    let settings = session_settings(&mode, read_only);
 
-    let mut cmd = hidden_command(&exe);
-    cmd.args(["--model", cli_value("el modelo", &model)?, "--settings", &settings, "--disable-slash-commands",
+    // Puertas que el usuario ya abrió «en esta sesión» para esta conversación de Antigravity.
+    let mut open: Vec<Gate> = Vec::new();
+    if let Some(sid) = &job.session_id {
+        for gate in profile_gates(&mode, read_only) {
+            if studio.session_granted(&grant_key(&run, sid, gate, &mode)) {
+                open.push(gate);
+                studio.item(&run, json!({ "id": format!("google-grant-{}", gate.id()), "kind": "notice", "status": "completed",
+                    "text": format!("Duovra permite {} sin volver a preguntar: ya lo aprobaste en esta sesión.", gate.action()) }));
+            }
+        }
+    }
+
+    let mut prompt = run.raw_prompt.clone().unwrap_or_else(|| plan.prompt.clone());
+    let mut pass = 0usize;
+    let mut carry = Value::Null;
+    loop {
+        let session = if pass == 0 { job.session_id.clone() } else { run.state.lock().session_id.clone() };
+        let ctx = PassCtx {
+            exe: &exe, cwd: &job.cwd, model: &model, settings: session_settings_with(&mode, read_only, &open),
+            cli_mode: cli_mode_with(&mode, read_only, &open), session: session.as_deref(), prompt: &prompt, pass,
+            carry: carry.clone(),
+        };
+        let Some(outcome) = run_pass(&studio, &run, &ctx).await? else {
+            studio.finish(&run.id, "interrupted");
+            return Ok(());
+        };
+        if pass == 0 {
+            studio.update_insights(&run, json!({
+                "continuity": if native { "resumeRequested" } else { "new" },
+                "permissionProfile": mode, "orchestrator": is_orchestrator(&model).then(|| json!({ "preset": model })),
+            }));
+        }
+        if run.cancel_requested.load(Ordering::SeqCst) {
+            studio.finish(&run.id, "interrupted");
+            return Ok(());
+        }
+        if !outcome.got_result && !outcome.stalled {
+            studio.fail(&run.id, &super::provider_diagnostic(&outcome.stderr_tail, "Antigravity CLI terminó sin devolver un resultado. Revisa la ejecución antes de reintentar."));
+            return Ok(());
+        }
+        if run.state.lock().error.is_some() {
+            studio.finish(&run.id, "failed");
+            return Ok(());
+        }
+
+        // 1.0.30: ninguna denegación queda en silencio.
+        let closed: Vec<Gate> = profile_gates(&mode, read_only).into_iter().filter(|g| !open.contains(g)).collect();
+        let (requests, foreign) = classify_blocked(outcome.blocked, &outcome.stderr_denials, &closed);
+        for (i, b) in foreign.iter().enumerate() {
+            studio.item(&run, foreign_notice(&format!("{}policy-{i}", ctx_prefix(pass)), b));
+        }
+        if requests.is_empty() {
+            if outcome.stalled {
+                let tool = foreign.first().and_then(|b| b.item["providerTool"].as_str().or_else(|| b.item["tool"].as_str()))
+                    .unwrap_or("una herramienta").to_owned();
+                studio.fail(&run.id, &format!("Antigravity CLI se quedó esperando una aprobación que no puede pedirse sin terminal ({tool}). Duovra detuvo el proceso: cambia el perfil de permisos de Google o reformula la tarea."));
+            } else {
+                studio.finish(&run.id, "done");
+            }
+            return Ok(());
+        }
+        if pass >= MAX_CONTINUATIONS {
+            studio.item(&run, notice(&format!("{}limit", ctx_prefix(pass)),
+                format!("Duovra dejó de reanudar la tarea: Antigravity siguió encontrando operaciones bloqueadas tras {MAX_CONTINUATIONS} permisos.")));
+            studio.finish(&run.id, "done");
+            return Ok(());
+        }
+        let Some(sid) = run.state.lock().session_id.clone() else {
+            studio.item(&run, notice(&format!("{}no-session", ctx_prefix(pass)),
+                "Antigravity no informó de su conversación: Duovra no puede reanudar la tarea con el permiso. Cambia el perfil de permisos de Google y vuelve a enviarla.".to_owned()));
+            studio.finish(&run.id, "done");
+            return Ok(());
+        };
+        match ask_permissions(&studio, &run, &requests, &mode, &sid).await {
+            Asked::Cancelled => {
+                studio.finish(&run.id, "interrupted");
+                return Ok(());
+            }
+            Asked::Answered { granted, declined } => {
+                for gate in &declined {
+                    studio.item(&run, notice(&format!("{}declined-{}", ctx_prefix(pass), gate.id()),
+                        format!("Rechazaste el permiso para {}: Antigravity terminó el turno sin hacerlo.", gate.action())));
+                }
+                if granted.is_empty() {
+                    studio.finish(&run.id, "done");
+                    return Ok(());
+                }
+                for gate in &granted {
+                    studio.item(&run, notice(&format!("{}granted-{}", ctx_prefix(pass), gate.id()),
+                        format!("Duovra reanuda la tarea de Antigravity con permiso para {}.", gate.action())));
+                }
+                prompt = continuation_prompt(&granted);
+                open.extend(granted);
+            }
+        }
+        carry = run.state.lock().usage.clone();
+        pass += 1;
+    }
+}
+
+fn ctx_prefix(pass: usize) -> String {
+    if pass == 0 { "g-".to_owned() } else { format!("g{pass}-") }
+}
+
+fn notice(id: &str, text: String) -> Value {
+    json!({ "id": id, "kind": "notice", "status": "completed", "text": text })
+}
+
+/// Aviso accionable de una denegación que Duovra no puede levantar (la impone la propia CLI o una
+/// puerta ya abierta que la CLI siguió denegando).
+fn foreign_notice(id: &str, b: &Blocked) -> Value {
+    let text = match b.item["providerTool"].as_str().or_else(|| b.item["tool"].as_str()) {
+        Some(tool) => format!("Antigravity bloqueó «{tool}» por su propia política, no por el perfil de permisos de Duovra. Revisa la configuración de Antigravity CLI o pide otra forma de hacerlo."),
+        None => format!("Antigravity CLI denegó una operación que necesitaba aprobación. Revisa el perfil de permisos de Google en Ajustes. Detalle: {}", b.detail),
+    };
+    notice(id, text)
+}
+
+/// Clave de una puerta aprobada «en esta sesión»: nunca cruza conversación, cuenta, perfil ni permisos.
+fn grant_key(run: &Run, session: &str, gate: Gate, mode: &str) -> String {
+    Studio::session_grant_key(run, session, &format!("google:{}", gate.id()), &Value::Null, mode, &Value::Null)
+}
+
+/// Separa lo que Duovra puede volver a permitir (puertas que cerró su perfil) de lo que no.
+/// Las líneas de stderr solo cuentan si el stream no explicó ninguna denegación.
+pub fn classify_blocked(blocked: Vec<Blocked>, stderr: &[String], closed: &[Gate]) -> (Vec<(Gate, Vec<Blocked>)>, Vec<Blocked>) {
+    let mut blocked = blocked;
+    if blocked.is_empty() {
+        blocked = stderr.iter().map(|line| Blocked { gate: gate_in_text(line), item: Value::Null, detail: line.clone() }).collect();
+    }
+    let mut requests: Vec<(Gate, Vec<Blocked>)> = Vec::new();
+    let mut foreign = Vec::new();
+    for b in blocked {
+        match b.gate.filter(|g| closed.contains(g)) {
+            Some(gate) => match requests.iter_mut().find(|(g, _)| *g == gate) {
+                Some((_, list)) => list.push(b),
+                None => requests.push((gate, vec![b])),
+            },
+            None => foreign.push(b),
+        }
+    }
+    requests.sort_by_key(|(g, _)| *g);
+    (requests, foreign)
+}
+
+/// Solicitud para el sistema de aprobaciones unificado (mismo contrato que Claude y Codex).
+pub fn approval_info(gate: Gate, blocked: &[Blocked], plan_mode: bool, session_option: bool) -> Value {
+    let items: Vec<&Value> = blocked.iter().map(|b| &b.item).filter(|i| !i.is_null()).collect();
+    let first = items.first().copied().unwrap_or(&Value::Null);
+    let commands: Vec<&str> = items.iter().filter_map(|i| i["command"].as_str()).filter(|c| !c.is_empty()).collect();
+    let changes: Vec<Value> = items.iter().filter_map(|i| i["changes"].as_array()).flatten().cloned().collect();
+    let details: Vec<&str> = blocked.iter().map(|b| b.detail.as_str()).filter(|d| !d.is_empty()).collect();
+    let input = match gate {
+        Gate::Command | Gate::Write if !commands.is_empty() || !changes.is_empty() => Value::Null,
+        _ if !first.is_null() => first["input"].clone(),
+        _ => json!({ "detail": details }),
+    };
+    json!({
+        "agent": "google",
+        "kind": match gate { Gate::Command => "command", Gate::Write => "file_change", Gate::Workspace => "permissions", _ => "tool" },
+        "tool": first["providerTool"].as_str().or_else(|| first["tool"].as_str()).unwrap_or(gate.id()),
+        "itemId": first["id"],
+        "command": if commands.is_empty() { Value::Null } else { json!(commands.join("\n")) },
+        "changes": if changes.is_empty() { Value::Null } else { json!(changes) },
+        "input": input,
+        "reason": gate.reason(),
+        "options": if session_option { json!(["accept", "acceptForSession", "decline"]) } else { json!(["accept", "decline"]) },
+        "planMode": plan_mode,
+    })
+}
+
+enum Asked {
+    Answered { granted: Vec<Gate>, declined: Vec<Gate> },
+    Cancelled,
+}
+
+/// Pide al usuario, por puerta, permiso para lo bloqueado y espera sus respuestas sin plazo: el
+/// turno sigue abierto (y cancelable) mientras haya una solicitud pendiente.
+async fn ask_permissions(studio: &Arc<Studio>, run: &Arc<Run>, requests: &[(Gate, Vec<Blocked>)], mode: &str, sid: &str) -> Asked {
+    let mut granted = Vec::new();
+    let mut declined = Vec::new();
+    let mut waiting = Vec::new();
+    for (gate, blocked) in requests {
+        let key = grant_key(run, sid, *gate, mode);
+        if studio.session_granted(&key) {
+            granted.push(*gate);
+            continue;
+        }
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+        let pending = super::PendingApproval::Google { run_id: run.id.clone(), reply: tx, grant: Some(key) };
+        if !studio.request_approval(run, pending, approval_info(*gate, blocked, run.plan_mode, true)) {
+            return Asked::Cancelled;
+        }
+        waiting.push((*gate, rx));
+    }
+    for (gate, mut rx) in waiting {
+        match rx.recv().await.as_deref() {
+            Some("accept" | "acceptForSession") => granted.push(gate),
+            Some("decline") => declined.push(gate),
+            _ => return Asked::Cancelled,
+        }
+    }
+    if run.cancel_requested.load(Ordering::SeqCst) {
+        return Asked::Cancelled;
+    }
+    Asked::Answered { granted, declined }
+}
+
+/// Petición con la que continúa la conversación nativa tras conceder permisos.
+pub fn continuation_prompt(granted: &[Gate]) -> String {
+    let list = granted.iter().map(|g| g.prompt_action()).collect::<Vec<_>>().join(", ");
+    format!("The user approved, from Duovra, the operations that the previous permission policy blocked ({list}). \
+The policy now allows them for this task. Retry only the blocked operations that are still needed and continue the task where you left off.")
+}
+
+struct PassCtx<'a> {
+    exe: &'a Path,
+    cwd: &'a Path,
+    model: &'a str,
+    settings: String,
+    cli_mode: Option<&'static str>,
+    session: Option<&'a str>,
+    prompt: &'a str,
+    pass: usize,
+    /// Consumo acumulado de las pasadas anteriores del mismo turno.
+    carry: Value,
+}
+
+struct PassOutcome {
+    got_result: bool,
+    stalled: bool,
+    blocked: Vec<Blocked>,
+    stderr_tail: String,
+    stderr_denials: Vec<String>,
+}
+
+/// Una ejecución de `agy` dentro del turno. `None` si el turno se canceló antes de empezar.
+async fn run_pass(studio: &Arc<Studio>, run: &Arc<Run>, ctx: &PassCtx<'_>) -> Result<Option<PassOutcome>> {
+    let mut cmd = hidden_command(ctx.exe);
+    cmd.args(["--model", cli_value("el modelo", ctx.model)?, "--settings", &ctx.settings, "--disable-slash-commands",
         "--input-format", "stream-json", "--output-format", "stream-json"]);
-    if let Some(m) = cli_mode(&mode, read_only) {
+    if let Some(m) = ctx.cli_mode {
         cmd.args(["--mode", m]);
     }
-    if let Some(sid) = &job.session_id {
+    if let Some(sid) = ctx.session {
         cmd.args(["--conversation", cli_value("la conversación", sid)?]);
     }
-    cmd.current_dir(&job.cwd).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut child = crate::process_tree::spawn(&mut cmd).with_context(|| format!("No se pudo iniciar {}", exe.display()))?;
+    cmd.current_dir(ctx.cwd).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    if run.cancel_requested.load(Ordering::SeqCst) {
+        return Ok(None);
+    }
+    let mut child = crate::process_tree::spawn(&mut cmd).with_context(|| format!("No se pudo iniciar {}", ctx.exe.display()))?;
     studio.analytics_agent(&child);
     let mut stdin = child.stdin.take().ok_or_else(|| anyhow!("Sin stdin"))?;
     let stdout = child.stdout.take().ok_or_else(|| anyhow!("Sin stdout"))?;
@@ -694,36 +1139,34 @@ pub async fn execute(studio: Arc<Studio>, job: RunJob) -> Result<()> {
         if run.cancel_requested.load(Ordering::SeqCst) {
             drop(control);
             let _ = child.kill().await;
-            studio.finish(&run.id, "interrupted");
-            return Ok(());
+            return Ok(None);
         }
         *control = Control::Google { kill: Some(kill_tx) };
     }
 
-    let stderr_tail = Arc::new(parking_lot::Mutex::new(Vec::<String>::new()));
-    {
-        let tail = stderr_tail.clone();
+    // stderr: cola para el diagnóstico y, aparte, las denegaciones (que en headless solo avisan aquí).
+    let stderr_lines = Arc::new(parking_lot::Mutex::new((Vec::<String>::new(), Vec::<String>::new())));
+    let stderr_task = {
+        let lines_out = stderr_lines.clone();
         tauri::async_runtime::spawn(async move {
             let mut lines = BufReader::new(stderr).lines();
             while let Ok(Some(l)) = lines.next_line().await {
-                let mut v = tail.lock();
-                v.push(l);
-                if v.len() > 30 { v.remove(0); }
+                let mut v = lines_out.lock();
+                if denial_text(&l) && v.1.len() < 10 { v.1.push(l.trim().to_owned()); }
+                v.0.push(l);
+                if v.0.len() > 30 { v.0.remove(0); }
             }
-        });
-    }
+        })
+    };
 
-    let prompt = run.raw_prompt.clone().unwrap_or_else(|| plan.prompt.clone());
-    let line = json!({ "event": "user", "message": { "content": prompt } }).to_string();
+    let line = json!({ "event": "user", "message": { "content": ctx.prompt } }).to_string();
     stdin.write_all(line.as_bytes()).await.context("No se pudo escribir en Antigravity CLI")?;
     stdin.write_all(b"\n").await?;
     stdin.flush().await?;
-    studio.context_chosen(&run, native);
-    studio.context_sent(&run);
-    studio.update_insights(&run, json!({
-        "continuity": if native { "resumeRequested" } else { "new" },
-        "permissionProfile": mode, "orchestrator": is_orchestrator(&model).then(|| json!({ "preset": model })),
-    }));
+    if ctx.pass == 0 {
+        studio.context_chosen(run, ctx.session.is_some());
+        studio.context_sent(run);
+    }
 
     // stdin se cierra tras el `result`: con stream-json, `agy` espera otro mensaje hasta entonces.
     let (close_tx, close_rx) = oneshot::channel::<()>();
@@ -734,21 +1177,41 @@ pub async fn execute(studio: Arc<Studio>, job: RunJob) -> Result<()> {
     let reader = {
         let studio = studio.clone();
         let run = run.clone();
+        let (pass, carry) = (ctx.pass, ctx.carry.clone());
         tauri::async_runtime::spawn(async move {
-            let mut parser = StreamParser::default();
+            let mut parser = StreamParser::for_pass(pass);
             let mut close = Some(close_tx);
+            let mut stalled = false;
             let mut lines = super::protocol::Lines::new(stdout);
-            while let Ok(Some(line)) = lines.next_line().await {
+            loop {
+                // Solo con una espera de aprobación en curso se vigila el silencio: el modelo puede
+                // pensar mucho rato, pero nadie responderá a esa espera en headless.
+                let next = if parser.waiting() {
+                    match tokio::time::timeout(WAIT_STALL, lines.next_line()).await {
+                        Ok(next) => next,
+                        Err(_) => {
+                            if let Some(item) = parser.stall() { apply(&studio, &run, Effect::Item(item), parser.prefix(), &carry); }
+                            stalled = true;
+                            if let Control::Google { kill } = &mut *run.control.lock() {
+                                if let Some(k) = kill.take() { let _ = k.send(()); }
+                            }
+                            break;
+                        }
+                    }
+                } else {
+                    lines.next_line().await
+                };
+                let Ok(Some(line)) = next else { break };
                 if run.is_finished() { break; }
                 let Ok(msg) = serde_json::from_str::<Value>(&line) else { continue };
                 for effect in parser.parse(&msg) {
-                    apply(&studio, &run, effect);
+                    apply(&studio, &run, effect, parser.prefix(), &carry);
                 }
                 if parser.got_result {
                     if let Some(tx) = close.take() { let _ = tx.send(()); }
                 }
             }
-            parser.got_result
+            (parser.got_result, stalled, std::mem::take(&mut parser.blocked))
         })
     };
 
@@ -757,24 +1220,32 @@ pub async fn execute(studio: Arc<Studio>, job: RunJob) -> Result<()> {
         _ = kill_rx => { let _ = child.kill().await; }
     }
     let mut reader = reader;
-    let got_result = match tokio::time::timeout(Duration::from_secs(5), &mut reader).await {
-        Ok(result) => result.unwrap_or(false),
-        Err(_) => { reader.abort(); false }
+    let (got_result, stalled, blocked) = match tokio::time::timeout(Duration::from_secs(5), &mut reader).await {
+        Ok(result) => result.unwrap_or((false, false, Vec::new())),
+        Err(_) => { reader.abort(); (false, false, Vec::new()) }
     };
+    // El proceso ya terminó: stderr se vacía enseguida (un nieto que lo herede no puede bloquear el turno).
+    let _ = tokio::time::timeout(Duration::from_secs(2), stderr_task).await;
     *run.control.lock() = Control::None;
-    if run.cancel_requested.load(Ordering::SeqCst) {
-        studio.finish(&run.id, "interrupted");
-    } else if got_result {
-        let failed = run.state.lock().error.is_some();
-        studio.finish(&run.id, if failed { "failed" } else { "done" });
-    } else {
-        let tail = stderr_tail.lock().join("\n");
-        studio.fail(&run.id, &super::provider_diagnostic(&tail, "Antigravity CLI terminó sin devolver un resultado. Revisa la ejecución antes de reintentar."));
-    }
-    Ok(())
+    let (tail, denials) = std::mem::take(&mut *stderr_lines.lock());
+    Ok(Some(PassOutcome { got_result, stalled, blocked, stderr_tail: tail.join("\n"), stderr_denials: denials }))
 }
 
-fn apply(studio: &Arc<Studio>, run: &Arc<Run>, effect: Effect) {
+/// Suma el consumo de las pasadas anteriores del turno (una reanudación tras un permiso es otra
+/// ejecución de la CLI con su propio `result`).
+pub fn accumulate_usage(carry: &Value, usage: &mut Value) {
+    if !carry.is_object() || !usage.is_object() {
+        return;
+    }
+    for key in ["inputTokens", "cachedInputTokens", "cacheWriteInputTokens", "freshInputTokens", "outputTokens", "reasoningTokens", "totalTokens", "durationMs", "turns"] {
+        let (a, b) = (super::insights::number(&carry[key]), super::insights::number(&usage[key]));
+        if let Some(sum) = match (a, b) { (Some(a), Some(b)) => a.checked_add(b), (a, b) => a.or(b) } {
+            usage[key] = json!(sum);
+        }
+    }
+}
+
+fn apply(studio: &Arc<Studio>, run: &Arc<Run>, effect: Effect, prefix: &str, carry: &Value) {
     match effect {
         Effect::Init { session, model, permission_mode } => {
             if let Some(sid) = session { studio.set_session(run, &sid); }
@@ -824,7 +1295,8 @@ fn apply(studio: &Arc<Studio>, run: &Arc<Run>, effect: Effect) {
                 (result["conversation_id"].as_str().filter(|s| !s.is_empty()).map(str::to_owned).or_else(|| st.session_id.clone()),
                  st.resolved_model.clone().unwrap_or_else(|| run.model.clone()))
             };
-            let usage = usage_metrics_for(&result, session.as_deref(), Some(&model), None);
+            let mut usage = usage_metrics_for(&result, session.as_deref(), Some(&model), None);
+            accumulate_usage(carry, &mut usage);
             let ctx = usage["contextTokens"].clone();
             studio.set_usage(run, usage);
             if !ctx.is_null() {
@@ -837,10 +1309,13 @@ fn apply(studio: &Arc<Studio>, run: &Arc<Run>, effect: Effect) {
                 studio.context_confirmed(run);
             }
             // El texto final solo se añade si el stream no emitió deltas (p. ej. un resultado sin pasos).
-            let has_text = run.state.lock().items.iter().any(|i| i["kind"] == "text" && i["text"].as_str().is_some_and(|t| !t.trim().is_empty()));
+            // Por pasada: una reanudación tras un permiso tiene su propio texto final.
+            let has_text = run.state.lock().items.iter().any(|i| i["kind"] == "text"
+                && i["id"].as_str().is_some_and(|id| id.starts_with(prefix))
+                && i["text"].as_str().is_some_and(|t| !t.trim().is_empty()));
             if ok && !has_text {
                 if let Some(text) = result["response"].as_str().filter(|t| !t.trim().is_empty()) {
-                    studio.item(run, json!({ "id": "g-result", "kind": "text", "status": "completed", "text": text }));
+                    studio.item(run, json!({ "id": format!("{prefix}result"), "kind": "text", "status": "completed", "text": text }));
                 }
             }
             if !ok && !run.cancel_requested.load(Ordering::SeqCst) {
@@ -1288,5 +1763,136 @@ mod tests {
         let camel = usage_metrics_for(&json!({"status":"SUCCESS","num_turns":1,"usageMetadata":{"promptTokenCount":900,"candidatesTokenCount":10,"totalTokenCount":910}}), None, None, None);
         assert_eq!(camel["contextTokens"], 900);
         assert_eq!(camel["partial"], false);
+    }
+
+    // ---------- 1.0.30 · Permisos de Google en el sistema de aprobaciones ----------
+
+    fn deny_step(index: i64, tool: &str, input: &str, message: &str) -> Value {
+        line(&format!(r#"{{"event":"step_update","step_update":{{"step_index":{index},"state":"ERROR","step_type":"tool","tool_info":{{"tool_name":"{tool}","tool_input":{input},"error":{{"type":"TOOL_ERROR","message":"{message}"}}}}}}}}"#))
+    }
+
+    #[test]
+    fn politica_con_puertas_abiertas_y_modo_que_las_aprueba() {
+        let deny = |mode: &str, ro: bool, open: &[Gate]| -> Value {
+            serde_json::from_str::<Value>(&session_settings_with(mode, ro, open)).unwrap()
+        };
+        // Sin puertas abiertas, idéntico a la política verificada en la Fase 2B.
+        assert_eq!(session_settings_with("acceptEdits", false, &[]), session_settings("acceptEdits", false));
+        assert_eq!(deny("acceptEdits", false, &[])["allowNonWorkspaceAccess"], false);
+        // Abrir comandos quita solo su regla; MCP sigue denegado y el modo pasa a aprobar.
+        let cmd = deny("acceptEdits", false, &[Gate::Command]);
+        assert_eq!(cmd["permissions"]["deny"], json!(["mcp(*)"]));
+        assert_eq!(cli_mode_with("acceptEdits", false, &[Gate::Command]), Some("auto"));
+        // Solo lectura + escritura: acepta ediciones, pero comandos, MCP y URL siguen cerrados.
+        let write = deny("readOnly", false, &[Gate::Write]);
+        assert_eq!(write["permissions"]["deny"], json!(["command(*)", "mcp(*)", "read_url(*)"]));
+        assert_eq!(cli_mode_with("readOnly", false, &[Gate::Write]), Some("accept-edits"));
+        assert_eq!(cli_mode_with("readOnly", false, &[]), None);
+        // Fuera del proyecto: solo con esa puerta abierta.
+        let ws = deny("auto", false, &[Gate::Workspace]);
+        assert_eq!(ws["allowNonWorkspaceAccess"], true);
+        assert_eq!(ws["permissions"]["deny"], json!([]));
+        assert_eq!(profile_gates("auto", false), vec![Gate::Workspace]);
+        assert_eq!(profile_gates("auto", true), Gate::ALL.to_vec());
+    }
+
+    #[test]
+    fn cada_denegacion_se_clasifica_en_su_puerta() {
+        let mut p = StreamParser::default();
+        p.parse(&deny_step(1, "run_command", r#"{"command_line":"npm test"}"#, "command(*) denied by permission rule"));
+        p.parse(&deny_step(2, "write_to_file", r#"{"file_path":"a.txt","content":"x"}"#, "write_file(*) denied by permission rule"));
+        p.parse(&deny_step(3, "mcp_github_create_issue", r#"{"title":"t"}"#, "mcp(*) denied by permission rule"));
+        p.parse(&deny_step(4, "read_url_content", r#"{"url":"https://example.com"}"#, "read_url(*) denied by permission rule"));
+        p.parse(&deny_step(5, "view_file", r#"{"file_path":"/etc/hosts"}"#, "Access outside the workspace is not allowed"));
+        p.parse(&deny_step(6, "browser_click", r#"{}"#, "Permission denied by administrator policy"));
+        // El mismo paso repetido no duplica la solicitud.
+        p.parse(&deny_step(1, "run_command", r#"{"command_line":"npm test"}"#, "command(*) denied by permission rule"));
+        let gates: Vec<Option<Gate>> = p.blocked.iter().map(|b| b.gate).collect();
+        assert_eq!(gates, vec![Some(Gate::Command), Some(Gate::Write), Some(Gate::Mcp), Some(Gate::Web), Some(Gate::Workspace), None]);
+        assert_eq!(p.blocked[0].item["command"], "npm test");
+        assert_eq!(p.blocked[0].item["status"], "declined");
+        // Un fallo normal de herramienta no es una denegación.
+        let mut q = StreamParser::default();
+        q.parse(&deny_step(1, "run_command", r#"{"command_line":"false"}"#, "exit status 1"));
+        assert!(q.blocked.is_empty());
+    }
+
+    #[test]
+    fn una_espera_de_aprobacion_sin_respuesta_se_corta_como_bloqueo() {
+        let mut p = StreamParser::for_pass(2);
+        let fx = p.parse(&line(r#"{"event":"step_update","step_update":{"step_index":7,"state":"WAITING_FOR_USER_APPROVAL","step_type":"tool","tool_info":{"tool_name":"run_command","tool_input":{"command_line":"rm -rf build"}}}}"#));
+        let Effect::Item(item) = &fx[0] else { panic!() };
+        assert_eq!(item["id"], "g2-7");
+        assert_eq!(item["status"], "running");
+        assert!(p.waiting());
+        let stalled = p.stall().unwrap();
+        assert_eq!(stalled["status"], "declined");
+        assert!(stalled["output"].as_str().unwrap().contains("aprobación"));
+        assert!(!p.waiting());
+        assert_eq!(p.blocked[0].gate, Some(Gate::Command));
+        // Si la CLI sale de la espera por sí misma, deja de vigilarse.
+        let mut q = StreamParser::default();
+        q.parse(&line(r#"{"event":"step_update","step_update":{"step_index":1,"state":"PENDING_REVIEW","step_type":"tool","tool_info":{"tool_name":"run_command","tool_input":{"command_line":"ls"}}}}"#));
+        assert!(q.waiting());
+        q.parse(&line(r#"{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"tool","tool_info":{"tool_name":"run_command","tool_output":"ok"}}}"#));
+        assert!(!q.waiting());
+    }
+
+    #[test]
+    fn solo_se_pide_permiso_para_lo_que_cerro_el_perfil_de_duovra() {
+        let mut p = StreamParser::default();
+        p.parse(&deny_step(1, "run_command", r#"{"command_line":"npm test"}"#, "command(*) denied by permission rule"));
+        p.parse(&deny_step(2, "run_command", r#"{"command_line":"npm run lint"}"#, "command(*) denied by permission rule"));
+        p.parse(&deny_step(3, "write_to_file", r#"{"file_path":"a.txt","content":"x"}"#, "denied by permission rule"));
+        // Perfil «acceptEdits»: la escritura no la cerró Duovra, así que la bloqueó la propia CLI.
+        let closed = profile_gates("acceptEdits", false);
+        let (requests, foreign) = classify_blocked(p.blocked.clone(), &[], &closed);
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].0, Gate::Command);
+        assert_eq!(requests[0].1.len(), 2);
+        assert_eq!(foreign.len(), 1);
+        let info = approval_info(Gate::Command, &requests[0].1, false, true);
+        assert_eq!(info["agent"], "google");
+        assert_eq!(info["kind"], "command");
+        assert_eq!(info["command"], "npm test\nnpm run lint");
+        assert_eq!(info["options"], json!(["accept", "acceptForSession", "decline"]));
+        assert!(info["reason"].as_str().unwrap().contains("ejecutar comandos"));
+        let notice = foreign_notice("g-policy-0", &foreign[0]);
+        assert!(notice["text"].as_str().unwrap().contains("«write_to_file» por su propia política"));
+    }
+
+    #[test]
+    fn las_denegaciones_silenciosas_de_stderr_tambien_se_piden_o_se_explican() {
+        let closed = profile_gates("acceptEdits", false);
+        let stderr = vec!["Tool run_command requires approval; denied in non-interactive mode".to_owned(), "Request denied: unknown capability".to_owned()];
+        let (requests, foreign) = classify_blocked(Vec::new(), &stderr, &closed);
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].0, Gate::Command);
+        let info = approval_info(Gate::Command, &requests[0].1, false, true);
+        assert_eq!(info["input"]["detail"][0], stderr[0]);
+        assert_eq!(foreign.len(), 1);
+        assert!(foreign_notice("x", &foreign[0])["text"].as_str().unwrap().ends_with("Detalle: Request denied: unknown capability"));
+        // Con denegaciones en el stream, stderr no duplica la solicitud.
+        let stream = vec![Blocked { gate: Some(Gate::Mcp), item: json!({ "id": "g-1", "tool": "mcp_x" }), detail: "denied".into() }];
+        let (requests, _) = classify_blocked(stream, &stderr, &closed);
+        assert_eq!(requests.iter().map(|(g, _)| *g).collect::<Vec<_>>(), vec![Gate::Mcp]);
+        assert!(denial_text("permission denied") && !denial_text("--mode plan has no effect with --disable-slash-commands"));
+    }
+
+    #[test]
+    fn cada_pasada_conserva_su_cronologia_y_el_consumo_se_suma() {
+        let mut p = StreamParser::for_pass(1);
+        let fx = p.parse(&line(r#"{"event":"step_update","step_update":{"step_index":0,"state":"ACTIVE","step_type":"agent_response","text_delta":"Hecho"}}"#));
+        assert_eq!(fx[0], Effect::Delta { id: "g1-0".into(), kind: "text", text: "Hecho".into() });
+        let mut usage = json!({ "inputTokens": 900, "outputTokens": 40, "totalTokens": 940, "turns": 1, "contextTokens": 900 });
+        accumulate_usage(&json!({ "inputTokens": 800, "outputTokens": 60, "totalTokens": 860, "turns": 1, "contextTokens": 800, "reasoningTokens": 5 }), &mut usage);
+        assert_eq!(usage["inputTokens"], 1_700);
+        assert_eq!(usage["outputTokens"], 100);
+        assert_eq!(usage["totalTokens"], 1_800);
+        assert_eq!(usage["turns"], 2);
+        assert_eq!(usage["reasoningTokens"], 5);
+        // La ocupación no se suma: es la de la última petición.
+        assert_eq!(usage["contextTokens"], 900);
+        assert!(continuation_prompt(&[Gate::Command, Gate::Web]).contains("running shell commands, reading URLs"));
     }
 }

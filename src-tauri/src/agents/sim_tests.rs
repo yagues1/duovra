@@ -74,7 +74,7 @@ impl Sim {
     pub fn send(&self, agent: &str, text: &str) -> Value {
         let req: SendRequest = serde_json::from_value(json!({
             "conversationId": self.conversation, "agent": agent,
-            "model": if agent == "claude" { "haiku" } else { "gpt-6-luna" },
+            "model": match agent { "claude" => "haiku", "google" => "gemini-4-neon", _ => "gpt-6-luna" },
             "effort": null, "text": text,
         })).unwrap();
         self.studio.send(req).unwrap()
@@ -297,7 +297,7 @@ impl Sim {
     pub(crate) fn request(&self, conversation: &str, agent: &str, text: &str) -> SendRequest {
         serde_json::from_value(json!({
             "conversationId": conversation, "agent": agent,
-            "model": if agent == "claude" { "haiku" } else { "gpt-6-luna" }, "effort": null, "text": text,
+            "model": match agent { "claude" => "haiku", "google" => "gemini-4-neon", _ => "gpt-6-luna" }, "effort": null, "text": text,
         })).unwrap()
     }
 
@@ -827,4 +827,187 @@ createInterface({ input: process.stdin }).on('line', line => {
     assert_eq!(records[2]["threadId"], "existing-thread");
     assert_eq!(records[2]["input"].as_array().unwrap().len(), 1);
     assert_eq!(records[2]["input"][0]["text"], "Contin\u{00fa}a");
+}
+
+
+// ---------- 1.0.30 · Permisos de Google (Antigravity CLI simulada) ----------
+
+/// Simulador de `agy` en stream-json. Cada invocación se registra (argumentos y prompt) en un
+/// archivo junto al lanzador, y el número de invocación (1, 2, …) elige el guion de la prueba.
+pub(crate) const AGY_PRELUDE: &str = r#"
+import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+import { createInterface } from 'node:readline';
+import { fileURLToPath } from 'node:url';
+const out = (o) => process.stdout.write(JSON.stringify(o) + '\n');
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+const prompt = await new Promise((resolve) => createInterface({ input: process.stdin }).once('line', resolve));
+const log = fileURLToPath(new URL('./agy-invocations.ndjson', import.meta.url));
+const n = (existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean).length : 0) + 1;
+appendFileSync(log, JSON.stringify({ n, argv: process.argv.slice(2), prompt: JSON.parse(prompt).message.content }) + '\n');
+const init = (cid) => out({ event: 'init', conversation_id: cid, init: { model: 'gemini-4-neon', permission_mode: 'request-review' } });
+const text = (i, t) => { out({ event: 'step_update', step_update: { step_index: i, state: 'ACTIVE', step_type: 'agent_response', text_delta: t } });
+  out({ event: 'step_update', step_update: { step_index: i, state: 'DONE', step_type: 'agent_response' } }); };
+const denyCmd = (i, cmd) => out({ event: 'step_update', step_update: { step_index: i, state: 'ERROR', step_type: 'tool',
+  tool_info: { tool_name: 'run_command', tool_input: { command_line: cmd }, error: { type: 'TOOL_ERROR', message: 'command(*) denied by permission rule' } } } });
+const okCmd = (i, cmd) => out({ event: 'step_update', step_update: { step_index: i, state: 'DONE', step_type: 'tool',
+  tool_info: { tool_name: 'run_command', tool_input: { command_line: cmd }, tool_output: 'ok', exit_code: 0 } } });
+const result = (cid, input, output) => out({ event: 'result', result: { conversation_id: cid, status: 'SUCCESS', num_turns: 1,
+  usage: { input_tokens: input, output_tokens: output, total_tokens: input + output } } });
+"#;
+
+impl Sim {
+    fn agy(&self, script: &str) -> PathBuf {
+        self.agent("google", &format!("{AGY_PRELUDE}{script}"));
+        self.marker("agy-invocations.ndjson")
+    }
+}
+
+fn invocations(log: &std::path::Path) -> Vec<Value> {
+    std::fs::read_to_string(log).unwrap_or_default().lines().filter_map(|l| serde_json::from_str(l).ok()).collect()
+}
+
+fn arg_after<'a>(inv: &'a Value, flag: &str) -> Option<&'a str> {
+    let argv = inv["argv"].as_array()?;
+    let i = argv.iter().position(|a| a == flag)?;
+    argv.get(i + 1)?.as_str()
+}
+
+fn deny_rules(inv: &Value) -> Value {
+    serde_json::from_str::<Value>(arg_after(inv, "--settings").unwrap()).unwrap()["permissions"]["deny"].clone()
+}
+
+fn item_texts(m: &crate::db::Message) -> Vec<String> {
+    m.items.as_array().map(|a| a.iter().filter_map(|i| i["text"].as_str().map(str::to_owned)).collect()).unwrap_or_default()
+}
+
+fn pending_approvals(s: &Sim) -> Vec<String> {
+    s.studio.approvals.lock().keys().cloned().collect()
+}
+
+#[tokio::test]
+async fn google_pide_permiso_para_lo_bloqueado_y_reanuda_la_misma_conversacion() {
+    let sim = Sim::new("1030-agy-accept");
+    let log = sim.agy(r#"
+if (n === 1) { init('agy-1'); denyCmd(1, 'npm test'); text(2, 'No puedo ejecutar npm test: la política lo deniega.'); result('agy-1', 1000, 50); }
+else { init('agy-1'); okCmd(1, 'npm test'); text(2, 'Pruebas en verde.'); result('agy-1', 1200, 30); }
+"#);
+    let started = sim.send("google", "ejecuta las pruebas");
+    let msg_id = started["assistantMessage"]["id"].as_str().unwrap().to_owned();
+    let approval = sim.until("solicitud de permiso", Duration::from_secs(20), |s| pending_approvals(s).into_iter().next()).await;
+    // El turno sigue abierto mientras espera la decisión del usuario.
+    assert_eq!(sim.message(&msg_id).status, "running");
+    assert_eq!(invocations(&log).len(), 1);
+    sim.studio.respond_approval(&approval, "accept").await.unwrap();
+    let done = sim.finished(&msg_id).await;
+    assert_eq!(done.status, "done", "{:?}", done.error);
+    let calls = invocations(&log);
+    assert_eq!(calls.len(), 2);
+    assert_eq!(arg_after(&calls[0], "--conversation"), None);
+    assert_eq!(deny_rules(&calls[0]), json!(["command(*)", "mcp(*)"]));
+    assert_eq!(arg_after(&calls[0], "--mode"), Some("accept-edits"));
+    // Reanudación: misma conversación nativa, comandos permitidos y MCP todavía denegado.
+    assert_eq!(arg_after(&calls[1], "--conversation"), Some("agy-1"));
+    assert_eq!(deny_rules(&calls[1]), json!(["mcp(*)"]));
+    assert_eq!(arg_after(&calls[1], "--mode"), Some("auto"));
+    assert!(calls[1]["prompt"].as_str().unwrap().contains("running shell commands"));
+    let items = done.items.as_array().unwrap();
+    let ids: Vec<&str> = items.iter().filter_map(|i| i["id"].as_str()).collect();
+    assert!(ids.contains(&"g-1") && ids.contains(&"g1-1") && ids.contains(&"g1-2"), "{ids:?}");
+    assert_eq!(items.iter().find(|i| i["id"] == "g-1").unwrap()["status"], "declined");
+    assert!(item_texts(&done).iter().any(|t| t == "Duovra reanuda la tarea de Antigravity con permiso para ejecutar comandos."));
+    // Consumo de las dos ejecuciones de la CLI.
+    let usage = done.usage.clone();
+    assert_eq!(usage["outputTokens"], 80);
+    assert_eq!(usage["inputTokens"], 2_200);
+}
+
+#[tokio::test]
+async fn google_rechazar_el_permiso_cierra_el_turno_con_un_aviso_claro() {
+    let sim = Sim::new("1030-agy-decline");
+    let log = sim.agy(r#"init('agy-2'); denyCmd(1, 'rm -rf dist'); text(2, 'Necesito permiso.'); result('agy-2', 800, 20);"#);
+    let started = sim.send("google", "limpia");
+    let msg_id = started["assistantMessage"]["id"].as_str().unwrap().to_owned();
+    let approval = sim.until("solicitud de permiso", Duration::from_secs(20), |s| pending_approvals(s).into_iter().next()).await;
+    // «En esta sesión» se ofrece porque la conversación nativa es conocida.
+    assert!(sim.studio.approvals.lock()[&approval].allows("acceptForSession"));
+    sim.studio.respond_approval(&approval, "decline").await.unwrap();
+    let done = sim.finished(&msg_id).await;
+    assert_eq!(done.status, "done");
+    assert_eq!(invocations(&log).len(), 1, "un rechazo no relanza la CLI");
+    assert!(item_texts(&done).iter().any(|t| t == "Rechazaste el permiso para ejecutar comandos: Antigravity terminó el turno sin hacerlo."));
+}
+
+#[tokio::test]
+async fn google_permiso_en_esta_sesion_se_aplica_al_turno_siguiente_sin_preguntar() {
+    let sim = Sim::new("1030-agy-session");
+    let log = sim.agy(r#"
+if (n === 1) { init('agy-3'); denyCmd(1, 'cargo build'); result('agy-3', 500, 10); }
+else { init('agy-3'); okCmd(1, 'cargo build'); text(2, 'Compilado.'); result('agy-3', 600, 10); }
+"#);
+    let first = sim.send("google", "compila");
+    let first_id = first["assistantMessage"]["id"].as_str().unwrap().to_owned();
+    let approval = sim.until("solicitud de permiso", Duration::from_secs(20), |s| pending_approvals(s).into_iter().next()).await;
+    sim.studio.respond_approval(&approval, "acceptForSession").await.unwrap();
+    assert_eq!(sim.finished(&first_id).await.status, "done");
+    let second = sim.send("google", "compila otra vez");
+    let second_id = second["assistantMessage"]["id"].as_str().unwrap().to_owned();
+    let done = sim.finished(&second_id).await;
+    assert_eq!(done.status, "done");
+    assert!(pending_approvals(&sim).is_empty());
+    let calls = invocations(&log);
+    assert_eq!(calls.len(), 3);
+    assert_eq!(arg_after(&calls[2], "--conversation"), Some("agy-3"));
+    assert_eq!(deny_rules(&calls[2]), json!(["mcp(*)"]));
+    assert!(item_texts(&done).iter().any(|t| t == "Duovra permite ejecutar comandos sin volver a preguntar: ya lo aprobaste en esta sesión."));
+}
+
+#[tokio::test]
+async fn google_cancelar_con_un_permiso_pendiente_cierra_el_turno_y_la_solicitud() {
+    let sim = Sim::new("1030-agy-cancel");
+    let log = sim.agy(r#"init('agy-4'); denyCmd(1, 'make'); result('agy-4', 100, 5);"#);
+    let started = sim.send("google", "make");
+    let msg_id = started["assistantMessage"]["id"].as_str().unwrap().to_owned();
+    let run_id = started["runId"].as_str().unwrap().to_owned();
+    sim.until("solicitud de permiso", Duration::from_secs(20), |s| pending_approvals(s).into_iter().next()).await;
+    sim.studio.cancel(&run_id).await.unwrap();
+    let done = sim.finished(&msg_id).await;
+    assert_eq!(done.status, "cancelled");
+    assert!(pending_approvals(&sim).is_empty());
+    assert_eq!(invocations(&log).len(), 1);
+}
+
+#[tokio::test]
+async fn google_una_espera_de_aprobacion_sin_salida_no_cuelga_el_turno() {
+    let sim = Sim::new("1030-agy-stall");
+    let log = sim.agy(r#"
+init('agy-5');
+out({ event: 'step_update', step_update: { step_index: 1, state: 'WAITING_FOR_USER_APPROVAL', step_type: 'tool',
+  tool_info: { tool_name: 'run_command', tool_input: { command_line: 'npm publish' } } } });
+await sleep(30000);
+"#);
+    let started = sim.send("google", "publica");
+    let msg_id = started["assistantMessage"]["id"].as_str().unwrap().to_owned();
+    let approval = sim.until("solicitud tras la espera", Duration::from_secs(20), |s| pending_approvals(s).into_iter().next()).await;
+    sim.studio.respond_approval(&approval, "decline").await.unwrap();
+    let done = sim.finished(&msg_id).await;
+    assert_eq!(done.status, "done");
+    assert_eq!(invocations(&log).len(), 1);
+    let item = done.items.as_array().unwrap().iter().find(|i| i["id"] == "g-1").cloned().unwrap();
+    assert_eq!(item["status"], "declined");
+    assert!(item["output"].as_str().unwrap().contains("esperaba una aprobación"));
+}
+
+#[tokio::test]
+async fn google_una_denegacion_que_solo_avisa_por_stderr_tambien_llega_al_usuario() {
+    let sim = Sim::new("1030-agy-stderr");
+    sim.agy(r#"
+init('agy-6');
+process.stderr.write('Tool run_command requires approval; denied in non-interactive mode\n');
+text(1, 'No pude terminar.'); result('agy-6', 300, 10);
+"#);
+    let started = sim.send("google", "despliega");
+    let msg_id = started["assistantMessage"]["id"].as_str().unwrap().to_owned();
+    let approval = sim.until("solicitud por stderr", Duration::from_secs(20), |s| pending_approvals(s).into_iter().next()).await;
+    sim.studio.respond_approval(&approval, "decline").await.unwrap();
+    assert_eq!(sim.finished(&msg_id).await.status, "done");
 }

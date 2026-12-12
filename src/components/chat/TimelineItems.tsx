@@ -35,6 +35,7 @@ import { RevealStep } from '../../lib/conversationFind';
 import { TurnAgent } from '../../lib/turnAgent';
 import { openFileTab, Markdown } from './Markdown';
 import { tr, useTr } from '../../i18n';
+import { trBackend } from '../../i18n/backend';
 
 export { changeLines } from '../../lib/changes';
 
@@ -382,7 +383,7 @@ export const TimelineEntry = memo(function TimelineEntry({ item, live = false }:
         </Step>
       );
     case 'notice':
-      return <Step icon={<Info size={13} />} title={<span className="muted">{item.text}</span>} status="completed" />;
+      return <Step icon={<Info size={13} />} title={<span className="muted">{item.text ? trBackend(item.text) : item.text}</span>} status="completed" />;
     case 'tool': {
       const { title, path, icon } = toolSummary(item);
       const result = asText(item.result);

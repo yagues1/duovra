@@ -85,6 +85,27 @@ Catálogos y capacidades de ambos agentes pasan por un registro único con cach�
 versión y cuenta, datos desactualizados explícitos y sin consultas con coste. Detalle, fuentes de
 detección y tabla real de compatibilidad: [agent-capabilities.md](agent-capabilities.md).
 
+## Google (Antigravity CLI): permisos en headless (1.0.30)
+
+`agy` en stream-json no tiene canal de aprobación verificado: lo que su política no permite lo deniega
+**en silencio** (paso `ERROR` con `TOOL_ERROR`, o solo un aviso por stderr, y sale con 0). Duovra fija la
+política del turno (`--settings` con reglas `deny` por perfil y `allowNonWorkspaceAccess: false`) y, desde
+1.0.30, ninguna denegación se queda sin respuesta:
+
+- **Puertas.** Escritura (`write_file(*)`), comandos (`command(*)`), MCP (`mcp(*)`), URL (`read_url(*)`) y
+  acceso fuera del proyecto. Solo se pide permiso para las que cerró el perfil de Duovra.
+- **Solicitud.** Al terminar la ejecución, cada puerta bloqueada genera una solicitud del sistema de
+  aprobaciones común (permitir una vez, en esta sesión, rechazar). El turno sigue abierto y cancelable
+  mientras espera; no hay plazo.
+- **Reanudación.** Si se permite, Duovra relanza `agy --conversation <id>` en el mismo turno con esa puerta
+  abierta (y `--mode auto` si hace falta para que `request-review` no vuelva a denegarla) y una petición de
+  continuación. Como máximo 3 reanudaciones; el consumo de las ejecuciones se suma.
+- **Sin solución desde Duovra.** Lo que deniega la propia CLI, las esperas de aprobación que no avanzan
+  (se cortan a los 12 s) y las denegaciones que solo aparecen en stderr se explican en la cronología.
+- **Sin verificar con el binario real:** que `--mode auto` respete las reglas `deny` restantes y los estados
+  de espera de aprobación (se leen de forma tolerante). Pruebas: `google::tests` y `sim_tests::google_*`
+  con una CLI simulada.
+
 ## Cuentas
 
 Una «cuenta» es un directorio de configuración de la CLI: `CODEX_HOME` para Codex y `CLAUDE_CONFIG_DIR` para Claude Code. La elegida se pasa como variable de entorno al lanzar la CLI; el inicio de sesión lo hace siempre la CLI oficial. SQLite solo guarda la etiqueta y la ruta.
