@@ -25,7 +25,6 @@ export function RefreshButton({ onClick, label }: { onClick: () => void; label: 
 }
 
 
-export { WorkspaceFiles } from './WorkspaceFiles';
 
 export type GitViewResult = { data?: GitStatus; error?: string; pending: boolean; untrackedPending?: boolean; untrackedError?: string; untrackedLimited?: boolean; reconciling?: boolean; reconciliationError?: string | boolean; retryTracked?: () => void; retryUntracked?: () => void };
 
@@ -52,4 +51,3 @@ export function gitBadge(result: GitViewResult): { count: number; limited: boole
   return { count: gitGroups(result.data.entries).tracked, limited: result.data.limited || !!result.reconciliationError };
 }
 
-export { WorkspaceGit } from './WorkspaceGit';

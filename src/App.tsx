@@ -10,31 +10,32 @@ import { Sidebar } from './components/sidebar/Sidebar';
 import { Dock } from './components/shell/Dock';
 import { RightPanel } from './components/panel/RightPanel';
 import { ChatView } from './components/chat/ChatView';
-import { ProjectsView } from './components/projects/ProjectsView';
-import { StatsView } from './components/stats/StatsView';
 import { NewsPage } from './components/distribution/Distribution';
 import { DialogHost } from './components/ui/Dialog';
-import { WorktreeDialogHost } from './components/worktrees/WorktreeDialogs';
+import { WorktreeDialogHost } from './components/worktrees/WorktreeDialogHost';
 import { MessageMenuHost } from './components/context/MessageMenu';
 import { SessionDialogHost } from './components/sessions/SessionDialogHost';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { Intro } from './components/shell/Intro';
 import { DistributionProvider } from './components/distribution/Distribution';
-import { CommandPalette } from './components/ui/CommandPalette';
 import { actions, actionAvailable, PALETTE_ID, runAction, shortcutBindings, usesShortcut } from './lib/actions';
 import { SPRING } from './lib/motion';
 import { tr, useLocale } from './i18n';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { handleWindowClose, reportCloseError, requestWindowClose } from './state/windowClose';
 import { listen } from '@tauri-apps/api/event';
-import { initTelemetry, recordTelemetryFeature, recordTelemetryLanguage, telemetryCollecting, useTelemetryStatus } from './lib/telemetry';
-import { TelemetryNotice } from './components/settings/TelemetryPrivacy';
+import { initTelemetry, recordTelemetryFeature, recordTelemetryLanguage, telemetryCollecting, useTelemetryNoticeVisible, useTelemetryStatus } from './lib/telemetry';
 import { useActivityCenter } from './state/activityCenter';
 import { ActivityCenterHost } from './components/activity/ActivityCenter';
 import { AttentionBadge } from './hooks/useAttentionBadge';
 
 const viewName = (view: View) => (view === 'chat' ? tr('la conversación') : view === 'news' ? tr('Novedades') : view === 'stats' ? tr('Estadísticas') : tr('Proyectos y conversaciones'));
 const SettingsDialog = lazy(() => import('./components/settings/SettingsView').then((m) => ({ default: m.SettingsDialog })));
+// Vistas y avisos secundarios (1.0.30): fuera del chunk principal, se cargan al abrirlos.
+const ProjectsView = lazy(() => import('./components/projects/ProjectsView').then((m) => ({ default: m.ProjectsView })));
+const StatsView = lazy(() => import('./components/stats/StatsView').then((m) => ({ default: m.StatsView })));
+const CommandPalette = lazy(() => import('./components/ui/CommandPalette').then((m) => ({ default: m.CommandPalette })));
+const TelemetryNotice = lazy(() => import('./components/settings/TelemetryPrivacy').then((m) => ({ default: m.TelemetryNotice })));
 
 
 export default function App() {
@@ -180,9 +181,11 @@ export default function App() {
                     >
                       <ErrorBoundary area={viewName(view)} resetKey={view}>
                         {view === 'chat' && <ChatView intensity={effective} />}
-                        {view === 'projects' && <ProjectsView />}
-                        {view === 'news' && <NewsPage />}
-                        {view === 'stats' && <StatsView />}
+                        <Suspense fallback={null}>
+                          {view === 'projects' && <ProjectsView />}
+                          {view === 'news' && <NewsPage />}
+                          {view === 'stats' && <StatsView />}
+                        </Suspense>
                       </ErrorBoundary>
                     </motion.div>
                   </AnimatePresence>
@@ -206,11 +209,11 @@ export default function App() {
         <WorktreeDialogHost />
         {ready && <MessageMenuHost />}
         {ready && <SessionDialogHost />}
-        {ready && palette && <CommandPalette close={() => setPalette(false)} />}
+        {ready && palette && <Suspense fallback={null}><CommandPalette close={() => setPalette(false)} /></Suspense>}
         {ready && <ActivityCenterHost />}
         {ready && <AttentionBadge />}
         <Intro reduced={effective === 'reduced'} />
-        {ready && !bootError && <TelemetryNotice />}
+        {ready && !bootError && <TelemetryNoticeHost />}
       </div>
       </DistributionProvider>
     </MotionConfig>
@@ -274,4 +277,10 @@ function Toasts() {
       </AnimatePresence>
     </div>
   );
+}
+
+/** El aviso de telemetría solo se descarga cuando hay que mostrarlo. */
+function TelemetryNoticeHost() {
+  const visible = useTelemetryNoticeVisible();
+  return visible ? <Suspense fallback={null}><TelemetryNotice /></Suspense> : null;
 }

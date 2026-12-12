@@ -2,6 +2,8 @@ import { create } from 'zustand';
 import { codexWindows, completeCodexReading, mergeCodexWindows, olderCodexCycle, type QuotaWindowView } from '../lib/quota';
 import { api, errorText } from '../lib/ipc';
 import type { AgentId } from '../lib/types';
+// Import circular (store ↔ quota): ambos módulos solo se usan dentro de funciones, nunca al evaluarse.
+import { useStore } from './store';
 
 export const QUOTA_TIMEOUT_MS = 5000;
 /** `agy` puede tardar hasta 20 s por variante (1.0.24); el backend limita y serializa sus procesos. */
@@ -125,9 +127,7 @@ export const useQuota = create<QuotaStore>((set, get) => ({
         if (manual) await new Promise((resolve) => setTimeout(resolve, Math.max(0, MIN_SPIN_MS - (Date.now() - started))));
         set({ google: { data, error: null, loading: false } });
         if (data && typeof data === 'object') {
-          void import('./store').then(({ useStore }) => {
-            useStore.setState((st) => ({ settings: { ...st.settings, 'quota.google': data } }));
-          });
+          useStore.setState((st) => ({ settings: { ...st.settings, 'quota.google': data } }));
         }
         return true;
       } catch (e) {
@@ -146,7 +146,6 @@ export const useQuota = create<QuotaStore>((set, get) => ({
   },
   claude: { accountId: null, loading: false, status: null, epoch: 0 },
   async refreshClaude(manual = false) {
-    const { useStore } = await import('./store');
     const accountId = (useStore.getState().settings['accounts.active.claude'] as string | null) || null;
     if (get().claude.loading) {
       if (get().claude.accountId === accountId) return true;
@@ -232,7 +231,6 @@ export const useQuota = create<QuotaStore>((set, get) => ({
     set((s) => ({ codex: accountView(accountId, s.codex.generation + 1) }));
   },
   async refreshAll(manual = false, timeoutMs = QUOTA_TIMEOUT_MS) {
-    const { useStore } = await import('./store');
     const settings = useStore.getState().settings;
     const codexAccount = (settings['accounts.active.codex'] as string | null | undefined) || null;
     try {
@@ -273,7 +271,6 @@ export const useQuota = create<QuotaStore>((set, get) => ({
     lastAutoRefreshAt.set(agent, now);
     if (agent === 'claude') return get().refreshClaude(manual);
     if (agent === 'google') return get().refreshGoogle(manual);
-    const { useStore } = await import('./store');
     const codexAccount = (useStore.getState().settings['accounts.active.codex'] as string | null | undefined) || null;
     return get().refreshCodex(codexAccount, { silent: !manual });
   },

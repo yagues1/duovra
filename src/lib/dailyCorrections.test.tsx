@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { parseFragment, type DefaultTreeAdapterTypes } from 'parse5';
 import { Markdown } from '../components/chat/Markdown';
-import { WorkspaceGit } from '../components/panel/WorkspaceViews';
+import { WorkspaceGit } from '../components/panel/WorkspaceGit';
 import { normalizeTelemetryStatus, telemetryStateLabel } from './telemetry';
 import { claudeWindows, summarize, quotaReadingLabel } from './quota';
 import { setLocale } from '../i18n';
