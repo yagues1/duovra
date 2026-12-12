@@ -155,13 +155,17 @@ pub fn native_window(history: &[Message], agent: &str, session: Option<&Provider
         }
     };
     let finished = m.completed_at.unwrap_or(m.created_at);
+    // 1.0.30: una ocupación que el proveedor no dio exacta (cota inferior de Google) se marca como tal.
+    let estimate_of = |msg: &Message| msg.usage["contextEstimate"].as_str().map(str::to_owned);
+    let mut estimate: Option<String> = None;
     let (tokens, source, updated) = match compacted_at {
         // Tras una compactación posterior al último turno, solo vale lo que comunicó el proveedor al compactar.
         Some(at) if at > finished => (compaction["postTokens"].as_i64(), "compaction", at),
         _ => {
             if let Some(t) = message_context_tokens(m) {
+                estimate = estimate_of(m);
                 (Some(t), "provider", finished)
-            } else if let Some((t, ts)) = history
+            } else if let Some((t, ts, est)) = history
                 .iter()
                 .rev()
                 .filter(|h| {
@@ -171,8 +175,9 @@ pub fn native_window(history: &[Message], agent: &str, session: Option<&Provider
                         && h.usage["sessionId"].as_str() == Some(session.session_id.as_str())
                         && compacted_at.is_none_or(|at| h.completed_at.unwrap_or(h.created_at) > at)
                 })
-                .find_map(|h| message_context_tokens(h).map(|t| (t, h.completed_at.unwrap_or(h.created_at))))
+                .find_map(|h| message_context_tokens(h).map(|t| (t, h.completed_at.unwrap_or(h.created_at), estimate_of(h))))
             {
+                estimate = est;
                 (Some(t), "provider", ts)
             } else {
                 (None, "provider", finished)
@@ -181,7 +186,7 @@ pub fn native_window(history: &[Message], agent: &str, session: Option<&Provider
     };
     (
         NativeWindow { context_window: window, context_tokens: tokens, max_output },
-        json!({ "model": m.model, "updatedAt": updated, "source": if tokens.is_some() { source } else { "none" } }),
+        json!({ "model": m.model, "updatedAt": updated, "source": if tokens.is_some() { source } else { "none" }, "estimate": estimate }),
     )
 }
 
@@ -401,7 +406,12 @@ impl Studio {
     // ---------- Compactación nativa ----------
 
     /// Una compactación observada durante un turno (automática del proveedor).
+    ///
+    /// 1.0.30: abre una época nueva del medidor (`Run::compaction_epoch`) con independencia del ajuste
+    /// de reenvío, publica en el acto la ocupación posterior que comunicó el proveedor (`postTokens`;
+    /// desconocida si no la dio) y avisa a la interfaz con un evento `compaction` completado.
     pub fn native_compacted(&self, run: &Run, detail: Value) {
+        if run.is_finished() { return; }
         let Some(sid) = run.state.lock().session_id.clone() else { return };
         let mut c = detail;
         c["state"] = json!("completed");
@@ -411,6 +421,18 @@ impl Studio {
             run.delivery.lock().compacted = true;
             self.invalidate_deliveries(&run.conversation_id, &run.agent, &sid, run.account_id.as_deref());
         }
+        run.compaction_epoch.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let post = c["postTokens"].as_i64().filter(|n| *n > 0);
+        let mut usage = {
+            let state = run.state.lock();
+            if state.usage.is_object() { state.usage.clone() } else { json!({ "source": run.agent }) }
+        };
+        usage["contextTokens"] = post.map_or(Value::Null, |n| json!(n));
+        self.set_usage(run, usage);
+        self.emit(json!({
+            "type": "compaction", "conversationId": run.conversation_id, "agent": run.agent,
+            "state": "completed", "detail": c, "runId": run.id,
+        }));
     }
 
     /// Avanza el estado de una compactación en curso (nunca retrocede).
@@ -548,6 +570,7 @@ impl Studio {
                 "contextWindow": window.context_window,
                 "percent": percent,
                 "source": meta["source"],
+                "estimate": meta["estimate"],
                 "updatedAt": meta["updatedAt"],
                 "compaction": session.as_ref().map(|s| s.native_context["compaction"].clone()).unwrap_or(Value::Null),
                 "uncertain": session.as_ref().is_some_and(|s| s.uncertain_seq.is_some()),

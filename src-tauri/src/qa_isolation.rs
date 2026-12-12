@@ -20,7 +20,8 @@ pub struct Session {
     resume: bool,
     /// Argumentos WebView2 acreditados; se aplican mediante la API del entorno (DUO-AUD-0047).
     pub browser_args: String,
-    /// Puerto loopback del puente CDP de QA (DUO-AUD-0047).
+    /// Puerto loopback del puente CDP de QA (DUO-AUD-0047). Solo lo lee el puente de la compilación QA.
+    #[cfg_attr(not(feature = "qa-isolation"), allow(dead_code))]
     pub bridge_port: u16,
 }
 
@@ -147,6 +148,7 @@ pub fn prepare(config: &tauri::utils::config::Config) -> Result<()> {
 }
 
 /// Reutiliza la autorización por descriptor de Workspace, incluidos hardlinks NTFS exteriores.
+#[cfg(any(feature = "qa-isolation", all(test, windows)))]
 fn validate_resume_files(root: &Path) -> Result<()> {
     for relative in ["qa-owner.json","data/studio.sqlite3","data/studio.sqlite3-wal","data/studio.sqlite3-shm"] {
         if root.join(relative).try_exists()? {

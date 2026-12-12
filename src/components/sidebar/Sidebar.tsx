@@ -18,7 +18,7 @@ import { turnPhase, TURN_LABEL } from '../../lib/activity';
 import { SPRING } from '../../lib/motion';
 import { tr } from '../../i18n';
 import type { Worktree } from '../../lib/worktrees';
-import { openWorktreeDialog } from '../worktrees/WorktreeDialogs';
+import { openWorktreeDialog } from '../worktrees/WorktreeDialogHost';
 import { copyWorktreePath, prepareIntegrationFlow, renameWorktreeFlow, repairWorktreeFlow, reviewWithOtherAgentFlow } from '../worktrees/worktreeActions';
 import { openSessionDialog } from '../sessions/SessionDialogHost';
 import { openOriginal, setArchived, setPinned } from '../sessions/sessionActions';

@@ -245,7 +245,8 @@ function ApprovalCard({ a, conversationId }: { a: Approval; conversationId: stri
         : info.kind === 'permissions'
           ? tr('pide permisos adicionales')
           : tr('quiere usar {tool}', { tool: info.tool ?? tr('una herramienta') });
-  const reason = typeof info.reason === 'string' ? info.reason : info.reason ? JSON.stringify(info.reason) : null;
+  // Los motivos de Duovra (Google, 1.0.30) llegan en español desde el backend; los del proveedor, tal cual.
+  const reason = typeof info.reason === 'string' ? trBackend(info.reason) : info.reason ? JSON.stringify(info.reason) : null;
   return (
     <motion.div
       className="approval"

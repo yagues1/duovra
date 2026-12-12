@@ -1,5 +1,7 @@
 //! Geometría de restauración dentro del área útil; la primera presentación ya está maximizada.
-use tauri::{PhysicalSize, WebviewWindow};
+#[cfg(windows)]
+use tauri::PhysicalSize;
+use tauri::WebviewWindow;
 
 #[cfg(windows)]
 mod native {
@@ -47,6 +49,7 @@ mod native {
     }
 }
 
+#[cfg(any(windows, test))]
 fn restored(work: (i32,i32,u32,u32), scale: f64, frame: (u32,u32)) -> (u32,u32,i32,i32) {
     let scale = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
     let margin=(16.0*scale).round() as u32;

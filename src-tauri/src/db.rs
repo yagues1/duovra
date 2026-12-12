@@ -523,6 +523,7 @@ impl Db {
         Ok(())
     }
 
+    #[cfg(test)]
     pub fn open_memory() -> Result<Self> {
         let mut conn = Connection::open_in_memory()?;
         init_schema(&mut conn)?;

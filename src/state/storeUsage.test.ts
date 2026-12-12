@@ -29,6 +29,39 @@ describe('mergeRunUsage y medidor de contexto en streaming', () => {
     expect(compacted?.contextTokens).toBe(14_200);
   });
 
+  it('una compactación del proveedor abre una época nueva en la que el medidor puede bajar', () => {
+    const before = { source: 'claude' as const, contextTokens: 182_001, contextWindow: 200_000 };
+    // Época 1: el backend aplica los tokens posteriores a la compactación.
+    const after = mergeRunUsage(before, { source: 'claude', contextTokens: 13_186, compactionEpoch: 1 });
+    expect(after?.contextTokens).toBe(13_186);
+    expect(after?.compactionEpoch).toBe(1);
+    expect(after?.contextWindow).toBe(200_000);
+    // Dentro de la misma época vuelve la protección contra bajadas intermedias.
+    const tiny = mergeRunUsage(after, { source: 'claude', contextTokens: 900, compactionEpoch: 1 });
+    expect(tiny?.contextTokens).toBe(13_186);
+    // Un evento tardío sin época no reabre la anterior ni recupera el valor previo a compactar.
+    const late = mergeRunUsage(tiny, { source: 'claude', contextTokens: 13_402 });
+    expect(late?.contextTokens).toBe(13_402);
+    expect(late?.compactionEpoch).toBe(1);
+  });
+
+  it('una época nueva sin tokens conocidos deja el medidor vacío en vez del valor anterior', () => {
+    const prev = { source: 'codex' as const, contextTokens: 240_000, contextWindow: 258_000, compactionEpoch: 1 };
+    const compacted = mergeRunUsage(prev, { source: 'codex', contextTokens: null, compactionEpoch: 2 });
+    expect(compacted?.contextTokens ?? null).toBeNull();
+    expect(compacted?.contextWindow).toBe(258_000);
+  });
+
+  it('mantiene la marca de cota inferior mientras no llega un valor mayor', () => {
+    const prev = { source: 'google' as const, contextTokens: 300_000, contextWindow: 1_000_000, contextEstimate: 'lowerBound' as const };
+    const same = mergeRunUsage(prev, { source: 'google', contextTokens: 120_000 });
+    expect(same?.contextTokens).toBe(300_000);
+    expect(same?.contextEstimate).toBe('lowerBound');
+    const exact = mergeRunUsage(same, { source: 'google', contextTokens: 320_000, contextEstimate: null });
+    expect(exact?.contextTokens).toBe(320_000);
+    expect(exact?.contextEstimate ?? null).toBeNull();
+  });
+
   it('maneja eventos usage del run sin degradar el medidor en vivo', () => {
     useStore.setState({
       conversations: [

@@ -11,9 +11,11 @@ use anyhow::{anyhow, Result};
 use serde_json::Value;
 use tauri::Webview;
 
+#[cfg(any(windows, test))]
 type Registration = std::result::Result<(), String>;
 
 // El despacho al hilo UI no certifica que COM haya instalado los manejadores.
+#[cfg(any(windows, test))]
 async fn registration_result(rx: tokio::sync::oneshot::Receiver<Registration>, timeout: std::time::Duration) -> Result<()> {
     tokio::time::timeout(timeout, rx)
         .await

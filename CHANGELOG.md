@@ -2,6 +2,24 @@
 
 All notable changes to Duovra are documented here. Older entries keep their original language.
 
+## 1.0.30
+
+**Context, Permissions & Performance**
+
+### Español
+
+- **Medición precisa del contexto en Claude y Google.** El medidor de contexto sigue las épocas de compactación: solo baja tras una compactación real del proveedor dentro del turno, y en Claude el nuevo tamaño se aplica al instante. En Google se lee `usageMetadata` en camelCase, la caché y el razonamiento se cuentan sin duplicarse y la ocupación se calcula por paso en los turnos de varias llamadas; cuando el proveedor solo da el total del turno, la cifra se marca como cota inferior (≥). Los avisos llegan en tiempo real al cruzar el 80 % y el 90 % y se rearman tras compactar. En Google, que no tiene compactación integrada, ya no se ofrece un botón que siempre fallaba: el aviso propone continuar en una conversación nueva.
+- **Aprobaciones de permisos en Google.** Antes, cuando la CLI de Google denegaba una operación sin preguntar, el turno terminaba como completado en silencio. Ahora las operaciones bloqueadas (escritura, comandos, MCP, URL y archivos fuera del proyecto) se clasifican y abren en la app la misma tarjeta de permiso que el resto de agentes: una vez, en esta sesión o rechazar. Al aprobar, la conversación se reanuda con ese permiso. Un vigilante corta a los 12 s las esperas de aprobación que no avanzan, y lo que bloquea la propia CLI se explica siempre con un aviso accionable, en español e inglés.
+- **Auditoría de estabilidad.** Los bloques internos como `<system>` o `<context>` ya no se cuelan en el título automático de la conversación cuando van después de una etiqueta con un nombre parecido. La compilación de Rust queda sin avisos en los perfiles de compilación y de pruebas, sin cambios de comportamiento.
+- **Más rápida con respuestas largas.** Estadísticas, Proyectos, Novedades, la paleta de comandos, los diálogos de worktrees y las vistas Archivos y Cambios del Workbench se cargan al abrirlos: el JavaScript inicial baja un 11 %. Durante el streaming, los fragmentos pendientes se agrupan por ejecución y fotograma, y el Markdown se pinta por bloques: solo se vuelve a analizar el bloque final mientras llega el texto. En una respuesta de prueba de 15,8 kB, el tiempo total de render pasa de 1442 ms a 122 ms.
+
+### English
+
+- **Accurate context measurement in Claude and Google.** The context meter follows compaction epochs: it only drops after a real provider compaction within the turn, and in Claude the new size is applied right away. In Google, camelCase `usageMetadata` is read, cache and reasoning tokens are counted without double counting, and usage is measured per step in multi-call turns; when the provider only reports the turn total, the figure is marked as a lower bound (≥). Alerts arrive in real time when crossing 80 % and 90 % and re-arm after compacting. In Google, which has no built-in compaction, a button that always failed is no longer offered: the alert suggests continuing in a new conversation.
+- **Permission approvals in Google.** Previously, when the Google CLI denied an operation without asking, the turn silently ended as completed. Now blocked operations (writes, commands, MCP, URLs and files outside the project) are classified and open the same in-app permission card as the other agents: once, for this session, or deny. When approved, the conversation resumes with that permission. A watchdog cuts approval waits that make no progress after 12 s, and anything the CLI itself blocks is always explained with an actionable notice, in Spanish and English.
+- **Stability audit.** Internal blocks such as `<system>` or `<context>` no longer leak into the automatic conversation title when they follow a tag with a similar name. The Rust build is now free of warnings in the build and test profiles, with no behaviour changes.
+- **Faster with long responses.** Statistics, Projects, What’s New, the command palette, the worktree dialogs and the Workbench Files and Changes views load when opened: initial JavaScript drops by 11 %. While streaming, pending deltas are grouped per run and per frame, and Markdown is rendered in blocks: only the last block is re-parsed as text arrives. On a 15.8 kB test response, total render time goes from 1442 ms to 122 ms.
+
 ## 1.0.29
 
 **UI Polish**

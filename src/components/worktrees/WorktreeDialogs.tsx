@@ -1,6 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { create } from 'zustand';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { revealItemInDir } from '@tauri-apps/plugin-opener';
 import { CircleAlert, Copy, FolderOpen, GitBranch, Info, TriangleAlert } from 'lucide-react';
@@ -15,30 +14,16 @@ import { useStore } from '../../state/store';
 import { cleanupCandidates, cleanupVerdict, preselected, type CleanupVerdict } from '../../lib/worktreeCleanup';
 import { tr } from '../../i18n';
 import { trBackend } from '../../i18n/backend';
+import { closeWorktreeDialog, useWorktreeDialog } from './WorktreeDialogHost';
 
 /**
- * Diálogos de worktrees (1.0.9): crear, importar, estado y espacio, y retirar o eliminar.
- * Un único anfitrión; se abren como `openWorktreeDialog({...})`.
+ * Diálogos de worktrees (1.0.9): crear, importar, estado y espacio, y retirar o eliminar. Se abren con
+ * `openWorktreeDialog` de [`WorktreeDialogHost`], que carga este módulo solo cuando hace falta.
  */
-type Request =
-  /** `onCreated` (1.0.11): quien abre el diálogo decide qué hacer con el worktree creado (p. ej. bifurcar en él). */
-  | { kind: 'create'; project: Project; onCreated?: (worktree: Worktree) => void }
-  | { kind: 'import'; project: Project }
-  | { kind: 'info'; worktree: Worktree }
-  | { kind: 'remove'; worktree: Worktree }
-  /** 1.0.26: revisar y eliminar de una vez los worktrees limpios o ya fusionados del proyecto. */
-  | { kind: 'cleanup'; project: Project };
-
-const useRequest = create<{ req: Request | null; set: (req: Request | null) => void }>((set) => ({ req: null, set: (req) => set({ req }) }));
-
-export function openWorktreeDialog(req: Request) {
-  useRequest.getState().set(req);
-}
-
-export function WorktreeDialogHost() {
-  const { req, set } = useRequest();
+export default function WorktreeDialogs() {
+  const req = useWorktreeDialog((s) => s.req);
   if (!req) return null;
-  const close = () => set(null);
+  const close = closeWorktreeDialog;
   return createPortal(
     req.kind === 'create' ? <CreateDialog project={req.project} close={close} onCreated={req.onCreated} />
       : req.kind === 'import' ? <ImportDialog project={req.project} close={close} />

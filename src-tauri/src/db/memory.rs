@@ -317,6 +317,7 @@ impl Db {
     }
 
     /// Objetivo activo de la conversación (fase 5), si existe.
+    #[cfg(test)]
     pub fn active_goal(&self, conversation_id: &str) -> Result<Option<Memory>> {
         Ok(self.conn.lock().query_row(
             "SELECT * FROM memories WHERE conversation_id=?1 AND category='goal' AND priority>=?2 AND author='user'

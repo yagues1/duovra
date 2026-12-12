@@ -1,15 +1,18 @@
 import { ArrowDownToLine, RefreshCw, Sparkles } from 'lucide-react';
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { distribution, type AvailableUpdate, type DistributionInfo, type DownloadEvent } from '../../lib/distribution';
 import { errorText } from '../../lib/ipc';
 import { useStore } from '../../state/store';
 import { Badge, Card, Field, Switch } from '../ui/Controls';
 import { DistributionDialog } from './DistributionDialog';
-import { ReportDialog } from './ReportDialog';
 import { UpdateScreen, type UpdatePhase } from './UpdateScreen';
-import { NewsView, UpdateNotes } from '../news/ReleaseNotes';
 import { fmt, tr } from '../../i18n';
 import { platform } from '../../lib/platform';
+
+// 1.0.30: el informe de errores y las notas de versión (con su JSON bilingüe) se cargan al abrirlos.
+const ReportDialog = lazy(() => import('./ReportDialog').then((m) => ({ default: m.ReportDialog })));
+const NewsView = lazy(() => import('../news/ReleaseNotes').then((m) => ({ default: m.NewsView })));
+const UpdateNotes = lazy(() => import('../news/ReleaseNotes').then((m) => ({ default: m.UpdateNotes })));
 
 /** Una comprobación automática exige ajustes cargados sin error y la preferencia activada (DUO-AUD-0040). */
 export function automaticCheckAllowed(s: { ready: boolean; bootError: string | null; settings: Record<string, unknown> }): boolean {
@@ -244,7 +247,7 @@ export function DistributionProvider({ children }: { children: ReactNode }) {
   return (
     <DistributionContext.Provider value={{ info, status, update, checkError, checkedAt, check, open }}>
       {children}
-      {modal === 'report' && <ReportDialog info={info} onClose={close} />}
+      {modal === 'report' && <Suspense fallback={null}><ReportDialog info={info} onClose={close} /></Suspense>}
       {modal === 'update' && update && (
         <DistributionDialog title={tr('Novedades de Duovra')} onClose={close}>
           <div className="studio-dialog-body">
@@ -255,7 +258,9 @@ export function DistributionProvider({ children }: { children: ReactNode }) {
                 <p className="studio-dialog-note">{tr('Tienes instalada la versión {version}. La actualización está firmada y se verifica antes de instalarse.', { version: info?.version })}</p>
               </div>
             </div>
-            <UpdateNotes version={update.version} raw={update.notes} onShowAll={() => { close(); useStore.getState().setView('news'); }} />
+            <Suspense fallback={null}>
+              <UpdateNotes version={update.version} raw={update.notes} onShowAll={() => { close(); useStore.getState().setView('news'); }} />
+            </Suspense>
             {running > 0 && <p className="studio-dialog-note">{tr('Hay agentes trabajando. Puedes descargar ahora: Duovra esperará a que terminen antes de instalar.')}</p>}
             <p className="studio-dialog-note">{tr('Duovra se cerrará para instalar y se abrirá de nuevo automáticamente. Tus conversaciones, borradores y ajustes se conservan.')}</p>
             <div className="studio-dialog-actions">
@@ -286,7 +291,7 @@ export function DistributionProvider({ children }: { children: ReactNode }) {
 /** Vista Novedades con la versión instalada y, si la hay, la actualización disponible. */
 export function NewsPage() {
   const { info, update } = useDistribution();
-  return <NewsView installed={info?.version ?? null} available={update?.version ?? null} />;
+  return <Suspense fallback={null}><NewsView installed={info?.version ?? null} available={update?.version ?? null} /></Suspense>;
 }
 
 /**

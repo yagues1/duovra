@@ -75,9 +75,12 @@ mod win {
 }
 
 type Identity=(u32,u64);
+// El agregado de WebView2 solo se observa en Windows (y en las pruebas).
 #[derive(Default)]
+#[cfg_attr(not(windows), allow(dead_code))]
 struct Aggregate { previous:Option<(Instant,HashMap<Identity,u64>)> }
 impl Aggregate {
+    #[cfg_attr(not(windows), allow(dead_code))]
     fn observe(&mut self, component:Component, now:Instant, rows:Vec<(Identity,u64,u64)>)->Vec<Event> {
         let mut times=HashMap::new();
         let mut bytes=0u64;
@@ -104,6 +107,7 @@ impl Aggregate {
 #[derive(Default)]
 pub(super) struct Sampler {
 
+    #[cfg_attr(not(windows), allow(dead_code))]
     webview_aggregate:Aggregate,
 }
 impl Sampler {

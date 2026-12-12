@@ -14,7 +14,7 @@ import { changeLines } from '../chat/TimelineItems';
 import { changeInfo, collectChanges, rawChangePatch, unifiedInfo } from '../../lib/changes';
 import { ChangeStats, DiffNotice, turnDiffTitle } from './ChangeStats';
 
-import { gitBadge, RefreshButton, WorkspaceFiles, WorkspaceGit, useWorkspaceQuery } from './WorkspaceViews';
+import { gitBadge, RefreshButton, useWorkspaceQuery } from './WorkspaceViews';
 import { DiffRows } from './DiffParts';
 import { CodeLines } from './CodeLines';
 import { ActivityPanel } from './TurnInsights';
@@ -28,6 +28,9 @@ import { tr } from '../../i18n';
 import { operationFailed, operationKind } from '../../lib/turnActivity';
 
 const VisualViewer = lazy(() => import('../visual/VisualViewer'));
+// Archivos y Cambios (1.0.30): su código se carga la primera vez que se abre cada vista.
+const WorkspaceFiles = lazy(() => import('./WorkspaceFiles').then((m) => ({ default: m.WorkspaceFiles })));
+const WorkspaceGit = lazy(() => import('./WorkspaceGit').then((m) => ({ default: m.WorkspaceGit })));
 const WidgetViewer = lazy(() => import('../widgets/WidgetViewer'));
 // Live Preview se carga bajo demanda: ni su código ni su WebView existen hasta abrir la vista.
 const LivePreview = lazy(() => import('../livepreview/LivePreview'));
@@ -277,10 +280,10 @@ function WorkspacePane({ projectId, active, latest, result, refresh }: {
   if (files && !visited.files || git && !visited.git) setVisited({ files: visited.files || files, git: visited.git || git });
   return <>
     {visited.files && <Keep mode={files ? 'visible' : 'hidden'}>
-      <div className="workspace-pane"><WorkspaceFiles active={files} projectId={projectId} git={result.data} refreshGit={refresh} /></div>
+      <div className="workspace-pane"><Suspense fallback={null}><WorkspaceFiles active={files} projectId={projectId} git={result.data} refreshGit={refresh} /></Suspense></div>
     </Keep>}
     {visited.git && <Keep mode={git ? 'visible' : 'hidden'}>
-      <div className="workspace-pane"><WorkspaceGit projectId={projectId} result={result} refresh={refresh} latest={latest} root={root ?? undefined} /></div>
+      <div className="workspace-pane"><Suspense fallback={null}><WorkspaceGit projectId={projectId} result={result} refresh={refresh} latest={latest} root={root ?? undefined} /></Suspense></div>
     </Keep>}
   </>;
 }

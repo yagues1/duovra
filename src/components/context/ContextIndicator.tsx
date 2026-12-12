@@ -40,16 +40,19 @@ export const ContextIndicator = memo(function ContextIndicator({ conv, agent, bu
 
   // 1.0.14: durante el turno, la ocupación que comunica el proveedor en cada petición.
   const percent = live?.percent ?? status?.native.percent ?? null;
+  const estimate = live ? live.estimate : status?.native.estimate ?? null;
   const arc = ringArc(percent, R);
   const label = compacting
     ? tr('Compactando el contexto…')
     : percent != null
-      ? tr('Contexto de {agent}: {percent} % ocupado', { agent: AGENT_NAME[agent], percent: fmtPercent(percent) })
+      ? estimate
+        ? tr('Contexto de {agent}: al menos {percent} % ocupado', { agent: AGENT_NAME[agent], percent: fmtPercent(percent) })
+        : tr('Contexto de {agent}: {percent} % ocupado', { agent: AGENT_NAME[agent], percent: fmtPercent(percent) })
       : tr('Contexto de {agent}', { agent: AGENT_NAME[agent] });
 
   return (
     <>
-      {contextNearlyFull(percent) && !compacting && <ContextAlert conv={conv} agent={agent} busy={busy} percent={percent!} />}
+      {contextNearlyFull(percent) && !compacting && <ContextAlert conv={conv} agent={agent} busy={busy} percent={percent!} estimate={!!estimate} />}
       <button
         ref={btn}
         type="button"
@@ -110,7 +113,7 @@ function Ring({ percent, r, size, spinning }: { percent: number | null; r: numbe
  * Motivo por el que ahora no se puede compactar (o `null`). Lo comparten la tarjeta de contexto y el
  * aviso preventivo, para que ambos apliquen exactamente la misma regla.
  */
-function useCompactBlocker(conv: Conversation, agent: AgentId, busy: boolean): string | null {
+function useCompactBlocker(conv: Conversation, agent: AgentId, busy: boolean): { reason: string | null; permanent: boolean } {
   const status = useContextStore((s) => s.status[`${conv.id}:${agent}`]);
   const compaction = useContextStore((s) => s.compaction[conv.id]);
   const capability = useStore((s) => s.capabilities[agent]);
@@ -120,11 +123,22 @@ function useCompactBlocker(conv: Conversation, agent: AgentId, busy: boolean): s
   const report = capability && capability !== 'loading' && 'capabilities' in capability ? capability : null;
   const cap = report?.capabilities.find((c) => c.id === 'compact');
   const supported = cap?.status === 'supported' || cap?.status === 'experimental';
-  return !report ? tr('Comprobando si {agent} admite la compactación…', { agent: AGENT_NAME[agent] })
-    : !supported ? tr('{agent} no admite la compactación en esta instalación.', { agent: AGENT_NAME[agent] })
-      : !native?.hasSession ? tr('Todavía no hay contexto que compactar.')
-        : busy || queueBusy ? tr('Disponible cuando termine la ejecución.')
-          : compacting ? tr('Compactando…') : null;
+  // 1.0.30: la CLI puede admitirla (Antigravity: `agy conversations compact`) sin que Duovra la
+  // integre todavía. Antes el botón se habilitaba y la acción fallaba siempre en Google.
+  const integrated = cap?.integrated !== 'no';
+  if (report && (!supported || !integrated)) {
+    return {
+      reason: !supported
+        ? tr('{agent} no admite la compactación en esta instalación.', { agent: AGENT_NAME[agent] })
+        : tr('Duovra todavía no puede compactar el contexto de {agent}. Si se llena, continúa en una conversación nueva.', { agent: AGENT_NAME[agent] }),
+      permanent: true,
+    };
+  }
+  const reason = !report ? tr('Comprobando si {agent} admite la compactación…', { agent: AGENT_NAME[agent] })
+    : !native?.hasSession ? tr('Todavía no hay contexto que compactar.')
+      : busy || queueBusy ? tr('Disponible cuando termine la ejecución.')
+        : compacting ? tr('Compactando…') : null;
+  return { reason, permanent: false };
 }
 
 /**
@@ -132,25 +146,30 @@ function useCompactBlocker(conv: Conversation, agent: AgentId, busy: boolean): s
  * medidor con la acción de compactar en un clic. Usa el mecanismo nativo del proveedor activo
  * (`/compact` en Claude Code, `thread/compact/start` en Codex) a través del mismo flujo que la tarjeta.
  */
-function ContextAlert({ conv, agent, busy, percent }: { conv: Conversation; agent: AgentId; busy: boolean; percent: number }) {
+function ContextAlert({ conv, agent, busy, percent, estimate }: { conv: Conversation; agent: AgentId; busy: boolean; percent: number; estimate: boolean }) {
   const compact = useContextStore((s) => s.compact);
   const capability = useStore((s) => s.capabilities[agent]);
   const refreshCapabilities = useStore((s) => s.refreshCapabilities);
-  const reason = useCompactBlocker(conv, agent, busy);
+  const { reason, permanent } = useCompactBlocker(conv, agent, busy);
   useEffect(() => {
     if (capability === undefined) void refreshCapabilities(agent);
   }, [capability, agent, refreshCapabilities]);
   const value = fmtPercent(percent);
   return (
     <span className="ctx-alert" data-tone={percent >= 90 ? 'danger' : 'warn'} role="status"
-      aria-label={tr('Contexto casi lleno: {percent} % ocupado', { percent: value })}>
+      aria-label={[estimate
+        ? tr('Contexto casi lleno: al menos {percent} % ocupado', { percent: value })
+        : tr('Contexto casi lleno: {percent} % ocupado', { percent: value }), permanent ? reason : null].filter(Boolean).join('. ')}>
       <TriangleAlert size={12} aria-hidden />
-      <span className="ctx-alert-pct" aria-hidden>{value} %</span>
-      <button type="button" className="ctx-alert-action" disabled={!!reason}
-        aria-label={tr('Compactar el contexto de {agent}', { agent: AGENT_NAME[agent] })}
-        onClick={() => void compact(conv.id, agent)}>
-        <Shrink size={12} aria-hidden />{tr('Compactar')}
-      </button>
+      <span className="ctx-alert-pct" aria-hidden>{estimate ? '≥ ' : ''}{value} %</span>
+      {/* Sin compactación integrada no se ofrece un botón que nunca funcionaría: la tarjeta explica qué hacer. */}
+      {!permanent && (
+        <button type="button" className="ctx-alert-action" disabled={!!reason}
+          aria-label={tr('Compactar el contexto de {agent}', { agent: AGENT_NAME[agent] })}
+          onClick={() => void compact(conv.id, agent)}>
+          <Shrink size={12} aria-hidden />{tr('Compactar')}
+        </button>
+      )}
     </span>
   );
 }
@@ -162,7 +181,7 @@ function ContextCard({ conv, agent, busy, close }: { conv: Conversation; agent: 
   const compaction = useContextStore((s) => s.compaction[conv.id]);
   const capability = useStore((s) => s.capabilities[agent]);
   const refreshCapabilities = useStore((s) => s.refreshCapabilities);
-  const reason = useCompactBlocker(conv, agent, busy);
+  const { reason } = useCompactBlocker(conv, agent, busy);
 
   useEffect(() => {
     void refresh(conv.id, agent);
@@ -176,6 +195,7 @@ function ContextCard({ conv, agent, busy, close }: { conv: Conversation; agent: 
   const native = status?.native;
   const live = useLiveContext(conv.id, agent, native);
   const percent = live?.percent ?? native?.percent ?? null;
+  const estimate = live ? live.estimate : native?.estimate ?? null;
   const compacting = isCompacting(compaction?.state);
 
   const doCompact = async () => {
@@ -197,13 +217,14 @@ function ContextCard({ conv, agent, busy, close }: { conv: Conversation; agent: 
       <div className="ctx-card-body">
         <div className="ctx-card-ring">
           <Ring percent={percent} r={BIG} size={56} spinning={compacting} />
-          <span className="ctx-card-pct">{percent != null ? `${fmtPercent(percent)} %` : '—'}</span>
+          <span className="ctx-card-pct">{percent != null ? `${estimate ? '≥ ' : ''}${fmtPercent(percent)} %` : '—'}</span>
         </div>
         <div className="ctx-card-text">
           {percent != null && (live || native) ? (
             <>
-              <span className="ctx-card-main">{tr('{percent} % ocupado', { percent: fmtPercent(percent) })}</span>
+              <span className="ctx-card-main">{estimate ? tr('Al menos {percent} % ocupado', { percent: fmtPercent(percent) }) : tr('{percent} % ocupado', { percent: fmtPercent(percent) })}</span>
               <span className="ctx-card-sub">{tr('{used} de {total} tokens', { used: fmtTokens(live?.tokens ?? native?.contextTokens), total: fmtTokens(live?.window ?? native?.contextWindow) })}</span>
+              {estimate && <span className="ctx-card-sub">{tr('Estimación mínima: {agent} solo informó del consumo total del turno.', { agent: AGENT_NAME[agent] })}</span>}
               {live && <span className="ctx-card-sub">{tr('Actualizado durante la respuesta')}</span>}
             </>
           ) : (

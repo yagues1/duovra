@@ -96,6 +96,8 @@ export interface ContextStatus {
     contextWindow: number | null;
     percent: number | null;
     source: 'provider' | 'compaction' | 'none';
+    /** 1.0.30: la ocupación es una cota inferior (Google con varias llamadas y sin uso por paso). */
+    estimate?: 'lowerBound' | null;
     updatedAt: number | null;
     compaction: Compaction | null;
     uncertain: boolean;
@@ -171,10 +173,34 @@ export function ringArc(percent: number | null, radius: number): { dash: string;
 
 /** 1.0.26: a partir de esta ocupación (%) se ofrece compactar desde el propio compositor. */
 export const CONTEXT_WARN_PERCENT = 80;
+/** 1.0.30: segundo umbral (mismo que el tono «danger» del anillo). */
+export const CONTEXT_DANGER_PERCENT = 90;
 
 /** La ocupación conocida alcanza el umbral de aviso preventivo. Sin dato fiable, nunca avisa. */
 export function contextNearlyFull(percent: number | null | undefined): boolean {
   return percent != null && Number.isFinite(percent) && percent >= CONTEXT_WARN_PERCENT;
+}
+
+export type ContextLevel = 'ok' | 'warn' | 'danger';
+
+/** Nivel de ocupación para los avisos. Sin porcentaje fiable no hay nivel (nunca se avisa por suposición). */
+export function contextLevel(percent: number | null | undefined): ContextLevel | null {
+  if (percent == null || !Number.isFinite(percent)) return null;
+  return percent >= CONTEXT_DANGER_PERCENT ? 'danger' : percent >= CONTEXT_WARN_PERCENT ? 'warn' : 'ok';
+}
+
+const LEVEL_RANK: Record<ContextLevel, number> = { ok: 0, warn: 1, danger: 2 };
+
+/**
+ * Aviso de umbral (1.0.30): solo cuando la ocupación **sube** a un nivel que todavía no se avisó en
+ * esta conversación y agente. Una bajada (tras compactar) rearma el aviso; sin dato, nada cambia.
+ * Devuelve el nivel que hay que avisar (o `null`) y el que queda registrado.
+ */
+export function contextAlertTransition(previous: ContextLevel | undefined, percent: number | null | undefined): { notify: ContextLevel | null; level: ContextLevel | undefined } {
+  const level = contextLevel(percent);
+  if (!level) return { notify: null, level: previous };
+  const before = previous ? LEVEL_RANK[previous] : 0;
+  return { notify: LEVEL_RANK[level] > before && level !== 'ok' ? level : null, level };
 }
 
 // ---------- Propuestas de memoria ----------
@@ -269,21 +295,24 @@ export function memoryRequestText(purpose: MemoryPurpose, current: Memory[]): st
  * Sin tokens o sin una ventana fiable devuelve `null`: el indicador no inventa porcentajes.
  */
 export function liveContext(
-  usage: { contextTokens?: number | null; contextWindow?: number | null } | null | undefined,
+  usage: { contextTokens?: number | null; contextWindow?: number | null; contextEstimate?: 'lowerBound' | null } | null | undefined,
   runModel: string | null | undefined,
   known: { contextWindow: number | null; model: string | null } | null | undefined,
-): { tokens: number; window: number; percent: number } | null {
+): { tokens: number; window: number; percent: number; estimate: 'lowerBound' | null } | null {
   const tokens = usage?.contextTokens;
-  if (tokens == null || tokens <= 0) return null;
+  if (tokens == null || !Number.isFinite(tokens) || tokens <= 0) return null;
   let window = usage?.contextWindow ?? null;
   if (!window && known?.contextWindow && known.model && runModel && sameModel(known.model, runModel)) window = known.contextWindow;
   if (!window || window <= 0) return null;
-  return { tokens, window, percent: Math.round((tokens / window) * 1000) / 10 };
+  return { tokens, window, percent: Math.round((tokens / window) * 1000) / 10, estimate: usage?.contextEstimate ?? null };
 }
 
-/** Mismo modelo aunque uno venga como alias resuelto (`claude-opus-5-5` frente a `claude-opus-5-5[1m]`). */
-function sameModel(a: string, b: string): boolean {
-  const norm = (m: string) => m.toLowerCase().replace(/\[.*\]$/, '').trim();
+/**
+ * Mismo modelo aunque uno venga como alias resuelto (`claude-opus-5-5` frente a `claude-opus-5-5[1m]`)
+ * o, en Google, con el esfuerzo en el identificador (`gemini-4-neon` frente a `gemini-4-neon-high`).
+ */
+export function sameModel(a: string, b: string): boolean {
+  const norm = (m: string) => m.toLowerCase().replace(/\[.*\]$/, '').replace(/-(low|medium|high|xhigh|max)$/, '').trim();
   return norm(a) === norm(b);
 }
 

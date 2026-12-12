@@ -8,7 +8,8 @@ import { useSessionDialog, type Purpose } from './SessionDialogHost';
 import { useStore } from '../../state/store';
 import { AGENT_NAME, basename, displayTitle, fmtRelative, foldPath } from '../../lib/format';
 import { tr, useTr } from '../../i18n';
-import { Shell, openWorktreeDialog } from '../worktrees/WorktreeDialogs';
+import { Shell } from '../worktrees/WorktreeDialogs';
+import { openWorktreeDialog } from '../worktrees/WorktreeDialogHost';
 import { forkFlow, setArchived, upsertConversation } from './sessionActions';
 
 /**

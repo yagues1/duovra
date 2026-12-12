@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { useStore } from '../state/store';
 import { usableViewport, viewport } from '../lib/viewport';
 import { READING_PX, readingSize } from '../lib/appearance';
@@ -59,7 +60,6 @@ export function createZoomController(apply: (z: number) => Promise<void>, initia
 
 // La ventana se crea al 100 %. Solo enviamos IPC si la escala efectiva cambia.
 const zoom = createZoomController(async (z) => {
-  const { getCurrentWebview } = await import('@tauri-apps/api/webview');
   await getCurrentWebview().setZoom(z);
 });
 
