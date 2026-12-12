@@ -63,7 +63,7 @@ export function ShortcutList() {
           return <div key={id} data-recording={recording === id || undefined}>
             <span>{label}</span>
             <span className="shortcut-keys">
-              {changed && <button type="button" className="btn-icon shortcut-reset" aria-label={tr('Restablecer {action}', { action: label })} data-tip={tr('Restablecer ({keys})', { keys: defaults[id] })}
+              {changed && <button type="button" className="btn-icon shortcut-reset" aria-label={tr('Restablecer {action}', { action: label })}
                 onClick={() => reset(id)}><RotateCcw size={12} aria-hidden /></button>}
               <button type="button" className="kbd shortcut-key" aria-label={tr('Cambiar atajo de {action}', { action: label })}
                 aria-pressed={recording === id}

@@ -17,8 +17,7 @@ export interface OverlayCandidate {
 }
 
 /**
- * Superficies flotantes de Duovra: menús, desplegables, sugerencias y diálogos. Los tooltips no
- * cuentan: ocultar la página al pasar por un botón de la barra la haría parpadear.
+ * Superficies flotantes de Duovra: menús, desplegables, sugerencias y diálogos.
  */
 export const OVERLAY_SELECTOR = [
   'dialog[open]',

@@ -43,7 +43,8 @@ describe('C01–C06 · contratos de representación compartidos', () => {
     const render = (data = status, extra = {}) => textOf(html(<WorkspaceGit projectId="p" result={{ data, pending: false, untrackedPending: false, ...extra }} refresh={() => {}} />));
     expect(render()).toContain('Estado de Git1');
     expect(render({ ...status, entries: [] })).toContain('Árbol de trabajo limpio: no hay cambios.');
-    expect(render({ ...status, entries: [] })).toContain('Sin seguimiento0');
+    // 1.0.29: sin tarjetas de contadores; un grupo vacío no aparece ni repite su cero.
+    expect(render({ ...status, entries: [] })).not.toContain('Sin seguimiento');
     expect(render({ ...status, limited: true })).toContain('Al menos 1');
     // Una enumeración lenta de nuevos no retrasa ni oculta el recuento principal.
     const pending = render(status, { untrackedPending: true });

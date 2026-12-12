@@ -48,8 +48,8 @@ export function LivePreviewBar({ space }: { space: string }) {
   const local = url ? isLocalUrl(url) : true;
   return (
     <div className="lp-window-bar">
-      <button type="button" className="btn-icon lp-icon" aria-label={tr('Atrás')} data-tip={tr('Atrás')} disabled={!nav?.canGoBack} onClick={() => run(lpApi.action(space, 'back'))}><ArrowLeft size={14} /></button>
-      <button type="button" className="btn-icon lp-icon" aria-label={tr('Adelante')} data-tip={tr('Adelante')} disabled={!nav?.canGoForward} onClick={() => run(lpApi.action(space, 'forward'))}><ArrowRight size={14} /></button>
+      <button type="button" className="btn-icon lp-icon" aria-label={tr('Atrás')} disabled={!nav?.canGoBack} onClick={() => run(lpApi.action(space, 'back'))}><ArrowLeft size={14} /></button>
+      <button type="button" className="btn-icon lp-icon" aria-label={tr('Adelante')} disabled={!nav?.canGoForward} onClick={() => run(lpApi.action(space, 'forward'))}><ArrowRight size={14} /></button>
       {nav?.loading
         ? <button type="button" className="btn-icon lp-icon" aria-label={tr('Detener carga')} onClick={() => run(lpApi.action(space, 'stop'))}><X size={14} /></button>
         : <button type="button" className="btn-icon lp-icon" aria-label={tr('Recargar')} onClick={() => run(lpApi.action(space, 'reload'))}><RotateCw size={13} /></button>}
@@ -68,12 +68,12 @@ export function LivePreviewBar({ space }: { space: string }) {
           onChange={(e) => setDraft(e.target.value)} />
       </form>
       {(error || loadError) && <span className="lp-error lp-bar-error" role="alert">{error ?? loadError}</span>}
-      {previewDevTools() && <button type="button" className="lp-tool" aria-pressed={!!state?.inspecting} aria-label={tr('Inspeccionar')} data-tip={tr('Seleccionar un elemento de la página')}
+      {previewDevTools() && <button type="button" className="lp-tool" aria-pressed={!!state?.inspecting} aria-label={tr('Inspeccionar')}
         onClick={() => run(lpApi.inspect(space, !state?.inspecting).then(() => state?.inspecting ? undefined : lpApi.focusMain().then(() => undefined)))}>
         <MousePointerClick size={13} />
       </button>}
-      <button type="button" className="btn-icon lp-icon" aria-label={tr('Abrir en el navegador')} data-tip={tr('Abrir en el navegador')} disabled={!url} onClick={() => run(lpApi.openExternal(url))}><ExternalLink size={13} /></button>
-      <button type="button" className="btn-icon lp-icon" aria-label={tr('Traer a Workbench')} data-tip={tr('Traer a Workbench')} onClick={() => run(lpApi.attach(space))}><PanelRightOpen size={14} /></button>
+      <button type="button" className="btn-icon lp-icon" aria-label={tr('Abrir en el navegador')} disabled={!url} onClick={() => run(lpApi.openExternal(url))}><ExternalLink size={13} /></button>
+      <button type="button" className="btn-icon lp-icon" aria-label={tr('Traer a Workbench')} onClick={() => run(lpApi.attach(space))}><PanelRightOpen size={14} /></button>
     </div>
   );
 }

@@ -12,7 +12,8 @@ describe('identidad de archivos', () => {
     expect(first).toContain('<strong>index.ts</strong>');
     expect(first).toContain('<small> · client</small>');
     expect(second).toContain('<small> · server</small>');
-    expect(first).toContain('title="C:/repo/src/client/index.ts"');
+    // 1.0.29: sin globo nativo del navegador al pasar el ratón.
+    expect(first).not.toContain('title=');
   });
   it('no añade contexto a nombres únicos, aunque tengan carpeta', () => {
     expect(renderToStaticMarkup(<FileIdentity path="README.md" />)).not.toContain('<small>');

@@ -152,16 +152,16 @@ function MemoryCard({ m, onEdit }: { m: Memory; onEdit: () => void }) {
         </div>
         <div className="mem-actions">
           {!m.archived && (
-            <button type="button" className="btn-icon" aria-label={m.priority ? tr('Quitar prioridad') : tr('Fijar como prioritario')} data-tip={m.priority ? tr('Quitar prioridad') : tr('Fijar como prioritario')}
+            <button type="button" className="btn-icon" aria-label={m.priority ? tr('Quitar prioridad') : tr('Fijar como prioritario')}
               onClick={() => void save(m.conversationId, { id: m.id, content: m.content, category: m.category, priority: m.priority ? 0 : 1 })}>
               {m.priority ? <PinOff size={14} /> : <Pin size={14} />}
             </button>
           )}
-          {!m.archived && <button type="button" className="btn-icon" aria-label={tr('Editar')} data-tip={tr('Editar')} onClick={onEdit}><Pencil size={14} /></button>}
-          <button type="button" className="btn-icon" aria-label={tr('Origen')} data-tip={tr('Origen')} aria-expanded={!!details} onClick={() => void toggleDetails()}><Info size={14} /></button>
-          <button type="button" className="btn-icon" aria-label={m.archived ? tr('Restaurar') : tr('Archivar')} data-tip={m.archived ? tr('Restaurar') : tr('Archivar')}
+          {!m.archived && <button type="button" className="btn-icon" aria-label={tr('Editar')} onClick={onEdit}><Pencil size={14} /></button>}
+          <button type="button" className="btn-icon" aria-label={tr('Origen')} aria-expanded={!!details} onClick={() => void toggleDetails()}><Info size={14} /></button>
+          <button type="button" className="btn-icon" aria-label={m.archived ? tr('Restaurar') : tr('Archivar')}
             onClick={() => void archive(m, !m.archived)}>{m.archived ? <ArchiveRestore size={14} /> : <Archive size={14} />}</button>
-          <button type="button" className="btn-icon" aria-label={tr('Eliminar')} data-tip={tr('Eliminar')} onClick={async () => {
+          <button type="button" className="btn-icon" aria-label={tr('Eliminar')} onClick={async () => {
             if (await confirmDialog({ title: tr('¿Eliminar este recuerdo?'), body: tr('Los agentes que ya lo recibieron serán avisados de que deja de aplicarse. El mensaje de origen no cambia.'), confirmLabel: tr('Eliminar'), danger: true })) void remove(m);
           }}><Trash2 size={14} /></button>
         </div>

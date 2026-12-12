@@ -96,10 +96,10 @@ export function PreviewStart({ space, navigate, failure, busy }: {
               {scripts.data.scripts.slice(0, 1).map((script) => <button key={script.name} type="button" className="lp-primary" disabled={busy} onClick={() => void start(script)}>
                 <Play size={12} aria-hidden />{tr('Iniciar servidor dev')}
               </button>)}
-              <code className="lp-start-cmd" data-tip={scripts.data.scripts[0].command}>{scripts.data.manager} run {scripts.data.scripts[0].name}</code>
+              <code className="lp-start-cmd">{scripts.data.manager} run {scripts.data.scripts[0].name}</code>
               {scripts.data.scripts.length > 1 && <div className="lp-chips">
                 {scripts.data.scripts.slice(1).map((script) => <button key={script.name} type="button" className="lp-chip" disabled={busy}
-                  data-tip={script.command} onClick={() => void start(script)}>{script.name}</button>)}
+                  onClick={() => void start(script)}>{script.name}</button>)}
               </div>}
             </div> : scripts.data ? <p className="lp-hint">{tr('Este espacio no tiene scripts dev, start ni preview en package.json. Escribe un puerto o una dirección arriba.')}</p> : null}
           </>}

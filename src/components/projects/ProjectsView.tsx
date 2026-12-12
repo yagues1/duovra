@@ -55,7 +55,7 @@ export function ProjectsView() {
               <span className="relative block truncate text-[14px] font-medium" style={{ color: 'var(--text-strong)' }}>
                 {p.name}
               </span>
-              <span className="relative mt-0.5 block truncate font-mono text-[11.5px] faint" data-tip={p.path} data-tip-truncated>
+              <span className="relative mt-0.5 block truncate font-mono text-[11.5px] faint">
                 {p.path}
               </span>
               <span className="relative mt-2 block text-[12px] muted">
@@ -71,27 +71,27 @@ export function ProjectsView() {
           <>
             <div className="project-management-head flex flex-wrap items-center gap-2 border-b px-5 py-4" style={{ borderColor: 'var(--hairline)' }}>
               <div className="min-w-0 flex-1">
-                <h2 className="m-0 truncate text-[17px] font-semibold" style={{ color: 'var(--text-strong)' }} data-tip={current.name} data-tip-truncated>
+                <h2 className="m-0 truncate text-[17px] font-semibold" style={{ color: 'var(--text-strong)' }}>
                   {current.name}
                 </h2>
-                <div className="truncate font-mono text-[12px] faint" data-tip={current.path} data-tip-truncated>{current.path}</div>
+                <div className="truncate font-mono text-[12px] faint">{current.path}</div>
               </div>
-              <button className="btn" aria-label={tr('Renombrar proyecto')} data-tip={tr('Renombrar proyecto')} onClick={() => void renameProjectFlow(current)}>
+              <button className="btn" aria-label={tr('Renombrar proyecto')} onClick={() => void renameProjectFlow(current)}>
                 <Pencil size={14} /> <span className="btn-label">{tr('Renombrar')}</span>
               </button>
               <button className="btn" onClick={() => { void useStore.getState().selectProject(current.id); }}>
                 <MessageSquarePlus size={14} aria-hidden /> {tr('Abrir espacio de trabajo')}
               </button>
-              <button className="btn" aria-label={tr('Mostrar en el Explorador')} data-tip={tr('Abrir la carpeta en el Explorador')} onClick={() => void revealItemInDir(current.path)}>
+              <button className="btn" aria-label={tr('Mostrar en el Explorador')} onClick={() => void revealItemInDir(current.path)}>
                 <FolderOpen size={14} aria-hidden /> <span className="btn-label">{tr('Explorador')}</span>
               </button>
-              <button className="btn btn-danger" aria-label={tr('Quitar proyecto')} data-tip={tr('Quitar de la aplicación (no borra la carpeta)')} onClick={() => void deleteProjectFlow(current)}>
+              <button className="btn btn-danger" aria-label={tr('Quitar proyecto')} onClick={() => void deleteProjectFlow(current)}>
                 <X size={14} /> <span className="btn-label">{tr('Quitar')}</span>
               </button>
             </div>
             <div className="flex items-center justify-between px-5 pb-2 pt-4">
               <span className="text-[13px] muted">{tr('Conversaciones')}</span>
-              <button className="btn" aria-label={tr('Nueva conversación')} data-tip={tr('Nueva conversación')} onClick={() => void newConversation(current.id, null)}>
+              <button className="btn" aria-label={tr('Nueva conversación')} onClick={() => void newConversation(current.id, null)}>
                 <MessageSquarePlus size={14} /> <span className="btn-label">{tr('Nueva conversación')}</span>
               </button>
             </div>
@@ -105,7 +105,7 @@ export function ProjectsView() {
                   <button className="flex min-w-0 flex-1 items-center gap-3 text-left" onClick={() => void selectConversation(c.id)}>
                     {agent ? <Mascot agent={agent} state={run ? "tools" : "idle"} size={24} animated={false} /> : <span className="w-[22px]" />}
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[13.5px]" style={{ color: 'var(--text-primary)' }} data-tip={displayTitle(c.title)} data-tip-truncated>
+                      <span className="block truncate text-[13.5px]" style={{ color: 'var(--text-primary)' }}>
                         {displayTitle(c.title)}
                       </span>
                       <span className="block truncate text-[12px] faint">

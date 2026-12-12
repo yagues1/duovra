@@ -50,7 +50,7 @@ export const GoalCapsule = memo(function GoalCapsule({ conversationId, agent, op
         <div className="goal-row">
         <button ref={btn} type="button" className="goal-capsule" onClick={() => setOpen((v) => !v)}
           aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? dialogId : undefined}
-          aria-label={tr('Objetivo de la conversación: {goal}', { goal: goal.content })} data-tip={goal.content}>
+          aria-label={tr('Objetivo de la conversación: {goal}', { goal: goal.content })}>
           <Target size={12} strokeWidth={2} aria-hidden />
           <span className="truncate">{goal.content}</span>
         </button>

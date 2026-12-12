@@ -148,7 +148,7 @@ export function ConversationSearch({ scroller, messages, run, initial, initialMe
       <button type="button" className="btn-icon" aria-label={tr('Coincidencia siguiente')} disabled={!total} onClick={() => step(1)}><ChevronDown size={15} aria-hidden /></button>
       <button type="button" className="btn-icon" aria-label={tr('Cerrar búsqueda')} onClick={close}><X size={15} aria-hidden /></button>
     </div>
-    {snippet && <div className="conversation-search-snippet" key={chosenId} title={snippet}>
+    {snippet && <div className="conversation-search-snippet" key={chosenId}>
       {snippet.slice(0, Math.min(36, offset ?? 0))}<mark>{snippet.slice(Math.min(36, offset ?? 0), Math.min(36, offset ?? 0) + deferred.trim().length)}</mark>{snippet.slice(Math.min(36, offset ?? 0) + deferred.trim().length)}
     </div>}
   </div>;

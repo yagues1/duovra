@@ -338,7 +338,7 @@ function ImportDialog({ project, close }: { project: Project; close: () => void 
                       onChange={(event) => setChosen((set) => { const next = new Set(set); if (event.target.checked) next.add(w.path); else next.delete(w.path); return next; })} />
                     <span className="wt-import-text">
                       <strong>{w.branch ?? (w.detached ? tr('HEAD separado') : '—')}</strong>
-                      <span className="wt-path-text" data-tip={w.path} data-tip-truncated>{w.path}</span>
+                      <span className="wt-path-text">{w.path}</span>
                       {w.prunable && <span className="wt-flag">{tr('La carpeta ya no existe')}</span>}
                       {w.locked && <span className="wt-flag">{tr('Bloqueado')}</span>}
                     </span>
@@ -372,10 +372,10 @@ function InfoDialog({ worktree, close }: { worktree: Worktree; close: () => void
         <dt>{tr('Origen')}</dt><dd>{worktree.managed ? tr('Creado por Duovra') : tr('Importado')}{worktree.baseRef && ` · ${tr('desde {base}', { base: worktree.baseRef })}`}</dd>
         <dt>{tr('Ubicación')}</dt>
         <dd className="wt-path-dd">
-          <span className="wt-path-text selectable" data-tip={worktree.path} data-tip-truncated>{worktree.path}</span>
-          <button type="button" className="btn-icon" aria-label={tr('Copiar ruta')} data-tip={tr('Copiar ruta')}
+          <span className="wt-path-text selectable">{worktree.path}</span>
+          <button type="button" className="btn-icon" aria-label={tr('Copiar ruta')}
             onClick={() => void navigator.clipboard.writeText(worktree.path).then(() => toast(tr('Ruta copiada')))}><Copy size={13} /></button>
-          <button type="button" className="btn-icon" aria-label={tr('Mostrar en el Explorador')} data-tip={tr('Mostrar en el Explorador')}
+          <button type="button" className="btn-icon" aria-label={tr('Mostrar en el Explorador')}
             disabled={!worktree.exists} onClick={() => void revealItemInDir(worktree.path)}><FolderOpen size={13} /></button>
         </dd>
         <dt>{tr('Estado')}</dt>
@@ -624,7 +624,7 @@ function CleanupDialog({ project, close }: { project: Project; close: () => void
                     <input type="checkbox" checked={chosen.has(worktree.id)} disabled={confirming || working} onChange={(event) => toggle(worktree.id, event.target.checked)} />
                     <span className="wt-import-text">
                       <strong>{worktree.label}</strong>
-                      <span className="wt-path-text" data-tip={worktree.path} data-tip-truncated>{(check?.branch ?? worktree.branch) ?? tr('Sin rama')} · {worktree.path}</span>
+                      <span className="wt-path-text">{(check?.branch ?? worktree.branch) ?? tr('Sin rama')} · {worktree.path}</span>
                       <span className="wt-flag">{describe(verdict)}</span>
                     </span>
                   </label>

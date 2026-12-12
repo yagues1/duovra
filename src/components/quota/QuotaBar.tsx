@@ -35,7 +35,7 @@ export function QuotaBar({ w, stale, readingNote, blocked }: { w: QuotaWindowVie
         <span>{w.label}</span>
         <span className="tabular-nums halo-row-pct" style={{ color: tone }}>{tr('{pct} restante', { pct: percentages.remaining })}</span>
       </div>
-      <div className="halo-bar" tabIndex={0} data-tip={tip} data-blocked={exhausted || undefined} role="meter" aria-label={w.label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={remaining} aria-valuetext={tip}>
+      <div className="halo-bar" tabIndex={0} data-blocked={exhausted || undefined} role="meter" aria-label={w.label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={remaining} aria-valuetext={tip}>
         <span style={{ background: tone, transform: `scaleX(${remaining / 100})` }} />
       </div>
       {renewal && <div className="halo-row-sub">{renewal}</div>}

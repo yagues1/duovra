@@ -295,7 +295,7 @@ function SettingsFrame({ open, intensity }: { open: boolean; intensity: Intensit
           <SavedIndicator pulse={pulse} />
         </nav>
         <div className="settings-main">
-          <button type="button" className="btn-icon settings-close" aria-label={tr('Cerrar Ajustes')} data-tip={tr('Cerrar (Esc)')} onClick={() => void closeSettings()}>
+          <button type="button" className="btn-icon settings-close" aria-label={tr('Cerrar Ajustes')} onClick={() => void closeSettings()}>
             <X size={16} strokeWidth={1.8} />
           </button>
           <ActiveWork />
@@ -598,7 +598,7 @@ function AgentPath({ agent, detected, version, installed }: { agent: AgentId; de
           {AGENT_NAME[agent]}
           {installed === undefined ? <Badge tone="neutral">{tr('Comprobando')}</Badge> : installed && version ? <Badge tone="ok">{version}</Badge> : installed ? <Badge tone="warn">{tr('No responde')}</Badge> : <Badge tone="error">{tr('No encontrado')}</Badge>}
         </div>
-        <div className="mt-0.5 truncate font-mono text-[11.5px] faint" data-tip={detected ?? ''} data-tip-truncated>
+        <div className="mt-0.5 truncate font-mono text-[11.5px] faint">
           {detected ?? tr('No está en el PATH ni en las rutas habituales.')}
         </div>
         <div className="mt-2 flex gap-2">
@@ -1303,8 +1303,8 @@ function DataSection() {
         <DataFeature icon={<FolderOpen size={17} aria-hidden />} title={tr('Datos')} status={tr('Almacenamiento local')} action={tr('Ver ubicación')}>
       <Card>
         <Field label={tr('Ubicación de los datos')} hint={tr('Proyectos, conversaciones, borradores y ajustes (studio.sqlite3). Se conservan al actualizar o desinstalar, salvo que lo elijas en el desinstalador.')}>
-          <span className="mono-path selectable" data-tip={dataDir} data-tip-truncated>{dataDir ?? '…'}</span>
-          <button className="btn-icon" aria-label={tr('Mostrar en el Explorador')} data-tip={tr('Mostrar en el Explorador')} disabled={!dataDir} onClick={() => dataDir && void revealItemInDir(dataDir).catch((e) => toast(errorText(e), 'error'))}>
+          <span className="mono-path selectable">{dataDir ?? '…'}</span>
+          <button className="btn-icon" aria-label={tr('Mostrar en el Explorador')} disabled={!dataDir} onClick={() => dataDir && void revealItemInDir(dataDir).catch((e) => toast(errorText(e), 'error'))}>
             <FolderOpen size={14} />
           </button>
         </Field>

@@ -65,7 +65,7 @@ export function InlineChanges({ changes, root }: { changes: FileChange[]; root?:
             {change.path === TURN_DIFF_PATH ? turnDiffTitle(info) : <FileIdentity path={change.path} root={root} paths={changes.map((entry) => entry.path)} />}
           </span>
           <ChangeStats info={info} />
-          <button type="button" className="btn-icon" aria-label={tr('Abrir en una pestaña')} data-tip={tr('Abrir en una pestaña')}
+          <button type="button" className="btn-icon" aria-label={tr('Abrir en una pestaña')}
             onClick={() => openDiffTab(change)}><SquareArrowOutUpRight size={13} aria-hidden /></button>
         </header>
         <div className="wb-diff-body">

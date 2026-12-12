@@ -109,7 +109,7 @@ export function Step({
           {expandable && <ChevronRight size={13} className="step-chev" aria-hidden />}
         </button>
         {onOpen && (
-          <button className="step-open" onClick={onOpen} aria-label={openLabel} data-tip={openLabel}>
+          <button className="step-open" onClick={onOpen} aria-label={openLabel}>
             <PanelRightOpen size={13} />
           </button>
         )}
@@ -252,7 +252,7 @@ export function commandBadge(item: TimelineItem): { tone: 'ok' | 'err'; text: st
 
 /** Google Orchestrator: ejecutor que atendió la operación (solo si el stream lo expuso). */
 function ExecutorTag({ item }: { item: TimelineItem }) {
-  return item.executor ? <span className="step-exec" data-tip={tr('Ejecutor de Orchestrator')}>{item.executor}</span> : null;
+  return item.executor ? <span className="step-exec">{item.executor}</span> : null;
 }
 
 /** Título del razonamiento: «Resumen» solo cuando el proveedor publica un resumen (Codex). */
@@ -268,7 +268,7 @@ function DiffPreview({ ch, root, max = 14 }: { ch: FileChange; root?: string; ma
   const rest = lines.filter((l) => l.type !== 'meta').length - shown.length;
   return (
     <div className="diffp">
-      <button className="diffp-head" onClick={() => openDiffTab(ch)} data-tip={tr('Abrir el diff en el panel')}>
+      <button className="diffp-head" onClick={() => openDiffTab(ch)}>
         <span className="diffp-path">{relativeTo(ch.path, root)}</span>
         {ch.kind === 'add' && <span className="diffp-tag" data-tone="new">{tr('nuevo')}</span>}
         {ch.kind === 'delete' && <span className="diffp-tag" data-tone="del">{tr('eliminado')}</span>}

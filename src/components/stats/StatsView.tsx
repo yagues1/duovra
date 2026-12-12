@@ -17,7 +17,7 @@ import { api, errorText } from '../../lib/ipc';
 import { AGENT_NAME } from '../../lib/format';
 import { PROVIDER_IDS } from '../../lib/providers';
 import { localOffset } from '../../lib/stats';
-import { fmtDelta, fmtNum, fmtPct, fmtSeconds, fmtUsd } from '../../lib/statsFormat';
+import { fmtDelta, fmtNum, fmtPct, fmtUsd } from '../../lib/statsFormat';
 import {
   DEFAULT_FILTER, cacheEfficiency, dailySeries, kpiCards, modelRows, projectRanking, providerSplit, valueOf,
   type DayPoint, type KpiCard, type ModelSort, type StatsFilter, type StatsOverview, type StatsRange, type ToolCategory,
@@ -93,7 +93,7 @@ export function StatsView() {
           <button type="button" className="btn btn-ghost sv-reset" disabled={!dirty} onClick={() => setFilter(DEFAULT_FILTER)}>
             <RotateCcw size={14} aria-hidden /> {tr('Restablecer filtros')}
           </button>
-          <button type="button" className="btn-icon" aria-label={tr('Actualizar estadísticas')} data-tip={tr('Actualizar')} onClick={() => setRevision((n) => n + 1)}>
+          <button type="button" className="btn-icon" aria-label={tr('Actualizar estadísticas')} onClick={() => setRevision((n) => n + 1)}>
             <RefreshCw size={15} aria-hidden className={loading ? 'sv-spin' : undefined} />
           </button>
         </div>
@@ -212,7 +212,7 @@ function Kpi({ card, compare, label, text, sub, children }: {
       </div>
       {sub && <span className="sv-kpi-sub">{sub}</span>}
       {compare && (
-        <span className="sv-kpi-delta" data-trend={up === 0 ? 'flat' : good ? 'good' : 'bad'} data-tip={tr('Respecto al periodo anterior equivalente')}>
+        <span className="sv-kpi-delta" data-trend={up === 0 ? 'flat' : good ? 'good' : 'bad'}>
           {up > 0 ? <ArrowUp size={12} aria-hidden /> : up < 0 ? <ArrowDown size={12} aria-hidden /> : null}
           {deltaText} <span className="sv-kpi-vs">{tr('vs. periodo anterior')}</span>
         </span>
@@ -439,10 +439,9 @@ function ModelTable({ data }: { data: StatsOverview }) {
             const tone = r.successRate == null ? undefined : r.successRate >= 90 ? 'ok' : r.successRate >= 70 ? 'warn' : 'bad';
             return (
               <tr key={r.agent + r.model}>
-                <th scope="row"><span className="sv-model-cell"><i className="sv-dot" data-agent={r.agent} aria-hidden /><span className="sv-model" data-tip={r.model} data-tip-truncated>{r.model || '—'}</span></span></th>
+                <th scope="row"><span className="sv-model-cell"><i className="sv-dot" data-agent={r.agent} aria-hidden /><span className="sv-model">{r.model || '—'}</span></span></th>
                 <td>{fmtNum(r.turns, 0)}</td>
-                <td data-tip={r.value == null ? tr('Modelo sin tarifa API publicada o sin desglose de tokens')
-                  : (r.estimated ? tr('Tarifa híbrida estimada (Neon/Carbon + Hydrogen)') + ' · ' : '') + tr('Ahorro por caché: {pct} · Duración media: {time}', { pct: fmtPct(r.cache), time: fmtSeconds(r.avgSeconds) })}>
+                <td>
                   {r.value == null ? <span className="faint">—</span> : (r.estimated ? '≈ ' : '') + fmtUsd(r.value)}
                 </td>
                 <td className="sv-share-col"><span className="sv-share" aria-hidden><span data-agent={r.agent} style={{ width: `${share * 100}%` }} /></span></td>
@@ -466,7 +465,7 @@ function ProjectList({ projects, active, onProject }: { projects: ReturnType<typ
         <li key={p.projectId}>
           <button type="button" className="sv-rank-row" data-on={active === p.projectId || undefined}
             aria-label={tr('Filtrar por {project}', { project: p.project })} onClick={() => onProject(p.projectId)}>
-            <span className="sv-rank-name" data-tip={p.path} data-tip-truncated>{p.project}</span>
+            <span className="sv-rank-name">{p.project}</span>
             <span className="sv-num sv-faint">{tr('{n} turnos', { n: fmtNum(p.turns, 0) })}</span>
             <span className="sv-num sv-strong">{fmtUsd(p.value)}</span>
             <span className="sv-bar sv-rank-bar" aria-hidden><span style={{ width: `${(maxValue > 0 ? p.value / maxValue : p.turns / maxTurns) * 100}%` }} /></span>

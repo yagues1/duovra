@@ -26,14 +26,14 @@ export default function WidgetViewer({ view }: { view: WidgetView }) {
   const contents = <div className="visual-viewer widget-viewer" data-kind="widget" data-expanded={wide || undefined}>
     <div className="visual-title">
       <div className="min-w-0">
-        <h3 className="truncate" title={title}>{title}</h3>
+        <h3 className="truncate">{title}</h3>
         <p>{tr('Vista interactiva')}</p>
       </div>
       <div className="visual-title-actions">
         <CopyButton text={view.source} label={tr('Copiar definición')} announcement={tr('Definición copiada')} />
-        {wide ? <button className="btn-icon" type="button" data-collapse-visual onClick={close} aria-label={tr('Volver a la vista normal')} data-tip={tr('Volver a la vista normal')}>
+        {wide ? <button className="btn-icon" type="button" data-collapse-visual onClick={close} aria-label={tr('Volver a la vista normal')}>
           <Minimize2 size={15} aria-hidden />
-        </button> : <button ref={expand} className="btn-icon" type="button" onClick={() => setWide(true)} aria-label={tr('Ampliar vista')} data-tip={tr('Ampliar vista')}>
+        </button> : <button ref={expand} className="btn-icon" type="button" onClick={() => setWide(true)} aria-label={tr('Ampliar vista')}>
           <Maximize2 size={15} aria-hidden />
         </button>}
       </div>

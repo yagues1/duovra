@@ -33,9 +33,11 @@ describe('tarjeta de cuota única', () => {
     expect(html).not.toContain('halo-note');
   });
 
-  it('el porcentaje restante y usado aparece al posar el ratón sobre la barra', () => {
-    const html = renderToStaticMarkup(<QuotaCard agent="claude" summary={claude()} />);
-    expect(html).toMatch(/data-tip="[^"]*58,6 % restante · 41,4 % usado/);
+  it('1.0.29: el porcentaje restante y usado llega al lector de pantalla sin tooltip al pasar el ratón', () => {
+    const html = renderToStaticMarkup(<QuotaCard agent="claude" summary={claude()} onRefresh={() => undefined} />);
+    expect(html).toMatch(/aria-valuetext="[^"]*58,6 % restante · 41,4 % usado/);
+    expect(html).not.toMatch(/\sdata-tip/);
+    expect(html).not.toMatch(/\stitle=/);
   });
 
   it('refrescar conserva el contenido y el tamaño: solo cambian los atributos de estado', () => {

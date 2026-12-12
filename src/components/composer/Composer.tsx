@@ -1,4 +1,4 @@
-import { habitualPermission, permissionKey } from '../../lib/habitualPreferences';
+import { permissionKey } from '../../lib/habitualPreferences';
 import { AnimatePresence, motion } from 'motion/react';
 import { ArrowUp, ChevronDown, ChevronUp, CircleSlash, ClipboardList, FileText, Folder, Hammer, Image as ImageIcon, Info, ListPlus, Paperclip, Send, Square, StepForward, Terminal, TriangleAlert, X, Zap } from 'lucide-react';
 import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
@@ -152,8 +152,6 @@ export const Composer = memo(function Composer({ conv, attachments, setAttachmen
   const permissions = useMemo(() => permissionsFor(conv, agent, permSettings), [conv, agent, permSettings]);
   // Modo de trabajo de este agente en la conversación. Es independiente de los permisos.
   const workMode = workModeFor(conv, agent);
-  const habitual = conv.started === false && !conv.permissionPrefs?.[agent] ? habitualPermission(permSettings, agent) : undefined;
-  const suggested = habitual && (habitual.mode === 'bypassPermissions' || habitual.sandbox === 'danger-full-access' || habitual.approval === 'never') ? habitual : undefined;
   const shield = shieldFor(agent, permissions);
   const models = catalogModels(catalog);
   const model = models.find((m) => m.id === prefs?.model);
@@ -702,7 +700,7 @@ export const Composer = memo(function Composer({ conv, attachments, setAttachmen
 
         <div className="composer-bar">
           <div className="composer-group">
-            <button className="btn-icon composer-attach" aria-label={tr('Adjuntar archivos')} data-tip={tr('Adjuntar archivos (también puedes arrastrarlos o pegar una captura)')} onClick={() => void attach()}>
+            <button className="btn-icon composer-attach" aria-label={tr('Adjuntar archivos')} onClick={() => void attach()}>
               <Paperclip size={16} strokeWidth={1.7} />
             </button>
 
@@ -711,7 +709,6 @@ export const Composer = memo(function Composer({ conv, attachments, setAttachmen
               className="agent-btn composer-picker"
               onClick={() => setPicker(picker === 'agent' ? null : 'agent')}
               aria-label={tr('Agente para el próximo mensaje: {agent}', { agent: AGENT_NAME[agent] })}
-              data-tip={tr('Agente para el próximo mensaje: {agent}', { agent: AGENT_NAME[agent] })}
               aria-haspopup="menu"
               aria-expanded={picker === 'agent'}
               aria-controls={picker === 'agent' ? agentMenuId : undefined}
@@ -741,7 +738,7 @@ export const Composer = memo(function Composer({ conv, attachments, setAttachmen
               aria-expanded={picker === 'model'}
               aria-controls={picker === 'model' ? modelMenuId : undefined}
             >
-              <span className="truncate" data-tip={modelLabel} data-tip-truncated>{modelLabel}</span>
+              <span className="truncate">{modelLabel}</span>
               <ChevronDown size={11} aria-hidden className="picker-chevron" />
             </button>
             <Popover composerMotion open={picker === 'model'} onClose={() => setPicker(null)} anchor={modelBtn.current}
@@ -759,7 +756,6 @@ export const Composer = memo(function Composer({ conv, attachments, setAttachmen
                   className="effort-btn composer-picker"
                   onClick={() => setPicker(picker === 'effort' ? null : 'effort')}
                   aria-label={tr('Esfuerzo: {effort}', { effort: effort ? effortLabel(effort) : tr('Predeterminado') })}
-                  data-tip={tr('Esfuerzo: {effort}', { effort: effort ? effortLabel(effort) : tr('Predeterminado') })}
                   aria-haspopup="menu"
                   aria-expanded={picker === 'effort'}
                   aria-controls={picker === 'effort' ? effortMenuId : undefined}
@@ -797,8 +793,6 @@ export const Composer = memo(function Composer({ conv, attachments, setAttachmen
               data-restricted={shield.restricted || undefined}
               onClick={() => setPicker(picker === 'perm' ? null : 'perm')}
               aria-label={tr('Permisos: {summary}', { summary: permissionSummary(agent, permissions) })}
-              data-tip={[tr('Permisos: {summary}', { summary: permissionSummary(agent, permissions) }),
-                suggested && tr('Permiso habitual: {summary}', { summary: permissionSummary(agent, suggested) })].filter(Boolean).join(' · ')}
               aria-haspopup="menu"
               aria-expanded={picker === 'perm'}
               aria-controls={picker === 'perm' ? permMenuId : undefined}
@@ -821,7 +815,6 @@ export const Composer = memo(function Composer({ conv, attachments, setAttachmen
               data-mode={workMode}
               onClick={() => setPicker(picker === 'mode' ? null : 'mode')}
               aria-label={tr('Modo de trabajo: {mode}', { mode: workMode === 'plan' ? tr('Planificar') : tr('Construir') })}
-              data-tip={workMode === 'plan' ? tr('Planificar: el agente propone un plan antes de cambiar nada') : tr('Construir: el agente trabaja con los permisos elegidos')}
               aria-haspopup="menu"
               aria-expanded={picker === 'mode'}
               aria-controls={picker === 'mode' ? modeMenuId : undefined}
@@ -868,8 +861,6 @@ export const Composer = memo(function Composer({ conv, attachments, setAttachmen
                   aria-expanded={fastMenuOpen}
                   aria-controls={fastMenuOpen ? fastMenuId : undefined}
                   aria-label={fastInfo ? (fastActive ? tr('Velocidad para el próximo mensaje: rápida') : tr('Velocidad para el próximo mensaje: estándar')) : tr('Modo rápido no disponible para este modelo')}
-                  data-tip={!fastInfo ? tr('{model} no admite el modo rápido', { model: model?.label ?? tr('Este modelo') })
-                    : `${fastActive ? tr('Velocidad rápida para el próximo mensaje') : tr('Velocidad estándar para el próximo mensaje')}${fastInfo.description ? ` · ${fastInfo.description}` : ''}`}
                 >
                   <Zap size={15} strokeWidth={1.8} aria-hidden fill={fastActive ? 'currentColor' : 'none'} />
                 </button>
@@ -887,7 +878,7 @@ export const Composer = memo(function Composer({ conv, attachments, setAttachmen
             {runControls && (
                 <button ref={sendMoreBtn} type="button" className="send-more composer-picker" onClick={() => setSendMenu(sendMenuOpen ? null : runId ?? null)}
                   aria-haspopup="menu" aria-expanded={sendMenuOpen} aria-controls={sendMenuOpen ? sendMenuId : undefined}
-                  aria-label={tr('Más formas de enviar')} data-tip={tr('Más formas de enviar')}>
+                  aria-label={tr('Más formas de enviar')}>
                   <ChevronUp size={13} aria-hidden />
                 </button>
             )}
@@ -914,7 +905,6 @@ export const Composer = memo(function Composer({ conv, attachments, setAttachmen
               onClick={onPrimary}
               aria-label={primaryLabel}
               aria-keyshortcuts={steerRun ? 'Alt+Enter' : undefined}
-              data-tip={steerRun && primary.action === 'queue' ? `${primaryLabel} · ${tr('Alt+Enter interviene en el turno activo de Codex')}` : primaryLabel}
               whileTap={{ scale: 0.94 }}
               transition={{ type: 'spring', stiffness: 650, damping: 36 }}
             >
@@ -989,7 +979,7 @@ function AttachmentChip({ c, onRemove }: { c: Classified; onRemove: () => void }
       exit={{ opacity: 0, y: 4 }}
       transition={{ type: 'spring', bounce: 0.2, duration: 0.32 }}
     >
-      <span className="flex min-w-0 items-center gap-1.5" tabIndex={0} data-tip={`${c.path}\n${c.detail}`} aria-label={`${c.name}: ${c.short}`}>
+      <span className="flex min-w-0 items-center gap-1.5" tabIndex={0} aria-label={`${c.name}: ${c.short}`}>
         <Icon size={12} className="shrink-0" />
         <span className="max-w-[160px] truncate">{c.name}</span>
         <span className="attach-kind">{c.short}</span>

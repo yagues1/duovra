@@ -137,7 +137,7 @@ export function ImageControls({ image, busy, inputError, onFile, onChange, onRem
               aria-invalid={inputError ? true : undefined} aria-describedby={`${hint}${inputError ? ` ${hint}-error` : ''}`}
               disabled={busy} onChange={selectFile} />
           </label>
-          {image.id && <button type="button" className="btn-icon" aria-label={tr('Quitar imagen del fondo')} data-tip={tr('Quitar imagen del fondo')} onClick={onRemove} disabled={busy}><Trash2 size={14} aria-hidden /></button>}
+          {image.id && <button type="button" className="btn-icon" aria-label={tr('Quitar imagen del fondo')} onClick={onRemove} disabled={busy}><Trash2 size={14} aria-hidden /></button>}
         </div>
       </div>
       {inputError && <p id={`${hint}-error`} className="background-error" role="alert">{inputError}</p>}

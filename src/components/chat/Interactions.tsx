@@ -128,10 +128,10 @@ function PlanCard({ plan }: { plan: PlanInteraction }) {
       aria-label={tr('Plan de {agent}, versión {version}', { agent: AGENT_NAME[plan.agent], version: plan.version })}>
       <header className="ia-head">
         <ClipboardList size={15} aria-hidden className="ia-icon" />
-        <span className="ia-title" title={title}>{title}</span>
+        <span className="ia-title">{title}</span>
         <span className="ia-version">v{plan.version}</span>
         <span className="ia-status" data-status={plan.status} role="status">{planStatusLabel(plan)}</span>
-        <button ref={menuBtn} type="button" className="btn-icon ia-menu-btn" aria-label={tr('Más acciones del plan')} data-tip={tr('Más acciones')}
+        <button ref={menuBtn} type="button" className="btn-icon ia-menu-btn" aria-label={tr('Más acciones del plan')}
           aria-haspopup="menu" aria-expanded={menu} aria-controls={menu ? menuId : undefined} onClick={() => setMenu(!menu)}>
           <Ellipsis size={15} aria-hidden />
         </button>
@@ -176,7 +176,7 @@ function PlanCard({ plan }: { plan: PlanInteraction }) {
       {actionable && (
         <div className="ia-actions">
           <button type="button" className="btn approval-primary" disabled={disabled} onClick={() => void run('approve')}
-            data-tip={tr('Lo implementa {agent}', { agent: AGENT_NAME[plan.agent] })}>
+           >
             <Check size={14} aria-hidden /> {tr('Aprobar e implementar')}
           </button>
           <button type="button" className="btn" disabled={disabled} aria-pressed={replying} onClick={() => replying ? setPlanReply(null) : requestChanges()}>

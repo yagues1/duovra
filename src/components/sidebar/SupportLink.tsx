@@ -15,7 +15,7 @@ export function SupportLink() {
   const hint = tr('Se abre en el navegador');
   return (
     <button type="button" className="dock-btn support-rail" data-support-link aria-label={`${label} (${hint})`}
-      data-tip={label} data-tip-side="right" onClick={openSupport}>
+      onClick={openSupport}>
       <Heart className="support-heart" size={20} strokeWidth={1.7} aria-hidden />
     </button>
   );
