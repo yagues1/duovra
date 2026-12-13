@@ -18,7 +18,7 @@ Duovra es una aplicación de escritorio de código abierto (licencia MIT, `githu
 
 ### 2. Qué se queda en tu equipo
 
-Tus proyectos, conversaciones, borradores, ajustes, copias de seguridad y cuentas registradas se guardan **solo en tu equipo**; Duovra no los envía a ningún servidor propio. Lo que envías a Claude Code o a Codex lo tratan Anthropic u OpenAI según sus propias condiciones, a través de las herramientas que tú instalas y configuras. Esta política no cubre esos servicios.
+Tus proyectos, conversaciones, borradores, ajustes, copias de seguridad y cuentas registradas se guardan **solo en tu equipo**; Duovra no los envía a ningún servidor propio. Lo que envías a un agente (tus mensajes, los archivos adjuntos y el contenido del proyecto que el agente lea para responder) llega a su proveedor a través de la herramienta que tú instalas y configuras, con tu propia cuenta: **Anthropic** con Claude Code, **OpenAI** con Codex y **Google** con Antigravity CLI (`agy`). Cada proveedor trata esos datos según sus propias condiciones y su política de privacidad, que también determinan cuánto tiempo los conserva y si los usa para mejorar sus servicios; revisa las de tu cuenta. Si cambias de agente en una conversación o le pasas una tarea, el nuevo proveedor recibe también el contexto necesario para continuarla. Esta política no cubre esos servicios.
 
 Duovra solo se comunica con servicios propios o de terceros en los tres casos siguientes.
 
@@ -75,7 +75,7 @@ La dirección anterior, `duovra.vercel.app`, **solo redirige** a la web actual d
 - **Cloudflare, Inc.** (Pages, Workers, D1 y Web Analytics) aloja la web, mide sus visitas y recibe las estadísticas y los reportes como **encargado del tratamiento**, en virtud de su acuerdo de tratamiento de datos (Cloudflare Customer DPA), incorporado a las condiciones del servicio. Cloudflare también trata metadatos de red para operar y proteger su red bajo su propia política de privacidad.
 - **GitHub, Inc.** aloja el repositorio privado de reportes y distribuye las versiones y actualizaciones. Su API pública también indica la última versión de algunas CLIs (apartado 5).
 - **npm, Inc.** (empresa de GitHub) indica la última versión publicada de algunas CLIs (apartado 5).
-- **Google** se usa solo para que el responsable acceda al panel privado de estadísticas; no recibe tus datos.
+- **Google**, como proveedor de Duovra, se usa solo para que el responsable acceda al panel privado de estadísticas; en esa función no recibe tus datos. Si usas Antigravity CLI, se aplica lo indicado en el apartado 2.
 - **Vercel Inc.** solo sirve la redirección de la dirección anterior de la web (apartado 6).
 - Cloudflare, GitHub y npm pueden tratar datos fuera del Espacio Económico Europeo (incluido EE. UU.). En el caso de Cloudflare, las transferencias se amparan en su certificación del **Marco de Privacidad de Datos UE-EE. UU.** y, de forma subsidiaria, en las **cláusulas contractuales tipo** de la Comisión Europea incluidas en su DPA.
 
@@ -106,7 +106,7 @@ Duovra is a free, ad-free, open-source desktop app (MIT, `github.com/yagues1/duo
 
 ### 2. What stays on your computer
 
-Your projects, conversations, drafts, settings, backups and registered accounts are stored **only on your computer**; Duovra does not send them to any server of its own. What you send to Claude Code or Codex is processed by Anthropic or OpenAI under their own terms, through the tools you install and configure. This policy does not cover those services.
+Your projects, conversations, drafts, settings, backups and registered accounts are stored **only on your computer**; Duovra does not send them to any server of its own. What you send to an agent (your messages, attached files and the project content the agent reads to respond) reaches its provider through the tool you install and configure, using your own account: **Anthropic** with Claude Code, **OpenAI** with Codex and **Google** with Antigravity CLI (`agy`). Each provider processes that data under its own terms and privacy policy, which also determine how long it is kept and whether it is used to improve their services; review those that apply to your account. If you switch agents in a conversation or hand over a task, the new provider also receives the context needed to continue it. This policy does not cover those services.
 
 Duovra only communicates with its own or third-party services in the following three cases.
 
@@ -163,7 +163,7 @@ The previous address, `duovra.vercel.app`, **only redirects** to the current web
 - **Cloudflare, Inc.** (Pages, Workers, D1 and Web Analytics) hosts the website, measures its visits and receives statistics and bug reports as **processor**, under its data processing addendum (Cloudflare Customer DPA), incorporated into its terms of service. Cloudflare also processes network metadata to operate and protect its network under its own privacy policy.
 - **GitHub, Inc.** hosts the private bug-report repository and distributes releases and updates. Its public API also provides the latest version of some CLIs (section 5).
 - **npm, Inc.** (a GitHub company) provides the latest published version of some CLIs (section 5).
-- **Google** is used only for the controller to sign in to the private statistics dashboard; it does not receive your data.
+- **Google**, as a provider to Duovra, is used only for the controller to sign in to the private statistics dashboard; in that role it does not receive your data. If you use Antigravity CLI, section 2 applies.
 - **Vercel Inc.** only serves the redirect from the website's previous address (section 6).
 - Cloudflare, GitHub and npm may process data outside the European Economic Area (including the US). For Cloudflare, transfers rely on its **EU-US Data Privacy Framework** certification and, as a fallback, on the European Commission's **standard contractual clauses** included in its DPA.
 
