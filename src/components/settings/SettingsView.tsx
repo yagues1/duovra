@@ -473,7 +473,7 @@ function Providers() {
       <Card
         title={tr('Instalaciones detectadas')}
         actions={
-          <button className="btn" disabled={busy} onClick={async () => { setBusy(true); await refresh(); setBusy(false); }}>
+          <button className="btn" disabled={busy} onClick={async () => { setBusy(true); await refresh(true); setBusy(false); }}>
             <RefreshCw size={13} className={busy ? 'animate-spin' : ''} /> {tr('Volver a detectar')}
           </button>
         }
@@ -590,20 +590,56 @@ function PermissionCards() {
 function AgentPath({ agent, detected, version, installed }: { agent: AgentId; detected: string | null; version: string | null; installed?: boolean }) {
   const [custom, setCustom] = useSetting<string>(`agents.${agent}.path`, '');
   const [draft, setDraft] = useState(custom);
+  const updateInfo = useStore((s) => s.cliUpdates[agent]);
+  const updating = useStore((s) => !!s.cliUpdating[agent]);
+  const updateError = useStore((s) => s.cliUpdateErrors[agent]);
+  const updateCli = useStore((s) => s.updateCli);
+  const [copied, setCopied] = useState(false);
   return (
     <div className="setting-row items-start">
       <Mascot agent={agent} state="idle" size={34} animated={false} />
       <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-2 text-[13.5px]">
+        <div className="flex flex-wrap items-center gap-2 text-[13.5px]">
           {AGENT_NAME[agent]}
           {installed === undefined ? <Badge tone="neutral">{tr('Comprobando')}</Badge> : installed && version ? <Badge tone="ok">{version}</Badge> : installed ? <Badge tone="warn">{tr('No responde')}</Badge> : <Badge tone="error">{tr('No encontrado')}</Badge>}
+          {updating ? (
+            <Badge tone="neutral">{tr('Actualizando…')}</Badge>
+          ) : installed && updateInfo?.updateAvailable && updateInfo.latestVersion ? (
+            <button
+              type="button"
+              className="cli-diag-update"
+              onClick={() => void updateCli(agent)}
+              aria-label={tr('Actualizar {agent} a {version}', { agent: AGENT_NAME[agent], version: updateInfo.latestVersion })}
+            >
+              <span>{tr('Actualizar a {version}', { version: updateInfo.latestVersion })}</span>
+            </button>
+          ) : null}
         </div>
         <div className="mt-0.5 truncate font-mono text-[11.5px] faint">
           {detected ?? tr('No está en el PATH ni en las rutas habituales.')}
         </div>
+        {updateError && (
+          <div className="cli-diag-error mt-1.5" role="alert">
+            <span className="cli-diag-error-text">{updateError.message}</span>
+            {updateError.manualCommand && (
+              <button
+                type="button"
+                className="cli-diag-copy"
+                onClick={() => {
+                  void navigator.clipboard.writeText(updateError.manualCommand!).then(
+                    () => { setCopied(true); window.setTimeout(() => setCopied(false), 2000); },
+                    () => useStore.getState().toast(tr('No se pudo copiar el comando.'), 'error'),
+                  );
+                }}
+              >
+                <span>{copied ? tr('Copiado') : tr('Copiar comando')}</span>
+              </button>
+            )}
+          </div>
+        )}
         <div className="mt-2 flex gap-2">
           <input className="input" placeholder={tr('Ruta personalizada del ejecutable (opcional)')} value={draft} onChange={(e) => setDraft(e.target.value)} />
-          <button className="btn" disabled={draft === custom} onClick={() => { setCustom(draft.trim()); void useStore.getState().refreshDetection(); void useStore.getState().refreshCatalog(agent, true); }}>
+          <button className="btn" disabled={draft === custom} onClick={() => { setCustom(draft.trim()); void useStore.getState().refreshDetection(true); void useStore.getState().refreshCatalog(agent, true); }}>
             {tr('Aplicar')}
           </button>
         </div>

@@ -2,12 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { cleanAgyPath, extractAgyFileChanges, extractAgyToolPath, isFileMutationItem, shouldRefreshWorktreeDiffs } from './agyDiff';
 import { resolveTurnChanges } from './changes';
 import { buildHandoffSummary, handoffTargets } from './handoff';
-import { permissionsToPreset, permissionCompactLabel, presetToPermissions, type SessionPermissionPreset } from './permissions';
+import { globalPermissions, permissionSummary, permissionsFor, riskOf } from './permissions';
 import { extractClipboardImages, recallPromptStep, sentPromptsOf } from './promptHistory';
 import { moveTargetBefore, queuePreviewLine, recallDraft } from './queueShortcuts';
 import { buildCliDiagnosticRows } from '../components/chat/CliDiagnostics';
 import { primaryAction } from '../components/composer/primaryAction';
-import type { AgentDetection, AgentId, Message, QueueEntry, TimelineItem } from './types';
+import type { AgentDetection, Message, QueueEntry, TimelineItem } from './types';
 
 describe('1.0.31 · parser y refresco de diffs de Google Antigravity (agy)', () => {
   it('mapea nombres y campos nativos de write_file, edit_file (Edits y Target/Replacement) y delete_file', () => {
@@ -215,7 +215,7 @@ describe('1.0.31 · redirección (steer), cola editable y atajos del compositor'
   });
 });
 
-describe('1.0.31 · relevo (handoff), permisos 3 modos y diagnóstico CLI', () => {
+describe('1.0.31 · relevo (handoff), permisos nativos (v1.0.30) y diagnóstico CLI', () => {
   it('genera contexto estructurado de handoff con objetivo, archivos modificados y pendientes', () => {
     expect(handoffTargets('google')).toEqual(['claude', 'codex']);
     expect(handoffTargets('claude')).toEqual(['codex', 'google']);
@@ -270,16 +270,23 @@ describe('1.0.31 · relevo (handoff), permisos 3 modos y diagnóstico CLI', () =
     expect(summary.prompt).toContain('feat/1.0.31');
   });
 
-  it('mapea los 3 modos de permisos por sesión de forma consistente en Claude, Codex y Google', () => {
-    const agents: AgentId[] = ['claude', 'codex', 'google'];
-    const presets: SessionPermissionPreset[] = ['ask', 'autoEdit', 'readOnly'];
-    for (const agent of agents) {
-      for (const preset of presets) {
-        const native = presetToPermissions(agent, preset);
-        expect(permissionsToPreset(agent, native)).toBe(preset);
-        expect(permissionCompactLabel(agent, native).length).toBeGreaterThan(0);
-      }
-    }
+  it('mantiene los permisos nativos por proveedor del estado v1.0.30 sin presets sintéticos', () => {
+    expect(globalPermissions('claude', {})).toEqual({ mode: 'manual' });
+    expect(globalPermissions('codex', {})).toEqual({ sandbox: 'workspace-write', approval: 'on-request' });
+    expect(globalPermissions('google', {})).toEqual({ mode: 'acceptEdits' });
+
+    expect(permissionSummary('claude', { mode: 'manual' })).toBe('Manual');
+    expect(permissionSummary('claude', { mode: 'bypassPermissions' })).toBe('Omitir permisos');
+    expect(permissionSummary('codex', { sandbox: 'workspace-write', approval: 'on-request' }))
+      .toBe('Escritura en el proyecto · Cuando lo pida');
+    expect(permissionSummary('google', { mode: 'acceptEdits' })).toBe('Aceptar ediciones');
+
+    expect(riskOf('claude', { mode: 'bypassPermissions' })).toBe('danger');
+    expect(riskOf('google', { mode: 'auto' })).toBe('danger');
+    expect(riskOf('codex', { sandbox: 'read-only', approval: 'untrusted' })).toBe('safe');
+    // Un valor heredado no perteneciente a GOOGLE_MODES vuelve al perfil global predeterminado.
+    expect(permissionsFor({ permissionPrefs: { google: { mode: 'ask' } } } as never, 'google', {}))
+      .toEqual({ mode: 'acceptEdits' });
   });
 
   it('muestra el diagnóstico de las 3 CLIs sin bloquear si solo una está instalada', () => {

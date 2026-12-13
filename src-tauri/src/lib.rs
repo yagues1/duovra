@@ -10,6 +10,7 @@ mod agents;
 mod backup;
 mod badge;
 mod background_images;
+mod cli_updates;
 mod commands;
 mod db;
 mod detect;
@@ -75,6 +76,7 @@ pub fn run() {
     }
     builder
         .manage(distribution::Updates::default())
+        .manage(cli_updates::CliUpdateCache::default())
         .manage(backup::RestoreSelection::default())
         .manage(notify::Delivered::default())
         .manage(live_preview::LivePreview::default())
@@ -238,6 +240,8 @@ pub fn run() {
             background_images::background_image_read,
             background_images::background_images_release,
             commands::detect_agents,
+            commands::check_cli_updates,
+            commands::update_cli,
             commands::agent_models,
             commands::agent_capabilities,
             commands::agent_account,

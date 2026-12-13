@@ -241,6 +241,24 @@ pub async fn detect_agents(studio: S<'_>) -> Res<Value> {
 }
 
 #[tauri::command]
+pub async fn check_cli_updates(
+    studio: S<'_>,
+    cache: State<'_, crate::cli_updates::CliUpdateCache>,
+    force: Option<bool>,
+) -> Res<Vec<crate::cli_updates::CliUpdateInfo>> {
+    Ok(crate::cli_updates::check_updates(studio.inner(), cache.inner(), force.unwrap_or(false)).await)
+}
+
+#[tauri::command]
+pub async fn update_cli(
+    studio: S<'_>,
+    cache: State<'_, crate::cli_updates::CliUpdateCache>,
+    agent: String,
+) -> Res<crate::cli_updates::CliUpdateResult> {
+    crate::cli_updates::update_cli(studio.inner(), cache.inner(), &agent).await
+}
+
+#[tauri::command]
 pub async fn agent_models(studio: S<'_>, agent: String, refresh: Option<bool>, account_selection: Option<crate::agents::queue::AccountSelection>) -> Res<Value> {
     let studio = studio.inner().clone();
     let target = selected_target(&studio, &agent, account_selection, None)?;

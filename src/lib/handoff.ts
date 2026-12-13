@@ -168,61 +168,68 @@ export function buildHandoffSummary(input: HandoffContextInput): HandoffSummary 
   };
 }
 
+let handoffInFlight = false;
+
 /**
  * Relevo en 1 clic (1.0.31): crea una nueva sesión en el mismo proyecto y worktree con el agente
  * destino seleccionado y precarga el resumen estructurado como contexto inicial en el compositor.
  */
 export async function executeHandoff(conversationId: string, toAgent: AgentId): Promise<boolean> {
+  if (handoffInFlight) return false;
   const state = useStore.getState();
   const conv = state.conversations.find((c) => c.id === conversationId);
   if (!conv) return false;
+  handoffInFlight = true;
   const fromAgent: AgentId = state.prefs[conversationId]?.agent ?? conv.lastAgent ?? 'codex';
   const space = spaceOf(conv);
   const root = rootOf(space, state.projects, state.worktrees);
   const worktree = conv.worktreeId ? state.worktrees.find((w) => w.id === conv.worktreeId) : undefined;
 
-  let messages = state.messages[conversationId];
-  if (!messages) {
-    try {
-      const loaded = await api.listMessages(conversationId);
-      messages = loaded.messages;
-    } catch {
-      messages = [];
-    }
-  }
-
-  const git = await api.gitStatus(space, null).catch(() => null);
-  const summary = buildHandoffSummary({
-    fromAgent,
-    toAgent,
-    title: conv.title,
-    messages,
-    gitEntries: git?.repository ? git.entries : undefined,
-    worktreeLabel: worktree?.label ?? null,
-    branch: git?.repository && git.branch ? git.branch : worktree?.branch ?? null,
-    root: root ?? null,
-  });
-
-  const cleanTitle = displayTitle(conv.title);
-  const handoffTitle = tr('Relevo · {title}', { title: cleanTitle }).slice(0, 80);
-
   try {
+    let messages = state.messages[conversationId];
+    if (!messages) {
+      try {
+        const loaded = await api.listMessages(conversationId);
+        messages = loaded.messages;
+      } catch {
+        messages = [];
+      }
+    }
+
+    const git = await api.gitStatus(space, null).catch(() => null);
+    const summary = buildHandoffSummary({
+      fromAgent,
+      toAgent,
+      title: conv.title,
+      messages,
+      gitEntries: git?.repository ? git.entries : undefined,
+      worktreeLabel: worktree?.label ?? null,
+      branch: git?.repository && git.branch ? git.branch : worktree?.branch ?? null,
+      root: root ?? null,
+    });
+
+    const cleanTitle = displayTitle(conv.title);
+    const handoffTitle = tr('Relevo · {title}', { title: cleanTitle }).slice(0, 80);
+
     const created = await api.createConversation(conv.projectId, handoffTitle, conv.worktreeId ?? null);
     const createdWithStart = { ...created, started: false };
     useStore.setState((s) => ({
       conversations: [createdWithStart, ...s.conversations.filter((c) => c.id !== created.id)],
     }));
+    // Guardamos el borrador antes de montar el Composer de la sesión nueva para que useState(() => draftOf(conv))
+    // lo cargue una sola vez sin llamar a injectDraft (que concatenaría el mismo texto una segunda vez).
+    useStore.getState().saveDraft(created.id, summary.prompt);
     await useStore.getState().selectConversation(created.id);
     ensureCatalog(toAgent);
     const currentState = useStore.getState();
     const targetConv = currentState.conversations.find((c) => c.id === created.id) ?? createdWithStart;
     currentState.setPrefs(created.id, resolvePrefs(targetConv, currentState, toAgent));
-    currentState.saveDraft(created.id, summary.prompt);
-    currentState.injectDraft(created.id, summary.prompt);
     currentState.toast(tr('Relevo preparado para {agent} en este worktree.', { agent: PROVIDERS[toAgent].name }));
     return true;
   } catch (err) {
     useStore.getState().toast(errorText(err), 'error');
     return false;
+  } finally {
+    handoffInFlight = false;
   }
 }

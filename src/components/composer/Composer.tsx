@@ -33,7 +33,7 @@ import { ModelPicker } from './ModelPicker';
 import { EffortMenu } from './EffortMenu';
 import { QueueTray } from './QueueTray';
 import { PermissionMenu, shieldFor } from './PermissionMenu';
-import { permissionCompactLabel, permissionsFor, permissionSummary, samePermissions } from '../../lib/permissions';
+import { permissionsFor, permissionSummary, samePermissions } from '../../lib/permissions';
 import { extractClipboardImages, recallPromptStep, sentPromptsOf } from '../../lib/promptHistory';
 import { fmtBytes, rootOf, spaceOf } from '../../lib/worktrees';
 import { useLivePreview } from '../../state/livePreview';
@@ -856,11 +856,11 @@ export const Composer = memo(function Composer({ conv, attachments, setAttachmen
           </div>
 
           <div className="composer-send-actions">
-            {/* 1.0.31: selector compacto de permisos por sesión (3 modos claros). */}
+            {/* 1.0.14: modo de trabajo y permisos, a la derecha y solo con icono (nombre en la ayuda). */}
             <button
               ref={permBtn}
               type="button"
-              className="perm-btn perm-pill composer-picker"
+              className="perm-btn composer-picker composer-icon-picker"
               data-risk={shield.risk}
               data-restricted={shield.restricted || undefined}
               onClick={() => setPicker(picker === 'perm' ? null : 'perm')}
@@ -869,9 +869,7 @@ export const Composer = memo(function Composer({ conv, attachments, setAttachmen
               aria-expanded={picker === 'perm'}
               aria-controls={picker === 'perm' ? permMenuId : undefined}
             >
-              <shield.Icon size={14} strokeWidth={1.7} aria-hidden />
-              <span className="perm-pill-label">{permissionCompactLabel(agent, permissions)}</span>
-              <ChevronDown size={11} aria-hidden className="picker-chevron" />
+              <shield.Icon size={15} strokeWidth={1.7} aria-hidden />
             </button>
             <Popover composerMotion open={picker === 'perm'} onClose={() => setPicker(null)} anchor={permBtn.current}
               placement="top-end" width={318} menuId={permMenuId} role="menu" ariaLabel={tr('Permisos')} className="composer-popup">

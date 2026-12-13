@@ -30,87 +30,13 @@ export const CLAUDE_MODES = ['manual', 'dontAsk', 'acceptEdits', 'auto', 'bypass
 /** `SandboxMode` y `AskForApproval` (simple) del protocolo app-server de Codex (0.169). */
 export const CODEX_SANDBOXES = ['read-only', 'workspace-write', 'danger-full-access'] as const;
 export const CODEX_APPROVALS = ['untrusted', 'on-request', 'never'] as const;
-/** Perfiles de Google (Antigravity CLI): reglas `deny` y `--mode` por turno; con aprobación en Duovra. */
-export const GOOGLE_MODES = ['ask', 'readOnly', 'acceptEdits', 'auto'] as const;
-
-export type SessionPermissionPreset = 'ask' | 'autoEdit' | 'readOnly';
-
-export interface SessionPresetOption {
-  id: SessionPermissionPreset;
-  label: string;
-  shortLabel: string;
-  description: string;
-  risk: Risk;
-}
-
-/** Los 3 modos claros de permisos por sesión del compositor (1.0.31). */
-export function sessionPermissionPresets(): SessionPresetOption[] {
-  return [
-    {
-      id: 'ask',
-      label: tr('Preguntar siempre'),
-      shortLabel: tr('Preguntar'),
-      description: tr('Pide aprobación antes de editar archivos o ejecutar comandos de terminal.'),
-      risk: 'safe',
-    },
-    {
-      id: 'autoEdit',
-      label: tr('Auto-editar archivos'),
-      shortLabel: tr('Auto-editar'),
-      description: tr('Edita archivos del proyecto automáticamente; solo pide aprobación en comandos de terminal.'),
-      risk: 'reduced',
-    },
-    {
-      id: 'readOnly',
-      label: tr('Solo lectura'),
-      shortLabel: tr('Solo lectura'),
-      description: tr('Lee y analiza el código sin modificar archivos ni ejecutar comandos.'),
-      risk: 'safe',
-    },
-  ];
-}
-
-/** Traduce un modo de sesión al contrato nativo de permisos de cada proveedor. */
-export function presetToPermissions(agent: AgentId, preset: SessionPermissionPreset): Permissions {
-  if (agent === 'claude') {
-    if (preset === 'ask') return { mode: 'manual' };
-    if (preset === 'autoEdit') return { mode: 'acceptEdits' };
-    return { mode: 'dontAsk' };
-  }
-  if (agent === 'google') {
-    if (preset === 'ask') return { mode: 'ask' };
-    if (preset === 'autoEdit') return { mode: 'acceptEdits' };
-    return { mode: 'readOnly' };
-  }
-  if (preset === 'ask') return { sandbox: 'workspace-write', approval: 'untrusted' };
-  if (preset === 'autoEdit') return { sandbox: 'workspace-write', approval: 'on-request' };
-  return { sandbox: 'read-only', approval: 'untrusted' };
-}
-
-/** Detecta a cuál de los 3 modos de sesión corresponden los permisos actuales, o `null` si es avanzado. */
-export function permissionsToPreset(agent: AgentId, p: Permissions): SessionPermissionPreset | null {
-  if (agent === 'claude') {
-    if (p.mode === 'manual') return 'ask';
-    if (p.mode === 'acceptEdits') return 'autoEdit';
-    if (p.mode === 'dontAsk') return 'readOnly';
-    return null;
-  }
-  if (agent === 'google') {
-    if (p.mode === 'ask') return 'ask';
-    if (p.mode === 'acceptEdits') return 'autoEdit';
-    if (p.mode === 'readOnly') return 'readOnly';
-    return null;
-  }
-  if (p.sandbox === 'read-only') return 'readOnly';
-  if (p.sandbox === 'workspace-write' && p.approval === 'untrusted') return 'ask';
-  if (p.sandbox === 'workspace-write' && p.approval === 'on-request') return 'autoEdit';
-  return null;
-}
+/** Perfiles de Google (Antigravity CLI): reglas `deny` y `--mode` por turno; sin aprobaciones interactivas. */
+export const GOOGLE_MODES = ['readOnly', 'acceptEdits', 'auto'] as const;
 
 export function googleModes(): PermissionOption[] {
   return [
     { value: 'readOnly', label: tr('Solo lectura'), description: tr('Lee el proyecto; Antigravity deniega escrituras, comandos, MCP y URLs.'), risk: 'safe' },
-    { value: 'acceptEdits', label: tr('Aceptar ediciones'), description: tr('Edita archivos del proyecto; los comandos y MCP piden aprobación.'), risk: 'reduced' },
+    { value: 'acceptEdits', label: tr('Aceptar ediciones'), description: tr('Edita archivos del proyecto; los comandos y MCP se deniegan.'), risk: 'reduced' },
     { value: 'auto', label: tr('Automático'), description: tr('Antigravity decide qué acciones aprueba, incluidos comandos.'), risk: 'danger', confirm: true },
   ];
 }
@@ -188,21 +114,8 @@ export function isRestricted(agent: AgentId, p: Permissions): boolean {
   }
 }
 
-/** Etiqueta compacta para el selector de permisos del compositor (1.0.31). */
-export function permissionCompactLabel(agent: AgentId, p: Permissions): string {
-  const preset = permissionsToPreset(agent, p);
-  if (preset) {
-    return sessionPermissionPresets().find((o) => o.id === preset)?.shortLabel ?? permissionSummary(agent, p);
-  }
-  return permissionSummary(agent, p);
-}
-
 /** Texto corto del estado activo, para tooltip, lector de pantalla y la cola. */
 export function permissionSummary(agent: AgentId, p: Permissions): string {
-  const preset = permissionsToPreset(agent, p);
-  if (preset) {
-    return sessionPermissionPresets().find((o) => o.id === preset)?.label ?? tr('Preguntar siempre');
-  }
   if (agent === 'claude') return claudeModes().find((o) => o.value === p.mode)?.label ?? tr('Manual');
   if (agent === 'google') return googleModes().find((o) => o.value === p.mode)?.label ?? tr('Aceptar ediciones');
   const sandbox = codexSandboxes().find((o) => o.value === p.sandbox)?.label ?? '';

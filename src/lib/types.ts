@@ -394,6 +394,30 @@ export interface AgentDetection {
   working: boolean;
 }
 
+export type CliInstallSource = 'npm' | 'homebrew' | 'winget' | 'native';
+
+export interface CliUpdateInfo {
+  agent: AgentId;
+  installedVersion: string | null;
+  latestVersion: string | null;
+  updateAvailable: boolean;
+  installSource: CliInstallSource | null;
+  manualCommand: string | null;
+}
+
+export interface CliUpdateResult {
+  ok: boolean;
+  agent: AgentId;
+  previousVersion: string | null;
+  version: string | null;
+  latestVersion: string | null;
+  updateAvailable: boolean;
+  installSource: CliInstallSource | null;
+  manualCommand: string | null;
+  error: string | null;
+  blockedByActiveRun: boolean;
+}
+
 export type ApprovalDecision = 'accept' | 'acceptForSession' | 'decline' | 'cancel';
 
 export interface ApprovalInfo {

@@ -22,6 +22,8 @@ import type {
   AgentDetection,
   AgentId,
   Approval,
+  CliUpdateInfo,
+  CliUpdateResult,
   Conversation,
   Message,
   ModelCatalog,
@@ -216,6 +218,9 @@ interface State {
   /** Registro de capacidades (1.0.11): solo se consulta cuando una vista lo necesita. */
   capabilities: Partial<Record<AgentId, CapabilityState>>;
   detection: AgentDetection[] | null;
+  cliUpdates: Partial<Record<AgentId, CliUpdateInfo>>;
+  cliUpdating: Partial<Record<AgentId, boolean>>;
+  cliUpdateErrors: Partial<Record<AgentId, { message: string; manualCommand: string | null }>>;
   prefs: Record<string, ComposerPrefs>;
   chatFind: { conversationId: string; query: string; request: number; messageId?: string } | null;
   focusConversationId: string | null;
@@ -254,7 +259,10 @@ interface State {
   deleteConversation: (id: string) => Promise<void>;
   refreshCatalog: (agent: AgentId, refresh?: boolean) => Promise<void>;
   refreshCapabilities: (agent: AgentId, refresh?: boolean) => Promise<void>;
-  refreshDetection: () => Promise<void>;
+  refreshDetection: (forceUpdates?: boolean) => Promise<void>;
+  checkCliUpdates: (force?: boolean) => Promise<void>;
+  updateCli: (agent: AgentId) => Promise<CliUpdateResult | null>;
+  clearCliUpdateError: (agent: AgentId) => void;
   setPrefs: (conversationId: string, patch: Partial<ComposerPrefs>, expected?: ComposerPrefs) => void;
   /** Permisos de la conversación para un agente (1.0.9). Se aplican desde el próximo mensaje. */
   setPermissions: (conversationId: string, agent: AgentId, permissions: Permissions) => void;
@@ -611,6 +619,9 @@ export const useStore = create<State>((set, get) => ({
   catalogs: {},
   capabilities: {},
   detection: null,
+  cliUpdates: {},
+  cliUpdating: {},
+  cliUpdateErrors: {},
   prefs: {},
   chatFind: null,
   focusConversationId: null,
@@ -1053,12 +1064,120 @@ export const useStore = create<State>((set, get) => ({
     set((s) => ({ capabilities: { ...s.capabilities, [agent]: outdated ? undefined : result } }));
   },
 
-  async refreshDetection() {
+  async refreshDetection(forceUpdates = false) {
     try {
-      set({ detection: await api.detectAgents() });
+      const detection = await api.detectAgents();
+      set({ detection });
+      if (detection.some((d) => d.installed)) {
+        void get().checkCliUpdates(forceUpdates);
+      }
     } catch (e) {
       get().toast(errorText(e), 'error');
     }
+  },
+
+  async checkCliUpdates(force = false) {
+    try {
+      const list = await api.checkCliUpdates(force);
+      const next: Partial<Record<AgentId, CliUpdateInfo>> = {};
+      for (const info of list) next[info.agent] = info;
+      set({ cliUpdates: next });
+    } catch {
+      // Fallo silencioso de red o rate-limit: se conserva la detección local sin mostrar errores ruidosos.
+    }
+  },
+
+  async updateCli(agent) {
+    if (get().cliUpdating[agent]) return null;
+    const hasActiveRun = Object.values(get().runs).some((r) => r.agent === agent);
+    if (hasActiveRun) {
+      const msg = tr('Hay una ejecución activa de {agent}. Espera a que termine antes de actualizar.', {
+        agent: PROVIDERS[agent].name,
+      });
+      set((s) => ({
+        cliUpdateErrors: {
+          ...s.cliUpdateErrors,
+          [agent]: { message: msg, manualCommand: s.cliUpdates[agent]?.manualCommand ?? null },
+        },
+      }));
+      get().toast(msg, 'error');
+      return null;
+    }
+    set((s) => {
+      const nextErrors = { ...s.cliUpdateErrors };
+      delete nextErrors[agent];
+      return {
+        cliUpdating: { ...s.cliUpdating, [agent]: true },
+        cliUpdateErrors: nextErrors,
+      };
+    });
+    try {
+      const res = await api.updateCli(agent);
+      if (res.ok) {
+        set((s) => {
+          const nextErrors = { ...s.cliUpdateErrors };
+          delete nextErrors[agent];
+          const detection = s.detection
+            ? s.detection.map((d) => (d.agent === agent ? { ...d, version: res.version ?? d.version, working: true } : d))
+            : s.detection;
+          const prevInfo = s.cliUpdates[agent];
+          const updatedInfo: CliUpdateInfo = {
+            agent,
+            installedVersion: res.version ?? prevInfo?.installedVersion ?? null,
+            latestVersion: res.latestVersion ?? prevInfo?.latestVersion ?? null,
+            updateAvailable: res.updateAvailable,
+            installSource: res.installSource ?? prevInfo?.installSource ?? null,
+            manualCommand: res.manualCommand ?? prevInfo?.manualCommand ?? null,
+          };
+          return {
+            detection,
+            cliUpdates: { ...s.cliUpdates, [agent]: updatedInfo },
+            cliUpdateErrors: nextErrors,
+          };
+        });
+        get().toast(
+          res.version
+            ? tr('{agent} actualizado a {version}.', { agent: PROVIDERS[agent].name, version: res.version })
+            : tr('{agent} actualizado.', { agent: PROVIDERS[agent].name }),
+        );
+        void get().refreshDetection(false);
+        void get().refreshCatalog(agent, true);
+      } else {
+        const message = res.blockedByActiveRun
+          ? tr('Hay una ejecución activa de {agent}. Espera a que termine antes de actualizar.', {
+              agent: PROVIDERS[agent].name,
+            })
+          : res.error || tr('No se pudo actualizar {agent}.', { agent: PROVIDERS[agent].name });
+        set((s) => ({
+          cliUpdateErrors: {
+            ...s.cliUpdateErrors,
+            [agent]: { message, manualCommand: res.manualCommand ?? s.cliUpdates[agent]?.manualCommand ?? null },
+          },
+        }));
+        if (res.blockedByActiveRun) get().toast(message, 'error');
+      }
+      return res;
+    } catch (e) {
+      const message = errorText(e);
+      set((s) => ({
+        cliUpdateErrors: {
+          ...s.cliUpdateErrors,
+          [agent]: { message, manualCommand: s.cliUpdates[agent]?.manualCommand ?? null },
+        },
+      }));
+      return null;
+    } finally {
+      set((s) => ({ cliUpdating: { ...s.cliUpdating, [agent]: false } }));
+    }
+  },
+
+  clearCliUpdateError(agent) {
+    set((s) => {
+      if (!s.cliUpdateErrors[agent]) return {};
+      const next = { ...s.cliUpdateErrors };
+      delete next[agent];
+      return { cliUpdateErrors: next };
+    });
   },
 
   setPrefs(conversationId, patch, expected) {

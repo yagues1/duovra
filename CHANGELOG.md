@@ -2,6 +2,22 @@
 
 All notable changes to Duovra are documented here. Older entries keep their original language.
 
+## 1.0.32
+
+**Handoff, CLI Updates & Permissions**
+
+### Español
+
+- **Relevo sin duplicados.** Al relevar una tarea a otro agente, el contexto preparado aparece una sola vez en el compositor de la sesión nueva, y un doble clic ya no crea dos sesiones de relevo.
+- **Versiones y actualización de las CLIs.** El diagnóstico de CLIs comprueba en segundo plano si hay una versión más reciente de Claude Code, Codex y Antigravity CLI y permite actualizarlas desde Duovra, una a una o todas a la vez. La actualización respeta cómo se instaló cada CLI (npm, Homebrew, WinGet o instalador nativo) para no duplicar binarios en el PATH, nunca interrumpe una ejecución activa del mismo agente y, si falla, ofrece el comando manual para copiarlo. Sin red, la comprobación se omite en silencio.
+- **Menú de permisos nativo restaurado.** El menú de permisos del compositor vuelve a mostrar directamente las opciones nativas de cada proveedor: los modos de Claude Code, el sandbox y la aprobación de Codex por separado y los perfiles de Antigravity CLI, con confirmación en las opciones que reducen protecciones. En Antigravity se indica que lo que el perfil no permite se deniega y aparece en el chat.
+
+### English
+
+- **Handoff without duplicates.** When you hand off a task to another agent, the prepared context now appears only once in the new session's composer, and a double click no longer creates two handoff sessions.
+- **CLI version check and updater.** The CLI diagnostics view checks in the background whether a newer version of Claude Code, Codex or Antigravity CLI is available and lets you update them from Duovra, one at a time or all at once. Updates respect how each CLI was installed (npm, Homebrew, WinGet or native installer) so no duplicate binaries end up on PATH, never interrupt an active run of the same agent, and offer the manual command to copy if they fail. Without a network connection the check is skipped silently.
+- **Native permissions menu restored.** The composer's permissions menu once again shows each provider's native options directly: Claude Code modes, Codex sandbox and approval as separate settings, and Antigravity CLI profiles, with confirmation for options that lower protections. For Antigravity, the menu explains that anything the profile does not allow is denied and shown in the chat.
+
 ## 1.0.31
 
 **Steer, Queue & Handoff**

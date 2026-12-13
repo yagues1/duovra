@@ -671,6 +671,10 @@ impl Studio {
         self.runs.lock().get(run_id).cloned()
     }
 
+    pub fn has_active_run_for(&self, agent: &str) -> bool {
+        self.runs.lock().values().any(|r| r.agent == agent)
+    }
+
     pub fn active_runs(&self) -> Vec<Value> {
         self.runs
             .lock()
