@@ -1,10 +1,10 @@
 # Política de privacidad / Privacy policy — Duovra
 
-**Versión 2.1 para Duovra 1.0.12.** Cubre la aplicación de escritorio Duovra (estadísticas de uso, reportes de errores y actualizaciones) y la web oficial `duovra.dev`. Este documento describe el tratamiento implementado; no constituye una certificación de cumplimiento jurídico.
+**Versión 2.2 para Duovra 1.0.32.** Cubre la aplicación de escritorio Duovra (estadísticas de uso, reportes de errores y actualizaciones) y la web oficial `duovra.dev`. Este documento describe el tratamiento implementado; no constituye una certificación de cumplimiento jurídico.
 
 Publicada en la web oficial: [español](https://duovra.dev/privacidad) · [English](https://duovra.dev/en/privacy). / *Published on the official website in Spanish and English.*
 
-*Fecha de entrada en vigor: 29 de noviembre de 2026.*
+*Fecha de entrada en vigor: 13 de diciembre de 2026.*
 
 ## Español
 
@@ -56,6 +56,8 @@ Duovra solo se comunica con servicios propios o de terceros en los tres casos si
 
 Si la búsqueda automática de actualizaciones está activada, Duovra consulta al iniciar y cada cuatro horas el archivo público de la última versión en GitHub Releases (`github.com/yagues1/duovra`). Al instalar una actualización, descarga el instalador desde GitHub y verifica su firma. Estas peticiones **no incluyen ningún dato tuyo** más allá de los inherentes a cualquier conexión (dirección IP y datos técnicos del navegador o cliente), que GitHub, Inc. trata como responsable independiente según su propia declaración de privacidad. Base jurídica: interés legítimo en mantener la aplicación segura y actualizada (art. 6.1.f RGPD). Puedes desactivar la búsqueda automática en Ajustes → Actualizaciones y avisos.
 
+**Versiones de las CLIs.** Desde la versión 1.0.32, Duovra comprueba si hay actualizaciones de las CLIs que tienes instaladas (`claude`, `codex` y `agy`). Lo hace al iniciar y al revisar las CLIs en la aplicación, y reutiliza el resultado unos 20 minutos salvo que pidas una comprobación nueva. Para ello consulta la última versión publicada en las API públicas de npm (`registry.npmjs.org`) y GitHub (`api.github.com`). **No envía tu código, tus conversaciones, datos de sesión, cuentas ni la versión de tus CLIs**: la comparación se hace en tu equipo. Como en cualquier conexión, esos servicios reciben tu dirección IP y los datos técnicos de la petición, que incluyen el nombre y la versión de Duovra, y npm, Inc. y GitHub, Inc. los tratan según sus propias declaraciones de privacidad. Base jurídica: interés legítimo en avisarte de versiones nuevas (art. 6.1.f RGPD). Esta comprobación es independiente de la búsqueda automática de actualizaciones de Duovra y, por ahora, no tiene un ajuste para desactivarla. Las CLIs solo se actualizan cuando tú lo pides, con su propio instalador o gestor de paquetes.
+
 ### 6. Web oficial
 
 La web oficial `duovra.dev` es un sitio estático alojado en **Cloudflare, Inc.**, que actúa como **encargado del tratamiento** (apartado 7). Para entregar las páginas y proteger el servicio, Cloudflare trata tu dirección IP y los datos técnicos de la petición (navegador, página solicitada, fecha). Duovra no activa registros de acceso, analítica de Cloudflare ni ninguna otra medición, y no recibe esos datos. Base jurídica: interés legítimo en ofrecer la web de forma segura (art. 6.1.f RGPD).
@@ -67,10 +69,11 @@ La dirección anterior, `duovra.vercel.app`, **solo redirige** a la web actual d
 ### 7. Proveedores y transferencias internacionales
 
 - **Cloudflare, Inc.** (Pages, Workers y D1) aloja la web y recibe las estadísticas y los reportes como **encargado del tratamiento**, en virtud de su acuerdo de tratamiento de datos (Cloudflare Customer DPA), incorporado a las condiciones del servicio. Cloudflare también trata metadatos de red para operar y proteger su red bajo su propia política de privacidad.
-- **GitHub, Inc.** aloja el repositorio privado de reportes y distribuye las versiones y actualizaciones.
+- **GitHub, Inc.** aloja el repositorio privado de reportes y distribuye las versiones y actualizaciones. Su API pública también indica la última versión de algunas CLIs (apartado 5).
+- **npm, Inc.** (empresa de GitHub) indica la última versión publicada de algunas CLIs (apartado 5).
 - **Google** se usa solo para que el responsable acceda al panel privado de estadísticas; no recibe tus datos.
 - **Vercel Inc.** solo sirve la redirección de la dirección anterior de la web (apartado 6).
-- Cloudflare y GitHub pueden tratar datos fuera del Espacio Económico Europeo (incluido EE. UU.). En el caso de Cloudflare, las transferencias se amparan en su certificación del **Marco de Privacidad de Datos UE-EE. UU.** y, de forma subsidiaria, en las **cláusulas contractuales tipo** de la Comisión Europea incluidas en su DPA.
+- Cloudflare, GitHub y npm pueden tratar datos fuera del Espacio Económico Europeo (incluido EE. UU.). En el caso de Cloudflare, las transferencias se amparan en su certificación del **Marco de Privacidad de Datos UE-EE. UU.** y, de forma subsidiaria, en las **cláusulas contractuales tipo** de la Comisión Europea incluidas en su DPA.
 
 ### 8. Tus derechos
 
@@ -137,6 +140,8 @@ Duovra only communicates with its own or third-party services in the following t
 
 If automatic update checks are enabled, Duovra checks the public latest-version file on GitHub Releases (`github.com/yagues1/duovra`) at launch and every four hours. When installing an update, it downloads the installer from GitHub and verifies its signature. These requests **include none of your data** beyond what any connection involves (IP address and technical client data), which GitHub, Inc. processes as an independent controller under its own privacy statement. Legal basis: legitimate interest in keeping the app secure and up to date (GDPR Art. 6(1)(f)). You can turn off automatic checks in Settings → Updates and notices.
 
+**CLI versions.** Since version 1.0.32, Duovra checks whether updates are available for the CLIs you have installed (`claude`, `codex` and `agy`). It does so at launch and when you review the CLIs in the app, and reuses the result for about 20 minutes unless you request a new check. To do this, it looks up the latest published version through the public APIs of npm (`registry.npmjs.org`) and GitHub (`api.github.com`). **It does not send your code, conversations, session data, accounts or the version of your CLIs**: the comparison happens on your computer. As with any connection, those services receive your IP address and technical request data, which includes the name and version of Duovra, and npm, Inc. and GitHub, Inc. process it under their own privacy statements. Legal basis: legitimate interest in letting you know about new versions (GDPR Art. 6(1)(f)). This check is separate from Duovra's automatic update checks and currently has no setting to turn it off. CLIs are only updated when you ask for it, using their own installer or package manager.
+
 ### 6. Official website
 
 The official website `duovra.dev` is a static site hosted by **Cloudflare, Inc.**, acting as **processor** (section 7). To deliver the pages and protect the service, Cloudflare processes your IP address and technical request data (browser, requested page, date). Duovra does not enable access logs, Cloudflare analytics or any other measurement, and does not receive that data. Legal basis: legitimate interest in offering the website securely (GDPR Art. 6(1)(f)).
@@ -148,10 +153,11 @@ The previous address, `duovra.vercel.app`, **only redirects** to the current web
 ### 7. Providers and international transfers
 
 - **Cloudflare, Inc.** (Pages, Workers and D1) hosts the website and receives statistics and bug reports as **processor**, under its data processing addendum (Cloudflare Customer DPA), incorporated into its terms of service. Cloudflare also processes network metadata to operate and protect its network under its own privacy policy.
-- **GitHub, Inc.** hosts the private bug-report repository and distributes releases and updates.
+- **GitHub, Inc.** hosts the private bug-report repository and distributes releases and updates. Its public API also provides the latest version of some CLIs (section 5).
+- **npm, Inc.** (a GitHub company) provides the latest published version of some CLIs (section 5).
 - **Google** is used only for the controller to sign in to the private statistics dashboard; it does not receive your data.
 - **Vercel Inc.** only serves the redirect from the website's previous address (section 6).
-- Cloudflare and GitHub may process data outside the European Economic Area (including the US). For Cloudflare, transfers rely on its **EU-US Data Privacy Framework** certification and, as a fallback, on the European Commission's **standard contractual clauses** included in its DPA.
+- Cloudflare, GitHub and npm may process data outside the European Economic Area (including the US). For Cloudflare, transfers rely on its **EU-US Data Privacy Framework** certification and, as a fallback, on the European Commission's **standard contractual clauses** included in its DPA.
 
 ### 8. Your rights
 
