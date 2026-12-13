@@ -40,7 +40,7 @@ use super::{Control, Run, RunJob, Studio};
 use crate::util::{cli_value, hidden_command};
 
 /// Perfiles de permisos de Google en Duovra (`Permissions.mode`).
-pub const GOOGLE_PERMISSION_MODES: [&str; 3] = ["readOnly", "acceptEdits", "auto"];
+pub const GOOGLE_PERMISSION_MODES: [&str; 4] = ["ask", "readOnly", "acceptEdits", "auto"];
 pub const GOOGLE_DEFAULT_PERMISSION: &str = "acceptEdits";
 /// Sufijos de esfuerzo que publica `agy models` en los identificadores.
 const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
@@ -55,8 +55,12 @@ pub fn model_context_window(model: &str) -> Option<i64> {
     let m = model.trim().to_ascii_lowercase();
     if m.is_empty() { return None; }
     if m.starts_with("gemini-") { return Some(1_000_000); }
-    if m.starts_with("claude-") {
-        return Some(if m.contains("[1m]") { 1_000_000 } else { 200_000 });
+    if m.starts_with("claude-") || m.contains("haiku") || m.contains("sonnet") || m.contains("opus") {
+        let stripped = match m.rsplit_once('-') {
+            Some((base, suffix)) if EFFORTS.contains(&suffix) => base,
+            _ => m.as_str(),
+        };
+        return super::claude::model_context_window(stripped);
     }
     None
 }
@@ -211,6 +215,8 @@ impl Gate {
 pub fn profile_gates(mode: &str, read_only: bool) -> Vec<Gate> {
     if read_only || mode == "readOnly" {
         Gate::ALL.to_vec()
+    } else if mode == "ask" {
+        vec![Gate::Write, Gate::Command, Gate::Mcp, Gate::Workspace]
     } else if mode == "acceptEdits" {
         vec![Gate::Command, Gate::Mcp, Gate::Workspace]
     } else {
@@ -295,15 +301,33 @@ fn output_text(info: &Value) -> Option<String> {
     }
 }
 
+fn clean_path_value(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if let Some(rest) = trimmed.strip_prefix("file:///") {
+        // Windows file URI (`file:///C:/...`) -> `C:/...`; Unix (`file:///home/...`) -> `/home/...`.
+        let bytes = rest.as_bytes();
+        if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+            return rest.to_owned();
+        }
+        return format!("/{rest}");
+    }
+    if let Some(rest) = trimmed.strip_prefix("file://") {
+        return rest.to_owned();
+    }
+    trimmed.to_owned()
+}
+
 fn path_of(input: &Value) -> Option<String> {
     for key in [
         "file_path", "TargetFile", "target_file", "AbsolutePath", "absolute_path",
         "path", "Path", "FilePath", "DirectoryPath", "directory_path",
         "SearchPath", "search_path", "SearchDirectory", "search_directory",
         "dir_path", "target_path", "TargetPath", "file", "filename", "uri",
+        "file_uri", "target_uri", "destination", "destination_path", "output_path",
+        "new_path", "old_path", "notebook_path", "source_path",
     ] {
-        if let Some(s) = input[key].as_str().filter(|s| !s.is_empty()) {
-            return Some(s.to_owned());
+        if let Some(s) = input[key].as_str().filter(|s| !s.trim().is_empty()) {
+            return Some(clean_path_value(s));
         }
     }
     None
@@ -369,13 +393,16 @@ pub fn normalize_tool(id: &str, name: &str, input: &Value) -> Value {
             if let Some(p) = path { obj.insert("path".into(), json!(p)); }
             base("tool", "LS", Value::Object(obj))
         }
-        "write_to_file" | "write_file" | "create_file" => {
+        "write_to_file" | "write_file" | "create_file" | "create_new_file" | "save_file" | "overwrite_file" | "write_file_content" | "write" => {
             if let Some(p) = path {
                 let mut v = base("file_change", name, input.clone());
-                let new_text = obj_field(input, &["content", "code_content", "CodeContent", "file_content"]).clone();
+                let new_text = obj_field(input, &["content", "Content", "code_content", "CodeContent", "file_content", "FileContent", "text", "Text", "new_content", "NewContent", "body"]).clone();
+                let is_create = matches!(lower.as_str(), "create_file" | "create_new_file")
+                    || input["Overwrite"].as_bool() == Some(false)
+                    || input["overwrite"].as_bool() == Some(false);
                 let mut entry = serde_json::Map::new();
                 entry.insert("path".into(), json!(p));
-                entry.insert("kind".into(), json!("write"));
+                entry.insert("kind".into(), json!(if is_create { "add" } else { "write" }));
                 if !new_text.is_null() { entry.insert("newText".into(), new_text); }
                 v["changes"] = Value::Array(vec![Value::Object(entry)]);
                 v
@@ -383,32 +410,51 @@ pub fn normalize_tool(id: &str, name: &str, input: &Value) -> Value {
                 base("tool", "Write", input.clone())
             }
         }
-        "replace_file_content" | "edit_file" | "replace" | "multi_replace_file_content" | "multi_edit" => {
+        "replace_file_content" | "edit_file" | "replace" | "multi_replace_file_content" | "multi_edit" | "edit"
+        | "apply_patch" | "patch_file" | "update_file" | "modify_file" | "str_replace" | "str_replace_editor" | "insert_text" => {
             if let Some(p) = path {
                 let mut v = base("file_change", name, input.clone());
-                let chunks = input["replacement_chunks"].as_array().or_else(|| input["ReplacementChunks"].as_array());
+                let chunks = input["replacement_chunks"].as_array()
+                    .or_else(|| input["ReplacementChunks"].as_array())
+                    .or_else(|| input["edits"].as_array())
+                    .or_else(|| input["Edits"].as_array())
+                    .or_else(|| input["changes"].as_array())
+                    .or_else(|| input["Changes"].as_array());
                 v["changes"] = match chunks {
-                    Some(list) => Value::Array(list.iter().map(|c| {
+                    Some(list) if !list.is_empty() => Value::Array(list.iter().map(|c| {
                         let mut entry = serde_json::Map::new();
                         entry.insert("path".into(), json!(p));
                         entry.insert("kind".into(), json!("update"));
-                        let old_t = obj_field(c, &["target_content", "TargetContent", "old_string"]);
-                        let new_t = obj_field(c, &["replacement_content", "ReplacementContent", "new_string"]);
+                        let old_t = obj_field(c, &["target_content", "TargetContent", "Target", "target", "old_string", "OldString", "old_text", "oldText", "search", "find"]);
+                        let new_t = obj_field(c, &["replacement_content", "ReplacementContent", "Replacement", "replacement", "new_string", "NewString", "new_text", "newText", "replace"]);
+                        let diff_t = obj_field(c, &["diff", "Diff", "patch", "Patch", "unified_diff"]);
                         if !old_t.is_null() { entry.insert("oldText".into(), old_t.clone()); }
                         if !new_t.is_null() { entry.insert("newText".into(), new_t.clone()); }
+                        if !diff_t.is_null() { entry.insert("diff".into(), diff_t.clone()); }
                         Value::Object(entry)
                     }).collect()),
-                    None => {
+                    _ => {
                         let mut entry = serde_json::Map::new();
                         entry.insert("path".into(), json!(p));
                         entry.insert("kind".into(), json!("update"));
-                        let old_t = obj_field(input, &["old_string", "target_content", "TargetContent", "oldText"]);
-                        let new_t = obj_field(input, &["new_string", "replacement_content", "ReplacementContent", "newText"]);
+                        let old_t = obj_field(input, &["old_string", "OldString", "target_content", "TargetContent", "Target", "target", "old_text", "oldText", "search", "find"]);
+                        let new_t = obj_field(input, &["new_string", "NewString", "replacement_content", "ReplacementContent", "Replacement", "replacement", "new_text", "newText", "replace"]);
+                        let diff_t = obj_field(input, &["diff", "Diff", "patch", "Patch", "unified_diff"]);
                         if !old_t.is_null() { entry.insert("oldText".into(), old_t.clone()); }
                         if !new_t.is_null() { entry.insert("newText".into(), new_t.clone()); }
+                        if !diff_t.is_null() { entry.insert("diff".into(), diff_t.clone()); }
                         Value::Array(vec![Value::Object(entry)])
                     }
                 };
+                v
+            } else {
+                base("tool", "Edit", input.clone())
+            }
+        }
+        "delete_file" | "remove_file" | "rm_file" | "unlink_file" => {
+            if let Some(p) = path {
+                let mut v = base("file_change", name, input.clone());
+                v["changes"] = json!([{ "path": p, "kind": "delete" }]);
                 v
             } else {
                 base("tool", "Edit", input.clone())
@@ -519,8 +565,8 @@ const TOTAL_KEYS: [&str; 4] = ["total_tokens", "total_token_count", "totalTokens
 const CACHE_READ_KEYS: [&str; 7] = ["cache_read_tokens", "cache_read_input_tokens", "cached_content_token_count", "cachedInputTokens", "cachedContentTokenCount", "cached_tokens", "cached"];
 const CACHE_WRITE_KEYS: [&str; 3] = ["cache_creation_tokens", "cache_creation_input_tokens", "cacheWriteInputTokens"];
 const THINKING_KEYS: [&str; 5] = ["thinking_tokens", "thoughts_token_count", "reasoningTokens", "thoughtsTokenCount", "thoughts_tokens"];
-const CONTEXT_KEYS: [&str; 3] = ["context_tokens", "last_input_tokens", "contextTokens"];
-const WINDOW_KEYS: [&str; 5] = ["context_window", "model_context_window", "max_context_tokens", "contextWindow", "inputTokenLimit"];
+const CONTEXT_KEYS: [&str; 4] = ["context_tokens", "last_input_tokens", "contextTokens", "lastInputTokens"];
+const WINDOW_KEYS: [&str; 7] = ["context_window", "model_context_window", "max_context_tokens", "contextWindow", "maxContextTokens", "modelContextWindow", "inputTokenLimit"];
 /// Objetos que pueden contener el uso de tokens en un evento de `agy`.
 const USAGE_CONTAINERS: [&str; 7] = ["usage", "token_usage", "usage_metadata", "usageMetadata", "metrics", "stats", "tokenUsage"];
 
@@ -567,9 +613,12 @@ pub struct StreamParser {
     executor: Option<String>,
     model: Option<String>,
     context_window: Option<i64>,
-    max_context_tokens: Option<i64>,
+    context_window_dynamic: bool,
+    last_context_tokens: Option<i64>,
     /// Algún paso comunicó su propio uso: su ocupación describe la ventana mejor que el `result`.
     live_context: bool,
+    usage_reports: usize,
+    tool_steps: std::collections::HashSet<String>,
     tool_names: HashMap<String, String>,
     tool_inputs: HashMap<String, Value>,
     pub got_result: bool,
@@ -617,19 +666,23 @@ impl StreamParser {
     }
 
     fn track_usage(&mut self, mut u: Value) -> Value {
-        let metrics = build_usage_metrics(&u, None, self.model.as_deref(), self.context_window, None, Value::Null, true);
-        if let Some(w) = super::insights::number(&metrics["contextWindow"]).filter(|n| *n > 0) {
+        if let Some(w) = first_num(&u, &WINDOW_KEYS).filter(|n| *n > 0) {
             self.context_window = Some(w);
+            self.context_window_dynamic = true;
+        }
+        let metrics = build_usage_metrics(&u, None, self.model.as_deref(), self.context_window, None, Value::Null, true);
+        if !self.context_window_dynamic {
+            if let Some(w) = super::insights::number(&metrics["contextWindow"]).filter(|n| *n > 0) {
+                self.context_window = Some(w);
+            }
         }
         if let Some(ctx) = super::insights::number(&metrics["contextTokens"]).filter(|n| *n > 0) {
             self.live_context = true;
-            let best = self.max_context_tokens.map_or(ctx, |prev| prev.max(ctx));
-            self.max_context_tokens = Some(best);
-            if ctx < best {
-                u["context_tokens"] = json!(best);
-            }
-        } else if let Some(best) = self.max_context_tokens {
-            u["context_tokens"] = json!(best);
+            self.usage_reports += 1;
+            self.last_context_tokens = Some(ctx);
+            u["context_tokens"] = json!(ctx);
+        } else if let Some(last) = self.last_context_tokens {
+            u["context_tokens"] = json!(last);
         }
         if let Some(w) = self.context_window {
             if first_num(&u, &WINDOW_KEYS).is_none() {
@@ -639,9 +692,9 @@ impl StreamParser {
         u
     }
 
-    /// Ocupación más alta que comunicaron los pasos de este proceso (si alguno lo hizo).
+    /// Ocupación de la última petición individual que comunicaron los pasos de este proceso.
     pub fn live_context_tokens(&self) -> Option<i64> {
-        self.live_context.then_some(self.max_context_tokens).flatten()
+        self.live_context.then_some(self.last_context_tokens).flatten()
     }
     /// Procesa una línea NDJSON. Devuelve los efectos como elementos para poder probarlo sin Tauri.
     pub fn parse(&mut self, msg: &Value) -> Vec<Effect> {
@@ -651,9 +704,12 @@ impl StreamParser {
                 let init = &msg["init"];
                 let model = str_field(init, &["model"]).map(str::to_owned);
                 self.model = model.clone();
-                self.context_window = first_num(init, &WINDOW_KEYS)
-                    .filter(|n| *n > 0)
-                    .or_else(|| model.as_deref().and_then(model_context_window));
+                if let Some(w) = first_num(init, &WINDOW_KEYS).or_else(|| first_num(msg, &WINDOW_KEYS)).filter(|n| *n > 0) {
+                    self.context_window = Some(w);
+                    self.context_window_dynamic = true;
+                } else {
+                    self.context_window = model.as_deref().and_then(model_context_window);
+                }
                 out.push(Effect::Init {
                     session: str_field(msg, &["conversation_id"]).or(str_field(init, &["conversation_id"])).map(str::to_owned),
                     model,
@@ -678,9 +734,24 @@ impl StreamParser {
             Some("result") => {
                 self.got_result = true;
                 let mut result = msg["result"].clone();
-                // 1.0.30: la ocupación medida en vivo acompaña al resultado (ver `usage_metrics_for`).
-                if let (Some(live), true) = (self.live_context_tokens(), result.is_object()) {
-                    result["_duovraLiveContext"] = json!(live);
+                // 1.0.30/1.0.31: la ocupación medida en vivo y las rondas reales observadas acompañan al resultado.
+                if result.is_object() {
+                    if let Some(live) = self.live_context_tokens() {
+                        result["_duovraLiveContext"] = json!(live);
+                    }
+                    let observed_calls = if self.tool_steps.is_empty() {
+                        self.usage_reports
+                    } else {
+                        (self.tool_steps.len() + 1).max(self.usage_reports)
+                    };
+                    if observed_calls > 1 {
+                        result["_duovraStepCalls"] = json!(observed_calls as i64);
+                    }
+                    if self.context_window_dynamic {
+                        if let Some(w) = self.context_window {
+                            result["_duovraContextWindow"] = json!(w);
+                        }
+                    }
                 }
                 out.push(Effect::Result(result));
             }
@@ -713,7 +784,8 @@ impl StreamParser {
                     out.push(Effect::Close { id: format!("{id}-r"), status: step_status(state) });
                 }
             }
-            "tool" | "tool_call" | "tool_use" | "function_call" => {
+            "tool" | "tool_call" | "tool_use" | "function_call" | "tool_execution" | "tool_result" | "file_change" => {
+                self.tool_steps.insert(id.clone());
                 let info = tool_info_from(su);
                 let raw_name = str_field(&info, &["tool_name", "name", "function_name", "tool"])
                     .or_else(|| str_field(su, &["tool_name", "name", "function_name"]));
@@ -836,16 +908,32 @@ pub fn usage_metrics_for(result: &Value, session: Option<&str>, model: Option<&s
     let output = first_num(u, &OUTPUT_KEYS);
     let duration_ms = result["duration_seconds"].as_f64().map(|s| (s * 1000.0).round() as i64);
     let partial = input.is_none() || output.is_none() || result["status"] != "SUCCESS";
-    let mut metrics = build_usage_metrics(u, session, model, fallback_window, duration_ms, result["num_turns"].clone(), partial);
+    let dynamic_window = first_num(u, &WINDOW_KEYS)
+        .or_else(|| first_num(result, &WINDOW_KEYS))
+        .or_else(|| super::insights::number(&result["_duovraContextWindow"]))
+        .filter(|n| *n > 0);
+    let mut metrics = build_usage_metrics(u, session, model, dynamic_window.or(fallback_window), duration_ms, result["num_turns"].clone(), partial);
     let explicit = first_num(u, &CONTEXT_KEYS).filter(|n| *n > 0);
     let live = super::insights::number(&result["_duovraLiveContext"]).filter(|n| *n > 0);
-    let calls = super::insights::number(&result["num_turns"]).filter(|n| *n > 1);
-    if let (None, Some(calls)) = (explicit, calls) {
-        if let Some(live) = live {
-            metrics["contextTokens"] = json!(live);
-        } else if let Some(ctx) = super::insights::number(&metrics["contextTokens"]).filter(|n| *n > 0) {
-            metrics["contextTokens"] = json!((ctx + calls - 1) / calls);
-            metrics["contextEstimate"] = json!("lowerBound");
+    let num_turns = super::insights::number(&result["num_turns"]).unwrap_or(0);
+    let step_calls = super::insights::number(&result["_duovraStepCalls"]).unwrap_or(0);
+    let calls = num_turns.max(step_calls);
+    let window = super::insights::number(&metrics["contextWindow"]).filter(|n| *n > 0);
+    let current_ctx = super::insights::number(&metrics["contextTokens"]).filter(|n| *n > 0);
+    if explicit.is_none() {
+        if calls > 1 {
+            if let Some(live) = live {
+                metrics["contextTokens"] = json!(live);
+            } else if let Some(ctx) = current_ctx {
+                metrics["contextTokens"] = json!((ctx + calls - 1) / calls);
+                metrics["contextEstimate"] = json!("lowerBound");
+            }
+        } else if let (Some(live), Some(ctx), Some(w)) = (live, current_ctx, window) {
+            // Si el `result` trae un total acumulado por encima de la ventana aunque `num_turns` sea 1/ausente,
+            // se conserva la ocupación real de la última petición medida en vivo.
+            if ctx > w && live <= w {
+                metrics["contextTokens"] = json!(live);
+            }
         }
     }
     metrics
@@ -864,6 +952,31 @@ const MAX_CONTINUATIONS: usize = 3;
 /// Silencio tolerado mientras una herramienta espera una aprobación imposible en headless.
 const WAIT_STALL: Duration = if cfg!(test) { Duration::from_millis(400) } else { Duration::from_secs(12) };
 
+/// 1.0.31: lee el diff real del worktree (`job.cwd`) para los archivos modificados o nuevos
+/// (`untracked`) durante el turno de Antigravity y actualiza el ítem `turn-diff`.
+async fn emit_worktree_diff(
+    studio: &Arc<Studio>,
+    run: &Arc<Run>,
+    cwd: &Path,
+    before: Option<&HashMap<String, String>>,
+) {
+    if run.is_finished() {
+        return;
+    }
+    let Some(root) = cwd.to_str() else { return };
+    let Ok(ws) = crate::workspace::Workspace::open(root) else { return };
+    if let Ok(diff) = ws.git_turn_diff(before).await {
+        if !diff.trim().is_empty() && !run.is_finished() {
+            studio.item(run, json!({
+                "id": "turn-diff",
+                "kind": "diff",
+                "status": "completed",
+                "diff": diff,
+            }));
+        }
+    }
+}
+
 pub async fn execute(studio: Arc<Studio>, job: RunJob) -> Result<()> {
     let run = job.run.clone();
     if run.cancel_requested.load(Ordering::SeqCst) {
@@ -877,6 +990,13 @@ pub async fn execute(studio: Arc<Studio>, job: RunJob) -> Result<()> {
     let read_only = run.plan_mode;
     let requested = run.resolved_request_model.clone().unwrap_or_else(|| run.model.clone());
     let model = model_arg(&requested, run.effective_effort.as_deref());
+    // 1.0.31: huella previa del worktree para atribuir con precisión los archivos modificados o nuevos.
+    let pre_fingerprints: Option<Arc<HashMap<String, String>>> = match job.cwd.to_str()
+        .and_then(|root| crate::workspace::Workspace::open(root).ok())
+    {
+        Some(ws) => ws.worktree_fingerprints().await.ok().map(Arc::new),
+        None => None,
+    };
 
     // Puertas que el usuario ya abrió «en esta sesión» para esta conversación de Antigravity.
     let mut open: Vec<Gate> = Vec::new();
@@ -898,9 +1018,10 @@ pub async fn execute(studio: Arc<Studio>, job: RunJob) -> Result<()> {
         let ctx = PassCtx {
             exe: &exe, cwd: &job.cwd, model: &model, settings: session_settings_with(&mode, read_only, &open),
             cli_mode: cli_mode_with(&mode, read_only, &open), session: session.as_deref(), prompt: &prompt, pass,
-            carry: carry.clone(),
+            carry: carry.clone(), pre_fingerprints: pre_fingerprints.clone(),
         };
         let Some(outcome) = run_pass(&studio, &run, &ctx).await? else {
+            emit_worktree_diff(&studio, &run, &job.cwd, pre_fingerprints.as_deref()).await;
             studio.finish(&run.id, "interrupted");
             return Ok(());
         };
@@ -910,6 +1031,8 @@ pub async fn execute(studio: Arc<Studio>, job: RunJob) -> Result<()> {
                 "permissionProfile": mode, "orchestrator": is_orchestrator(&model).then(|| json!({ "preset": model })),
             }));
         }
+        // Refresco real del worktree tras cada pasada (incluye archivos modificados y untracked).
+        emit_worktree_diff(&studio, &run, &job.cwd, pre_fingerprints.as_deref()).await;
         if run.cancel_requested.load(Ordering::SeqCst) {
             studio.finish(&run.id, "interrupted");
             return Ok(());
@@ -1104,6 +1227,8 @@ struct PassCtx<'a> {
     pass: usize,
     /// Consumo acumulado de las pasadas anteriores del mismo turno.
     carry: Value,
+    /// Huella previa del worktree para refrescar diffs reales tras escrituras/ediciones.
+    pre_fingerprints: Option<Arc<HashMap<String, String>>>,
 }
 
 struct PassOutcome {
@@ -1178,6 +1303,8 @@ async fn run_pass(studio: &Arc<Studio>, run: &Arc<Run>, ctx: &PassCtx<'_>) -> Re
     let reader = {
         let studio = studio.clone();
         let run = run.clone();
+        let cwd = ctx.cwd.to_path_buf();
+        let pre = ctx.pre_fingerprints.clone();
         let (pass, carry) = (ctx.pass, ctx.carry.clone());
         tauri::async_runtime::spawn(async move {
             let mut parser = StreamParser::for_pass(pass);
@@ -1206,7 +1333,19 @@ async fn run_pass(studio: &Arc<Studio>, run: &Arc<Run>, ctx: &PassCtx<'_>) -> Re
                 if run.is_finished() { break; }
                 let Ok(msg) = serde_json::from_str::<Value>(&line) else { continue };
                 for effect in parser.parse(&msg) {
+                    let trigger_diff = matches!(&effect, Effect::Item(item)
+                        if item["status"] == "completed"
+                            && matches!(item["kind"].as_str(), Some("file_change" | "command")));
                     apply(&studio, &run, effect, parser.prefix(), &carry);
+                    if trigger_diff {
+                        let s = studio.clone();
+                        let r = run.clone();
+                        let c = cwd.clone();
+                        let p = pre.clone();
+                        tauri::async_runtime::spawn(async move {
+                            emit_worktree_diff(&s, &r, &c, p.as_deref()).await;
+                        });
+                    }
                 }
                 if parser.got_result {
                     if let Some(tx) = close.take() { let _ = tx.send(()); }
@@ -1309,14 +1448,28 @@ fn apply(studio: &Arc<Studio>, run: &Arc<Run>, effect: Effect, prefix: &str, car
             if ok && (super::insights::number(&result["num_turns"]).is_some_and(|n| n > 0) || has_response_text || has_items) {
                 studio.context_confirmed(run);
             }
-            // El texto final solo se añade si el stream no emitió deltas (p. ej. un resultado sin pasos).
-            // Por pasada: una reanudación tras un permiso tiene su propio texto final.
-            let has_text = run.state.lock().items.iter().any(|i| i["kind"] == "text"
-                && i["id"].as_str().is_some_and(|id| id.starts_with(prefix))
-                && i["text"].as_str().is_some_and(|t| !t.trim().is_empty()));
-            if ok && !has_text {
+            // Reconciliación limpia del texto final: si hubo streaming parcial en esta pasada y `result.response`
+            // aporta un fragmento final que no llegó por `step_update`, se actualiza el mismo bloque por ID estable
+            // (sin duplicar ni perder la cola). Solo si no hubo texto en esta pasada se crea `{prefix}result`.
+            let last_streamed_text = {
+                let st = run.state.lock();
+                st.items.iter().rev().find(|i| {
+                    i["kind"] == "text"
+                        && i["id"].as_str().is_some_and(|id| id.starts_with(prefix))
+                        && i["text"].as_str().is_some_and(|t| !t.trim().is_empty())
+                }).and_then(|i| Some((i["id"].as_str()?.to_owned(), i["text"].as_str()?.to_owned())))
+            };
+            if ok {
                 if let Some(text) = result["response"].as_str().filter(|t| !t.trim().is_empty()) {
-                    studio.item(run, json!({ "id": format!("{prefix}result"), "kind": "text", "status": "completed", "text": text }));
+                    match last_streamed_text {
+                        None => {
+                            studio.item(run, json!({ "id": format!("{prefix}result"), "kind": "text", "status": "completed", "text": text }));
+                        }
+                        Some((id, streamed)) if text.starts_with(&streamed) && text.len() > streamed.len() => {
+                            studio.item(run, json!({ "id": id, "kind": "text", "status": "completed", "text": text }));
+                        }
+                        Some(_) => {}
+                    }
                 }
             }
             if !ok && !run.cancel_requested.load(Ordering::SeqCst) {
@@ -1627,7 +1780,9 @@ mod tests {
         assert_eq!(final_m["contextWindow"], 1_000_000);
         assert_eq!(final_m["freshInputTokens"], 40000);
         assert_eq!(final_m["partial"], false);
-        assert_eq!(model_context_window("claude-sonnet-5-5-high"), Some(200_000));
+        assert_eq!(model_context_window("claude-sonnet-5-5-high"), Some(1_000_000));
+        assert_eq!(model_context_window("claude-haiku-5-5-medium"), Some(1_000_000));
+        assert_eq!(model_context_window("claude-haiku-4-5-medium"), Some(200_000));
     }
 
     #[test]
@@ -1746,6 +1901,18 @@ mod tests {
         assert_eq!(m["contextTokens"], 42_000, "la ocupación es la del último paso, no la suma del turno");
         assert_eq!(m["inputTokens"], 114_000, "el consumo del turno se conserva para Estadísticas");
         assert!(m["contextEstimate"].is_null());
+
+        // Incluso si la CLI reporta `num_turns: 1` tras múltiples pasos de herramientas con caché alta,
+        // el resultado final conserva la última petición individual y no el acumulado del turno.
+        let mut p2 = StreamParser::default();
+        let _ = p2.parse(&line(r#"{"event":"init","conversation_id":"g3b","init":{"model":"claude-haiku-5-5-medium"}}"#));
+        let _ = p2.parse(&line(r#"{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"tool","tool_info":{"tool_name":"read_file","tool_input":{"file_path":"a"},"usage":{"input_tokens":50000,"cache_read_tokens":45000,"output_tokens":20,"total_tokens":50020}}}}"#));
+        let _ = p2.parse(&line(r#"{"event":"step_update","step_update":{"step_index":2,"state":"DONE","step_type":"agent_response","text_delta":"listo","usage":{"input_tokens":62000,"cache_read_tokens":58000,"output_tokens":40,"total_tokens":62040}}}"#));
+        let fx2 = p2.parse(&line(r#"{"event":"result","result":{"conversation_id":"g3b","status":"SUCCESS","num_turns":1,"usage":{"input_tokens":5426000,"cache_read_tokens":5300000,"output_tokens":240,"total_tokens":5426240}}}"#));
+        let Effect::Result(r2) = &fx2[0] else { panic!() };
+        let m2 = usage_metrics_for(r2, Some("g3b"), Some("claude-haiku-5-5-medium"), None);
+        assert_eq!(m2["contextTokens"], 62_000);
+        assert_eq!(m2["contextWindow"], 1_000_000);
     }
 
     #[test]
@@ -1895,5 +2062,32 @@ mod tests {
         // La ocupación no se suma: es la de la última petición.
         assert_eq!(usage["contextTokens"], 900);
         assert!(continuation_prompt(&[Gate::Command, Gate::Web]).contains("running shell commands, reading URLs"));
+    }
+
+    #[test]
+    fn normaliza_write_file_edit_file_con_claves_agy_y_modo_manual() {
+        let w = normalize_tool("g-w", "write_file", &json!({
+            "Path": "file:///C:/repo/src/nuevo.ts",
+            "Content": "export const ok = true;\n",
+            "Overwrite": false
+        }));
+        assert_eq!(w["kind"], "file_change");
+        assert_eq!(w["changes"][0]["path"], "C:/repo/src/nuevo.ts");
+        assert_eq!(w["changes"][0]["kind"], "add");
+        assert_eq!(w["changes"][0]["newText"], "export const ok = true;\n");
+
+        let e = normalize_tool("g-e", "edit_file", &json!({
+            "Path": "src/App.tsx",
+            "Edits": [{ "Target": "antes", "Replacement": "despues" }]
+        }));
+        assert_eq!(e["kind"], "file_change");
+        assert_eq!(e["changes"][0]["oldText"], "antes");
+        assert_eq!(e["changes"][0]["newText"], "despues");
+
+        let d = normalize_tool("g-d", "delete_file", &json!({ "Path": "src/viejo.ts" }));
+        assert_eq!(d["kind"], "file_change");
+        assert_eq!(d["changes"][0]["kind"], "delete");
+
+        assert_eq!(profile_gates("ask", false), vec![Gate::Write, Gate::Command, Gate::Mcp, Gate::Workspace]);
     }
 }

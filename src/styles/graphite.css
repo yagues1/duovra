@@ -135,8 +135,8 @@ html, body, #root {
 }
 .empty-thread :is(h1, .empty-thread-title) { font-family: var(--font-display); font-weight: 600; letter-spacing: -.025em; }
 
-/* ── Compositor: casi siempre tiene el foco, así que la lima es solo un filo tenue (no un anillo encendido) ── */
-.composer:has(.composer-input:focus) { box-shadow: var(--rim-inner), var(--shadow-glass), 0 0 0 1px rgb(var(--hue) / .22); }
+/* ── Compositor: el foco eleva el cristal con un borde neutro, sin recuadro amarillo al hacer clic ── */
+.composer:has(.composer-input:focus) { box-shadow: var(--rim-inner), var(--shadow-glass), 0 0 0 1px rgb(238 240 236 / .12); }
 .send-btn { border-radius: 9px; color: var(--accent-ink); box-shadow: var(--key-up); transition: background-color var(--motion-quick) var(--motion-ease), scale 160ms var(--p-ease-out); }
 .send-btn:enabled:active { scale: .95; }
 .send-btn:disabled { box-shadow: none; }

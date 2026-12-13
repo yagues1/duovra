@@ -26,6 +26,7 @@ import { PanelResizeHandle, PanelWidthToggle } from './PanelResize';
 import { fileIdentity } from './FileIdentity';
 import { tr } from '../../i18n';
 import { operationFailed, operationKind } from '../../lib/turnActivity';
+import { extractAgyFileChanges } from '../../lib/agyDiff';
 
 const VisualViewer = lazy(() => import('../visual/VisualViewer'));
 // Archivos y Cambios (1.0.30): su código se carga la primera vez que se abre cada vista.
@@ -325,7 +326,9 @@ function useLatestChanges() {
 }
 
 function hasChanges(item: TimelineItem) {
-  return item.kind === 'diff' && !!item.diff || item.kind === 'file_change' && item.status === 'completed' && !!item.changes?.length;
+  return item.kind === 'diff' && !!item.diff
+    || item.kind === 'file_change' && item.status === 'completed' && !!item.changes?.length
+    || item.kind === 'tool' && item.status === 'completed' && extractAgyFileChanges(item).length > 0;
 }
 
 function TabBody({ tab }: { tab: PanelTab }) {
@@ -467,8 +470,12 @@ function GitDiffView({ projectId, path, scope }: { projectId: string; path: stri
   const [revision, setRevision] = useState(0);
   useEffect(() => {
     const refresh = () => setRevision((n) => n + 1);
+    window.addEventListener('duovra:git-refresh', refresh);
     window.addEventListener('focus', refresh);
-    return () => window.removeEventListener('focus', refresh);
+    return () => {
+      window.removeEventListener('duovra:git-refresh', refresh);
+      window.removeEventListener('focus', refresh);
+    };
   }, []);
   const read = useMemo(() => async () => {
     // Siempre es el Git actual; el diff histórico del agente no interviene aquí.

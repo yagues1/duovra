@@ -17,7 +17,7 @@ import { tr, useTr } from '../../i18n';
 import { isLocalUrl } from '../../lib/livePreview';
 import { useLivePreview } from '../../state/livePreview';
 import { fileTabPath, localLink } from '../../lib/localLinks';
-import { markdownBlocks } from '../../lib/markdownBlocks';
+import { markdownBlocks, stabilizeStreamingMarkdown } from '../../lib/markdownBlocks';
 
 const InteractiveFence = lazy(() => import('../widgets/InteractiveFence'));
 
@@ -164,12 +164,14 @@ function WidgetMount({ source, complete, streaming }: { source: string; complete
 
 const MarkdownSource = createContext({ text: '', streaming: false, basePath: '' });
 const InsideLink = createContext(false);
+const InsidePre = createContext(false);
 const MarkdownCode: NonNullable<Components['code']> = ({ className, children, node }) => {
   const source = useContext(MarkdownSource);
   const insideLink = useContext(InsideLink);
+  const insidePre = useContext(InsidePre);
   const text = String(children ?? '');
   const lang = /language-([\w+-]+)/.exec(className ?? '')?.[1];
-  if (lang || text.includes('\n')) {
+  if (insidePre || lang || text.includes('\n')) {
     const code = text.replace(/\n$/, '');
     const kind = visualLanguage(lang);
     const start = node?.position?.start.offset;
@@ -231,7 +233,7 @@ export function openMarkdownExternalLink(
 }
 
 const components: Components = {
-  pre: ({ children }) => <>{children}</>,
+  pre: ({ children }) => <InsidePre.Provider value={true}>{children}</InsidePre.Provider>,
   code: MarkdownCode,
   a: MarkdownLink,
   img: MarkdownImage,
@@ -282,20 +284,27 @@ function useSmoothText(text: string, streaming: boolean): string {
   const [length, setLength] = useState(safe.length);
   const target = useRef({ text: safe, streaming });
   target.current = { text: safe, streaming };
-  const behind = length < safe.length;
-  const active = !reduce && (streaming || behind);
+  // Al cerrar el turno (`streaming === false`), vaciar inmediatamente al texto completo para evitar
+  // re-renders tardíos mientras se monta el pie del mensaje o el resumen de cambios.
+  const active = !reduce && streaming;
+  useEffect(() => {
+    if (!streaming) {
+      setLength(safe.length);
+      return;
+    }
+  }, [streaming, safe.length]);
   useEffect(() => {
     if (!active) return;
     let frame = 0;
     let last = performance.now();
     let published = last;
-    let current = length;
+    let current = Math.min(length, target.current.text.length);
     const tick = (now: number) => {
       const { text: full, streaming: live } = target.current;
       if (current > full.length) current = full.length;
       current = nextLength(current, full.length, now - last, live);
       last = now;
-      const interval = full.length >= 4096 ? 48 : 33;
+      const interval = full.length >= 4096 ? 32 : 16;
       if (now - published >= interval || current >= full.length) {
         published = now;
         setLength(current);
@@ -335,10 +344,11 @@ const MarkdownBlock = memo(function MarkdownBlock({ text, streaming, basePath }:
   // Cada bloque memorizado se suscribe al idioma: sus etiquetas se traducen sin volver a analizar el resto.
   useTr();
   const source = useMemo(() => ({ text, streaming, basePath }), [text, streaming, basePath]);
+  const display = useMemo(() => stabilizeStreamingMarkdown(text, streaming), [text, streaming]);
   return (
     <MarkdownSource.Provider value={source}>
       <ReactMarkdown remarkPlugins={markdownPlugins} components={components} urlTransform={urlTransform}>
-        {text}
+        {display}
       </ReactMarkdown>
     </MarkdownSource.Provider>
   );

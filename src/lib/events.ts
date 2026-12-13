@@ -2,26 +2,32 @@
 // Los deltas de texto y de salida llegan muy seguidos: se agrupan por fotograma para no
 // provocar un render por token.
 import { listen } from './tauriTransport';
-import { useStore, type RunEvent } from '../state/store';
+import { DEFAULT_RUN_EVENT_HANDLER, useStore, type RunEvent } from '../state/store';
 import { noteContextUsage, useContextStore } from '../state/context';
 import { capLiveOutput } from './liveOutput';
+import { scheduleGitRefresh, shouldRefreshWorktreeDiffs } from './agyDiff';
 
 type DeltaEv = Extract<RunEvent, { type: 'delta' | 'output' }>;
 
 export async function subscribeRunEvents(): Promise<() => void> {
   let queue: DeltaEv[] = [];
-  // 1.0.30: un delta pendiente por ejecución, elemento y tipo. Entre dos eventos que no son deltas, el
-  // orden solo importa dentro de cada elemento (y la primera aparición fija dónde se crea): fusionar
-  // los deltas intercalados de varias ejecuciones o elementos deja un `set()` por elemento y fotograma.
+  // 1.0.30 / 1.0.31: un delta pendiente por ejecución, elemento y tipo. Entre dos eventos que no son
+  // deltas, el orden solo importa dentro de cada elemento (y la primera aparición fija dónde se crea):
+  // fusionar y comprometer todo el lote con `handleRunEventBatch` garantiza como máximo 1 commit por frame.
   let pending = new Map<string, DeltaEv>();
   let frame = 0;
   const flush = () => {
     frame = 0;
+    if (!queue.length) return;
     const batch = queue;
     queue = [];
     pending = new Map();
-    const handle = useStore.getState().handleRunEvent;
-    for (const ev of batch) handle(ev);
+    const state = useStore.getState();
+    if (state.handleRunEvent === DEFAULT_RUN_EVENT_HANDLER) {
+      state.handleRunEventBatch(batch);
+    } else {
+      for (const ev of batch) state.handleRunEvent(ev);
+    }
   };
 
   const unlisten = await listen<RunEvent>('run-event', ({ payload }) => {
@@ -40,19 +46,28 @@ export async function subscribeRunEvents(): Promise<() => void> {
       if (!frame) frame = requestAnimationFrame(flush);
       return;
     }
-    // Cualquier otro evento respeta el orden: primero se vacían los deltas pendientes.
+    // Cualquier otro evento (incluido `finished` / `item` / `usage`) vacía de inmediato los deltas
+    // pendientes antes de aplicarse para no perder nunca el último fragmento ni dejar texto colgado.
     if (queue.length) {
-      cancelAnimationFrame(frame);
+      if (frame) {
+        cancelAnimationFrame(frame);
+        frame = 0;
+      }
       flush();
     }
     useStore.getState().handleRunEvent(payload);
     if (payload.type === 'compaction' || payload.type === 'finished') useContextStore.getState().onRunEvent(payload);
     // 1.0.30: avisos de umbral de contexto con cada lectura de uso del turno (Claude, Codex y Google).
     if (payload.type === 'usage') noteContextUsage(payload.conversationId);
+    // 1.0.31: refresco del estado real del worktree tras escrituras/ediciones y al cerrar cada turno.
+    if (shouldRefreshWorktreeDiffs(payload)) scheduleGitRefresh(payload.type === 'finished');
   });
   return () => {
     unlisten();
-    cancelAnimationFrame(frame);
+    if (frame) {
+      cancelAnimationFrame(frame);
+      frame = 0;
+    }
     queue = [];
     pending = new Map();
   };

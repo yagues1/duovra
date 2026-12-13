@@ -78,7 +78,7 @@
   background: var(--accent);
   box-shadow: 0 0 6px rgb(var(--hue) / .55);
 }
-.dock-btn:focus-visible, .halo-orb:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.dock-btn:focus-visible, .halo-orb:focus-visible { outline: var(--focus-outline-width) solid var(--accent); outline-offset: 1px; }
 .dock-btn:active { transform: scale(.94); }
 .dock-btn > .activity-count { position: absolute; top: 0; right: -2px; min-width: 15px; height: 15px; padding: 0 4px; font-size: 9.5px; pointer-events: none; }
 .dock-btn .studio-update-dot { position: absolute; top: 7px; right: 7px; }

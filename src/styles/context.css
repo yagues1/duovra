@@ -34,7 +34,14 @@
 }
 .ctx-alert-action:hover:not(:disabled) { background: color-mix(in srgb, var(--text-strong) 14%, var(--surface-raised)); }
 .ctx-alert-action:disabled { opacity: .55; cursor: default; }
-.ctx-alert-action:focus-visible { outline: 2px solid var(--accent-strong); outline-offset: 1px; }
+.ctx-alert-action:focus-visible, .ctx-alert-handoff:focus-visible { outline: var(--focus-outline-width) solid var(--accent-strong); outline-offset: 1px; }
+.ctx-alert-handoff {
+  display: inline-flex; align-items: center; gap: 4px; height: 18px; padding: 0 7px; border: 0; border-radius: 999px;
+  background: rgb(238 240 236 / .07); color: var(--text-strong); font: inherit; font-weight: 500; cursor: pointer;
+  transition: background var(--motion-quick) var(--motion-ease), opacity var(--motion-quick) var(--motion-ease);
+}
+.ctx-alert-handoff:hover:not(:disabled) { background: rgb(238 240 236 / .15); }
+.ctx-alert-handoff:disabled { opacity: .5; cursor: default; }
 @keyframes ctx-alert-in { from { opacity: 0; transform: translateY(2px) scale(.97); } }
 @media (prefers-reduced-motion: reduce) { .ctx-alert { animation: none; } }
 @container (max-width: 420px) { .ctx-alert-pct { display: none; } }
@@ -59,6 +66,35 @@
 .ctx-card-action { width: 100%; }
 .ctx-card-action:disabled { cursor: default; }
 .ctx-card-reason { margin: -6px 0 0; color: var(--text-tertiary); font-size: 11px; line-height: 1.4; text-align: center; }
+.ctx-handoff {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding-top: 10px;
+  border-top: 1px solid var(--hairline);
+}
+.ctx-handoff-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 560;
+}
+.ctx-handoff-targets {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.ctx-handoff-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 4px 8px;
+  font-size: 12px;
+}
 .ctx-muted { margin: 0; color: var(--text-tertiary); font-size: var(--fs-xs); line-height: 1.4; }
 @keyframes ctx-reveal { from { opacity: 0; transform: translateY(-3px); } }
 

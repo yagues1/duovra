@@ -88,13 +88,17 @@ impl CodexUsage {
         self.fresh = false;
         let [input, read, write, output, reasoning, total_tokens] = self.added;
         let observed_request = total_tokens.is_some() && !regressed && !self.discontinuous;
+        let context_window = number(&snapshot["modelContextWindow"])
+            .or_else(|| number(&snapshot["contextWindow"]))
+            .or_else(|| number(&snapshot["maxContextTokens"]))
+            .filter(|n| observed_request && *n > 0);
         Some(json!({
             "accountingVersion": 1, "source": "codex", "sessionId": session,
             "inputTokens": input, "cachedInputTokens": read, "cacheWriteInputTokens": write,
             "freshInputTokens": input.zip(read).and_then(|(i, r)| i.checked_sub(r).filter(|n| *n >= 0)),
             "outputTokens": output, "reasoningTokens": reasoning, "totalTokens": total_tokens,
             "contextTokens": number(&last["inputTokens"]).filter(|n| observed_request && *n > 0),
-            "contextWindow": number(&snapshot["modelContextWindow"]).filter(|n| observed_request && *n > 0),
+            "contextWindow": context_window,
             "threadTotal": self.previous, "lastRequest": if observed_request { last } else { &Value::Null },
             "partial": self.partial || total_tokens.is_none(),
         }))

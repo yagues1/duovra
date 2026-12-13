@@ -1,4 +1,4 @@
-import type { FileChange, Message, TimelineItem } from './types';
+import type { FileChange, Message, RunView, TimelineItem, Usage } from './types';
 
 /** Devuelve `v` solo si es cadena; evita que `null` o tipos inesperados rompan `.replaceAll`/`.trim`. */
 export function safeStr(v: unknown, fallback = ''): string {
@@ -127,5 +127,69 @@ export function sanitizeMessage(raw: Message): Message {
     model: typeof src.model === 'string' ? src.model : null,
     effort: typeof src.effort === 'string' ? src.effort : null,
     items,
+  };
+}
+
+/**
+ * Reconcilia los elementos de streaming en vivo con los elementos definitivos al cerrar el turno (1.0.31).
+ * - Deduplica por `id` estable y conserva el orden cronológico entre texto y tarjetas de herramientas.
+ * - Fusiona cada bloque definitivo sobre su bloque transmitido (`mergeTimelineItem`) sin perder campos ni texto.
+ * - Si el cierre no trajo elementos (o dejó alguno en `running`), conserva lo transmitido cerrando su estado.
+ */
+export function reconcileTimelineItems(
+  liveItems: readonly TimelineItem[],
+  finalItems: readonly TimelineItem[] | null | undefined,
+  status: Message['status'],
+): TimelineItem[] {
+  const closedStatus: TimelineItem['status'] = status === 'done' ? 'completed' : 'interrupted';
+  const close = (item: TimelineItem): TimelineItem =>
+    item.status === 'running' ? { ...item, status: closedStatus } : item;
+  const order: string[] = [];
+  const byId = new Map<string, TimelineItem>();
+  const put = (raw: TimelineItem, preferMerge: boolean) => {
+    const clean = sanitizeTimelineItem(raw);
+    if (!clean.id) return;
+    const prev = byId.get(clean.id);
+    if (!prev) {
+      order.push(clean.id);
+      byId.set(clean.id, clean);
+    } else if (preferMerge) {
+      byId.set(clean.id, mergeTimelineItem(prev, clean));
+    }
+  };
+  for (const item of liveItems) put(item, true);
+  if (finalItems && finalItems.length > 0) {
+    // Si los ítems definitivos traen IDs reconciliados, se fusionan in-place manteniendo el orden del streaming.
+    for (const item of finalItems) put(item, true);
+    // Elimina bloques vacíos en `running` que no existan en `finalItems` (p. ej. bloques cerrados sin texto).
+    const finalIds = new Set(finalItems.map((it) => sanitizeTimelineItem(it).id).filter(Boolean));
+    return order
+      .map((id) => byId.get(id)!)
+      .filter((item) => finalIds.has(item.id) || (item.kind !== 'text' || !!item.text?.trim()))
+      .map(close);
+  }
+  return order.map((id) => close(byId.get(id)!));
+}
+
+/** Reconcilia el mensaje definitivo recibido en `finished` con el estado en vivo del `RunView`. */
+export function reconcileFinishedMessage(
+  run: Pick<RunView, 'items' | 'usage' | 'resolvedModel' | 'model'>,
+  incoming: Message | null,
+  mergeUsage?: (prev: Usage | null | undefined, next: Usage | null | undefined) => Usage | null,
+): Message | null {
+  if (!incoming) return null;
+  const clean = sanitizeMessage(incoming);
+  const items = reconcileTimelineItems(run.items, clean.items, clean.status);
+  const derivedContent = items
+    .filter((i) => i.kind === 'text' && typeof i.text === 'string' && i.text.trim().length > 0)
+    .map((i) => i.text!.trim())
+    .join('\n\n');
+  const content = clean.content.trim() ? clean.content : derivedContent;
+  const usage = mergeUsage ? mergeUsage(run.usage, clean.usage) : (clean.usage ?? run.usage);
+  return {
+    ...clean,
+    items,
+    content,
+    usage,
   };
 }

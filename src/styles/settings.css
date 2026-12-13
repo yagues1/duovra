@@ -146,7 +146,7 @@
 }
 .gslider:hover .gslider-thumb { scale: 1.12; background: #fff; }
 .gslider:active .gslider-thumb { scale: .92; transition-duration: 70ms; }
-.gslider-thumb:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.gslider-thumb:focus-visible { outline: var(--focus-outline-width) solid var(--accent); outline-offset: 3px; }
 @media (prefers-reduced-motion: reduce) {
   .switch-knob, .gslider-thumb, .segmented-opt { transition-duration: 1ms; }
   .switch:active .switch-knob { scale: none; }

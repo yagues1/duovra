@@ -19,6 +19,7 @@ import { api } from '../../lib/ipc';
 import { mentionText, overChat, planDrop } from '../../lib/chatDrop';
 import { rootOf, spaceOf } from '../../lib/worktrees';
 import { useWorkbenchDrag } from '../../lib/workbenchDrag';
+import { CliDiagnostics } from './CliDiagnostics';
 
 /** Entrada de los estados vacíos: aparecen y suben unos píxeles, sin escalar el texto. */
 const RISE = { initial: { opacity: 0, y: 10 }, animate: { opacity: 1, y: 0 }, transition: { type: 'spring', bounce: 0, duration: 0.6 } } as const;
@@ -53,6 +54,8 @@ export const ChatView = memo(function ChatView({ intensity }: { intensity: Inten
   const stageRef = useRef<HTMLElement>(null);
   const composerAgent = useStore((s) => (convId ? s.prefs[convId]?.agent : undefined));
   const stick = useRef(true);
+  const lastScrollTop = useRef(0);
+  const programmaticScroll = useRef(false);
   const [showJump, setShowJump] = useState(false);
   const request = useStore((s) => s.chatFind?.conversationId === convId ? s.chatFind : null);
   const focusHeading = useStore((s) => convId != null && s.focusConversationId === convId);
@@ -100,35 +103,77 @@ export const ChatView = memo(function ChatView({ intensity }: { intensity: Inten
     return () => { cancelled = true; un?.(); };
   }, []);
 
+  const pinToBottom = useCallback((el: HTMLDivElement) => {
+    programmaticScroll.current = true;
+    el.scrollTop = el.scrollHeight;
+    lastScrollTop.current = el.scrollTop;
+    programmaticScroll.current = false;
+  }, []);
+
+  const onWheel = useCallback((e: React.WheelEvent<HTMLDivElement>) => {
+    // Suelta el anclaje de inmediato en cuanto el usuario gira la rueda hacia arriba.
+    if (e.deltaY < 0 && stick.current) {
+      stick.current = false;
+      setShowJump(true);
+    }
+  }, []);
+
   const onScroll = useCallback(() => {
     const el = scroller.current;
     if (!el) return;
-    const near = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-    stick.current = !useStore.getState().chatFind && near;
-    setShowJump(!near);
+    if (programmaticScroll.current) {
+      lastScrollTop.current = el.scrollTop;
+      return;
+    }
+    const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const movedUp = el.scrollTop < lastScrollTop.current - 1;
+    lastScrollTop.current = el.scrollTop;
+    if (movedUp) {
+      stick.current = false;
+      setShowJump(distance > 24);
+      return;
+    }
+    if (useStore.getState().chatFind) {
+      stick.current = false;
+      setShowJump(distance > 24);
+      return;
+    }
+    if (stick.current) {
+      // Si el usuario seguía anclado al final y el contenido creció (p. ej. al montar el resumen de cambios),
+      // no se suelta el anclaje por el aumento de `scrollHeight`.
+      setShowJump(false);
+      return;
+    }
+    if (distance <= 24) {
+      stick.current = true;
+      setShowJump(false);
+    } else {
+      setShowJump(true);
+    }
   }, []);
   const focusAfterJump = useCallback(() => {
     (composerInput.current ?? scroller.current)?.focus({ preventScroll: true });
   }, []);
 
-  // Mantiene la vista abajo mientras llega contenido, salvo que el usuario haya subido.
+  // Mantiene la vista abajo mientras llega contenido o al montar el resumen final, salvo que el usuario haya subido.
   useLayoutEffect(() => {
     const el = scroller.current;
-    if (el && stick.current) el.scrollTop = el.scrollHeight;
-  }, [messages, activity.activity]);
+    if (el && stick.current) pinToBottom(el);
+  }, [messages, activity.activity, liveMessage, pinToBottom]);
 
   useLayoutEffect(() => {
     stick.current = !useStore.getState().chatFind;
     setShowJump(false);
     const el = scroller.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [convId]);
+    if (el) pinToBottom(el);
+  }, [convId, pinToBottom]);
 
   useLayoutEffect(() => {
     if (!focusHeading || !messages || !scroller.current) return;
     const target = document.getElementById('conversation-title') ?? scroller.current;
     stick.current = false;
     target.scrollIntoView({ block: 'start', behavior: 'instant' });
+    lastScrollTop.current = scroller.current.scrollTop;
     target.focus({ preventScroll: true });
     // Con Ajustes cerrándose (diálogo modal aún montado) lo de detrás es inerte y el foco no llega:
     // la petición se conserva y la atiende el diálogo al desmontarse (SettingsView).
@@ -136,18 +181,18 @@ export const ChatView = memo(function ChatView({ intensity }: { intensity: Inten
   }, [focusHeading, messages]);
 
   // El contenido también crece sin cambios de estado (Markdown, fuentes, bloques que se
-  // despliegan): si el usuario estaba al final, se mantiene ahí.
+  // despliegan o el resumen de archivos al cerrar turno): si el usuario estaba al final, se mantiene ahí.
   useEffect(() => {
     const el = scroller.current;
     const content = el?.firstElementChild;
     if (!el || !content) return;
     const ro = new ResizeObserver(() => {
-      if (stick.current) el.scrollTop = el.scrollHeight;
+      if (stick.current) pinToBottom(el);
     });
     ro.observe(content);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [convId, !!messages]);
+  }, [convId, !!messages, pinToBottom]);
 
   if (!project || !conv) {
     return (
@@ -165,8 +210,8 @@ export const ChatView = memo(function ChatView({ intensity }: { intensity: Inten
   return (
     <section ref={stageRef} className="chat-stage relative isolate flex min-h-0 min-w-0 flex-1 flex-col" aria-label={tr('Conversación')}>
       <Background view={activity} intensity={intensity} />
-      <div ref={scroller} onScroll={onScroll} tabIndex={0} aria-label={tr('Historial de la conversación')}
-        data-searching={searching || undefined} className="chat-scroll min-h-0 flex-1 overflow-y-auto">
+      <div ref={scroller} onScroll={onScroll} onWheel={onWheel} tabIndex={0} aria-label={tr('Historial de la conversación')}
+        data-searching={searching || undefined} data-stuck={(!showJump && !searching) || undefined} className="chat-scroll min-h-0 flex-1 overflow-y-auto">
         <div className="chat-column">
           {/* El título visible vive en la barra superior; este encabezado conserva la estructura y el destino del foco. */}
           <h1 id="conversation-title" tabIndex={-1} className="sr-only">{displayTitle(conv.title)}</h1>
@@ -185,7 +230,11 @@ export const ChatView = memo(function ChatView({ intensity }: { intensity: Inten
             returnFocus={focusAfterJump}
             onJump={() => {
               const el = scroller.current;
-              if (el) el.scrollTo({ top: el.scrollHeight, behavior: intensity === 'reduced' ? 'instant' : 'smooth' });
+              if (!el) return;
+              stick.current = !useStore.getState().chatFind;
+              setShowJump(false);
+              if (liveMessage || intensity === 'reduced') pinToBottom(el);
+              else el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
             }}
           />
         )}
@@ -289,8 +338,9 @@ function EmptyConversation({ project }: { project: string }) {
         {tr('Trabaja en {project}', { project })}
       </h2>
       <p className="mt-2.5 max-w-[440px] text-[14px] leading-[1.6] muted">
-        {tr('Elige quién responde a cada mensaje. Claude Code y Codex comparten el historial de esta conversación.')}
+        {tr('Elige quién responde a cada mensaje. Claude Code, Codex y Antigravity comparten el historial de esta conversación.')}
       </p>
+      <CliDiagnostics />
     </motion.div>
   );
 }
@@ -299,17 +349,18 @@ function NoProject() {
   const addProject = useStore((s) => s.addProject);
   return (
     <section className="welcome-project flex min-h-0 flex-1 items-center justify-center overflow-y-auto">
-      <motion.div {...RISE} className="empty-thread max-w-[420px]">
+      <motion.div {...RISE} className="empty-thread max-w-[460px]">
         <WelcomeMark />
         <h1 className="m-0 text-[24px] font-semibold tracking-[-0.02em]" style={{ color: 'var(--text-strong)' }}>
           {tr('Empieza por un proyecto')}
         </h1>
         <p className="mt-2 text-[14px] leading-relaxed muted">
-          {tr('Un proyecto es una carpeta de tu equipo. Claude Code y Codex trabajarán dentro de ella.')}
+          {tr('Un proyecto es una carpeta de tu equipo. Claude Code, Codex y Antigravity trabajarán dentro de ella.')}
         </p>
         <button className="btn btn-primary mt-4" onClick={() => void addProject()}>
           <FolderPlus size={15} aria-hidden /> {tr('Añadir carpeta')}
         </button>
+        <CliDiagnostics />
       </motion.div>
     </section>
   );
@@ -319,8 +370,8 @@ function NoConversation() {
   const newConversation = useStore((s) => s.newConversation);
   const worktree = useStore((s) => s.worktrees.find((w) => w.id === s.activeWorktreeId));
   return (
-    <section className="flex flex-1 items-center justify-center">
-      <motion.div {...RISE} className="empty-thread">
+    <section className="flex flex-1 items-center justify-center overflow-y-auto">
+      <motion.div {...RISE} className="empty-thread max-w-[460px]">
         <WelcomeMark />
         <p className="m-0 text-[14px] muted">{worktree
           ? tr('El worktree «{name}» todavía no tiene conversaciones.', { name: worktree.label })
@@ -328,6 +379,7 @@ function NoConversation() {
         <button className="btn btn-primary mt-4" onClick={() => void newConversation()}>
           <MessageSquarePlus size={15} /> {tr('Nueva conversación')}
         </button>
+        <CliDiagnostics />
       </motion.div>
     </section>
   );

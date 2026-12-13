@@ -90,7 +90,7 @@
 .visual-expanded::backdrop { background: rgb(8 10 16 / 0.78); }
 .visual-keyboard-close { position: absolute; right: 12px; bottom: 12px; }
 .visual-keyboard-close:not(:focus) { clip-path: inset(50%); }
-.visual-keyboard-close:focus { outline: 2px solid var(--accent); outline-offset: 2px; }
+.visual-keyboard-close:focus-visible { outline: var(--focus-outline-width) solid var(--accent); outline-offset: 2px; }
 
 .mermaid-viewport { cursor: grab; }
 .mermaid-viewport[data-panning] { cursor: grabbing; }

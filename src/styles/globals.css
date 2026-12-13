@@ -47,12 +47,14 @@ html, body, #root {
   ::selection { background: rgb(var(--hue) / 0.26); }
   button { cursor: pointer; }
   button:disabled { cursor: default; }
+  :focus:not(:focus-visible) { outline: none; }
   :focus-visible { outline: var(--focus-outline-width) solid var(--accent); outline-offset: 2px; }
   .selectable { user-select: text; }
   * { scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
 }
 @media (forced-colors: none) {
   :root[data-focus-input='pointer'] { --focus-outline-width: 0px; }
+  :root[data-focus-input='pointer'] :is(:focus, :focus-visible) { outline: none; }
 }
 .muted { color: var(--text-secondary); }
 .faint { color: var(--text-tertiary); }

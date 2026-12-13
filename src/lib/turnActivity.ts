@@ -14,7 +14,7 @@ const READ_TOOLS = new Set(['Read', 'NotebookRead', 'read_file', 'view_file', 'v
 const SEARCH_TOOLS = new Set(['Grep', 'Glob', 'LS', 'ToolSearch', 'grep_search', 'find_by_name', 'list_dir', 'list_directory', 'search_file_content', 'codebase_search']);
 const WEB_TOOLS = new Set(['WebFetch', 'WebSearch', 'search_web', 'web_search', 'read_url_content', 'read_url', 'web_fetch']);
 const COMMAND_TOOLS = new Set(['Bash', 'run_command', 'shell', 'bash', 'execute_command', 'terminal', 'run_shell_command']);
-const EDIT_TOOLS = /^(Edit|Write|MultiEdit|NotebookEdit|write_to_file|write_file|create_file|edit_file|replace_file_content|multi_replace_file_content|replace|multi_edit)$/;
+const EDIT_TOOLS = /^(Edit|Write|MultiEdit|NotebookEdit|write_to_file|write_file|create_file|create_new_file|save_file|overwrite_file|write_file_content|write|edit_file|edit|replace_file_content|multi_replace_file_content|replace|multi_edit|apply_patch|patch_file|update_file|modify_file|str_replace|str_replace_editor|insert_text|delete_file|remove_file|rm_file|unlink_file)$/i;
 
 export type OperationKind = 'command' | 'read' | 'search' | 'edit' | 'web' | 'tool' | 'plan';
 

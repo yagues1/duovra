@@ -59,8 +59,10 @@ export function WorkspaceGit({ projectId, result, refresh, latest, root }: {
   const [branchRevision, setBranchRevision] = useState(0);
   const [selected, setSelected] = useState<Selection | null>(null);
   const [busy, setBusy] = useState(false);
-  // Plegado por defecto (1.0.18): miles de archivos nuevos no construyen filas hasta desplegarlos.
-  const [showUntracked, setShowUntracked] = useState(false);
+  // 1.0.31: despliega archivos nuevos automáticamente cuando son pocos (≤ 25) para ver su diff al
+  // instante; con listados grandes se conserva plegado por rendimiento.
+  const [untrackedToggle, setUntrackedToggle] = useState<boolean | null>(null);
+  const showUntracked = untrackedToggle ?? (groups.untrackedCount > 0 && groups.untrackedCount <= 25);
   const trackedLimited = status?.limited || !!result.reconciliationError;
 
   const apply = async (action: GitAction, paths: string[], scope?: GitScope) => {
@@ -149,7 +151,7 @@ export function WorkspaceGit({ projectId, result, refresh, latest, root }: {
           </>}><WindowedList items={groups.unstaged} rowHeight={30} label={tr('Sin preparar (unstaged)')} render={row('unstaged')} /></GitGroup>}
           {(result.untrackedPending || result.untrackedError || groups.untrackedCount > 0) && <GitGroup title={tr('Sin seguimiento')}
             count={result.untrackedPending ? '…' : result.untrackedError ? '—' : atLeast(groups.untrackedCount, result.untrackedLimited)}
-            open={showUntracked} toggle={() => setShowUntracked((v) => !v)} actions={groups.untrackedCount > 0 ? <>
+            open={showUntracked} toggle={() => setUntrackedToggle(!showUntracked)} actions={groups.untrackedCount > 0 ? <>
               <GroupButton icon={<Plus size={12} />} label={tr('Preparar todo')} disabled={busy}
                 onClick={() => void apply('stage', groups.untracked.filter((e) => !e.path.endsWith('/')).map((e) => e.path))} />
             </> : result.untrackedError && result.retryUntracked ? <RefreshButton label={tr('Reintentar sin seguimiento')} onClick={result.retryUntracked} /> : null}>
@@ -245,6 +247,11 @@ function GitDiffPane({ projectId, path, scope, back, busy, apply }: {
   apply: (action: GitAction, paths: string[], scope?: GitScope) => Promise<void>;
 }) {
   const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    const onRefresh = () => setRevision((n) => n + 1);
+    window.addEventListener('duovra:git-refresh', onRefresh);
+    return () => window.removeEventListener('duovra:git-refresh', onRefresh);
+  }, []);
   const read = useMemo(() => () => api.gitDiff(projectId, path, scope), [projectId, path, scope]);
   const result = useWorkspaceQuery(read, revision);
   const patch = result.data;

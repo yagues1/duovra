@@ -16,14 +16,14 @@ describe('botón principal del compositor', () => {
     expect(primaryAction({ ...base, running: true })).toEqual({ action: 'cancel', disabled: false });
   });
 
-  it('con ejecución y borrador: encolar, sin interrumpir', () => {
-    expect(primaryAction({ ...base, running: true, hasDraft: true, canSend: true })).toEqual({ action: 'queue', disabled: false });
+  it('con ejecución y borrador: redirigir al vuelo como acción principal', () => {
+    expect(primaryAction({ ...base, running: true, hasDraft: true, canSend: true })).toEqual({ action: 'steer', disabled: false });
   });
 
   it('al borrar el borrador durante la ejecución vuelve a cancelar', () => {
     const typing = primaryAction({ ...base, running: true, hasDraft: true, canSend: true });
     const cleared = primaryAction({ ...base, running: true, hasDraft: false, canSend: false });
-    expect([typing.action, cleared.action]).toEqual(['queue', 'cancel']);
+    expect([typing.action, cleared.action]).toEqual(['steer', 'cancel']);
   });
 
   it('si la ejecución termina con un borrador pasa a enviar y no envía nada por sí solo', () => {
@@ -34,12 +34,13 @@ describe('botón principal del compositor', () => {
     expect(primaryAction({ ...base, queuePending: true, hasDraft: true, canSend: true }).action).toBe('queue');
   });
 
-  it('cancelación solicitada: no permite cancelar dos veces', () => {
+  it('cancelación solicitada: no permite cancelar ni redirigir dos veces', () => {
     expect(primaryAction({ ...base, running: true, stopping: true })).toEqual({ action: 'cancel', disabled: true });
+    expect(primaryAction({ ...base, running: true, hasDraft: true, canSend: true, stopping: true })).toEqual({ action: 'steer', disabled: true });
   });
 
-  it('envío en curso: ni envía ni encola dos veces', () => {
+  it('envío en curso: ni envía ni redirige dos veces', () => {
     expect(primaryAction({ ...base, hasDraft: true, canSend: false }).disabled).toBe(true);
-    expect(primaryAction({ ...base, running: true, hasDraft: true, canSend: false })).toEqual({ action: 'queue', disabled: true });
+    expect(primaryAction({ ...base, running: true, hasDraft: true, canSend: false })).toEqual({ action: 'steer', disabled: true });
   });
 });

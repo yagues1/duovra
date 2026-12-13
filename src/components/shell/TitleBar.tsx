@@ -1,9 +1,12 @@
-import { ChevronDown, ChevronRight, Folder, FolderPlus, GitBranch, MessageSquare, PanelRight, Check, Settings2 } from 'lucide-react';
+import { ArrowRightLeft, ChevronDown, ChevronRight, Folder, FolderPlus, GitBranch, MessageSquare, PanelRight, Check, Settings2 } from 'lucide-react';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { isListed, useStore } from '../../state/store';
 import { Popover, MenuItem, MenuSeparator, MenuLabel } from '../ui/Popover';
 import { WindowControls } from './WindowControls';
 import { basename, displayTitle } from '../../lib/format';
+import { PROVIDERS } from '../../lib/providers';
+import { executeHandoff, handoffTargets } from '../../lib/handoff';
+import { Mascot } from '../mascot/Mascot';
 import duovraMark from '../../assets/duovra-mark.svg';
 import { tr } from '../../i18n';
 import { isMac } from '../../lib/platform';
@@ -33,9 +36,15 @@ export function TitleBar() {
   const panel = useStore((s) => s.panel);
   const togglePanel = useStore((s) => s.togglePanel);
   const [open, setOpen] = useState(false);
+  const [handoffOpen, setHandoffOpen] = useState(false);
   const capsule = useRef<HTMLButtonElement>(null);
+  const handoffBtn = useRef<HTMLButtonElement>(null);
   const project = projects.find((p) => p.id === activeProjectId);
   const view = useStore((s) => s.view);
+  const activeConv = useStore((s) => s.conversations.find((c) => c.id === s.activeConversationId));
+  const activeAgent = useStore((s) => (s.activeConversationId ? s.prefs[s.activeConversationId]?.agent : undefined)) ?? activeConv?.lastAgent ?? 'codex';
+  const activeBusy = useStore((s) => (s.activeConversationId ? !!s.runs[s.activeConversationId] : false));
+  const canHandoff = view === 'chat' && !!activeConv && activeConv.started !== false;
   const rawThread = useStore((s) => s.conversations.find((c) => c.id === s.activeConversationId)?.title);
   const thread = rawThread && displayTitle(rawThread);
   const location = view === 'projects' ? tr('Proyectos') : view === 'news' ? tr('Novedades') : view === 'stats' ? tr('Estadísticas') : thread;
@@ -174,6 +183,44 @@ export function TitleBar() {
 
       <div data-tauri-drag-region className="h-full flex-1" />
       <div ref={trailing} className="titlebar-trailing">
+        {canHandoff && (
+          <>
+            <button
+              ref={handoffBtn}
+              type="button"
+              className="titlebar-handoff"
+              disabled={activeBusy}
+              aria-haspopup="menu"
+              aria-expanded={handoffOpen}
+              aria-label={tr('Relevo a otro agente en este worktree')}
+              onClick={() => setHandoffOpen((v) => !v)}
+            >
+              <ArrowRightLeft size={13} strokeWidth={1.8} aria-hidden />
+              <span>{tr('Relevo')}</span>
+            </button>
+            <Popover
+              open={handoffOpen}
+              onClose={() => setHandoffOpen(false)}
+              anchor={handoffBtn.current}
+              placement="bottom-end"
+              width={230}
+              ariaLabel={tr('Relevo a otro agente')}
+            >
+              <MenuLabel>{tr('Transferir en este worktree')}</MenuLabel>
+              {handoffTargets(activeAgent).map((target) => (
+                <MenuItem
+                  key={target}
+                  icon={<Mascot agent={target} state="idle" size={18} animated={false} />}
+                  label={PROVIDERS[target].name}
+                  onSelect={() => {
+                    setHandoffOpen(false);
+                    if (activeConversationId) void executeHandoff(activeConversationId, target);
+                  }}
+                />
+              ))}
+            </Popover>
+          </>
+        )}
         {view === 'chat' && (
           <button
             id="workbench-toggle"

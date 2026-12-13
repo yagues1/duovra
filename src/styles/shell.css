@@ -60,7 +60,28 @@ html[data-platform='macos'] .titlebar { padding-left: 78px; padding-right: 12px;
 .capsule-project { flex: 0 0 auto; max-width: min(240px, 52%); color: var(--text-strong); font-weight: 560; }
 .capsule-thread { flex: 0 3 auto; color: var(--text-secondary); font-weight: 450; letter-spacing: -.008em; }
 [data-intensity='reduced'] .capsule-chevron { transition: none; }
-.titlebar-trailing { display: flex; flex: none; align-items: center; gap: 8px; height: 100%; }
+.titlebar-trailing { display: flex; flex: none; align-items: center; gap: 6px; height: 100%; }
+.titlebar-handoff {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  background: rgb(238 240 236 / .04);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 540;
+  transition: background-color var(--motion-quick) var(--motion-ease), border-color var(--motion-quick) var(--motion-ease), color var(--motion-quick) var(--motion-ease);
+}
+.titlebar-handoff:not(:disabled):hover,
+.titlebar-handoff[aria-expanded='true'] {
+  border-color: var(--border-strong);
+  background: var(--surface-hover);
+  color: var(--text-strong);
+}
+.titlebar-handoff:disabled { opacity: .45; cursor: default; }
 .titlebar-workbench { width: 30px; height: 30px; }
 .win-btn {
   display: grid;

@@ -1,11 +1,13 @@
 import { useState } from 'react';
 import {
-  Check, ClipboardList, Eye, FilePen, FolderPen, Hand, HardDrive, MessageCircleQuestion, Shield, ShieldAlert, ShieldBan,
+  Check, ChevronDown, ClipboardList, Eye, FilePen, FolderPen, Hand, HardDrive, MessageCircleQuestion, Shield, ShieldAlert, ShieldBan,
   ShieldCheck, ShieldOff, Sparkles, TriangleAlert, type LucideIcon,
 } from 'lucide-react';
 import type { AgentId } from '../../lib/types';
 import {
-  claudeModes, codexApprovals, codexSandboxes, googleModes, isRestricted, riskOf, type PermissionOption, type Permissions, type Risk,
+  claudeModes, codexApprovals, codexSandboxes, googleModes, isRestricted, permissionsToPreset,
+  presetToPermissions, riskOf, sessionPermissionPresets,
+  type PermissionOption, type Permissions, type Risk, type SessionPermissionPreset,
 } from '../../lib/permissions';
 import { tr } from '../../i18n';
 import { PROVIDERS } from '../../lib/providers';
@@ -26,10 +28,20 @@ const OPTION_ICON: Record<string, LucideIcon> = {
   never: ShieldAlert,
 };
 
+const PRESET_ICON: Record<SessionPermissionPreset, LucideIcon> = {
+  ask: Hand,
+  autoEdit: FilePen,
+  readOnly: Eye,
+};
+
 /** Escudo del botón cerrado: refleja de un vistazo el estado activo. */
 export function shieldFor(agent: AgentId, p: Permissions): { Icon: LucideIcon; risk: Risk; restricted: boolean } {
+  const preset = permissionsToPreset(agent, p);
   const risk = riskOf(agent, p);
   const restricted = risk === 'safe' && isRestricted(agent, p);
+  if (preset === 'readOnly') return { Icon: Eye, risk: 'safe', restricted: true };
+  if (preset === 'autoEdit') return { Icon: FilePen, risk, restricted: false };
+  if (preset === 'ask') return { Icon: Hand, risk: 'safe', restricted: false };
   const Icon = risk === 'danger' ? ShieldOff : risk === 'reduced' ? ShieldAlert : restricted ? ShieldCheck : Shield;
   return { Icon, risk, restricted };
 }
@@ -37,8 +49,9 @@ export function shieldFor(agent: AgentId, p: Permissions): { Icon: LucideIcon; r
 interface Pending { key: keyof Permissions; option: PermissionOption; base: Permissions }
 
 /**
- * Menú de permisos del compositor (1.0.9). Claude Code: un modo. Codex: sandbox y aprobación por
- * separado, nunca confundidos. Las opciones que desactivan protecciones piden confirmación aquí mismo.
+ * Selector de permisos por sesión (1.0.31): 3 modos claros en portada (`Preguntar siempre`,
+ * `Auto-editar archivos` y `Solo lectura`), más un desplegable discreto con las opciones nativas
+ * avanzadas del proveedor activo.
  */
 export function PermissionMenu({ agent, value, busy, open, onChange }: {
   agent: AgentId;
@@ -49,13 +62,13 @@ export function PermissionMenu({ agent, value, busy, open, onChange }: {
   onChange: (next: Permissions) => void;
 }) {
   const [pending, setPending] = useState<Pending | null>(null);
-  // Se reinicia al abrir, no al cerrar: así la confirmación no cambia de contenido (ni de tamaño)
-  // mientras el menú se desvanece, y el popover no se recoloca ni reaparece un instante.
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const [wasOpen, setWasOpen] = useState(open);
   if (open !== wasOpen) {
     setWasOpen(open);
     if (open && pending) setPending(null);
   }
+  const activePreset = permissionsToPreset(agent, value);
   const choose = (key: keyof Permissions, option: PermissionOption) => {
     if (value[key] === option.value) return onChange(value);
     if (option.confirm) return setPending({ key, option, base: value });
@@ -122,21 +135,63 @@ export function PermissionMenu({ agent, value, busy, open, onChange }: {
 
   return (
     <div className="mp perm-menu">
-      {agent === 'claude'
-        ? group(tr('Permisos de Claude Code'), 'mode', claudeModes())
-        : agent === 'google'
-        ? group(tr('Permisos de Google'), 'mode', googleModes())
-        : (
-          <>
-            {group(tr('Sandbox · qué puede tocar'), 'sandbox', codexSandboxes())}
-            {group(tr('Aprobación · cuándo pregunta'), 'approval', codexApprovals())}
-          </>
+      <div className="perm-group" role="group" aria-label={tr('Permisos de la sesión')}>
+        <div className="mp-head" role="presentation">{tr('Permisos de la sesión')}</div>
+        <div className="mp-list">
+          {sessionPermissionPresets().map((preset) => {
+            const selected = activePreset === preset.id;
+            const Icon = PRESET_ICON[preset.id];
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                role="menuitemradio"
+                aria-checked={selected}
+                tabIndex={-1}
+                className="mp-model perm-row"
+                data-selected={selected || undefined}
+                data-risk={preset.risk}
+                onClick={() => onChange(presetToPermissions(agent, preset.id))}
+              >
+                <span className="perm-icon" aria-hidden><Icon size={15} strokeWidth={1.7} /></span>
+                <span className="mp-model-text">
+                  <span className="mp-model-name">{preset.label}</span>
+                  <span className="perm-desc">{preset.description}</span>
+                </span>
+                <span className="mp-check" aria-hidden>{selected && <Check size={14} />}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="perm-adv-wrap">
+        <button
+          type="button"
+          className="perm-adv-toggle"
+          aria-expanded={showAdvanced || activePreset === null}
+          onClick={() => setShowAdvanced((v) => !v)}
+        >
+          <span>{tr('Opciones avanzadas de {agent}', { agent: PROVIDERS[agent].short })}</span>
+          <ChevronDown size={12} aria-hidden data-open={(showAdvanced || activePreset === null) || undefined} />
+        </button>
+        {(showAdvanced || activePreset === null) && (
+          agent === 'claude'
+            ? group(tr('Permisos de Claude Code'), 'mode', claudeModes())
+            : agent === 'google'
+            ? group(tr('Permisos de Google'), 'mode', googleModes())
+            : (
+              <>
+                {group(tr('Sandbox · qué puede tocar'), 'sandbox', codexSandboxes())}
+                {group(tr('Aprobación · cuándo pregunta'), 'approval', codexApprovals())}
+              </>
+            )
         )}
+      </div>
+
       <div className="perm-foot" role="note">
         {busy
           ? tr('La ejecución en curso conserva sus permisos. El cambio se aplica al próximo mensaje.')
-          : agent === 'google'
-          ? tr('Solo para esta conversación. Antigravity CLI no pregunta en Duovra: lo que el perfil no permite se deniega y se muestra en el chat.')
           : tr('Solo para esta conversación. Las solicitudes de aprobación aparecen en el chat.')}
       </div>
     </div>

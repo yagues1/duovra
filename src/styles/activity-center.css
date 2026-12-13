@@ -13,7 +13,7 @@
 .ac-row { display: flex; align-items: flex-start; min-width: 0; gap: 2px; border-radius: 10px; }
 .ac-row:hover, .ac-row:focus-within { background: var(--surface-hover); }
 .ac-main { display: flex; flex: 1; min-width: 0; gap: 9px; padding: 7px 8px; border-radius: 10px; text-align: left; color: var(--text-primary); }
-.ac-main:focus-visible { outline: 1.5px solid rgb(var(--hue) / .55); outline-offset: -1px; }
+.ac-main:focus-visible { outline: var(--focus-outline-width) solid rgb(var(--hue) / .55); outline-offset: -1px; }
 .ac-ic { flex: none; display: grid; place-items: center; width: 22px; height: 22px; margin-top: 1px; color: var(--text-secondary); }
 .ac-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
 .ac-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0; }

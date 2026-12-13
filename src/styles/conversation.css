@@ -598,9 +598,121 @@ button.bubble-file:hover { background: var(--surface-hover); }
 .approval-batch > span { flex: 1 1 200px; min-width: 0; }
 
 /* El ancla nativa debe seguir texto estable, no el interior que cambia de altura. */
-.chat-scroll :is(.step-detail, .activity-list) { overflow-anchor: none; }
+.chat-scroll :is(.step-detail, .activity-list, .changes) { overflow-anchor: none; }
+.chat-scroll[data-stuck] { overflow-anchor: none; }
 
 .chat-quota-notice {
   display: grid;
   gap: .25rem;
+}
+
+/* ── Diagnóstico inicial de CLIs (1.0.31) ── */
+.cli-diag {
+  width: min(100%, 420px);
+  margin-top: 22px;
+  padding: 10px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: 14px;
+  background: var(--glass-sheen), rgb(20 22 26 / .62);
+  box-shadow: var(--rim-inner), 0 12px 28px -18px rgb(0 0 0 / .75);
+  text-align: left;
+}
+.cli-diag-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--hairline);
+}
+.cli-diag-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 560;
+}
+.cli-diag-rescan {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  background: rgb(238 240 236 / .04);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 540;
+  transition: background var(--motion-quick) var(--motion-ease), color var(--motion-quick) var(--motion-ease);
+}
+.cli-diag-rescan:not(:disabled):hover {
+  background: var(--surface-hover);
+  color: var(--text-strong);
+}
+.cli-diag-rescan:disabled { opacity: .55; }
+.cli-diag-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.cli-diag-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 5px 6px;
+  border-radius: 8px;
+  background: rgb(238 240 236 / .02);
+}
+.cli-diag-main {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.cli-diag-name {
+  color: var(--text-strong);
+  font-size: 12.5px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+.cli-diag-bin {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgb(238 240 236 / .05);
+  color: var(--text-tertiary);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+}
+.cli-diag-status {
+  margin-inline-start: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+.cli-diag-status[data-status='installed'] { color: var(--success); }
+.cli-diag-status[data-status='missing'] { color: var(--warning); }
+.cli-diag-guide {
+  margin: 0;
+  padding-inline-start: 25px;
+  color: var(--text-tertiary);
+  font-size: 11px;
+  line-height: 1.4;
+}
+.cli-diag-foot {
+  margin: 8px 0 0;
+  padding-top: 7px;
+  border-top: 1px solid var(--hairline);
+  color: var(--text-tertiary);
+  font-size: 11px;
+  line-height: 1.4;
 }

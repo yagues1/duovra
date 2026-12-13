@@ -249,7 +249,39 @@ export const useContextStore = create<ContextState>((set, get) => ({
       }
       return;
     }
-    if (ev.type === 'finished') set((s) => ({ version: bump(s.version, ev.conversationId) }));
+    if (ev.type === 'finished') {
+      set((s) => {
+        const nextVersion = bump(s.version, ev.conversationId);
+        const msg = ev.message;
+        const agent = msg?.agent;
+        if (!msg || !agent || !msg.usage) return { version: nextVersion };
+        const k = key(ev.conversationId, agent);
+        const existing = s.status[k];
+        if (!existing) return { version: nextVersion };
+        const live = liveContext(msg.usage, msg.model, existing.native);
+        if (!live) return { version: nextVersion };
+        return {
+          version: nextVersion,
+          status: {
+            ...s.status,
+            [k]: {
+              ...existing,
+              native: {
+                ...existing.native,
+                hasSession: true,
+                model: msg.model ?? existing.native.model,
+                contextTokens: live.tokens,
+                contextWindow: live.window,
+                percent: live.percent,
+                source: 'provider',
+                estimate: live.estimate,
+                updatedAt: msg.completedAt ?? Date.now(),
+              },
+            },
+          },
+        };
+      });
+    }
   },
 }));
 

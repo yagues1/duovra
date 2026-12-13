@@ -2,6 +2,24 @@
 
 All notable changes to Duovra are documented here. Older entries keep their original language.
 
+## 1.0.31
+
+**Steer, Queue & Handoff**
+
+### Español
+
+- **Diffs reales en Antigravity.** Las ediciones de Antigravity CLI (`agy`) aparecen ya en Cambios: se reconocen sus herramientas nativas de escritura, edición y borrado de archivos, y el diff del worktree se refresca al terminar el turno y tras cada escritura, edición o comando, incluidos los archivos nuevos sin seguimiento. Las lecturas y los fragmentos de texto no provocan refrescos.
+- **Redirigir en vivo y cola editable.** Con un turno en marcha, Enter redirige: interrumpe limpiamente el turno activo y envía tu mensaje en el acto; Ctrl+Enter lo deja en cola para cuando termine. La cola es más compacta: cada encargo se ve en una línea, se puede reordenar, devolver al compositor o redirigir ya. Si un mensaje no se puede redirigir, vuelve al compositor sin perderse. Con el campo vacío, Flecha arriba recupera el último mensaje enviado, y las imágenes pegadas del portapapeles se adjuntan sin duplicarse.
+- **Relevo entre agentes y permisos unificados.** Puedes relevar una tarea a otro agente en el mismo worktree: Duovra le entrega un contexto estructurado con el objetivo, la última indicación, los archivos modificados, el estado reciente y lo que quedó pendiente, incluidos turnos interrumpidos o fallidos. Los permisos de sesión se reducen a tres modos coherentes en Claude, Codex y Antigravity: Preguntar siempre, Auto-editar y Solo lectura. Un nuevo diagnóstico muestra qué CLIs están instaladas, permite reescanear y no bloquea si solo tienes una.
+- **Streaming y contexto más fiables.** El porcentaje de contexto usa solo la última petición individual, así que ya no supera el 100 % por acumulación en turnos de varios pasos; las lecturas de caché salen del contador de entrada visible y se detallan en el tooltip. Claude Haiku 5.5 se reconoce con su ventana de 1M y el límite dinámico que informa la CLI tiene siempre prioridad. Los fragmentos se agrupan por fotograma y se vacían al cerrar el turno sin perder el último; el texto y las tarjetas de herramientas se reconcilian por ID estable sin duplicados ni saltos, y los bloques de código y tablas a medio llegar se muestran estables durante el streaming.
+
+### English
+
+- **Real diffs in Antigravity.** Antigravity CLI (`agy`) edits now show up in Changes: its native write, edit and delete tools are recognised, and the worktree diff refreshes when the turn ends and after every write, edit or command, including new untracked files. Reads and text deltas do not trigger refreshes.
+- **Live steer and editable queue.** While a turn is running, Enter steers: it cleanly interrupts the active turn and sends your message right away; Ctrl+Enter queues it for when the turn finishes. The queue is more compact: each item fits on one line and can be reordered, sent back to the composer or steered now. If a message cannot be steered, it returns to the composer instead of being lost. With an empty field, Arrow Up recalls the last sent message, and images pasted from the clipboard are attached without duplicates.
+- **Agent handoff and unified permissions.** You can hand off a task to another agent in the same worktree: Duovra gives it a structured context with the goal, the latest instruction, modified files, recent status and pending work, including interrupted or failed turns. Session permissions are now three consistent modes across Claude, Codex and Antigravity: Always ask, Auto-edit and Read-only. A new diagnostics view shows which CLIs are installed, lets you rescan and does not block if you only have one.
+- **More reliable streaming and context.** The context percentage uses only the last individual request, so it no longer exceeds 100 % through accumulation in multi-step turns; cache reads are left out of the visible input counter and detailed in the tooltip. Claude Haiku 5.5 is recognised with its 1M window, and the dynamic limit reported by the CLI always takes priority. Deltas are batched per frame and flushed when the turn closes without losing the last one; text and tool cards are reconciled by stable ID with no duplicates or jumps, and partially received code blocks and tables stay stable while streaming.
+
 ## 1.0.30
 
 **Context, Permissions & Performance**

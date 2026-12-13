@@ -1,4 +1,5 @@
 import { diffLines, diffStats, parseUnified, TURN_DIFF_PATH, type DiffLine } from './diff';
+import { extractAgyFileChanges } from './agyDiff';
 import type { FileChange, TimelineItem } from './types';
 
 export type DiffState = 'available' | 'partial' | 'unavailable' | 'empty';
@@ -296,8 +297,10 @@ export function resolveTurnChanges(items: TimelineItem[], root?: string): TurnCh
   const eventOrder = new Map<FileChange, number | undefined>();
   const byPath = new Map<string, FileChange[]>();
   for (const item of items) {
-    if (item.kind !== 'file_change' || item.status !== 'completed') continue;
-    for (const change of item.changes ?? []) {
+    if (item.status !== 'completed') continue;
+    const itemChanges = item.kind === 'file_change' ? (item.changes ?? []) : item.kind === 'tool' ? extractAgyFileChanges(item) : [];
+    if (!itemChanges.length) continue;
+    for (const change of itemChanges) {
       if (!change || typeof change.path !== 'string' && change.diff == null && change.newText == null && change.oldText == null) continue;
       const safeChange = typeof change.path === 'string' ? change : { ...change, path: '' };
       const key = changePath(safeChange.path, root, false);

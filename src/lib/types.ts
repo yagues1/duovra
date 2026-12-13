@@ -131,11 +131,15 @@ export type MessageStatus = 'done' | 'running' | 'interrupted' | 'cancelled' | '
 export interface Usage {
   source?: AgentId;
   inputTokens?: number | null;
+  freshInputTokens?: number | null;
   cachedInputTokens?: number | null;
+  cacheWriteInputTokens?: number | null;
   outputTokens?: number | null;
   reasoningTokens?: number | null;
   contextTokens?: number | null;
   contextWindow?: number | null;
+  maxContextTokens?: number | null;
+  modelUsage?: Record<string, { contextWindow?: number | null; maxContextTokens?: number | null; maxOutputTokens?: number | null }> | null;
   /** 1.0.30: compactaciones nativas observadas en el turno; cada una permite que el medidor baje. */
   compactionEpoch?: number | null;
   /** 1.0.30: la ocupación no es exacta (Google con varias llamadas y sin uso por paso: cota inferior). */

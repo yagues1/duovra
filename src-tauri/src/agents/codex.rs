@@ -1055,6 +1055,17 @@ fn handle_notification(studio: &Arc<Studio>, server: &Arc<CodexServer>, method: 
         }
         "turn/completed" => {
             let Some(id) = event_turn else { return };
+            let final_usage = if params["turn"]["tokenUsage"].is_object() {
+                &params["turn"]["tokenUsage"]
+            } else if params["tokenUsage"].is_object() {
+                &params["tokenUsage"]
+            } else {
+                &Value::Null
+            };
+            if final_usage.is_object() && verified() {
+                let usage = run.state.lock().codex_usage.snapshot(final_usage, thread);
+                if let Some(usage) = usage { studio.set_usage(&run, usage); }
+            }
             server.closed_turns.lock().insert(id.to_string());
             if let Some(thread) = params["threadId"].as_str() {
                 studio.record_provider_turn(&run, thread, id);
@@ -1250,6 +1261,10 @@ pub async fn models_on(server: &CodexServer) -> Result<Value> {
                     "fast": fast_tier(m),
                     // Codex no usa alias: `model` es el identificador exacto.
                     "exact": m["model"], "upgrade": m["upgrade"], "specialty": m["modelSpecialty"],
+                    "contextWindow": insights::number(&m["contextWindow"])
+                        .or_else(|| insights::number(&m["maxContextTokens"]))
+                        .or_else(|| insights::number(&m["modelContextWindow"]))
+                        .filter(|n| *n > 0),
                     "traits": { "multiAgent": m["multiAgentVersion"] },
                 }));
             }

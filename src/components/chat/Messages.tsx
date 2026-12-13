@@ -25,6 +25,7 @@ import { normalizeError, type ErrorAction } from '../../lib/agentErrors';
 import { trBackend } from '../../i18n/backend';
 import { openSessionDialog } from '../sessions/SessionDialogHost';
 import { TurnAgent } from '../../lib/turnAgent';
+import { netInputTokens } from '../../lib/context';
 
 /**
  * Entrada de un mensaje nuevo: sube 8 px y aparece. Solo los mensajes recién creados se animan: al
@@ -365,16 +366,23 @@ function Elapsed({ since }: { since: number }) {
   return <span className="tabular-nums">{fmtDuration(Math.max(0, now - since)).replace(/\.\d s$/, ' s')}</span>;
 }
 
-function UsageLine({ m }: { m: Message }) {
+export function UsageLine({ m }: { m: Message }) {
   const u = m.usage;
   if (!u) return null;
+  const inputNet = netInputTokens(u);
+  const cached = typeof u.cachedInputTokens === 'number' && Number.isFinite(u.cachedInputTokens) && u.cachedInputTokens > 0
+    ? u.cachedInputTokens
+    : 0;
+  const inputLabel = cached > 0
+    ? tr('{n} entrada del turno', { n: fmtTokens(inputNet) }) + ' · ' + tr('{cached} leídos de caché', { cached: fmtTokens(cached) })
+    : undefined;
   const parts: string[] = [];
   if (u.outputTokens != null) parts.push(tr('{n} salida', { n: fmtTokens(u.outputTokens) }));
   if (u.costUsd != null) parts.push(tr('≈ {cost} USD (estimación de la CLI)', { cost: u.costUsd.toFixed(u.costUsd < 0.1 ? 3 : 2) }));
   return (
     <span className="turn-usage">
-      {u.inputTokens != null && <span tabIndex={0}>
-        {tr('{n} entrada del turno', { n: fmtTokens(u.inputTokens) })}
+      {inputNet != null && <span tabIndex={0} aria-label={inputLabel}>
+        {tr('{n} entrada del turno', { n: fmtTokens(inputNet) })}
       </span>}
       {parts.map((p) => (
         <span key={p}>{p}</span>

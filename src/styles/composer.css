@@ -180,7 +180,7 @@
   line-height: 1.5;
 }
 .composer-input::placeholder { color: var(--text-tertiary); }
-.composer-input:focus-visible { border-radius: 4px; outline-color: var(--text-tertiary); outline-offset: 0; }
+.composer-input:focus-visible { outline: none; }
 .composer-attachments { max-height: min(132px, 23vh); overflow: auto; }
 .composer-attachments > div:first-child { padding: 2px 4px 0; }
 .attach-summary { padding: 5px 4px 4px; }
@@ -229,12 +229,29 @@
 .fast-btn:disabled { opacity: .45; cursor: default; }
 .fast-btn:disabled:hover { background: transparent; color: var(--text-tertiary); }
 
-/* Permisos: escudo compacto. Su forma y color dicen el estado activo. */
-.perm-btn { gap: 2px; padding-inline: 5px 4px; color: var(--text-secondary); }
+/* Permisos: selector compacto por sesión (3 modos claros, 1.0.31). */
+.perm-btn { gap: 4px; padding-inline: 7px 6px; color: var(--text-secondary); }
+.perm-pill-label { max-width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .perm-btn[data-restricted] > svg:first-child { color: rgb(var(--hue-strong)); }
 .perm-btn[data-risk='reduced'] > svg:first-child { color: var(--warning); }
 .perm-btn[data-risk='danger'] > svg:first-child { color: var(--danger); }
 .perm-menu { display: flex; flex-direction: column; gap: 4px; }
+.perm-adv-wrap { padding-top: 4px; border-top: 1px solid var(--hairline); }
+.perm-adv-toggle {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  color: var(--text-tertiary);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+.perm-adv-toggle:hover { background: var(--surface-hover); color: var(--text-primary); }
+.perm-adv-toggle > svg { transition: rotate var(--motion-quick) var(--motion-ease); }
+.perm-adv-toggle > svg[data-open] { rotate: 180deg; }
 .perm-group + .perm-group { padding-top: 4px; border-top: 1px solid var(--hairline); }
 .perm-row { align-items: flex-start; gap: 9px; min-height: 44px; text-align: start; }
 .perm-icon { display: grid; place-items: center; width: 18px; height: 20px; flex: none; color: var(--text-secondary); }
@@ -411,7 +428,105 @@
 }
 .queue-entry { padding: 5px 10px 6px; }
 .queue-entry + .queue-entry { border-top: 1px solid var(--border); }
-.queue-entry:focus { outline: 1px solid var(--accent); outline-offset: -2px; border-radius: 5px; }
+.send-btn[data-action='steer'] {
+  width: auto;
+  padding: 0 10px;
+}
+.send-btn-steer {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 620;
+  white-space: nowrap;
+}
+.queue-secondary-btn {
+  border: 1px solid var(--border);
+  background: rgb(238 240 236 / .04);
+  color: var(--text-secondary);
+  padding: 2px 8px;
+  border-radius: 7px;
+  height: 30px;
+}
+.queue-secondary-btn:not(:disabled):hover {
+  background: var(--surface-raised);
+  color: var(--text-strong);
+  border-color: var(--border-strong);
+}
+.queue-secondary-btn:disabled { opacity: .45; }
+.queue-entry:focus-visible { outline: var(--focus-outline-width) solid var(--accent); outline-offset: -2px; border-radius: 5px; }
+/* 1.0.31: barra compacta de cola sobre el compositor */
+.queue-compact {
+  display: flex;
+  flex-direction: column;
+  padding: 4px 6px;
+  gap: 2px;
+}
+.queue-compact-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 4px;
+}
+.queue-compact-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 560;
+}
+.queue-compact-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.queue-mini-btn {
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--hairline);
+  background: rgb(238 240 236 / .04);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 520;
+}
+.queue-mini-btn:not(:disabled):hover {
+  background: var(--surface-hover);
+  color: var(--text-strong);
+}
+.queue-mini-btn:disabled { opacity: .45; }
+.queue-compact-list {
+  max-height: min(26vh, 180px);
+}
+.queue-compact-row {
+  padding: 3px 4px;
+}
+.queue-compact-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.queue-steer-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--border));
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--text-strong);
+  font-size: 11px;
+  font-weight: 560;
+  white-space: nowrap;
+}
+.queue-steer-btn:not(:disabled):hover {
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+}
+.queue-steer-btn:disabled { opacity: .45; }
+.queue-compact-row .queue-actions .btn-icon { width: 24px; height: 24px; }
 .queue-position { min-width: 12px; text-align: center; font-variant-numeric: tabular-nums; }
 .queue-entry-agent { color: var(--text-strong); white-space: nowrap; }
 .queue-entry-config { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

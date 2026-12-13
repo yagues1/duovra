@@ -299,6 +299,11 @@ impl RunState {
                     {
                         continue;
                     }
+                    if k == "text" && v.as_str().is_some_and(|s| s.is_empty())
+                        && dst.get("text").and_then(Value::as_str).is_some_and(|s| !s.is_empty())
+                    {
+                        continue;
+                    }
                     if k == "command" && v.as_str().is_some_and(|s| s.is_empty() || s == "run_command")
                         && dst.get("command").and_then(Value::as_str).is_some_and(|s| !s.is_empty() && s != "run_command")
                     {

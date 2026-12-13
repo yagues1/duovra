@@ -602,6 +602,127 @@ impl Workspace {
         Ok(GitDiff { diff: String::from_utf8_lossy(&out.data).into_owned(), limited: out.limited })
     }
 
+    /// 1.0.31: huella ligera de los archivos modificados y sin seguimiento del worktree para
+    /// distinguir qué archivos creó o tocó un turno real (p. ej. Antigravity CLI).
+    pub async fn worktree_fingerprints(&self) -> Result<std::collections::HashMap<String, String>> {
+        let status = self.git_status_kind(None).await?;
+        if !status.repository {
+            return Ok(std::collections::HashMap::new());
+        }
+        let mut out = std::collections::HashMap::with_capacity(status.entries.len());
+        for entry in status.entries {
+            let rev = self.read_if_changed(&entry.path, None)
+                .ok()
+                .flatten()
+                .and_then(|doc| doc.revision)
+                .unwrap_or_else(|| "missing".to_owned());
+            out.insert(entry.path, format!("{}{}:{}", entry.index, entry.worktree, rev));
+        }
+        Ok(out)
+    }
+
+    /// 1.0.31: diff unificado real del worktree para los archivos modificados o nuevos (`untracked`)
+    /// desde la huella `before` (si `before` es `None`, incluye todos los cambios del worktree).
+    pub async fn git_turn_diff(&self, before: Option<&std::collections::HashMap<String, String>>) -> Result<String> {
+        let status = self.git_status_kind(None).await?;
+        if !status.repository || status.entries.is_empty() {
+            return Ok(String::new());
+        }
+        let filters = self.filters().await?;
+        let has_head = self.command(&[], &["rev-parse", "--verify", "-q", "HEAD"], 8192)
+            .await
+            .is_ok_and(|o| o.code == Some(0));
+
+        let mut tracked_changed = Vec::new();
+        let mut untracked_changed = Vec::new();
+        for entry in &status.entries {
+            if let Some(prev) = before {
+                let rev = self.read_if_changed(&entry.path, None)
+                    .ok()
+                    .flatten()
+                    .and_then(|doc| doc.revision)
+                    .unwrap_or_else(|| "missing".to_owned());
+                let cur = format!("{}{}:{}", entry.index, entry.worktree, rev);
+                if prev.get(&entry.path).is_some_and(|old| old == &cur) {
+                    continue;
+                }
+            }
+            if entry.worktree == "?" {
+                untracked_changed.push(entry.path.clone());
+            } else {
+                tracked_changed.push(entry.path.clone());
+            }
+        }
+
+        let mut combined = String::new();
+        if !tracked_changed.is_empty() {
+            let mut args = vec![
+                "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames",
+                "--ignore-submodules=all", "--relative",
+            ];
+            if has_head {
+                args.push("HEAD");
+            }
+            args.push("--");
+            let path_refs: Vec<&str> = tracked_changed.iter().map(String::as_str).collect();
+            args.extend(path_refs);
+            let out = self.command(&filters, &args, MAX_DIFF).await?.checked()?;
+            let text = String::from_utf8_lossy(&out.data);
+            if !text.is_empty() {
+                combined.push_str(&text);
+                if !combined.ends_with('\n') {
+                    combined.push('\n');
+                }
+            }
+        }
+
+        for path in untracked_changed {
+            if combined.len() >= MAX_DIFF {
+                break;
+            }
+            let Ok(Some(document)) = self.read_if_changed(&path, None) else { continue };
+            let remaining = MAX_DIFF.saturating_sub(combined.len());
+            if document.binary {
+                let block = format!(
+                    "diff --git a/{rel} b/{rel}\nnew file mode 100644\nBinary files /dev/null and b/{rel} differ\n",
+                    rel = document.relative
+                );
+                if block.len() <= remaining {
+                    combined.push_str(&block);
+                }
+                continue;
+            }
+            let limit = remaining.min(document.content.len());
+            let end = document.content.floor_char_boundary(limit);
+            let preview = &document.content[..end];
+            let end = preview.match_indices('\n').nth(MAX_NEW_DIFF_LINES - 1).map_or(end, |(offset, _)| offset + 1);
+            let content = &preview[..end];
+            let line_count = content.lines().count();
+            let mut block = format!(
+                "diff --git a/{rel} b/{rel}\nnew file mode 100644\n--- /dev/null\n+++ b/{rel}\n",
+                rel = document.relative
+            );
+            if line_count > 0 {
+                block.push_str(&format!("@@ -0,0 +1,{line_count} @@\n"));
+                for line in content.lines() {
+                    block.push('+');
+                    block.push_str(line);
+                    block.push('\n');
+                }
+                if !content.is_empty() && !content.ends_with('\n') && !document.truncated && end == document.content.len() {
+                    block.push_str("\\ No newline at end of file\n");
+                }
+            } else {
+                block.push_str("index 0000000..e69de29\n");
+            }
+            if combined.len() + block.len() <= MAX_DIFF || combined.is_empty() {
+                combined.push_str(&block);
+            }
+        }
+
+        Ok(combined)
+    }
+
     /// Rama actual (`None` con HEAD separado).
     async fn current_branch(&self) -> Result<Option<String>> {
         let out = self.command(&[], &["symbolic-ref", "-q", "--short", "HEAD"], 8192).await?;

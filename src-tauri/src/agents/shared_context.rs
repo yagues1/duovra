@@ -133,16 +133,37 @@ pub fn native_window(history: &[Message], agent: &str, session: Option<&Provider
             json!({ "model": Value::Null, "updatedAt": compacted_at, "source": if tokens.is_some() { "compaction" } else { "none" } }));
     };
     let pos = |v: &Value| v.as_i64().filter(|n| *n > 0);
-    // 1.0.14: un turno que terminó sin el resumen final del proveedor (Claude Code solo comunica la
-    // ventana en `result`) conserva la última ventana que el proveedor dio para el mismo modelo y sesión.
-    let window = pos(&m.usage["contextWindow"]).or_else(|| history.iter().rev().filter(|h| {
-        h.role == "assistant" && h.agent.as_deref() == Some(agent) && h.model == m.model
-            && h.usage["sessionId"].as_str() == Some(session.session_id.as_str())
-    }).find_map(|h| pos(&h.usage["contextWindow"])));
+    let dynamic_window = |v: &Value| {
+        pos(&v["contextWindow"]).or_else(|| pos(&v["maxContextTokens"]))
+    };
+    let fallback_model_window = |model: Option<&str>| -> Option<i64> {
+        let model = model?;
+        match agent {
+            "claude" => claude::model_context_window(model),
+            "google" => super::google::model_context_window(model),
+            _ => None,
+        }
+    };
+    // 1.0.14 / 1.0.31: prioridad absoluta al valor dinámico del proveedor (de este mensaje o de otro del
+    // mismo modelo en esta sesión); solo como respaldo se consulta la tabla estática del modelo.
+    let window = dynamic_window(&m.usage)
+        .or_else(|| history.iter().rev().filter(|h| {
+            h.role == "assistant" && h.agent.as_deref() == Some(agent) && h.model == m.model
+                && h.usage["sessionId"].as_str() == Some(session.session_id.as_str())
+        }).find_map(|h| dynamic_window(&h.usage)))
+        .or_else(|| fallback_model_window(m.model.as_deref()));
     let max_output = pos(&m.usage["maxOutputTokens"]);
     let message_context_tokens = |msg: &Message| -> Option<i64> {
         if let Some(n) = pos(&msg.usage["contextTokens"]) {
             return Some(n);
+        }
+        if let Some(n) = pos(&msg.usage["lastRequest"]["inputTokens"]) {
+            return Some(n);
+        }
+        // En turnos multipaso (`turns > 1`), `inputTokens`/`cachedInputTokens` acumulan todas las llamadas
+        // internas del turno: nunca deben usarse como ocupación de la ventana (evita porcentajes irreales).
+        if pos(&msg.usage["turns"]).is_some_and(|t| t > 1) {
+            return None;
         }
         let fresh = pos(&msg.usage["freshInputTokens"]).unwrap_or(0);
         let cached = pos(&msg.usage["cachedInputTokens"]).unwrap_or(0);
@@ -657,6 +678,24 @@ mod tests {
         let (w, meta) = native_window(&h, "claude", Some(&session("s1", json!({}))));
         assert_eq!((w.context_tokens, w.context_window), (Some(64_000), Some(200_000)));
         assert_eq!(meta["source"], "provider");
+    }
+
+    #[test]
+    fn ventana_nativa_no_suma_acumulado_en_turnos_multipaso_y_usa_1m_para_haiku_5_5() {
+        let h = vec![
+            assistant(2, json!({
+                "sessionId": "s1",
+                "turns": 15,
+                "inputTokens": 5_426_000,
+                "freshInputTokens": 26_000,
+                "cachedInputTokens": 5_400_000
+            }), 100),
+        ];
+        let (w, meta) = native_window(&h, "claude", Some(&session("s1", json!({}))));
+        // Sin `contextTokens` en un turno multipaso, nunca usa la suma acumulada del turno.
+        assert_eq!(w.context_tokens, None);
+        assert_eq!(w.context_window, Some(1_000_000));
+        assert_eq!(meta["source"], "none");
     }
 
     #[test]

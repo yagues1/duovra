@@ -36,7 +36,7 @@ import type {
   TimelineItem,
   Usage,
 } from '../lib/types';
-import { mergeTimelineItem, sanitizeMessage, sanitizeTimelineItem } from '../lib/sanitizeItems';
+import { mergeTimelineItem, reconcileFinishedMessage, sanitizeMessage, sanitizeTimelineItem } from '../lib/sanitizeItems';
 import { mergeClaudeSnapshots } from '../lib/quota';
 import { getLocale, tr } from '../i18n';
 import { displayTitle } from '../lib/format';
@@ -289,6 +289,8 @@ interface State {
   setAccounts: (a: Account[]) => void;
   setNavDrawer: (open: boolean) => void;
   handleRunEvent: (ev: RunEvent) => void;
+  /** Aplica un lote de eventos `delta`/`output` en un único commit de estado (máx. 1 por frame). */
+  handleRunEventBatch: (events: readonly Extract<RunEvent, { type: 'delta' | 'output' }>[]) => void;
 }
 
 export type RunEvent =
@@ -1564,6 +1566,42 @@ export const useStore = create<State>((set, get) => ({
     set({ navDrawer });
   },
 
+  handleRunEventBatch(events) {
+    if (!events.length) return;
+    const state = get();
+    const convIds = new Set(state.conversations.map((c) => c.id));
+    let nextRuns: Record<string, RunView> | null = null;
+    for (const ev of events) {
+      if (!convIds.has(ev.conversationId)) continue;
+      const runsMap = nextRuns ?? state.runs;
+      const run = runsMap[ev.conversationId];
+      if (!run) {
+        const pending = pendingSends.get(ev.conversationId);
+        if (pending) pending.events.push(ev);
+        continue;
+      }
+      if (run.runId !== ev.runId || run.persistencePending) continue;
+      let items = run.items;
+      const i = items.findIndex((x) => x.id === ev.itemId);
+      const chunk = typeof ev.delta === 'string' ? ev.delta : '';
+      if (ev.type === 'delta') {
+        if (i === -1) items = [...items, sanitizeTimelineItem({ id: ev.itemId, kind: ev.kind, status: 'running', text: chunk })];
+        else {
+          items = items.slice();
+          items[i] = { ...items[i], text: (typeof items[i].text === 'string' ? items[i].text : '') + chunk };
+        }
+      } else if (i !== -1) {
+        items = items.slice();
+        items[i] = { ...items[i], output: capLiveOutput((typeof items[i].output === 'string' ? items[i].output : '') + chunk) };
+      } else {
+        continue;
+      }
+      if (!nextRuns) nextRuns = { ...state.runs };
+      nextRuns[ev.conversationId] = { ...run, items };
+    }
+    if (nextRuns) set({ runs: nextRuns });
+  },
+
   handleRunEvent(ev) {
     if ('conversationId' in ev && !get().conversations.some((c) => c.id === ev.conversationId)) return;
     if (ev.type === 'capabilitiesChanged') {
@@ -1763,7 +1801,7 @@ export const useStore = create<State>((set, get) => ({
         const runs = { ...state.runs };
         delete runs[ev.conversationId];
         const list = state.messages[ev.conversationId] ?? [];
-        const msg = ev.message ? sanitizeMessage(ev.message) : null;
+        const msg = reconcileFinishedMessage(run, ev.message, mergeRunUsage);
         const errMsg = msg?.error ?? '';
         const isQuotaErr = /quota|rate.?limit|usage.?limit|429|limit exceeded|l[ií]mite de uso/i.test(errMsg);
         // El consumo cambia al terminar o abortar un turno: refresco con debounce; un error de cuota, inmediato.
@@ -1896,6 +1934,10 @@ function planRequest(conv: Conversation, agent: AgentId, text: string, workMode:
     speed: speedFor(prefs, state.catalogs[agent], state.settings), permissions: permissionsFor(conv, agent, state.settings), workMode,
   };
 }
+
+// Referencia al manejador original para que `events.ts` use `handleRunEventBatch` (1 commit/frame)
+// en ejecución normal, respetando cualquier espía de `handleRunEvent` inyectado en tests.
+export const DEFAULT_RUN_EVENT_HANDLER = useStore.getState().handleRunEvent;
 
 // Cambiar de contexto invalida también las respuestas y miniaturas efímeras pendientes.
 useStore.subscribe((state, previous) => {

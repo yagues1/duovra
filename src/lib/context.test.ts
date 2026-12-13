@@ -104,11 +104,14 @@ describe('contexto en vivo (1.0.14)', () => {
     expect(liveContext({ contextTokens: 20_000, contextWindow: 200_000 }, 'claude-haiku-5-5', null)).toEqual({ tokens: 20_000, window: 200_000, percent: 10, estimate: null });
     expect(liveContext({ contextTokens: 150_000, contextWindow: 1_000_000 }, 'gemini-4-neon', null)).toEqual({ tokens: 150_000, window: 1_000_000, percent: 15, estimate: null });
   });
-  it('con Claude, toma la última ventana conocida solo si es del mismo modelo', () => {
+  it('con Claude, toma la última ventana conocida solo si es del mismo modelo y usa respaldo 1M para Haiku 5.5', () => {
     const known = { contextWindow: 1_000_000, model: 'claude-opus-5-5' };
     expect(liveContext({ contextTokens: 250_000 }, 'claude-opus-5-5', known)?.percent).toBe(25);
     expect(liveContext({ contextTokens: 250_000 }, 'claude-opus-5-5[1m]', known)?.percent).toBe(25);
-    expect(liveContext({ contextTokens: 250_000 }, 'claude-haiku-5-5', known)).toBeNull();
+    expect(liveContext({ contextTokens: 250_000 }, 'custom-unknown-model', known)).toBeNull();
+    expect(liveContext({ contextTokens: 250_000 }, 'claude-haiku-5-5', null)).toEqual({ tokens: 250_000, window: 1_000_000, percent: 25, estimate: null });
+    // El valor dinámico reportado por la CLI prevalece siempre sobre el respaldo estático.
+    expect(liveContext({ contextTokens: 100_000, contextWindow: 200_000 }, 'claude-haiku-5-5', null)).toEqual({ tokens: 100_000, window: 200_000, percent: 50, estimate: null });
   });
   it('no inventa porcentajes sin datos del proveedor', () => {
     expect(liveContext(null, 'x', null)).toBeNull();

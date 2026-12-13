@@ -1,5 +1,5 @@
 import { memo, useEffect, useId, useRef, useState } from 'react';
-import { Shrink, TriangleAlert } from 'lucide-react';
+import { ArrowRightLeft, Shrink, TriangleAlert } from 'lucide-react';
 import type { AgentId, Conversation } from '../../lib/types';
 import { Popover } from '../ui/Popover';
 import { confirmDialog } from '../ui/Dialog';
@@ -7,6 +7,8 @@ import { useStore } from '../../state/store';
 import { useContextStore } from '../../state/context';
 import { contextNearlyFull, liveContext, ringArc } from '../../lib/context';
 import { AGENT_NAME, fmtTokens } from '../../lib/format';
+import { PROVIDERS } from '../../lib/providers';
+import { executeHandoff, handoffTargets } from '../../lib/handoff';
 import { Mascot } from '../mascot/Mascot';
 import { tr, useTr } from '../../i18n';
 
@@ -170,6 +172,15 @@ function ContextAlert({ conv, agent, busy, percent, estimate }: { conv: Conversa
           <Shrink size={12} aria-hidden />{tr('Compactar')}
         </button>
       )}
+      <button
+        type="button"
+        className="ctx-alert-handoff"
+        disabled={busy}
+        aria-label={tr('Relevar tarea a {agent}', { agent: PROVIDERS[handoffTargets(agent)[0]].name })}
+        onClick={() => void executeHandoff(conv.id, handoffTargets(agent)[0])}
+      >
+        <ArrowRightLeft size={12} aria-hidden />{tr('Relevo')}
+      </button>
     </span>
   );
 }
@@ -242,6 +253,30 @@ function ContextCard({ conv, agent, busy, close }: { conv: Conversation; agent: 
         <Shrink size={14} aria-hidden />{tr('Compactar contexto')}
       </button>
       {reason && !compacting && <p className="ctx-card-reason">{reason}</p>}
+      <div className="ctx-handoff">
+        <span className="ctx-handoff-label">
+          <ArrowRightLeft size={12} aria-hidden />
+          {tr('Relevo en este worktree')}
+        </span>
+        <div className="ctx-handoff-targets">
+          {handoffTargets(agent).map((target) => (
+            <button
+              key={target}
+              type="button"
+              className="btn ctx-handoff-btn"
+              disabled={busy}
+              aria-label={tr('Transferir tarea a {agent}', { agent: PROVIDERS[target].name })}
+              onClick={() => {
+                close();
+                void executeHandoff(conv.id, target);
+              }}
+            >
+              <Mascot agent={target} state="idle" size={16} animated={false} />
+              <span>{PROVIDERS[target].short}</span>
+            </button>
+          ))}
+        </div>
+      </div>
     </div>
   );
 }

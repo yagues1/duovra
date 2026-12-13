@@ -1,15 +1,15 @@
 /**
- * Función del botón principal del compositor (enviar, encolar o cancelar), según el estado real de la
- * ejecución y el borrador. La animación del icono nunca retrasa este cálculo.
+ * Función del botón principal del compositor (enviar, redirigir, encolar o cancelar), según el estado
+ * real de la ejecución y el borrador. La animación del icono nunca retrasa este cálculo.
  *
- * | Ejecución activa | Borrador | Acción                  |
- * |------------------|----------|-------------------------|
- * | No               | No       | Enviar (deshabilitado)  |
+ * | Ejecución activa | Borrador | Acción                                                |
+ * |------------------|----------|-------------------------------------------------------|
+ * | No               | No       | Enviar (deshabilitado)                                |
  * | No               | Sí       | Enviar (o encolar si la cola tiene encargos pendientes) |
- * | Sí               | No       | Cancelar                |
- * | Sí               | Sí       | Encolar                 |
+ * | Sí               | No       | Cancelar                                              |
+ * | Sí               | Sí       | Redirigir (interrumpe limpiamente y lanza ahora)      |
  */
-export type PrimaryAction = 'send' | 'queue' | 'cancel';
+export type PrimaryAction = 'send' | 'steer' | 'queue' | 'cancel';
 
 export interface PrimaryActionInput {
   /** Hay una ejecución activa en esta conversación. */
@@ -31,7 +31,8 @@ export interface PrimaryActionState {
 
 export function primaryAction({ running, queuePending, hasDraft, canSend, stopping }: PrimaryActionInput): PrimaryActionState {
   if (running && !hasDraft) return { action: 'cancel', disabled: stopping };
-  return { action: hasDraft && (running || queuePending) ? 'queue' : 'send', disabled: !canSend };
+  if (running && hasDraft) return { action: 'steer', disabled: !canSend || stopping };
+  return { action: hasDraft && queuePending ? 'queue' : 'send', disabled: !canSend };
 }
 
 /**

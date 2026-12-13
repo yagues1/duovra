@@ -483,6 +483,8 @@ struct StreamParser {
     /// Petición en curso para el medidor de contexto: id, entrada (tres componentes) y salida.
     step: Option<(String, Option<i64>, i64)>,
     context_window: Option<i64>,
+    /// `true` cuando `context_window` proviene dinámicamente de la CLI (`init` o `modelUsage`).
+    context_window_dynamic: bool,
     claimed_requests: HashSet<String>,
     tasks: Vec<Value>,
     background_tasks: Vec<Value>,
@@ -521,32 +523,91 @@ pub(crate) fn model_context_window(model: &str) -> Option<i64> {
     let m = model.trim().to_ascii_lowercase();
     if m.is_empty() { return None; }
     if m.contains("[1m]") { return Some(1_000_000); }
-    // 1.0.24: Opus y Sonnet 4.6 o posteriores (y sus alias, que apuntan al último) tienen 1M desde el
-    // primer momento. Si la sesión informa otra ventana (`init` o `modelUsage`), prevalece la real.
-    if matches!(m.as_str(), "sonnet" | "opus" | "opusplan") || large_window_family(&m) { return Some(1_000_000); }
-    if m.starts_with("claude-") || m == "haiku" { return Some(200_000); }
+    // 1.0.31: Opus/Sonnet ≥ 4.6, Haiku ≥ 5.5 y sus alias (que apuntan al último) tienen 1M.
+    // Versiones anteriores de Haiku (3 / 3.5 / 4.5) y de Opus/Sonnet (< 4.6) conservan 200k.
+    // Si la CLI informa otra ventana (`init`, `maxContextTokens` o `modelUsage`), prevalece la real.
+    if matches!(m.as_str(), "sonnet" | "opus" | "opusplan" | "haiku") || large_window_family(&m) {
+        return Some(1_000_000);
+    }
+    if m.starts_with("claude-")
+        || m.contains("haiku")
+        || m.contains("sonnet")
+        || m.contains("opus")
+    {
+        return Some(200_000);
+    }
     None
 }
 
-/// `claude-opus-4-6`, `claude-sonnet-5-5-20261001`…: familia Opus/Sonnet con versión ≥ 4.6.
-fn large_window_family(model: &str) -> bool {
-    ["opus-", "sonnet-"].iter().any(|family| {
-        let Some(at) = model.find(family) else { return false };
-        let mut parts = model[at + family.len()..].split('-');
-        // Nomenclatura antigua (`claude-3-7-sonnet-20250219`): tras la familia viene una fecha, no la versión.
-        let Some(major) = parts.next().filter(|p| p.len() <= 2).and_then(|p| p.parse::<u32>().ok()) else { return false };
+/// Extrae `(major, minor)` justo después del nombre de familia (`opus`, `sonnet`, `haiku`),
+/// admitiendo `-`, `.`, `_` o espacio como separador (p. ej. `claude-haiku-5-5`, `haiku-5.5`, `haiku 5.5`).
+fn family_version(model: &str, family: &str) -> Option<(u32, u32)> {
+    let bytes = model.as_bytes();
+    let mut from = 0;
+    while let Some(rel) = model[from..].find(family) {
+        let start = from + rel;
+        let end = start + family.len();
+        from = end;
+        let before_ok = start == 0 || !bytes[start - 1].is_ascii_alphanumeric();
+        if !before_ok || end >= bytes.len() { continue; }
+        let sep = bytes[end];
+        if !matches!(sep, b'-' | b'.' | b'_' | b' ') { continue; }
+        let mut parts = model[end + 1..].split(['-', '.', '_', ' ']).filter(|p| !p.is_empty());
+        // Nomenclatura antigua (`claude-3-7-sonnet-20250219`, `claude-3-5-haiku-20241022`): tras la familia viene una fecha.
+        let Some(major) = parts.next().filter(|p| p.len() <= 2).and_then(|p| p.parse::<u32>().ok()) else { continue };
         // Una fecha (`20250514`) no es la versión menor.
         let minor = parts.next().filter(|p| p.len() <= 2).and_then(|p| p.parse::<u32>().ok()).unwrap_or(0);
-        major > 4 || major == 4 && minor >= 6
-    })
+        return Some((major, minor));
+    }
+    None
 }
 
-/// Bloque transmitido que corresponde a un texto definitivo (DUO-AUD-0023): primero, en orden de
-/// índice, del mismo tipo, aún no reconciliado y cuyo texto parcial es un prefijo del definitivo.
+/// `claude-opus-4-6`, `claude-sonnet-5-5`, `claude-haiku-5-5`, `haiku 5.5`…
+fn large_window_family(model: &str) -> bool {
+    if ["opus", "sonnet"].iter().any(|family| {
+        family_version(model, family).is_some_and(|(major, minor)| major > 4 || (major == 4 && minor >= 6))
+    }) {
+        return true;
+    }
+    family_version(model, "haiku").is_some_and(|(major, minor)| major > 5 || (major == 5 && minor >= 5))
+}
+
+fn dynamic_window_from(v: &Value) -> Option<i64> {
+    ["contextWindow", "maxContextTokens", "context_window", "max_context_tokens"]
+        .iter()
+        .find_map(|key| insights::number(&v[*key]).filter(|n| *n > 0))
+}
+
+fn find_model_usage<'a>(model_usage: &'a Value, model: Option<&str>) -> &'a Value {
+    let Some(map) = model_usage.as_object() else { return &Value::Null };
+    if let Some(m) = model.filter(|s| !s.is_empty()) {
+        if let Some(v) = map.get(m) {
+            return v;
+        }
+        let norm = |s: &str| s.trim().to_ascii_lowercase().split('[').next().unwrap_or("").to_owned();
+        let target = norm(m);
+        if let Some((_, v)) = map.iter().find(|(k, _)| same_model(&norm(k), &target)) {
+            return v;
+        }
+    }
+    if map.len() == 1 {
+        return map.values().next().unwrap_or(&Value::Null);
+    }
+    &Value::Null
+}
+
+/// Bloque transmitido que corresponde a un texto definitivo (DUO-AUD-0023 / 1.0.31): primero, en orden de
+/// índice, del mismo tipo, aún no reconciliado y cuyo texto parcial coincide como prefijo, supercadena
+/// o equivalente al recortar espacios de borde (evita duplicados por normalización de saltos finales).
 fn streamed_match(candidates: &[(String, Option<String>, Option<String>)], reconciled: &HashSet<String>, kind: &str, text: &str) -> Option<String> {
+    let trimmed = text.trim();
     candidates.iter()
         .find(|(id, block, partial)| !reconciled.contains(id) && block.as_deref() == Some(kind)
-            && partial.as_deref().is_none_or(|p| text.starts_with(p)))
+            && partial.as_deref().is_none_or(|p| {
+                let pt = p.trim();
+                text.starts_with(p) || p.starts_with(text)
+                    || (!pt.is_empty() && (trimmed == pt || trimmed.starts_with(pt) || pt.starts_with(trimmed)))
+            }))
         .map(|(id, _, _)| id.clone())
 }
 
@@ -595,13 +656,16 @@ impl StreamParser {
                         studio.set_session(run, sid);
                         studio.update_insights(run, json!({ "continuity": continuity }));
                     }
-                    if let Some(w) = insights::number(&msg["contextWindow"]).filter(|n| *n > 0) {
+                    if let Some(w) = dynamic_window_from(&msg)
+                        .or_else(|| dynamic_window_from(find_model_usage(&msg["modelUsage"], msg["model"].as_str())))
+                    {
                         self.context_window = Some(w);
+                        self.context_window_dynamic = true;
                     }
                     if let Some(m) = msg["model"].as_str() {
                         run.state.lock().resolved_model = Some(m.to_string());
-                        if let Some(w) = model_context_window(m) {
-                            if self.context_window.is_none() || m.to_ascii_lowercase().contains("[1m]") {
+                        if !self.context_window_dynamic {
+                            if let Some(w) = model_context_window(m) {
                                 self.context_window = Some(w);
                             }
                         }
@@ -711,21 +775,27 @@ impl StreamParser {
         let session = run.state.lock().session_id.clone();
         let claimed = if self.claimed_requests.contains(msg_id) {
             true
-        } else {
-            let ok = session.as_deref().is_some_and(|sid| studio.db.claim_claude_request(&run.message_id, sid, msg_id).unwrap_or(false));
+        } else if let Some(sid) = session.as_deref() {
+            let ok = studio.db.claim_claude_request(&run.message_id, sid, msg_id).unwrap_or(false);
             if ok { self.claimed_requests.insert(msg_id.to_owned()); }
             ok
+        } else {
+            false
         };
-        if !claimed { return; }
-        let req_added = self.usage.request(msg_id, usage_obj);
-        let out_updated = self.usage.record_output(msg_id, usage_obj);
+        if !claimed && session.is_some() { return; }
+        let req_added = if claimed { self.usage.request(msg_id, usage_obj) } else { false };
+        let out_updated = if claimed { self.usage.record_output(msg_id, usage_obj) } else { false };
         if let Some(tokens) = self.step_tokens(msg_id, usage_obj) {
             self.context_tokens = Some(tokens);
         }
+        if let Some(w) = dynamic_window_from(usage_obj) {
+            self.context_window = Some(w);
+            self.context_window_dynamic = true;
+        }
         if let Some(m) = model.filter(|s| !s.is_empty()) {
             self.last_request_model = Some(m.to_owned());
-            if let Some(w) = model_context_window(m) {
-                if self.context_window.is_none() || m.to_ascii_lowercase().contains("[1m]") {
+            if !self.context_window_dynamic {
+                if let Some(w) = model_context_window(m) {
                     self.context_window = Some(w);
                 }
             }
@@ -811,7 +881,15 @@ impl StreamParser {
         let matched = streamed_match(&candidates, &self.reconciled, kind, text);
         if let Some(id) = matched {
             self.reconciled.insert(id.clone());
-            studio.item(run, json!({ "id": id, "status": "completed", "text": text }));
+            let already_synced = {
+                let state = run.state.lock();
+                state.get(&id).is_some_and(|item| {
+                    item["status"] == "completed" && item["text"].as_str() == Some(text)
+                })
+            };
+            if !already_synced {
+                studio.item(run, json!({ "id": id, "status": "completed", "text": text }));
+            }
             return;
         }
         // Sin streaming parcial el identificador es el histórico (`t`/`r` + posición); con streaming,
@@ -1095,7 +1173,24 @@ impl StreamParser {
         let identified = session.zip(msg["uuid"].as_str()).is_some_and(|(session, id)| studio.provider_identity(run, session, id));
         // La ventana corresponde al modelo que atendió la última petición (la ocupación sale de ella).
         let model = self.last_request_model.clone().or_else(|| run.state.lock().resolved_model.clone());
-        let matching_model = model.as_deref().map_or(&Value::Null, |m| &msg["modelUsage"][m]);
+        let matching_model = find_model_usage(&msg["modelUsage"], model.as_deref());
+        let dynamic_window = dynamic_window_from(matching_model).or_else(|| dynamic_window_from(msg));
+        if let Some(w) = dynamic_window {
+            self.context_window = Some(w);
+            self.context_window_dynamic = true;
+        }
+        // Si no llegaron eventos de streaming en un turno de una sola petición, `result.usage` describe esa petición.
+        // Con varias peticiones (`num_turns > 1`), `result.usage` es acumulado: nunca se usa como `contextTokens`.
+        let final_context_tokens = self.context_tokens.or_else(|| {
+            let turns = insights::number(&msg["num_turns"]).unwrap_or(1);
+            if turns > 1 { return None; }
+            let input = ClaudeUsage::context_tokens(&msg["usage"])?;
+            let output = insights::number(&msg["usage"]["output_tokens"]).unwrap_or(0);
+            input.checked_add(output).filter(|n| *n > 0)
+        });
+        let final_window = dynamic_window
+            .or(self.context_window)
+            .or_else(|| model.as_deref().and_then(model_context_window));
         if identified {
             let previous = studio.db.previous_metrics(&run.message_id, "claude").ok().flatten();
             let mut usage = self.usage.metrics(Some(msg));
@@ -1104,8 +1199,8 @@ impl StreamParser {
             usage["sessionId"] = msg["session_id"].clone();
             usage["sessionCostUsd"] = msg["total_cost_usd"].clone();
             // `result.usage` suma todas las peticiones del turno: no describe la ventana ocupada.
-            usage["contextTokens"] = json!(self.context_tokens);
-            usage["contextWindow"] = json!(insights::number(&matching_model["contextWindow"]).filter(|n| *n > 0).or(self.context_window));
+            usage["contextTokens"] = json!(final_context_tokens);
+            usage["contextWindow"] = json!(final_window);
             usage["maxOutputTokens"] = json!(insights::number(&matching_model["maxOutputTokens"]).filter(|n| *n > 0));
             usage["durationMs"] = msg["duration_ms"].clone();
             usage["turns"] = msg["num_turns"].clone();
@@ -1468,6 +1563,7 @@ pub(super) fn parse_init(resp: &Value) -> Value {
                         // `value` puede ser un alias (`opus`, `default`): el exacto es `resolvedModel`.
                         "exact": m["resolvedModel"],
                         "alias": m["resolvedModel"].as_str().is_some_and(|r| Some(r) != m["value"].as_str()),
+                        "contextWindow": dynamic_window_from(m),
                         "traits": {
                             "effort": m["supportsEffort"], "adaptiveThinking": m["supportsAdaptiveThinking"],
                             "autoMode": m["supportsAutoMode"], "thinkingOff": m["supportsThinkingOff"],
@@ -1740,13 +1836,16 @@ b
               process.exit(0);
             }, 60);
           });"#);
-        assert_eq!(model_context_window("claude-haiku-5-5"), Some(200_000));
+        assert_eq!(model_context_window("claude-haiku-5-5"), Some(1_000_000));
+        assert_eq!(model_context_window("claude-haiku-5-5-20261001"), Some(1_000_000));
+        assert_eq!(model_context_window("haiku-5.5"), Some(1_000_000));
+        assert_eq!(model_context_window("haiku 5.5"), Some(1_000_000));
         assert_eq!(model_context_window("claude-opus-5-5[1m]"), Some(1_000_000));
-        // 1.0.24: Opus/Sonnet 4.6 o posteriores (y sus alias) arrancan en 1M; Haiku y versiones previas no.
-        for model in ["opus", "sonnet", "opusplan", "claude-opus-4-6", "claude-sonnet-4-6-20260115", "claude-opus-5-5", "claude-sonnet-5-5"] {
+        // 1.0.31: Opus/Sonnet ≥ 4.6, Haiku ≥ 5.5 y sus alias arrancan en 1M; versiones previas conservan 200k.
+        for model in ["opus", "sonnet", "opusplan", "haiku", "claude-opus-4-6", "claude-sonnet-4-6-20260115", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"] {
             assert_eq!(model_context_window(model), Some(1_000_000), "{model}");
         }
-        for model in ["haiku", "claude-opus-4-5", "claude-sonnet-4-20250514", "claude-opus-4-1", "claude-3-7-sonnet-20250219"] {
+        for model in ["claude-haiku-4-5", "haiku-4.5", "haiku 4.5", "claude-3-5-haiku-20241022", "claude-3-haiku-20240307", "haiku-3.5", "haiku 3", "claude-opus-4-5", "claude-sonnet-4-20250514", "claude-opus-4-1", "claude-3-7-sonnet-20250219"] {
             assert_eq!(model_context_window(model), Some(200_000), "{model}");
         }
         let started = sim.send("claude", "hola");
@@ -1802,7 +1901,7 @@ b
         parser.handle(&sim.studio, &run, &tx, json!({"type":"stream_event","event":{"type":"message_start","message":{"id":"msg_inc_1","model":"claude-haiku-5-5","usage":{"input_tokens":500,"cache_read_input_tokens":1500,"cache_creation_input_tokens":100,"output_tokens":1}}}}));
         let live_start = run.state.lock().usage.clone();
         assert_eq!(live_start["contextTokens"], 2101);
-        assert_eq!(live_start["contextWindow"], 200_000);
+        assert_eq!(live_start["contextWindow"], 1_000_000);
         assert_eq!(live_start["outputTokens"], 1);
         parser.handle(&sim.studio, &run, &tx, json!({"type":"stream_event","event":{"type":"message_delta","usage":{"output_tokens":28}}}));
         let live_delta = run.state.lock().usage.clone();
@@ -1830,7 +1929,7 @@ b
         let after = run.state.lock().usage.clone();
         assert_eq!(after["contextTokens"], 13_186, "la ocupación tras compactar sustituye a la anterior");
         assert_eq!(after["compactionEpoch"], 1);
-        assert_eq!(after["contextWindow"], 200_000);
+        assert_eq!(after["contextWindow"], 1_000_000);
         assert!(!run.delivery.lock().compacted, "el reenvío sigue desactivado: solo cambia el medidor");
         parser.handle(&sim.studio, &run, &tx, json!({"type":"stream_event","event":{"type":"message_start","message":{"id":"msg_after","model":"claude-haiku-5-5","usage":{"input_tokens":400,"cache_read_input_tokens":13000,"cache_creation_input_tokens":0,"output_tokens":2}}}}));
         assert_eq!(run.state.lock().usage["contextTokens"], 13_402);
