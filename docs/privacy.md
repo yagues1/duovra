@@ -1,6 +1,6 @@
 # Política de privacidad / Privacy policy — Duovra
 
-**Versión 2.2 para Duovra 1.0.32.** Cubre la aplicación de escritorio Duovra (estadísticas de uso, reportes de errores y actualizaciones) y la web oficial `duovra.dev`. Este documento describe el tratamiento implementado; no constituye una certificación de cumplimiento jurídico.
+**Versión 2.3 para Duovra 1.0.32.** Cubre la aplicación de escritorio Duovra (estadísticas de uso, reportes de errores y actualizaciones) y la web oficial `duovra.dev`. Este documento describe el tratamiento implementado; no constituye una certificación de cumplimiento jurídico.
 
 Publicada en la web oficial: [español](https://duovra.dev/privacidad) · [English](https://duovra.dev/en/privacy). / *Published on the official website in Spanish and English.*
 
@@ -60,15 +60,17 @@ Si la búsqueda automática de actualizaciones está activada, Duovra consulta a
 
 ### 6. Web oficial
 
-La web oficial `duovra.dev` es un sitio estático alojado en **Cloudflare, Inc.**, que actúa como **encargado del tratamiento** (apartado 7). Para entregar las páginas y proteger el servicio, Cloudflare trata tu dirección IP y los datos técnicos de la petición (navegador, página solicitada, fecha). Duovra no activa registros de acceso, analítica de Cloudflare ni ninguna otra medición, y no recibe esos datos. Base jurídica: interés legítimo en ofrecer la web de forma segura (art. 6.1.f RGPD).
+La web oficial `duovra.dev` es un sitio estático alojado en **Cloudflare, Inc.**, que actúa como **encargado del tratamiento** (apartado 7). Para entregar las páginas y proteger el servicio, Cloudflare trata tu dirección IP y los datos técnicos de la petición (navegador, página solicitada, fecha). Duovra no activa registros de acceso y no recibe tu dirección IP. Base jurídica: interés legítimo en ofrecer la web de forma segura (art. 6.1.f RGPD).
 
-La web **no usa cookies, analítica ni herramientas de medición**, no carga recursos de terceros, no tiene formularios y no recoge datos personales. Los enlaces de descarga llevan a GitHub, y los enlaces de apoyo (Ko-fi y Giveth) abren esas plataformas, que tratan tus datos según sus propias condiciones; Duovra no recibe información de tus visitas ni de tus aportaciones salvo lo que esas plataformas muestren públicamente. Las aportaciones son donaciones voluntarias: no dan acceso a funciones, ventajas ni contenidos.
+**Medición de visitas.** La web usa **Cloudflare Web Analytics** para saber cuántas visitas recibe y si carga bien. Al abrir una página se carga un pequeño script de Cloudflare (`static.cloudflareinsights.com`) que envía a Cloudflare la página visitada, la página desde la que llegas y los tiempos de carga; con la petición, Cloudflare obtiene también el país, el navegador, el sistema operativo y el tipo de dispositivo. **No usa cookies ni guarda nada en tu navegador**, y Cloudflare declara que no crea huellas de los visitantes a partir de su dirección IP o su navegador para estas estadísticas ni los sigue entre webs. Duovra solo ve estadísticas agregadas, que se pueden consultar durante seis meses, y no las cruza con las de la aplicación. Base jurídica: interés legítimo en conocer el alcance y el rendimiento de la web (art. 6.1.f RGPD). Puedes oponerte escribiendo al correo del apartado 1 o evitar la medición con un bloqueador de contenido: la web funciona igual.
+
+La web **no usa cookies ni publicidad**, no tiene formularios y no carga más recursos de terceros que el script de medición anterior. Los enlaces de descarga llevan a GitHub, y los enlaces de apoyo (Ko-fi y Giveth) abren esas plataformas, que tratan tus datos según sus propias condiciones; Duovra no recibe información de tus visitas a esas plataformas ni de tus aportaciones salvo lo que esas plataformas muestren públicamente. Las aportaciones son donaciones voluntarias: no dan acceso a funciones, ventajas ni contenidos.
 
 La dirección anterior, `duovra.vercel.app`, **solo redirige** a la web actual durante un periodo de transición, para que funcionen los enlaces de versiones anteriores de Duovra. Ya no sirve contenido, analítica ni medición; para responder con la redirección, Vercel Inc. trata la dirección IP y los datos técnicos de la petición según su propia declaración de privacidad.
 
 ### 7. Proveedores y transferencias internacionales
 
-- **Cloudflare, Inc.** (Pages, Workers y D1) aloja la web y recibe las estadísticas y los reportes como **encargado del tratamiento**, en virtud de su acuerdo de tratamiento de datos (Cloudflare Customer DPA), incorporado a las condiciones del servicio. Cloudflare también trata metadatos de red para operar y proteger su red bajo su propia política de privacidad.
+- **Cloudflare, Inc.** (Pages, Workers, D1 y Web Analytics) aloja la web, mide sus visitas y recibe las estadísticas y los reportes como **encargado del tratamiento**, en virtud de su acuerdo de tratamiento de datos (Cloudflare Customer DPA), incorporado a las condiciones del servicio. Cloudflare también trata metadatos de red para operar y proteger su red bajo su propia política de privacidad.
 - **GitHub, Inc.** aloja el repositorio privado de reportes y distribuye las versiones y actualizaciones. Su API pública también indica la última versión de algunas CLIs (apartado 5).
 - **npm, Inc.** (empresa de GitHub) indica la última versión publicada de algunas CLIs (apartado 5).
 - **Google** se usa solo para que el responsable acceda al panel privado de estadísticas; no recibe tus datos.
@@ -144,15 +146,17 @@ If automatic update checks are enabled, Duovra checks the public latest-version 
 
 ### 6. Official website
 
-The official website `duovra.dev` is a static site hosted by **Cloudflare, Inc.**, acting as **processor** (section 7). To deliver the pages and protect the service, Cloudflare processes your IP address and technical request data (browser, requested page, date). Duovra does not enable access logs, Cloudflare analytics or any other measurement, and does not receive that data. Legal basis: legitimate interest in offering the website securely (GDPR Art. 6(1)(f)).
+The official website `duovra.dev` is a static site hosted by **Cloudflare, Inc.**, acting as **processor** (section 7). To deliver the pages and protect the service, Cloudflare processes your IP address and technical request data (browser, requested page, date). Duovra does not enable access logs and does not receive your IP address. Legal basis: legitimate interest in offering the website securely (GDPR Art. 6(1)(f)).
 
-The website **uses no cookies, analytics or measurement tools**, loads no third-party resources, has no forms and collects no personal data. Download links lead to GitHub, and support links (Ko-fi and Giveth) open those platforms, which process your data under their own terms; Duovra receives no information about your visits or contributions beyond what those platforms show publicly. Contributions are voluntary donations: they give no access to features, perks or content.
+**Visit measurement.** The website uses **Cloudflare Web Analytics** to learn how many visits it receives and whether it loads well. Opening a page loads a small Cloudflare script (`static.cloudflareinsights.com`) that sends Cloudflare the page visited, the page you came from and loading times; from the request, Cloudflare also obtains the country, browser, operating system and device type. **It uses no cookies and stores nothing in your browser**, and Cloudflare states that it does not fingerprint visitors by IP address or browser for these statistics or track them across websites. Duovra only sees aggregated statistics, available for six months, and does not combine them with those of the app. Legal basis: legitimate interest in understanding the website's reach and performance (GDPR Art. 6(1)(f)). You can object by writing to the email address in section 1, or avoid measurement with a content blocker: the website works the same.
+
+The website **uses no cookies or advertising**, has no forms and loads no third-party resources other than the measurement script above. Download links lead to GitHub, and support links (Ko-fi and Giveth) open those platforms, which process your data under their own terms; Duovra receives no information about your visits to those platforms or your contributions beyond what those platforms show publicly. Contributions are voluntary donations: they give no access to features, perks or content.
 
 The previous address, `duovra.vercel.app`, **only redirects** to the current website during a transition period, so links from earlier Duovra versions keep working. It no longer serves content, analytics or measurement; to answer with the redirect, Vercel Inc. processes the IP address and technical request data under its own privacy statement.
 
 ### 7. Providers and international transfers
 
-- **Cloudflare, Inc.** (Pages, Workers and D1) hosts the website and receives statistics and bug reports as **processor**, under its data processing addendum (Cloudflare Customer DPA), incorporated into its terms of service. Cloudflare also processes network metadata to operate and protect its network under its own privacy policy.
+- **Cloudflare, Inc.** (Pages, Workers, D1 and Web Analytics) hosts the website, measures its visits and receives statistics and bug reports as **processor**, under its data processing addendum (Cloudflare Customer DPA), incorporated into its terms of service. Cloudflare also processes network metadata to operate and protect its network under its own privacy policy.
 - **GitHub, Inc.** hosts the private bug-report repository and distributes releases and updates. Its public API also provides the latest version of some CLIs (section 5).
 - **npm, Inc.** (a GitHub company) provides the latest published version of some CLIs (section 5).
 - **Google** is used only for the controller to sign in to the private statistics dashboard; it does not receive your data.
