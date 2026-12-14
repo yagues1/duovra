@@ -2,6 +2,22 @@
 
 All notable changes to Duovra are documented here. Older entries keep their original language.
 
+## 1.0.33
+
+**Privacy & Telemetry**
+
+### Español
+
+- **Te volvemos a preguntar por las estadísticas.** La política de privacidad pasa a la versión 2.4. Si habías aceptado compartir estadísticas, verás un aviso con lo que cambia y tendrás que decidir de nuevo: hasta entonces no se recopila ni se envía nada, y lo que quedaba pendiente en tu equipo se borra sin enviarse. Si las habías rechazado, tu decisión se conserva y no te volvemos a preguntar. Rechazar no limita ninguna función y puedes cambiar de opinión en Ajustes → Privacidad, datos y sistema → Estadísticas de uso.
+- **Qué cambia en las estadísticas, si las aceptas.** Se añaden contadores diarios de primeros pasos, antigüedad por tramos, resultado y duración de los turnos por proveedor, CLIs instaladas, uso de más funciones, códigos de error de una lista cerrada, actualizador, plataforma y canal. Además de los días terminados, se envía el total parcial del día en curso, como máximo cada tres horas. El panel privado del proyecto muestra ahora cifras exactas, aunque procedan de muy pocas instalaciones. Los envíos siguen sin llevar identificadores de usuario ni de equipo, prompts, respuestas, código, rutas ni nombres de proyecto. Detalle completo en https://duovra.dev/privacidad.
+- **Desactiva la comprobación de versiones de las CLIs.** La 1.0.32 empezó a consultar npm y GitHub para avisarte de versiones nuevas de Claude Code, Codex y Antigravity CLI, sin un ajuste para evitarlo. Ahora puedes desactivarlo en Ajustes → Privacidad, datos y sistema → Actualizaciones → «Comprobar versiones de las CLIs». Sigue activado de forma predeterminada; al desactivarlo, Duovra deja de hacer esas consultas.
+
+### English
+
+- **We ask you again about statistics.** The privacy policy moves to version 2.4. If you had agreed to share statistics, you will see a notice explaining what changes and will have to decide again: until then nothing is collected or sent, and anything still pending on your computer is deleted without being sent. If you had declined, your decision is kept and we do not ask again. Declining does not limit any feature, and you can change your mind in Settings → Privacy, data and system → Usage statistics.
+- **What changes in statistics, if you accept them.** Daily counters are added for first steps, age ranges, turn results and duration per provider, installed CLIs, use of more features, error codes from a closed list, the updater, platform and channel. Besides finished days, the partial total for the current day is sent, at most every three hours. The project's private dashboard now shows exact figures, even when they come from very few installations. Uploads still carry no user or device identifiers, prompts, responses, code, paths or project names. Full details at https://duovra.dev/en/privacy.
+- **Turn off the CLI version check.** Version 1.0.32 started querying npm and GitHub to let you know about new versions of Claude Code, Codex and Antigravity CLI, with no setting to avoid it. You can now turn it off in Settings → Privacy, data and system → Updates → “Check CLI versions”. It stays on by default; once turned off, Duovra stops making those requests.
+
 ## 1.0.32
 
 **Handoff, CLI Updates & Permissions**
