@@ -14,6 +14,8 @@ import { useVisual } from '../visual/useVisual';
 import { openVisualTab } from '../../lib/visual/tabs';
 import { WIDGET_LANGUAGE } from '../../lib/widgets/view';
 import { tr, useTr } from '../../i18n';
+import { useBots } from '../../state/bots';
+import { botsApi } from '../../lib/bots/api';
 import { isLocalUrl } from '../../lib/livePreview';
 import { useLivePreview } from '../../state/livePreview';
 import { fileTabPath, localLink } from '../../lib/localLinks';
@@ -26,6 +28,12 @@ const PATH_RE = /^(?:[A-Za-z]:[\\/]|\.{0,2}[\\/])?(?:[\w.%@-]+[\\/])*[\w.%@-]+\.
 /** Abre un archivo citado en la respuesta en el panel de consulta. */
 export function openFileTab(path: string, line?: number, preview = false) {
   const s = useStore.getState();
+  // Los bots no tienen Workbench: se muestra el archivo en su carpeta, sin tocar el espacio del Chat.
+  if (s.view === 'bots') {
+    const { selected, act } = useBots.getState();
+    if (selected) void act(() => botsApi.reveal(selected, path));
+    return;
+  }
   const root = activeRoot(s);
   const space = activeSpace(s);
   if (!root || !space) return;
@@ -132,7 +140,7 @@ function MermaidFence({ code, complete }: { code: string; complete: boolean }) {
     {showing && <button className="code-copy" type="button" aria-label={tr('Ajustar diagrama')} aria-pressed={fit} onClick={() => setFit((value) => !value)}>
       <Maximize size={13} aria-hidden />
     </button>}
-    <button className="code-copy" type="button" aria-label={tr('Ampliar diagrama en Workbench')}
+    <button className="code-copy" type="button" data-workbench aria-label={tr('Ampliar diagrama en Workbench')}
       onClick={() => openVisualTab({ kind: 'mermaid', text: code }, 'Diagrama Mermaid')}>
       <Maximize2 size={13} aria-hidden />
     </button>
@@ -183,7 +191,7 @@ const MarkdownCode: NonNullable<Components['code']> = ({ className, children, no
     const complete = !source.streaming || confirmed;
     if (kind === 'mermaid') return <MermaidFence code={code} complete={complete} />;
     return <CodeBlock code={code} lang={lang} pending={!complete} actions={kind && complete && (
-      <button className="code-copy" type="button" onClick={() => openVisualTab({ kind, text: code })}>
+      <button className="code-copy" type="button" data-workbench onClick={() => openVisualTab({ kind, text: code })}>
         <Eye size={13} aria-hidden /> Vista previa
       </button>
     )} />;
@@ -202,7 +210,7 @@ const MarkdownCode: NonNullable<Components['code']> = ({ className, children, no
 
 /** Acción discreta junto a un servidor local mencionado por el agente. Nunca abre nada por sí sola. */
 function PreviewLinkAction({ url }: { url: string }) {
-  const space = useStore(activeSpace);
+  const space = useStore((s) => (s.view === 'bots' ? null : activeSpace(s)));
   if (!space) return null;
   const label = tr('Abrir en Live Preview');
   return <button type="button" className="lp-link-action" aria-label={`${label}: ${url}`}
@@ -221,7 +229,7 @@ export function openMarkdownExternalLink(
     !opts?.ctrlKey && !opts?.metaKey && !opts?.shiftKey && !opts?.altKey && (opts?.button === undefined || opts.button === 0);
   if (unmodifiedLeft) {
     const state = useStore.getState();
-    const space = activeSpace(state);
+    const space = state.view === 'bots' ? null : activeSpace(state);
     if (space) {
       useLivePreview.getState().requestOpen(space, href);
       state.openPanel('preview');

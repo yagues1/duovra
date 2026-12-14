@@ -26,6 +26,7 @@
 @import './workbench.css';
 @import './dock.css';
 @import './stats-view.css';
+@import './bots.css';
 
 @theme {
   --font-sans: 'Geist Variable', 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;

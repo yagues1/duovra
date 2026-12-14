@@ -1,6 +1,6 @@
 # Bots · Arquitectura (Fase 0)
 
-Estado: **Bloque 1 aprobado el 14/12/2026**, en `feat/bots` desde `main` `80ce476` (1.0.33). Paso 1 terminado; falta decidir el nivel «Autónomo» de Claude Code (§6).
+Estado: **Bloque 1 implementado en `feat/bots`** desde `main` `80ce476` (1.0.33), pendiente de prueba manual y validación real (§10). Opción A elegida para «Autónomo» en Claude Code (§6).
 
 Un **bot** es un compañero persistente con nombre, encargo, memoria, carpeta y límites propios. El Chat sirve para dirigir un agente turno a turno; a un bot se le encarga un resultado y se le deja trabajar.
 
@@ -260,25 +260,21 @@ La v1 solo ofrece **Claude Code y Codex**. El esquema admite `google`, pero ni e
 |---|---|---|
 | **Preguntar** | `manual` | `workspace-write` + `untrusted` |
 | **Su espacio** (predeterminado) | `acceptEdits` | `workspace-write` + `on-request` |
-| **Autónomo** | **Pendiente:** A o B | `workspace-write` + `never` |
+| **Autónomo** | `acceptEdits` + rechazo automático (Opción A) | `workspace-write` + `never` |
 
 Cambio respecto a la propuesta: «Preguntar» en Codex pasa de `read-only` + `on-request`, que no pregunta, a `untrusted`.
 
-**«Autónomo» en Claude Code:**
-
-- **A (recomendada).** `acceptEdits`, y Duovra rechaza al momento lo que la CLI preguntaría. No espera a nadie ni sale de sus carpetas, pero no puede ejecutar programas (`node`, `npm test`…). Para eso está Codex.
-- **B.** `auto`. Puede ejecutar de todo, sin aislamiento de carpetas. El selector tendría que avisarlo.
+**«Autónomo» en Claude Code (Opción A aprobada):** `acceptEdits`, y Duovra rechaza al momento lo que la CLI preguntaría devolviendo una explicación clara de que la ejecución de comandos está deshabilitada en este nivel (para evitar reintentos en bucle). Si choca dos turnos seguidos con rechazos automáticos, la tarea pasa a `waiting` (`question`) para que el usuario indique cómo seguir.
 
 ### 6.3 Línea de aislamiento del selector
 
-Una línea bajo los tres niveles, según el proveedor del modelo principal. Si un respaldo protege menos, se añade «Con el respaldo de …».
+Una línea bajo los tres niveles, según el proveedor del modelo principal. Si un respaldo es de otro proveedor, se añade «Con el respaldo de …».
 
 | Nivel | Claude Code | Codex |
 |---|---|---|
-| Preguntar | Pide permiso para escribir, ejecutar o salir de sus carpetas. Sin sandbox del sistema. | Pide permiso antes de casi todos los comandos. El sandbox limita dónde escribe; puede leer todo el equipo. |
-| Su espacio | Edita en sus carpetas y pregunta por lo demás. Sin sandbox del sistema. | El sandbox solo le deja escribir en sus carpetas y en la temporal. Puede leer todo el equipo. |
-| Autónomo (A) | Edita en sus carpetas; lo demás se rechaza sin preguntar. No ejecuta programas. | Igual que «Su espacio», sin preguntar nunca. |
-| Autónomo (B) | **Sin aislamiento:** puede escribir fuera de sus carpetas sin preguntar. | — |
+| Preguntar | Pide permiso para escribir, ejecutar o salir de sus carpetas. Sin sandbox del sistema. | Pide permiso antes de casi todos los comandos. El sandbox bloquea escribir fuera de sus carpetas, pero puede leer el resto del equipo. |
+| Su espacio | Edita en sus carpetas y pregunta por lo demás. Sin sandbox del sistema. | Ejecuta y edita en sus carpetas, y pregunta para salir. El sandbox bloquea escribir fuera, pero puede leer el resto del equipo. |
+| Autónomo | Edita solo en sus carpetas y no ejecuta programas. Para ejecutar comandos, usa «Su espacio» o un bot con Codex. | Trabaja sin preguntar. El sandbox bloquea escribir fuera de sus carpetas, pero puede leer el resto del equipo. |
 
 ### 6.4 Reglas
 
@@ -363,17 +359,16 @@ El creador muestra la mascota en grande, tres filas de muestras y «Sorpréndeme
 ## 10. Orden del Bloque 1
 
 1. ✔ Prueba que fija el comportamiento actual del Chat y comprobación real de `--add-dir` y `writableRoots`.
-2. Esquema, `db/bots.rs`, carpeta y filtros.
-3. Puntos de contacto y eventos separados.
-4. Supervisor, límites, respaldo y protocolo, con proveedores simulados.
-5. Mascotas y creador.
-6. Panel, inspector, traducciones y accesibilidad.
-7. Validación nativa y prueba real mínima con Luna 6.0 / Alto y Haiku 5.5 / Medio.
+2. ✔ Esquema, `db/bots.rs`, carpeta y filtros.
+3. ✔ Puntos de contacto y eventos separados.
+4. ✔ Supervisor, límites, respaldo y protocolo, con proveedores simulados.
+5. ✔ Mascotas y creador.
+6. ✔ Panel, inspector, traducciones y accesibilidad.
+7. Pendiente: validación nativa en la app y prueba real mínima con Luna 6.0 / Alto y Haiku 5.5 / Medio.
 
 Se trabaja en `feat/bots`, con un commit por paso. Sin publicar.
 
 ## 11. Decisiones pendientes
 
 1. **Regla de coordinación (Bloque 3).** `AGENTS.md` descarta «servicios, servidores ni MCP de coordinación entre Claude y Codex», y Duo Mode se retiró en la 1.0.20. Propuesta: mantenerla y añadir una excepción para la delegación entre bots hecha dentro de la app. No bloquea el Bloque 1.
-2. **«Autónomo» en Claude Code:** opción A o B (§6.2). Bloquea el resto del Bloque 1.
-3. **Términos de los proveedores (antes del Bloque 2).** Hay que revisar si permiten ejecuciones programadas y desatendidas con una suscripción. No se ha verificado.
+2. **Términos de los proveedores (antes del Bloque 2).** Hay que revisar si permiten ejecuciones programadas y desatendidas con una suscripción. No se ha verificado.

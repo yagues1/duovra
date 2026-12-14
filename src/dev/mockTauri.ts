@@ -6,6 +6,7 @@ import dailyImages from '../../scripts/qa/daily-images.json';
 import { mockIPC, mockWindows } from '@tauri-apps/api/mocks';
 import { invoke } from '@tauri-apps/api/core';
 import { emitFixture, installFixtureTransport } from '../lib/tauriTransport';
+import { mockBots } from './mockBots';
 import claudeRaw from '../test/fixtures/claude-catalog-2.1.316.json';
 
 const QS = new URLSearchParams(location.search);
@@ -312,6 +313,7 @@ export function install(native = false) {
       if (inDatabase && localCommands.has(cmd)) return invoke(cmd, args);
       if (inDatabase && cmd === 'send_message') throw new Error('Los envíos están deshabilitados en la comprobación de persistencia.');
       const a = (args ?? {}) as Record<string, unknown>;
+      if (/^bots?_/.test(cmd)) return mockBots(cmd, a, QS);
       switch (cmd) {
         case 'claude_quota_refresh': return { status: 'validationRequired' };
         case 'tool_artifact_read': return { dataUrl: 'data:image/png;base64,' + dailyImages.png };

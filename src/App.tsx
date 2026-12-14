@@ -2,6 +2,7 @@ import { AnimatePresence, LayoutGroup, motion, MotionConfig } from 'motion/react
 import { lazy, Suspense, useEffect, useState, type CSSProperties } from 'react';
 import { useStore, type View } from './state/store';
 import { subscribeNotificationOpen, subscribeRunEvents } from './lib/events';
+import { subscribeBotEvents } from './state/bots';
 import { useAppearance } from './hooks/useAppearance';
 import { computeLayout, useLayout, usePanelSizing } from './hooks/useLayout';
 import { usePreferences } from './hooks/usePreferences';
@@ -29,11 +30,12 @@ import { useActivityCenter } from './state/activityCenter';
 import { ActivityCenterHost } from './components/activity/ActivityCenter';
 import { AttentionBadge } from './hooks/useAttentionBadge';
 
-const viewName = (view: View) => (view === 'chat' ? tr('la conversación') : view === 'news' ? tr('Novedades') : view === 'stats' ? tr('Estadísticas') : tr('Proyectos y conversaciones'));
+const viewName = (view: View) => (view === 'chat' ? tr('la conversación') : view === 'news' ? tr('Novedades') : view === 'stats' ? tr('Estadísticas') : view === 'bots' ? tr('Bots') : tr('Proyectos y conversaciones'));
 const SettingsDialog = lazy(() => import('./components/settings/SettingsView').then((m) => ({ default: m.SettingsDialog })));
 // Vistas y avisos secundarios (1.0.30): fuera del chunk principal, se cargan al abrirlos.
 const ProjectsView = lazy(() => import('./components/projects/ProjectsView').then((m) => ({ default: m.ProjectsView })));
 const StatsView = lazy(() => import('./components/stats/StatsView').then((m) => ({ default: m.StatsView })));
+const BotsView = lazy(() => import('./components/bots/BotsView').then((m) => ({ default: m.BotsView })));
 const CommandPalette = lazy(() => import('./components/ui/CommandPalette').then((m) => ({ default: m.CommandPalette })));
 const TelemetryNotice = lazy(() => import('./components/settings/TelemetryPrivacy').then((m) => ({ default: m.TelemetryNotice })));
 
@@ -58,8 +60,8 @@ export default function App() {
   const layout = useLayout();
   useEffect(() => { if (ready && !bootError) void initTelemetry(qaMode); }, [ready, bootError, qaMode]);
   const collecting = telemetryCollecting(analytics);
-  // Estadísticas y Novedades (obsoleto de 1.0.19) no se registran.
-  useEffect(() => { if (collecting && view !== 'stats' && view !== 'news') recordTelemetryFeature(view); }, [view, collecting]);
+  // Estadísticas, Novedades (obsoleto de 1.0.19) y Bots no se registran: el contrato del servidor no los admite.
+  useEffect(() => { if (collecting && view !== 'stats' && view !== 'news' && view !== 'bots') recordTelemetryFeature(view); }, [view, collecting]);
   useEffect(() => { recordTelemetryLanguage(locale); }, [locale, collecting]);
   useEffect(() => { if (settingsOpen) recordTelemetryFeature('settings'); }, [settingsOpen]);
   useEffect(() => { if (workbenchOpen) recordTelemetryFeature('workbench'); }, [workbenchOpen]);
@@ -76,11 +78,17 @@ export default function App() {
       if (cancelled) f();
       else unOpen = f;
     });
+    let unBots: (() => void) | undefined;
+    void subscribeBotEvents().then((f) => {
+      if (cancelled) f();
+      else unBots = f;
+    });
     void useStore.getState().init();
     return () => {
       cancelled = true;
       un?.();
       unOpen?.();
+      unBots?.();
     };
   }, []);
 
@@ -167,8 +175,8 @@ export default function App() {
             <LayoutGroup>
               <div className="app-body relative flex min-h-0 flex-1" data-panel={layout.panelMode}>
                 <Dock openPalette={() => setPalette(true)} />
-                {/* Estadísticas ocupa todo el ancho: solo queda el Dock de iconos (1.0.21). */}
-                {view !== 'stats' && <Sidebar rail={layout.rail} compactNav={layout.compactNav} reduced={effective === 'reduced'} />}
+                {/* Estadísticas y Bots ocupan todo el ancho: solo queda el Dock de iconos (1.0.21). */}
+                {view !== 'stats' && view !== 'bots' && <Sidebar rail={layout.rail} compactNav={layout.compactNav} reduced={effective === 'reduced'} />}
                 <main id="workspace-main" tabIndex={-1} className="relative flex min-h-0 min-w-0 flex-1">
                   <AnimatePresence mode="wait" initial={false}>
                     <motion.div
@@ -185,6 +193,7 @@ export default function App() {
                           {view === 'projects' && <ProjectsView />}
                           {view === 'news' && <NewsPage />}
                           {view === 'stats' && <StatsView />}
+                          {view === 'bots' && <BotsView />}
                         </Suspense>
                       </ErrorBoundary>
                     </motion.div>

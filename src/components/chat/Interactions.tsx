@@ -212,9 +212,15 @@ function CollapsedPlan({ plan }: { plan: PlanInteraction }) {
 
 // ---------- Preguntas ----------
 
-function QuestionCard({ question }: { question: QuestionInteraction }) {
-  const answer = useStore((s) => s.answerQuestion);
-  const dismiss = useStore((s) => s.dismissQuestion);
+export function QuestionCard({ question, onAnswer, onDismiss }: {
+  question: QuestionInteraction;
+  onAnswer?: (answers: Answer[]) => Promise<boolean>;
+  onDismiss?: () => Promise<boolean>;
+}) {
+  const storeAnswer = useStore((s) => s.answerQuestion);
+  const storeDismiss = useStore((s) => s.dismissQuestion);
+  const answer = onAnswer ? (_: QuestionInteraction, list: Answer[]) => onAnswer(list) : storeAnswer;
+  const dismiss = onDismiss ? () => onDismiss() : storeDismiss;
   const questions = question.payload.questions ?? [];
   const [index, setIndex] = useState(0);
   const [answers, setAnswers] = useState<Answer[]>(() => questions.map(() => ({ selected: [], custom: '' })));

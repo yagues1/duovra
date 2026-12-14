@@ -1,0 +1,168 @@
+// Equipo simulado para revisar la sección Bots en un navegador. No es una prueba de los proveedores.
+// `?bots=vacio` empieza sin ninguno.
+import { emitFixture } from '../lib/tauriTransport';
+
+type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+const now = Date.now();
+const W = 'C:\\Users\\Demo\\AppData\\Duovra\\bots';
+const LIMITS = { maxTurnsPerTask: 6, maxTurnsPerDay: 40, maxTaskMinutes: 30, quotaStopPercent: 85 };
+let seq = 0;
+const uid = (p: string) => `${p}-${++seq}`;
+
+const bot = (id: string, name: string, role: string, shape: string, color: string, detail: string, extra: Row = {}): Row => ({
+  id, conversationId: 'conv-' + id, name, role, instructions: '', avatar: { v: 1, shape, color, detail }, permissionLevel: 'workspace', state: 'active',
+  models: [{ agent: 'claude', model: 'haiku', effort: 'medium' }, { agent: 'codex', model: 'gpt-6-luna', effort: 'high' }], folders: [], limits: LIMITS, fallbackMode: 'ask', createdAt: now, ...extra,
+});
+const bots: Row[] = [
+  bot('lia', 'Lía', 'Investigación', 'pebble', 'lagoon', 'freckles', { folders: [{ path: 'C:\\Users\\Demo\\Proyectos\\Demo\\docs', access: 'read' }] }),
+  bot('nilo', 'Nilo', 'Documentación', 'arch', 'coral', 'antenna'),
+  bot('tobi', 'Tobi', 'Orden de archivos', 'triangle', 'mustard', 'ears', { permissionLevel: 'autonomous', models: [{ agent: 'claude', model: 'haiku', effort: 'medium' }] }),
+  bot('uma', 'Uma', 'Revisión de textos', 'clover', 'plum', 'cheeks', { models: [{ agent: 'codex', model: 'gpt-6-luna', effort: 'high' }] }),
+  bot('otto', 'Otto', 'Resumen semanal', 'egg', 'jade', 'tuft', { state: 'paused' }),
+];
+const tasks: Row[] = [];
+const runs: Row[] = [];
+const messages: Row[] = [];
+const memories: Row[] = [];
+const lives: Record<string, Row> = {};
+let maxConcurrent = 2;
+
+function task(botId: string, prompt: string, extra: Row = {}): Row {
+  const t = { id: uid('t'), botId, prompt, attachments: [], state: 'done', waitReason: null, resumeAt: null, modelPosition: 0, summary: null, error: null, grants: 1, grantTurn: 0, createdAt: now - 4e6, startedAt: now - 4e6, finishedAt: null, ...extra };
+  tasks.push(t);
+  return t;
+}
+function turn(t: Row, n: number, reason: string, reply: string, items: Row[] = [], extra: Row = {}) {
+  const conversationId = 'conv-' + t.botId;
+  const at = now - 3.9e6 + seq * 1000;
+  const base = { conversationId, agent: 'claude', model: 'claude-haiku-5-5', effort: 'medium', error: null, usage: null, contextNote: null, attachments: null, createdAt: at, completedAt: at };
+  messages.push({ ...base, id: uid('m'), seq: ++seq, role: 'user', status: 'done', items: null, content: reason === 'start' ? t.prompt : extra.text ?? 'Continúa con la tarea por donde la dejaste.' });
+  const id = uid('m');
+  messages.push({ ...base, id, seq: ++seq, role: 'assistant', status: 'done', content: reply, items: [...items, { id: uid('i'), kind: 'text', status: 'completed', text: reply }] });
+  runs.push({ id: uid('r'), taskId: t.id, messageId: id, turn: n, reason, agent: 'claude', model: 'haiku', outcome: 'done', autoDenied: extra.denied ?? 0, startedAt: at, finishedAt: at });
+  return id;
+}
+const read = (path: string) => ({ id: uid('i'), kind: 'tool', tool: 'Read', status: 'completed', input: { file_path: path }, output: '# Licencias\n\nMIT, Apache-2.0…' });
+const cmd = (command: string, output: string, exitCode = 0) => ({ id: uid('i'), kind: 'command', status: exitCode ? 'failed' : 'completed', command, output, exitCode, durationMs: 840 });
+const edit = (path: string) => ({ id: uid('i'), kind: 'file_change', status: 'completed', changes: [{ path, kind: 'update', diff: '@@ -1,2 +1,3 @@\n # Guía\n+Cómo empezar en tres pasos.\n' }] });
+const block = (status: string, summary: string) => `\n\n\`\`\`duovra-bot\n{"status":"${status}","summary":"${summary}","remember":[],"forget":[]}\n\`\`\``;
+const memory = (botId: string, content: string, author: string, source: string[] = []) =>
+  memories.push({ id: uid('mem'), conversationId: 'conv-' + botId, category: 'note', content, priority: 0, author, origin: 'manual', sourceMessages: source, archived: false, createdAt: now - 6e5, updatedAt: now });
+
+{
+  const a = task('lia', 'Compara estas tres bibliotecas de gráficos y dime cuál encaja con un proyecto MIT.', { finishedAt: now - 5e5, summary: 'Comparativa de tres bibliotecas' });
+  const m = turn(a, 1, 'start', 'Te recomiendo **uPlot**: es MIT, pesa poco y cubre las series temporales que usas.\n\n| Biblioteca | Licencia | Peso |\n|---|---|---|\n| uPlot | MIT | 48 KB |\n| Chart.js | MIT | 200 KB |\n| Highcharts | Comercial | 300 KB |\n\nHe dejado el detalle en `entregas/graficos.md`.' + block('done', 'ok'), [read('docs/licencias.md'), read('docs/graficos.md'), cmd('npm view uplot license', 'MIT'), edit('entregas/graficos.md')]);
+  memory('lia', 'Prefieres bibliotecas con licencia MIT.', 'agent', [m]);
+  memory('lia', 'Escribe siempre en español de España.', 'user');
+  const b = task('lia', 'Ahora mira si hay avisos de seguridad en las dependencias.', { state: 'running', startedAt: now - 130000 });
+  turn(b, 1, 'start', '', []);
+  const id = messages.at(-1)!.id;
+  Object.assign(messages.at(-1)!, { status: 'running', items: [], content: '' });
+  Object.assign(runs.at(-1)!, { outcome: null, finishedAt: null });
+  Object.assign(b, { state: 'waiting', waitReason: 'permission' });
+  lives.lia = { runId: 'run-lia', messageId: id, items: [read('package.json'), read('package-lock.json')], approvals: { ap1: { agent: 'claude', kind: 'command', tool: 'Bash', command: 'npm audit --omit=dev', cwd: W + '\\lia\\work', options: ['accept', 'acceptForSession', 'decline'] } } };
+  task('lia', 'Prepara un resumen de una página para el equipo.', { state: 'queued', startedAt: null });
+
+  const c = task('nilo', 'Documenta los comandos del proyecto, uno por uno.', { state: 'waiting', waitReason: 'limit' });
+  turn(c, 1, 'start', 'Empiezo por los comandos de desarrollo.' + block('continue', ''), [read('package.json')]);
+  turn(c, 6, 'continue', 'Llevo 14 de 22 comandos. Me quedan los de publicación.' + block('continue', ''), [read('scripts/tauri.mjs'), edit('entregas/comandos.md'), cmd('npm run lint', 'error', 1)]);
+
+  const d = task('tobi', 'Renombra las capturas por fecha y comprueba que no falta ninguna.', { finishedAt: now - 9e7, summary: 'Índice de capturas' });
+  turn(d, 1, 'start', 'No puedo ejecutar comandos en este nivel, así que he preparado el índice. Para renombrarlas, ejecuta:\n\n```powershell\n.\\entregas\\renombrar.ps1\n```' + block('done', ''), [{ ...cmd('Get-ChildItem *.png', ''), status: 'declined', exitCode: null }, edit('entregas/renombrar.ps1')], { denied: 1 });
+
+  const e = task('uma', 'Revisa la ortografía de la web.', { state: 'running', startedAt: now - 70000 });
+  turn(e, 2, 'start', '', []);
+  Object.assign(messages.at(-1)!, { status: 'running', items: [], content: '' });
+  lives.uma = { runId: 'run-uma', messageId: messages.at(-1)!.id, items: [{ ...read('web/inicio.md'), status: 'running' }], approvals: {} };
+}
+
+const active = (id: string) => tasks.find((t) => t.botId === id && ['running', 'waiting', 'review'].includes(t.state));
+const summary = (b: Row) => ({
+  bot: structuredClone(b), task: active(b.id) ?? null, last: tasks.filter((t) => t.botId === b.id && t.finishedAt).at(-1) ?? null,
+  queued: tasks.filter((t) => t.botId === b.id && t.state === 'queued').length, turnsToday: runs.filter((r) => tasks.find((t) => t.id === r.taskId)?.botId === b.id).length + 4, workDir: `${W}\\${b.id}\\work`,
+});
+const changed = (botId: string) => emitFixture('bot-event', { type: 'botChanged', botId });
+
+/** Un turno con el mismo orden de eventos que el backend. */
+function play(t: Row, reason: string) {
+  const b = bots.find((x) => x.id === t.botId)!;
+  const n = runs.filter((r) => r.taskId === t.id).length + 1;
+  turn(t, n, reason, '', []);
+  const [user, assistant] = messages.slice(-2);
+  const run = runs.at(-1)!;
+  Object.assign(assistant, { status: 'running', items: [], content: '' });
+  Object.assign(run, { outcome: null, finishedAt: null });
+  Object.assign(t, { state: 'running', waitReason: null, startedAt: t.startedAt ?? Date.now() });
+  const runId = uid('run');
+  const live = { runId, messageId: assistant.id, items: [] as Row[], approvals: {} };
+  lives[b.id] = live;
+  const conversationId = b.conversationId;
+  emitFixture('bot-event', { type: 'started', botId: b.id, taskId: t.id, conversationId, runId, userMessage: user, assistantMessage: assistant, renamedTitle: null });
+  changed(b.id);
+  const text = `Hecho. He preparado lo que pedías y lo tienes en \`entregas/\`.${block('done', 'Encargo completado')}`;
+  const op = read('entregas/notas.md');
+  const steps: Array<() => void> = [
+    () => emitFixture('bot-event', { type: 'item', runId, conversationId, item: { ...op, status: 'running' } }),
+    () => emitFixture('bot-event', { type: 'item', runId, conversationId, item: op }),
+    ...text.match(/[\s\S]{1,9}/g)!.map((delta) => () => emitFixture('bot-event', { type: 'delta', runId, conversationId, itemId: 'txt' + runId, kind: 'text', delta })),
+  ];
+  const step = () => {
+    if (lives[b.id] !== live) return;
+    const next = steps.shift();
+    if (next) { next(); setTimeout(step, steps.length > 40 ? 700 : 45); return; }
+    Object.assign(assistant, { status: 'done', content: text, completedAt: Date.now(), items: [op, { id: 'txt' + runId, kind: 'text', status: 'completed', text }] });
+    Object.assign(run, { outcome: 'done', finishedAt: Date.now() });
+    Object.assign(t, { state: 'done', summary: 'Encargo completado', finishedAt: Date.now() });
+    delete lives[b.id];
+    emitFixture('bot-event', { type: 'finished', runId, conversationId, status: 'done', message: assistant });
+    const queued = tasks.find((x) => x.botId === b.id && x.state === 'queued');
+    if (queued) play(queued, 'start');
+    changed(b.id);
+  };
+  setTimeout(step, 600);
+}
+
+export function mockBots(cmd: string, a: Row, query: URLSearchParams): unknown {
+  if (query.get('bots') === 'vacio' && bots.length === 5 && bots[0].id === 'lia') { bots.length = 0; tasks.length = 0; }
+  const b = bots.find((x) => x.id === a.botId);
+  const t = b && active(b.id);
+  switch (cmd) {
+    case 'bots_list': return { bots: bots.map(summary), maxConcurrent };
+    case 'bot_create': { const id = uid('bot'); bots.push(bot(id, '', '', 'circle', 'bone', 'none', structuredClone(a.input))); changed(id); return id; }
+    case 'bot_update': Object.assign(b!, structuredClone(a.input)); changed(b!.id); return null;
+    case 'bot_delete': bots.splice(bots.indexOf(b!), 1); changed(b!.id); return null;
+    case 'bot_pick_folder': return 'C:\\Users\\Demo\\Documentos\\Informes trimestrales de la empresa\\2026';
+    case 'bot_thread': {
+      const mine = tasks.filter((x) => x.botId === b!.id);
+      return structuredClone({
+        summary: summary(b!), hasMore: false, messages: messages.filter((m) => m.conversationId === b!.conversationId), runs: runs.filter((r) => mine.some((x) => x.id === r.taskId)),
+        tasks: mine, live: lives[b!.id] ?? null, interactions: [], memories: memories.filter((m) => m.conversationId === b!.conversationId),
+      });
+    }
+    case 'bot_send': {
+      const answer = t?.waitReason === 'question';
+      const next = answer ? t : task(b!.id, String(a.text), { state: 'queued', startedAt: null, attachments: a.attachments });
+      if (answer || (!t && b!.state === 'active')) play(next!, answer ? 'answer' : 'start'); else changed(b!.id);
+      return null;
+    }
+    case 'bot_stop': case 'bots_stop_all':
+      for (const x of b ? [b] : bots.filter((y) => lives[y.id])) {
+        delete lives[x.id];
+        x.state = 'paused';
+        const current = active(x.id);
+        if (current) Object.assign(current, { state: 'review', waitReason: null });
+        changed(x.id);
+      }
+      return null;
+    case 'bot_resume': case 'bot_task_continue': case 'bot_task_switch':
+      b!.state = 'active';
+      if (t) { t.grantTurn = runs.filter((r) => r.taskId === t.id).length; play(t, 'continue'); } else changed(b!.id);
+      return null;
+    case 'bot_task_close': { const x = tasks.find((y) => y.id === a.taskId)!; Object.assign(x, { state: 'cancelled', waitReason: null, finishedAt: Date.now() }); changed(x.botId); return null; }
+    case 'bot_memory_add': memory(b!.id, String(a.content), 'user'); changed(b!.id); return memories.at(-1);
+    case 'bot_memory_delete': memories.splice(memories.findIndex((m) => m.id === a.memoryId), 1); changed(b!.id); return null;
+    case 'bot_files': return [{ path: 'entregas/graficos.md', size: 4210, modifiedAt: now - 5e5 }, { path: 'recibidos/catálogo 2026.pdf', size: 3_400_000, modifiedAt: now - 9e6 }];
+    case 'bot_quota': return b!.models.map((m: Row, i: number) => ({ agent: m.agent, model: m.model, usedPercent: i ? null : 62, resetsAt: null }));
+    default: return null;
+  }
+}

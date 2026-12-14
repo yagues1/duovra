@@ -1,6 +1,7 @@
-import { ChartNoAxesCombined, CircleHelp, Command, Bug, MessageCircle, PanelLeft, Settings, Sparkles } from 'lucide-react';
+import { Bot, ChartNoAxesCombined, CircleHelp, Command, Bug, MessageCircle, PanelLeft, Settings, Sparkles } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import { useStore } from '../../state/store';
+import { botsNeedingYou, useBots } from '../../state/bots';
 import { useLayout } from '../../hooks/useLayout';
 import { besideDock } from '../activity/ActivityCenter';
 import { UpdateDockButton, useDistribution } from '../distribution/Distribution';
@@ -28,6 +29,7 @@ export function Dock({ openPalette }: { openPalette: () => void }) {
   const drawer = useStore((s) => s.navDrawer);
   const setDrawer = useStore((s) => s.setNavDrawer);
   const waiting = useWaitingCount();
+  const botsWaiting = useBots(botsNeedingYou);
   const { compactNav } = useLayout();
   const navShown = compactNav ? drawer : !collapsed;
   const toggleNav = () => (compactNav ? setDrawer(!drawer) : void setSetting('ui.sidebarCollapsed', !collapsed));
@@ -45,6 +47,11 @@ export function Dock({ openPalette }: { openPalette: () => void }) {
         <DockLink label={tr('Conversación')} current={view === 'chat' && !settingsOpen} onClick={() => setView('chat')}>
           <MessageCircle size={20} strokeWidth={1.6} aria-hidden />
         </DockLink>
+        <DockLink label={tr('Bots')} current={view === 'bots' && !settingsOpen} onClick={() => setView('bots')}>
+          <Bot size={20} strokeWidth={1.6} aria-hidden />
+          {botsWaiting > 0 && <span className="dock-wait" aria-hidden />}
+        </DockLink>
+        {botsWaiting > 0 && <span className="sr-only" role="status">{botsWaiting === 1 ? tr('1 bot te necesita') : tr('{n} bots te necesitan', { n: botsWaiting })}</span>}
         <DockLink label={tr('Estadísticas')} current={view === 'stats' && !settingsOpen} onClick={() => setView('stats')}>
           <ChartNoAxesCombined size={20} strokeWidth={1.6} aria-hidden />
         </DockLink>

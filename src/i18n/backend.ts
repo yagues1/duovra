@@ -5,6 +5,39 @@ import { getLocale } from './index';
  * completo y conservan los detalles variables, como rutas, modelos y errores de las CLIs.
  */
 const BACKEND_EN: Record<string, string> = {
+  // Bots
+  'Ponle un nombre al bot.': 'Give the bot a name.',
+  'La mascota no es válida.': 'The mascot is not valid.',
+  'Elige un modelo principal y hasta tres de respaldo.': 'Choose a main model and up to three fallbacks.',
+  'Elige un modelo para el bot.': 'Choose a model for the bot.',
+  'Alguno de los límites no es válido.': 'One of the limits is not valid.',
+  'Un bot admite hasta 8 carpetas.': 'A bot can have up to 8 folders.',
+  'Elige la carpeta con el selector.': 'Choose the folder with the picker.',
+  'Detén el bot antes de eliminarlo.': 'Stop the bot before deleting it.',
+  'Detén el bot antes de empezar de cero.': 'Stop the bot before starting fresh.',
+  'Detén el bot antes de cerrar la tarea.': 'Stop the bot before closing the task.',
+  'Vuelve a adjuntar los archivos.': 'Attach the files again.',
+  'El recuerdo ya no existe.': 'The memory no longer exists.',
+  'El recuerdo no pertenece a este bot.': 'The memory does not belong to this bot.',
+  'El bot ya no existe.': 'The bot no longer exists.',
+  'La tarea ya no existe.': 'The task no longer exists.',
+  'La tarea ya no está esperando.': 'The task is no longer waiting.',
+  'El bot no tiene modelo.': 'The bot has no model.',
+  'Este bot no tiene más modelos de respaldo.': 'This bot has no more fallback models.',
+  'Los bots todavía no admiten este proveedor o nivel de permisos.': 'Bots do not support this provider or permission level yet.',
+  'El bot ha chocado dos turnos seguidos con acciones que su nivel no permite. Dile cómo seguir o cambia el nivel en su perfil.': 'The bot ran into actions its level does not allow two turns in a row. Tell it how to proceed or change the level in its profile.',
+  'Duovra rechazó la ejecución de un comando: el nivel «Autónomo» de Claude Code solo edita archivos.': 'Duovra rejected a command: the “Autonomous” level of Claude Code only edits files.',
+  'Duovra no mostró una pregunta: en el nivel «Autónomo» el bot decide o termina y pregunta.': 'Duovra did not show a question: at the “Autonomous” level the bot decides, or finishes and asks.',
+  'Duovra rechazó una acción fuera de las carpetas del bot.': 'Duovra rejected an action outside the bot’s folders.',
+  'Acceso de carpeta no admitido.': 'Unsupported folder access.',
+  'Elige una carpeta de este equipo.': 'Choose a folder on this computer.',
+  'No se puede dar a un bot una unidad completa. Elige una carpeta concreta.': 'A bot cannot be given a whole drive. Choose a specific folder.',
+  'No se puede dar a un bot toda tu carpeta de usuario. Elige una carpeta concreta.': 'A bot cannot be given your entire user folder. Choose a specific folder.',
+  'Esa carpeta contiene datos de Duovra o credenciales de las CLIs. Elige otra.': 'That folder contains Duovra data or CLI credentials. Choose another one.',
+  'Duovra no puede garantizar la solo lectura en una ruta con los caracteres ( ) [ ] { } o !. Renómbrala o elige lectura y escritura.': 'Duovra cannot guarantee read-only access for a path containing ( ) [ ] { } or !. Rename it or choose read and write.',
+  'El archivo ya no existe.': 'The file no longer exists.',
+  'Ese archivo no está en la carpeta del bot.': 'That file is not in the bot’s folder.',
+  'La carpeta del bot es un enlace. Bórrala a mano.': 'The bot’s folder is a link. Delete it manually.',
   // 1.0.30 · Permisos de Google en el sistema de aprobaciones
   'La política de permisos de este turno impidió a Antigravity modificar archivos. Si lo permites, Duovra reanuda la tarea en la misma conversación y Antigravity podrá modificar archivos del proyecto hasta que termine.': 'This turn’s permission policy prevented Antigravity from modifying files. If you allow it, Duovra resumes the task in the same conversation and Antigravity can modify project files until it finishes.',
   'La política de permisos de este turno impidió a Antigravity ejecutar comandos. Si lo permites, Duovra reanuda la tarea en la misma conversación y Antigravity podrá ejecutar comandos hasta que termine.': 'This turn’s permission policy prevented Antigravity from running commands. If you allow it, Duovra resumes the task in the same conversation and Antigravity can run commands until it finishes.',
@@ -342,6 +375,13 @@ const BACKEND_PATTERNS: ReadonlyArray<readonly [RegExp, string | ((match: string
   [/^El modelo «([\s\S]+)» ya no está disponible para esta cuenta\.$/, 'The “$1” model is no longer available for this account.'],
   [/^El modelo «([\s\S]+)» no admite el modo rápido\.$/, 'The “$1” model does not support fast mode.'],
   [/^(Claude Code|Codex) no se detuvo a tiempo\. El plan sigue disponible; repite la decisión cuando termine\.$/, '$1 did not stop in time. The plan is still available; repeat the decision when it finishes.'],
+  [/^No se encuentra la carpeta ([\s\S]+?)\.?$/, 'The folder $1 was not found.'],
+  [/^La carpeta ([\s\S]+) está repetida\.?$/, 'The folder $1 is repeated.'],
+  [/^La carpeta ([\s\S]+) apunta ahora a otro sitio\. Vuelve a añadirla en el perfil del bot\.$/, 'The folder $1 now points somewhere else. Add it again in the bot’s profile.'],
+  [/^([\s\S]+) y ([\s\S]+) se solapan con distinto acceso\. Deja solo una\.$/, '$1 and $2 overlap with different access. Keep only one.'],
+  [/^Revisa la carpeta ([\s\S]+?) en el perfil del bot([\s\S]*)$/, 'Check the folder $1 in the bot’s profile$2'],
+  [/^«([\s\S]+)» es una carpeta\. Añádela en el perfil del bot, en Carpetas\.$/, '“$1” is a folder. Add it in the bot’s profile, under Folders.'],
+  [/^«([\s\S]+)» supera 100 MB\. Añade su carpeta en el perfil del bot\.$/, '“$1” is larger than 100 MB. Add its folder in the bot’s profile.'],
 ];
 
 export function trBackend(message: string): string {
