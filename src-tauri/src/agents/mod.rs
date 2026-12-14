@@ -22,6 +22,9 @@ mod steer;
 // en macOS el bucle de eventos exige el hilo principal, que `cargo test` no ofrece.
 #[cfg(all(test, not(target_os = "macos")))]
 pub(crate) mod sim_tests;
+/// Contrato del Chat previo a Bots (1.0.33): argumentos, protocolo, eventos y listados.
+#[cfg(all(test, not(target_os = "macos")))]
+mod chat_baseline_tests;
 
 use anyhow::{anyhow, bail, Result};
 use parking_lot::Mutex;
