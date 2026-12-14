@@ -130,11 +130,12 @@ fn el_cliente_real_y_el_worker_real_comparten_contrato_reintento_y_revocacion() 
         // Solo las claves del contrato: ningún texto, ruta, modelo exacto ni identificador personal.
         for entry in log {
             let batch: serde_json::Value = serde_json::from_str(entry["body"].as_str().unwrap()).unwrap();
-            let keys: Vec<_> = batch.as_object().unwrap().keys().cloned().collect();
-            assert_eq!(keys, ["batchId", "events", "schema", "scope", "version"], "sin identificador de instalación");
+            let mut keys: Vec<_> = batch.as_object().unwrap().keys().cloned().collect();
+            keys.sort();
+            assert_eq!(keys, ["batchId", "channel", "events", "platform", "schema", "scope", "version"], "sin identificador de instalación");
             for event in batch["events"].as_array().unwrap() {
                 for key in event.as_object().unwrap().keys() {
-                    assert!(["day", "metric", "key", "value", "counts"].contains(&key.as_str()), "{key}");
+                    assert!(["day", "metric", "key", "provider", "value", "counts"].contains(&key.as_str()), "{key}");
                 }
             }
         }
@@ -165,7 +166,7 @@ fn el_worker_acepta_el_lote_pendiente_anterior_y_las_filas_de_la_version_actual(
         let dir = std::env::temp_dir().join(format!("duovra-telemetry-upgrade-{}", Uuid::new_v4()));
         std::fs::create_dir(&dir).unwrap();
         let path = dir.join("telemetry.sqlite3");
-        let previous = ACCEPTED_VERSIONS[0];
+        let previous = "1.0.12";
         let legacy_day = utc_day(-1);
         let legacy_version = if legacy_day.as_str() < LEGACY_V2_SPLIT_DAY {
             LEGACY_V2_VERSIONS[0]

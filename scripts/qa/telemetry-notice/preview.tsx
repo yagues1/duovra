@@ -1,6 +1,6 @@
 // Recinto visual del aviso de Analytics (QA, no forma parte del paquete). Monta la vista real con los
 // estilos reales, sin backend: no hay Tauri, red, SQLite ni telemetría. Parámetros:
-// ?lang=es|en&hue=<HueId>&contrast=high&failed=1&kind=informative
+// ?lang=es|en&hue=<HueId>&contrast=high&failed=1&kind=informative&renewal=1
 import { StrictMode, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import '../../../src/styles/globals.css';
@@ -20,7 +20,8 @@ const automatic = ['opens', 'new_installations', 'active_installations', 'messag
 const optional = ['unexpected_closes', 'language', 'errors', 'failed_operations', 'ram_mib', 'cpu_percent'] as const;
 // Estado sintético: régimen mixto (automáticas + opcionales) o solo opcionales.
 const status: TelemetryStatus = { decision: 'pending', available: true, service: 'configured', mode: kind === 'informative' ? 'hybrid' : 'consent',
-  notice: 'pending', automatic: 'inactive', noticeRevision: 2,
+  notice: 'pending', automatic: 'inactive', noticeRevision: 2, consentVersion: '2.4', consentRenewal: q.get('renewal') === '1',
+  excluded: false, excludedBySetting: false, excludedByEnv: false, pendingAggregates: 0, pendingBatches: 0, pendingDays: 0,
   automaticMetrics: kind === 'informative' ? [...automatic] : [],
   consentMetrics: kind === 'informative' ? [...optional] : [...automatic, ...optional] };
 const log: string[] = [];

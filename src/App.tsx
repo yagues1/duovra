@@ -58,8 +58,8 @@ export default function App() {
   const layout = useLayout();
   useEffect(() => { if (ready && !bootError) void initTelemetry(qaMode); }, [ready, bootError, qaMode]);
   const collecting = telemetryCollecting(analytics);
-  // Estadísticas (1.0.20) no es una función del catálogo de telemetría: no se registra.
-  useEffect(() => { if (collecting && view !== 'stats') recordTelemetryFeature(view); }, [view, collecting]);
+  // Estadísticas y Novedades (obsoleto de 1.0.19) no se registran.
+  useEffect(() => { if (collecting && view !== 'stats' && view !== 'news') recordTelemetryFeature(view); }, [view, collecting]);
   useEffect(() => { recordTelemetryLanguage(locale); }, [locale, collecting]);
   useEffect(() => { if (settingsOpen) recordTelemetryFeature('settings'); }, [settingsOpen]);
   useEffect(() => { if (workbenchOpen) recordTelemetryFeature('workbench'); }, [workbenchOpen]);

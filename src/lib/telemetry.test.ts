@@ -140,8 +140,12 @@ describe('aviso de consentimiento: una sola vez por perfil', () => {
 });
 
 describe('régimen automático: aviso informativo, no consentimiento', () => {
-  const automaticMetrics = ['opens', 'new_installations', 'active_installations', 'messages', 'session_seconds', 'startup_ms', 'models', 'features'];
-  const consentMetrics = ['unexpected_closes', 'language', 'errors', 'failed_operations', 'ram_mib', 'cpu_percent'];
+  const automaticMetrics = [
+    'opens', 'new_installations', 'active_installations', 'messages', 'provider_outcomes',
+    'turn_duration_ms', 'session_seconds', 'startup_ms', 'models', 'features',
+    'activation', 'install_age_bucket', 'cli_combo', 'multi_agent',
+  ];
+  const consentMetrics = ['unexpected_closes', 'updater', 'language', 'errors', 'failed_operations', 'ram_mib', 'cpu_percent'];
   type State = { decision: string; notice: string; automatic: string; service?: string; excluded?: boolean; excludedBySetting?: boolean; excludedByEnv?: boolean };
   const backend = (initial: State, opts: { failNotice?: boolean } = {}) => {
     const state = { excluded: false, excludedBySetting: false, excludedByEnv: false, ...initial };
@@ -275,8 +279,16 @@ describe('régimen automático: aviso informativo, no consentimiento', () => {
     expect(t.normalizeTelemetryStatus({ decision: 'pending', available: true, mode: 'hybrid', automaticMetrics: ['prompts'] })).toBeNull();
     expect(t.normalizeTelemetryStatus({ decision: 'pending', available: true, mode: 'silent' })).toBeNull();
     expect(t.normalizeTelemetryStatus({ decision: 'pending', available: true })?.notice).toBe('pending');
-    expect(t.TELEMETRY_METRICS).toHaveLength(14);
+    expect(t.TELEMETRY_METRICS).toHaveLength(21);
     expect([...automaticMetrics, ...consentMetrics].sort()).toEqual([...t.TELEMETRY_METRICS].sort());
+  });
+  it('trackSteer registra la función steer en lugar de contaminar messages/total', async () => {
+    backend({ decision: 'enabled', notice: 'shown', automatic: 'active' });
+    const t = await load();
+    const res = await t.trackSteer(Promise.resolve('confirmed' as const));
+    expect(res).toBe('confirmed');
+    expect(invoke).toHaveBeenCalledWith('telemetry_record', { event: { kind: 'feature', feature: 'steer' } });
+    expect(invoke).not.toHaveBeenCalledWith('telemetry_record', { event: { kind: 'message' } });
   });
   it('excluir este equipo bloquea aviso, recopilación y cola, y se revierte si no hay variable de entorno', async () => {
     backend({ decision: 'enabled', notice: 'shown', automatic: 'active' });
@@ -288,7 +300,7 @@ describe('régimen automático: aviso informativo, no consentimiento', () => {
     expect(t.telemetryCollecting(t.__statusForTest())).toBe(false);
     expect(t.shouldShowTelemetryNotice(t.__statusForTest(), false)).toBe(false);
     expect(t.telemetryStateLabel(t.__statusForTest())).toBe('Excluido en este equipo');
-    t.recordTelemetryFeature('news');
+    t.recordTelemetryFeature('handoff');
     expect(invoke.mock.calls.some(c => c[0] === 'telemetry_record')).toBe(false);
     await t.setTelemetryExcluded(false);
     expect(t.telemetryCollecting(t.__statusForTest())).toBe(true);

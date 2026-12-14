@@ -80,16 +80,16 @@ export const api = {
     invoke<Conversation>('create_conversation', { projectId, title, worktreeId: worktreeId ?? null }),
   worktreePreflight: (projectId: string, request?: WorktreeCreateRequest) =>
     invoke<WorktreePreflight>('worktree_preflight', { projectId, request: request ?? null }),
-  worktreeCreate: (projectId: string, request: WorktreeCreateRequest) => trackOperation(invoke<Worktree>('worktree_create', { projectId, request }), 'worktrees', 'worktree'),
+  worktreeCreate: (projectId: string, request: WorktreeCreateRequest) => trackOperation(invoke<Worktree>('worktree_create', { projectId, request }), 'worktree', 'worktree'),
   worktreeImportable: (projectId: string) => invoke<GitWorktree[]>('worktree_importable', { projectId }),
-  worktreeImport: (projectId: string, path: string) => trackOperation(invoke<Worktree>('worktree_import', { projectId, path }), 'worktrees', 'worktree'),
-  worktreeRename: (id: string, label: string) => trackOperation(invoke<void>('worktree_rename', { id, label }), 'worktrees', 'worktree'),
+  worktreeImport: (projectId: string, path: string) => trackOperation(invoke<Worktree>('worktree_import', { projectId, path }), 'worktree', 'worktree'),
+  worktreeRename: (id: string, label: string) => trackOperation(invoke<void>('worktree_rename', { id, label }), 'worktree', 'worktree'),
   worktreeStatus: (id: string) => invoke<WorktreeStatus>('worktree_status', { id }),
   worktreeSize: (id: string) => invoke<{ bytes: number; partial: boolean }>('worktree_size', { id }),
   worktreeRemovalCheck: (id: string) => invoke<RemovalCheck>('worktree_removal_check', { id }),
   worktreeRemove: (id: string, deleteDir: boolean, deleteBranch: boolean) =>
-    trackOperation(invoke<{ retired: boolean; directoryRemoved: boolean; branchRemoved: boolean; conversations: number; warning: string | null }>('worktree_remove', { id, deleteDir, deleteBranch }), 'worktrees', 'worktree'),
-  worktreeRepair: (id: string, path: string) => trackOperation(invoke<Worktree>('worktree_repair', { id, path }), 'worktrees', 'worktree'),
+    trackOperation(invoke<{ retired: boolean; directoryRemoved: boolean; branchRemoved: boolean; conversations: number; warning: string | null }>('worktree_remove', { id, deleteDir, deleteBranch }), 'worktree', 'worktree'),
+  worktreeRepair: (id: string, path: string) => trackOperation(invoke<Worktree>('worktree_repair', { id, path }), 'worktree', 'worktree'),
   worktreeIntegration: (id: string) => invoke<Integration>('worktree_integration', { id }),
   /** 1.0.27: archivos que se copian y scripts de setup/teardown del proyecto (ajustes locales). */
   worktreeSetupConfig: (projectId: string) => invoke<WorktreeSetupInfo>('worktree_setup_config', { projectId }),

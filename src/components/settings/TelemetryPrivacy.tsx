@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { ChartColumn, ChevronLeft, ExternalLink, EyeOff, ShieldCheck } from 'lucide-react';
+import { ChartColumn, ChevronLeft, Clock, ExternalLink, EyeOff, ListPlus, ShieldCheck } from 'lucide-react';
 import { getLocale, tr, type Locale } from '../../i18n';
 import {
   completeTelemetryNotice, dismissTelemetryNoticeForSession, setTelemetryConsent, setTelemetryExcluded, setTelemetryObjection,
@@ -26,13 +26,20 @@ const metricLabel = (metric: TelemetryMetric) => ({
   new_installations: tr('Instalaciones nuevas'),
   active_installations: tr('Instalaciones activas'),
   messages: tr('Mensajes'),
+  provider_outcomes: tr('Desenlace por proveedor'),
+  turn_duration_ms: tr('Duración de turno'),
   session_seconds: tr('Duración de las sesiones'),
   startup_ms: tr('Tiempo de arranque'),
   unexpected_closes: tr('Cierres inesperados'),
   models: tr('Familias de modelos'),
   features: tr('Funciones utilizadas'),
+  activation: tr('Hitos de activación'),
+  install_age_bucket: tr('Antigüedad local por tramo'),
+  cli_combo: tr('Combinación de CLIs'),
+  multi_agent: tr('Uso multi-agente'),
+  updater: tr('Salud del actualizador'),
   language: tr('Idioma'),
-  errors: tr('Errores internos'),
+  errors: tr('Códigos de error'),
   failed_operations: tr('Operaciones fallidas'),
   ram_mib: tr('Memoria RAM'),
   cpu_percent: tr('Uso de CPU'),
@@ -64,7 +71,7 @@ function PolicyDetails({ kind, status }: { kind: TelemetryNoticeKind; status?: T
     {kind === 'informative' && automatic.length > 0 && <p>{tr('Automáticas, tras este aviso: {list}.', { list: metricList(automatic) })}</p>}
     {optional.length > 0 && <p>{tr('Opcionales, solo si las aceptas: {list}.', { list: metricList(optional) })}</p>}
     <SystemMetricsUnavailable metrics={[...automatic, ...optional]} />
-    <p>{tr('Los envíos no llevan ningún identificador de instalación, usuario ni equipo, ni la hora: solo totales por día y un código aleatorio propio de cada envío para no contarlo dos veces.')}</p>
+    <p>{tr('Los envíos no llevan ningún identificador de instalación, usuario ni equipo, ni la hora: solo totales por día, la versión y la plataforma de Duovra, y un código aleatorio propio de cada envío para no contarlo dos veces.')}</p>
     <p>{tr('Nunca se envían conversaciones, prompts, respuestas, código, archivos, rutas, proyectos, credenciales, identidad, ubicación ni comandos.')}</p>
     <p>{tr('Los datos se reciben en Cloudflare (Workers y D1). Tu dirección IP interviene en la conexión y se usa brevemente para frenar abusos, pero no se guarda ni forma parte de las estadísticas.')}</p>
     <p>{tr('Los totales se conservan un máximo de 90 días. Puedes cambiar tu decisión en cualquier momento desde Ajustes, sin que se limite ninguna función.')}</p>
@@ -75,6 +82,14 @@ const points = () => [
   { icon: ChartColumn, title: tr('Solo totales diarios'), detail: tr('Calculados en tu equipo, sin identificadores de instalación ni de usuario.') },
   { icon: EyeOff, title: tr('Sin recopilar tus conversaciones ni archivos'), detail: tr('Ni prompts, código, rutas, proyectos ni credenciales.') },
   { icon: ShieldCheck, title: tr('Tú decides'), detail: tr('Rechazar no limita ninguna función. Puedes cambiarlo en Ajustes.') },
+];
+
+/** Qué cambia en la política 2.4 para quien ya había aceptado una versión anterior (docs/privacy.md §3). */
+const changes = () => [
+  { icon: ListPlus, title: tr('Más contadores'), detail: tr('Primeros pasos, antigüedad por tramos, resultado y duración de los turnos por proveedor, CLIs instaladas, actualizador, plataforma y canal.') },
+  { icon: Clock, title: tr('Total parcial de hoy'), detail: tr('Antes solo se enviaban días terminados. Ahora también el día en curso, como máximo cada tres horas.') },
+  { icon: ChartColumn, title: tr('Cifras exactas'), detail: tr('El panel privado ya no oculta las cifras con menos de 3 aportaciones. Ninguna lleva un identificador.') },
+  { icon: ShieldCheck, title: tr('Lo que no cambia'), detail: tr('Nunca se envían prompts, código, rutas ni proyectos. Rechazar no limita ninguna función.') },
 ];
 
 export interface TelemetryNoticeViewProps {
@@ -105,6 +120,7 @@ export function TelemetryNoticeView({ kind = 'consent', status, busy = false, fa
   const description = useId();
   const [policy, setPolicy] = useState(false);
   const informative = kind === 'informative';
+  const renewal = status?.consentRenewal === true;
   useEffect(() => {
     const el = dialog.current;
     if (!el) return;
@@ -127,12 +143,14 @@ export function TelemetryNoticeView({ kind = 'consent', status, busy = false, fa
         </button>
       </> : <>
         <div className="telemetry-notice-mark" aria-hidden><ChartColumn size={22} strokeWidth={1.9} /></div>
-        <h1 id={title}>{tr('Ayúdanos a mejorar Duovra')}</h1>
+        <h1 id={title}>{renewal ? tr('Ha cambiado la política de privacidad') : tr('Ayúdanos a mejorar Duovra')}</h1>
         <p id={description} className="telemetry-notice-lead">{informative
           ? tr('Duovra envía totales diarios de uso, sin identificadores, para mejorar la aplicación. Además, puedes compartir diagnóstico opcional de rendimiento y fallos.')
-          : tr('¿Quieres compartir estadísticas diarias de uso y rendimiento, sin identificadores, para ayudarnos a mejorar la aplicación?')}</p>
+          : renewal
+            ? tr('Aceptaste compartir estadísticas con una versión anterior. ¿Quieres seguir con la política {version}? Hasta que respondas no se recopila ni se envía nada.', { version: status.consentVersion })
+            : tr('¿Quieres compartir estadísticas diarias de uso y rendimiento, sin identificadores, para ayudarnos a mejorar la aplicación?')}</p>
         <ul className="telemetry-notice-points">
-          {points().map(({ icon: Icon, title: point, detail }) => <li key={point}>
+          {(renewal ? changes() : points()).map(({ icon: Icon, title: point, detail }) => <li key={point}>
             <span className="telemetry-notice-point-icon" aria-hidden><Icon size={15} strokeWidth={2} /></span>
             <span><strong>{point}</strong><span>{detail}</span></span>
           </li>)}
@@ -232,7 +250,7 @@ export function TelemetryPrivacyCard() {
     [tr('Estado del servicio'), serviceLabel(status)],
     ...(kind === 'informative' ? [[tr('Estadísticas automáticas'), automatic.length ? metricList(automatic) : '—'] as [string, string]] : []),
     [tr('Estadísticas opcionales'), consent.length ? tr('Solo si las aceptas: {list}.', { list: metricList(consent) }) : '—'],
-    [tr('En el servidor'), tr('Totales diarios sumados al recibirlos; las cifras con menos de 3 aportaciones no se muestran. Descargas públicas de GitHub.')],
+    [tr('En el servidor'), tr('Totales diarios sumados al recibirlos, sin guardar cada envío por separado. Descargas públicas de GitHub.')],
     [tr('Finalidad'), tr('Mejorar la estabilidad, optimizar la aplicación y desarrollar nuevas funcionalidades. Sin publicidad ni venta de datos.')],
     [tr('Conservación'), tr('90 días como máximo, incluidas las copias de recuperación.')],
     [tr('Identificadores'), tr('Ninguno de instalación, usuario, sesión ni equipo, ni huella digital. Cada envío lleva un código aleatorio propio que solo evita contarlo dos veces y se descarta al confirmarse.')],

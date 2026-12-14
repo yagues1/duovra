@@ -38,19 +38,35 @@ use tokio::sync::mpsc::UnboundedSender;
 use crate::db::Db;
 use crate::provider::Provider;
 use crate::util::new_id;
-use crate::telemetry::{Event as AnalyticsEvent, ErrorKind as AnalyticsError, Feature as AnalyticsFeature, MessageOutcome as AnalyticsMessageOutcome, Model as AnalyticsModel, Operation as AnalyticsOperation};
+use crate::telemetry::{
+    ActivationStep as AnalyticsActivation, ErrorKind as AnalyticsError, Event as AnalyticsEvent,
+    Feature as AnalyticsFeature, MessageOutcome as AnalyticsMessageOutcome, Model as AnalyticsModel,
+    Operation as AnalyticsOperation, ProviderKind as AnalyticsProvider,
+};
+
+fn analytics_provider(agent: &str) -> Option<AnalyticsProvider> {
+    match agent {
+        "claude" => Some(AnalyticsProvider::Claude),
+        "codex" => Some(AnalyticsProvider::Codex),
+        "google" => Some(AnalyticsProvider::Google),
+        _ => None,
+    }
+}
 
 // Los valores de catálogo se traducen a familias cerradas exclusivamente en memoria.
 // Nunca se serializa el identificador original, aunque un proveedor lo haya comunicado.
+// Al conocer siempre `agent`, ningún modelo de Claude, Codex o Google se fuga a `Other`.
 fn analytics_model(agent: &str, model: &str) -> AnalyticsModel {
     let lower = model.trim().to_ascii_lowercase();
     if agent == "claude" {
-        if lower == "haiku" || lower.starts_with("claude-haiku-") { return AnalyticsModel::ClaudeHaiku; }
-        if lower == "sonnet" || lower.starts_with("claude-sonnet-") { return AnalyticsModel::ClaudeSonnet; }
-        if lower == "opus" || lower.starts_with("claude-opus-") { return AnalyticsModel::ClaudeOpus; }
+        if lower.contains("haiku") { return AnalyticsModel::ClaudeHaiku; }
+        if lower.contains("sonnet") { return AnalyticsModel::ClaudeSonnet; }
+        if lower.contains("opus") { return AnalyticsModel::ClaudeOpus; }
+        return AnalyticsModel::ClaudeOther;
     } else if agent == "codex" {
-        if lower == "gpt-6" || lower.starts_with("gpt-6-") || lower.starts_with("gpt-6.") { return AnalyticsModel::CodexGpt6; }
-        if lower == "gpt-5" || lower.starts_with("gpt-5-") || lower.starts_with("gpt-5.") { return AnalyticsModel::CodexGpt5; }
+        if lower.contains("gpt-6") || lower.contains("gpt6") || lower.contains("luna") { return AnalyticsModel::CodexGpt6; }
+        if lower.contains("gpt-5") || lower.contains("gpt5") { return AnalyticsModel::CodexGpt5; }
+        return AnalyticsModel::CodexOther;
     } else if agent == "google" {
         if google::is_orchestrator(&lower) { return AnalyticsModel::GoogleOrchestrator; }
         if lower.contains("neon") { return AnalyticsModel::GoogleNeon; }
@@ -59,6 +75,25 @@ fn analytics_model(agent: &str, model: &str) -> AnalyticsModel {
         return AnalyticsModel::GoogleOther;
     }
     AnalyticsModel::Other
+}
+
+/// Clasifica un fallo de turno en códigos cerrados accionables sin conservar texto ni trazas. Parte de los
+/// mensajes que Duovra ya normaliza (`provider_diagnostic`, `executable`) y de los patrones de las CLIs.
+/// `None` con un límite de uso agotado: se cuenta como `quota_exhausted`, no es un fallo de la CLI.
+fn classify_turn_error(error: Option<&str>) -> Option<AnalyticsError> {
+    let detail = error.unwrap_or_default();
+    if is_quota_error_text(detail) { return None; }
+    let lower = detail.to_lowercase();
+    let has = |patterns: &[&str]| patterns.iter().any(|p| lower.contains(p));
+    Some(if has(&["no se encontró la cli", "program not found", "command not found", "enoent"]) {
+        AnalyticsError::CliNotFound
+    } else if has(&["la sesión del proveedor", "not logged in", "unauthorized", "authentication", "invalid api key", "login required", "/login"]) {
+        AnalyticsError::CliAuthError
+    } else if has(&["timed out", "timeout", "tardó demasiado", "sin respuesta"]) {
+        AnalyticsError::StreamTimeout
+    } else {
+        AnalyticsError::CliNonzeroExit
+    })
 }
 
 /// Proveedores con adaptador (ver `crate::provider`): Claude Code, Codex y Google (Antigravity CLI).
@@ -430,6 +465,7 @@ pub struct Run {
     /// Compactaciones nativas observadas durante este turno (1.0.30). Cada una abre una época nueva
     /// del medidor de contexto: su primera lectura puede ser menor que la anterior.
     compaction_epoch: AtomicU32,
+    pub started_at: Instant,
 }
 
 impl Run {
@@ -948,6 +984,7 @@ impl Studio {
             steerable: AtomicBool::new(false),
             quota_exhausted: AtomicBool::new(false),
             compaction_epoch: AtomicU32::new(0),
+            started_at: Instant::now(),
         });
         let account_label = run.account_id.as_ref().and_then(|id| {
             self.db.list_accounts().ok()?.into_iter().find(|a| &a.id == id).map(|a| a.label)
@@ -964,14 +1001,7 @@ impl Studio {
         }));
         self.runs.lock().insert(run.id.clone(), run.clone());
         self.conv_runs.lock().insert(conv.id.clone(), run.id.clone());
-        let selected_model = run.resolved_request_model.as_deref().unwrap_or(&run.model);
-        self.analytics(AnalyticsEvent::Model { model: analytics_model(&run.agent, selected_model) });
-        if run.agent == "google" {
-            self.analytics(AnalyticsEvent::Feature { feature: AnalyticsFeature::Google });
-            if google::is_orchestrator(&selected_model.to_ascii_lowercase()) {
-                self.analytics(AnalyticsEvent::Feature { feature: AnalyticsFeature::GoogleOrchestrator });
-            }
-        }
+        self.analytics(AnalyticsEvent::Activation { step: AnalyticsActivation::FirstTurnSent });
         if run.plan_mode { self.analytics(AnalyticsEvent::Feature { feature: AnalyticsFeature::Plans }); }
 
         // Un único checkpoint periódico por ejecución, incluso durante el silencio del proveedor.
@@ -1375,11 +1405,32 @@ impl Studio {
             "cancelled" | "interrupted" => AnalyticsMessageOutcome::Cancelled,
             _ => AnalyticsMessageOutcome::Failed,
         };
+        let (resolved_model, err_text) = {
+            let st = run.state.lock();
+            (st.resolved_model.clone(), st.error.clone())
+        };
+        let selected_model = resolved_model
+            .as_deref()
+            .or(run.resolved_request_model.as_deref())
+            .unwrap_or(&run.model);
+        // Contabilidad atómica por turno: Resumen (messages/total), Desenlaces (messages/{outcome}) y
+        // Proveedores (models/* y provider_outcomes/*) siempre cuadran al 100 %.
+        self.analytics(AnalyticsEvent::Message {});
         self.analytics(AnalyticsEvent::MessageOutcome { outcome });
+        self.analytics(AnalyticsEvent::Model { model: analytics_model(&run.agent, selected_model) });
+        if let Some(provider) = analytics_provider(&run.agent) {
+            self.analytics(AnalyticsEvent::ProviderOutcome { provider, outcome });
+            self.analytics(AnalyticsEvent::ProviderUsed { provider });
+            let elapsed_ms = run.started_at.elapsed().as_millis().min(1_800_000) as u32;
+            self.analytics(AnalyticsEvent::TurnDurationMs { provider, value: elapsed_ms });
+        }
+        if status == "done" {
+            self.analytics(AnalyticsEvent::Activation { step: AnalyticsActivation::FirstTurnCompleted });
+        }
         if status == "failed" {
             self.analytics(AnalyticsEvent::FailedOperation { operation: AnalyticsOperation::Send });
-            self.analytics(AnalyticsEvent::Error { error: AnalyticsError::Provider });
-            if run.state.lock().error.as_deref().is_some_and(is_quota_error_text) {
+            if let Some(error) = classify_turn_error(err_text.as_deref()) { self.analytics(AnalyticsEvent::Error { error }); }
+            if err_text.as_deref().is_some_and(is_quota_error_text) {
                 self.note_quota_exhausted(&run);
             }
         }
@@ -2151,6 +2202,25 @@ mod tests {
         assert!(matches!(analytics_model("google", "partner-custom-1"), AnalyticsModel::GoogleOther));
         assert!(is_quota_error_text("HTTP 429: usageLimitExceeded"));
         assert!(!is_quota_error_text("Connection reset by peer"));
+    }
+
+    #[test]
+    fn la_telemetria_clasifica_errores_y_modelos_sin_perder_el_proveedor() {
+        let code = |text: &str| classify_turn_error(Some(text)).map(|e| e.key());
+        assert_eq!(code("No se encontró la CLI de Claude Code. Revisa Ajustes → Agentes."), Some("cli_not_found"));
+        assert_eq!(code(&provider_diagnostic("401 Unauthorized", "x")), Some("cli_auth_error"));
+        assert_eq!(code("turn/start: sin respuesta de Codex App Server"), Some("stream_timeout"));
+        assert_eq!(code("exit code 1"), Some("cli_nonzero_exit"));
+        assert_eq!(classify_turn_error(None).map(|e| e.key()), Some("cli_nonzero_exit"));
+        // Coincidencias parciales que no son autenticación ni una CLI ausente.
+        for text in ["error in src/author.rs", "model not found", "file not found: oauth.ts"] {
+            assert_eq!(code(text), Some("cli_nonzero_exit"), "{text}");
+        }
+        assert_eq!(code("HTTP 429: usageLimitExceeded"), None);
+        for (agent, model, key) in [("claude", "sonnet[1m]", "claude_sonnet"), ("claude", "claude-fable-5-2", "claude_other"),
+            ("claude", "", "claude_other"), ("codex", "", "codex_other"), ("codex", "gpt-6-luna", "codex_gpt6"), ("google", "agy", "google_other")] {
+            assert_eq!(analytics_model(agent, model).key(), key, "{agent}/{model}");
+        }
     }
 
     #[test]

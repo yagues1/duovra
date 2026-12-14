@@ -3,8 +3,11 @@ import { getLocale, tr } from '../i18n';
 import { invoke } from './tauriTransport';
 
 export type TelemetryDecision = 'pending' | 'disabled' | 'enabled' | 'unavailable';
-export type TelemetryMetric = 'opens' | 'new_installations' | 'active_installations' | 'messages' | 'session_seconds' | 'startup_ms' | 'unexpected_closes'
-  | 'models' | 'features' | 'language' | 'errors' | 'failed_operations' | 'ram_mib' | 'cpu_percent';
+export type TelemetryMetric =
+  | 'opens' | 'new_installations' | 'active_installations' | 'messages' | 'provider_outcomes'
+  | 'turn_duration_ms' | 'session_seconds' | 'startup_ms' | 'unexpected_closes' | 'models'
+  | 'features' | 'activation' | 'install_age_bucket' | 'cli_combo' | 'multi_agent' | 'updater'
+  | 'language' | 'errors' | 'failed_operations' | 'ram_mib' | 'cpu_percent';
 /**
  * Estado que publica el backend. Distingue el servicio (no configurado, configurado, inaccesible), el
  * régimen de la build (consentimiento, automático o mixto), el aviso (pendiente, mostrado, no aplicable)
@@ -21,6 +24,10 @@ export type TelemetryStatus = {
   automaticMetrics: TelemetryMetric[];
   consentMetrics: TelemetryMetric[];
   noticeRevision: number;
+  /** Versión de la política que se acepta o rechaza; vacía con un backend anterior. */
+  consentVersion: string;
+  /** Pendiente porque la aceptación guardada es de otra versión de la política. */
+  consentRenewal: boolean;
   excluded: boolean;
   excludedBySetting: boolean;
   excludedByEnv: boolean;
@@ -28,13 +35,19 @@ export type TelemetryStatus = {
   pendingBatches: number;
   pendingDays: number;
 };
-export type TelemetryFeature = 'chat' | 'projects' | 'context' | 'activity' | 'workbench' | 'live_preview' | 'settings' | 'plans' | 'questions' | 'worktrees' | 'backup' | 'restore' | 'export'
-  | 'news' | 'google' | 'google_orchestrator' | 'auto_compact' | 'quota_exhausted';
-/** Las 14 métricas que se agregan en el equipo (la 15.ª del catálogo, descargas de GitHub, es externa). */
-export const TELEMETRY_METRICS: TelemetryMetric[] = ['opens', 'new_installations', 'active_installations', 'messages', 'session_seconds', 'startup_ms',
-  'unexpected_closes', 'models', 'features', 'language', 'errors', 'failed_operations', 'ram_mib', 'cpu_percent'];
+export type TelemetryFeature =
+  | 'chat' | 'projects' | 'context' | 'activity' | 'workbench' | 'live_preview' | 'settings'
+  | 'plans' | 'questions' | 'worktrees' | 'worktree' | 'backup' | 'restore' | 'export'
+  | 'auto_compact' | 'quota_exhausted' | 'handoff' | 'steer' | 'queue_edit' | 'cli_update';
+/** Las 21 métricas que se agregan en el equipo (descargas de GitHub es externa). */
+export const TELEMETRY_METRICS: TelemetryMetric[] = [
+  'opens', 'new_installations', 'active_installations', 'messages', 'provider_outcomes',
+  'turn_duration_ms', 'session_seconds', 'startup_ms', 'unexpected_closes', 'models',
+  'features', 'activation', 'install_age_bucket', 'cli_combo', 'multi_agent', 'updater',
+  'language', 'errors', 'failed_operations', 'ram_mib', 'cpu_percent',
+];
 const unavailable: TelemetryStatus = { decision: 'unavailable', available: false, service: 'unconfigured', mode: 'consent',
-  notice: 'not_applicable', automatic: 'inactive', automaticMetrics: [], consentMetrics: TELEMETRY_METRICS, noticeRevision: 0,
+  notice: 'not_applicable', automatic: 'inactive', automaticMetrics: [], consentMetrics: TELEMETRY_METRICS, noticeRevision: 0, consentVersion: '', consentRenewal: false,
   excluded: false, excludedBySetting: false, excludedByEnv: false, pendingAggregates: 0, pendingBatches: 0, pendingDays: 0 };
 let status: TelemetryStatus | null = null;
 let initializing: Promise<void> | undefined;
@@ -57,6 +70,7 @@ export function useTelemetryStatus() {
  * - Con estadísticas automáticas: hasta registrar que el aviso vigente se ha mostrado (tabla `automatic`,
  *   información recibida, nunca consentimiento) y hasta que haya una decisión sobre las opcionales.
  *   Solo reaparece si cambia su revisión por un cambio material.
+ * Una aceptación de otra versión de la política vuelve a «pendiente» (`consentRenewal`) y se pregunta de nuevo.
  * Un rechazo se guarda y no vuelve a preguntarse. Escape o un fallo al guardar solo lo ocultan en esta
  * sesión, sin decidir ni recopilar nada.
  */
@@ -130,6 +144,8 @@ export function normalizeTelemetryStatus(v: unknown): TelemetryStatus | null {
   const excluded = s.excluded === true || excludedBySetting || excludedByEnv;
   return { decision, available, service, mode, notice, automatic, automaticMetrics, consentMetrics,
     noticeRevision: typeof s.noticeRevision === 'number' ? s.noticeRevision : 0,
+    consentVersion: typeof s.consentVersion === 'string' ? s.consentVersion : '',
+    consentRenewal: s.consentRenewal === true && decision === 'pending',
     excluded, excludedBySetting, excludedByEnv,
     pendingAggregates: count(s.pendingAggregates),
     pendingBatches: count(s.pendingBatches),
@@ -216,8 +232,13 @@ export function recordTelemetryFeature(feature: TelemetryFeature) {
   record({ kind: 'feature', feature });
 }
 
-type TelemetryOperation = 'send' | 'queue' | 'backup' | 'restore' | 'worktree' | 'preview' | 'update' | 'export' | 'other';
-type UsageEvent = { kind: 'feature'; feature: TelemetryFeature } | { kind: 'language'; locale: 'es' | 'en' } | { kind: 'failed_operation'; operation: TelemetryOperation } | { kind: 'message' } | { kind: 'error'; error: 'internal' };
+type TelemetryOperation = 'send' | 'queue' | 'backup' | 'restore' | 'worktree' | 'preview' | 'update' | 'cli_update' | 'export' | 'other';
+type UsageEvent =
+  | { kind: 'feature'; feature: TelemetryFeature }
+  | { kind: 'language'; locale: 'es' | 'en' }
+  | { kind: 'failed_operation'; operation: TelemetryOperation }
+  | { kind: 'activation'; step: 'project_opened' }
+  | { kind: 'error'; error: 'internal_error' };
 // El backend descarta las métricas que el régimen vigente no ampara; aquí solo se evita el IPC inútil.
 function record(event: UsageEvent) {
   if (!allowedEnvironment || !readySent || !telemetryCollecting(status)) return;
@@ -231,22 +252,23 @@ export function recordTelemetryLanguage(locale: 'es' | 'en') {
   lastLocale = locale;
   record({ kind: 'language', locale });
 }
-export function recordTelemetryInternalError() { record({ kind: 'error', error: 'internal' }); }
+export function recordTelemetryInternalError() { record({ kind: 'error', error: 'internal_error' }); }
+export function recordTelemetryProjectOpened() { record({ kind: 'activation', step: 'project_opened' }); }
 // Solo etiquetas predefinidas; ni argumentos ni resultados de la operación salen del equipo.
 export async function trackOperation<T>(promise: Promise<T>, feature?: TelemetryFeature, operation?: TelemetryOperation, completed: (result: T) => boolean = result => result !== null): Promise<T> {
-  const epoch=participation();
+  const epoch = participation();
   try {
     const result = await promise;
-    if (epoch!==null && epoch===participation() && feature && completed(result)) recordTelemetryFeature(feature);
+    if (epoch !== null && epoch === participation() && feature && completed(result)) recordTelemetryFeature(feature);
     return result;
   } catch (error) {
-    if (epoch!==null && epoch===participation() && operation) record({ kind: 'failed_operation', operation });
+    if (epoch !== null && epoch === participation() && operation) record({ kind: 'failed_operation', operation });
     throw error;
   }
 }
 export async function trackSteer<T extends 'confirmed' | 'uncertain'>(promise: Promise<T>): Promise<T> {
-  const epoch=participation();
+  const epoch = participation();
   const result = await trackOperation(promise, undefined, 'send');
-  if (result === 'confirmed' && epoch!==null && epoch===participation()) record({ kind: 'message' });
+  if (result === 'confirmed' && epoch !== null && epoch === participation()) recordTelemetryFeature('steer');
   return result;
 }

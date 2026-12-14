@@ -40,46 +40,85 @@ const LIVE_DAYS: i64 = 82;
 const MAX_VALUE: i64 = 1_000_000_000;
 const MAX_SAMPLES: i64 = 100_000;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-// Las versiones publicadas cuyos datos pueden seguir en el equipo al actualizar, y la actual.
-// Sin 1.0.13 aquí, la migración del esquema 2 (que etiqueta desde el 01/12 como 1.0.13) los borraría;
-// sin 1.0.14, la purga del arranque de 1.0.15 borraría lo que 1.0.14 dejó pendiente de enviar; y lo
-// mismo ocurre con 1.0.15 a 1.0.18 al actualizar a 1.0.19, con 1.0.19 al actualizar a 1.0.20, con 1.0.20 al actualizar a 1.0.21, con 1.0.21 al actualizar a 1.0.22, con 1.0.22 al actualizar a 1.0.23, con 1.0.23 al actualizar a 1.0.24, con 1.0.24 al actualizar a 1.0.25, con 1.0.25 al actualizar a 1.0.26, con 1.0.26 al actualizar a 1.0.27, con 1.0.27 al actualizar a 1.0.28, con 1.0.28 al actualizar a 1.0.29, con 1.0.29 al actualizar a 1.0.30, con 1.0.30 al actualizar a 1.0.31 y con 1.0.31 al actualizar a 1.0.32.
-const ACCEPTED_VERSIONS: [&str; 21] = ["1.0.12", "1.0.13", "1.0.14", "1.0.15", "1.0.16", "1.0.17", "1.0.18", "1.0.19", "1.0.20", "1.0.21", "1.0.22", "1.0.23", "1.0.24", "1.0.25", "1.0.26", "1.0.27", "1.0.28", "1.0.29", "1.0.30", "1.0.31", "1.0.32"];
+const MAX_SESSION_SECONDS: i64 = 86_400; // Acotado a 24 h (elimina el absurdo <= 2160 h).
+const MAX_TURN_DURATION_MS: i64 = 1_800_000; // 30 min máximo por turno.
+const MIN_VERSION_TUPLE: (u64, u64, u64) = (1, 0, 12);
 // El esquema v2 no registraba la versión por fila. Conservamos las aportaciones con este
 // corte por día UTC, que aproxima la versión desde la publicación de 1.0.13.
 const LEGACY_V2_SPLIT_DAY: &str = "2026-12-01";
 const LEGACY_V2_VERSIONS: [&str; 2] = ["1.0.12", "1.0.13"];
 /// Versión del contrato de lote. La v1 (con identificador de instalación y horas) ya no se genera.
 const SCHEMA: u8 = 2;
-/// Esquema local. La v3 conserva la versión de origen de cada agregado y sesión.
-const STORE_SCHEMA: i64 = 3;
+/// Esquema local. La v4 conserva además antigüedad local, hitos de activación y uso multi-agente
+/// (siempre en local; solo salen agregados diarios anónimos).
+const STORE_SCHEMA: i64 = 4;
 /// Un lote pendiente se reintenta como máximo durante estos días y después se descarta sin enviarse.
 /// El servidor recuerda los UUID de lote 10 días, así que un reintento tardío nunca se cuenta dos veces.
 const PENDING_DAYS: i64 = 8;
-/// Solo se envían días cerrados: el día UTC en curso se queda en el equipo hasta que termina.
-/// En las pruebas se envía también el día actual para no depender de la hora.
-const SEND_LAG_DAYS: i64 = if cfg!(test) { 0 } else { 1 };
+/// El día UTC en curso también se envía, como total parcial que el servidor suma, pero como máximo una vez
+/// en este plazo: mantiene «Hoy» al día sin agotar el presupuesto diario de recepción ni revelar horas.
+const LIVE_INTERVAL: Duration = if cfg!(test) { Duration::ZERO } else { Duration::from_secs(3 * 60 * 60) };
 /// Revisión del aviso informativo. Se incrementa solo ante un cambio material del tratamiento: el aviso
 /// reaparece una vez y la recopilación automática se detiene hasta mostrarlo. La 2 corresponde a la
 /// arquitectura sin identificadores.
 pub(crate) const NOTICE_REVISION: i64 = 2;
-/// Las 14 métricas que se originan en el cliente. La 15.ª del catálogo (descargas de GitHub) es externa.
-const METRICS: [&str; 14] = ["opens", "new_installations", "active_installations", "messages", "session_seconds",
-    "startup_ms", "unexpected_closes", "models", "features", "language", "errors", "failed_operations", "ram_mib",
-    "cpu_percent"];
-/// Únicas métricas que pueden pasar al régimen automático: encajan en la lista de mediciones de audiencia
-/// estrictamente necesarias de la AEPD (audiencia, tiempo de carga, tiempo dedicado, acciones). El resto
-/// (idioma, RAM, CPU, cierres inesperados, errores y operaciones fallidas) sigue siendo opcional aunque la
-/// build pida otra cosa.
-pub(crate) const AUTOMATIC_ELIGIBLE: [&str; 8] = ["opens", "new_installations", "active_installations", "messages",
-    "session_seconds", "startup_ms", "models", "features"];
+/// Versión de la política de privacidad que se acepta o rechaza. Se cambia solo ante un cambio material: una
+/// aceptación de otra versión deja de ser válida y se vuelve a pedir; un rechazo se conserva siempre.
+pub(crate) const CONSENT_VERSION: &str = "2.4";
+/// Las 21 métricas que se originan en el cliente. Descargas de GitHub sigue siendo externa.
+const METRICS: [&str; 21] = [
+    "opens", "new_installations", "active_installations", "messages", "provider_outcomes",
+    "turn_duration_ms", "session_seconds", "startup_ms", "unexpected_closes", "models",
+    "features", "activation", "install_age_bucket", "cli_combo", "multi_agent", "updater",
+    "language", "errors", "failed_operations", "ram_mib", "cpu_percent",
+];
+/// Únicas métricas que pueden pasar al régimen automático (mediciones de audiencia/rendimiento/uso).
+/// El resto (idioma, RAM, CPU, cierres inesperados, errores, operaciones fallidas y actualizador)
+/// sigue siendo opcional aunque la build pida otra cosa.
+pub(crate) const AUTOMATIC_ELIGIBLE: [&str; 14] = [
+    "opens", "new_installations", "active_installations", "messages", "provider_outcomes",
+    "turn_duration_ms", "session_seconds", "startup_ms", "models", "features",
+    "activation", "install_age_bucket", "cli_combo", "multi_agent",
+];
+
+fn current_channel() -> &'static str {
+    if cfg!(debug_assertions) { "dev" } else { "release" }
+}
+
+/// Plataforma del catálogo cerrado; `None` (el campo no se envía) en cualquier otra.
+fn current_platform() -> Option<&'static str> {
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("windows", "x86_64") => Some("win-x64"),
+        ("macos", "aarch64") => Some("macos-arm64"),
+        ("macos", "x86_64") => Some("macos-x64"),
+        ("linux", "x86_64") if std::env::var_os("APPIMAGE").is_some() => Some("linux-appimage"),
+        ("linux", "x86_64") => Some("linux-deb"),
+        _ => None,
+    }
+}
+
+/// Validación semver abierta `^\d+\.\d+\.\d+$` con mínimo `1.0.12` (sin ceros a la izquierda).
+pub(crate) fn valid_version(v: &str) -> bool {
+    let mut parts = v.split('.');
+    let (Some(a), Some(b), Some(c), None) = (parts.next(), parts.next(), parts.next(), parts.next()) else {
+        return false;
+    };
+    let parse = |s: &str| -> Option<u64> {
+        if s.is_empty() || s.len() > 4 || (s.len() > 1 && s.starts_with('0')) || !s.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        s.parse::<u64>().ok()
+    };
+    let (Some(maj), Some(min), Some(pat)) = (parse(a), parse(b), parse(c)) else { return false; };
+    (maj, min, pat) >= MIN_VERSION_TUPLE
+}
 
 /// Conjunto de métricas del cliente (bit i = `METRICS[i]`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Metrics(u16);
+pub struct Metrics(u32);
 impl Metrics {
-    const ALL: Self = Self((1 << METRICS.len()) - 1);
-    fn bit(metric: &str) -> Option<u16> { METRICS.iter().position(|m| *m == metric).map(|i| 1 << i) }
+    const ALL: Self = Self((1u32 << METRICS.len()) - 1);
+    fn bit(metric: &str) -> Option<u32> { METRICS.iter().position(|m| *m == metric).map(|i| 1u32 << i) }
     fn contains(self, metric: &str) -> bool { Self::bit(metric).is_some_and(|b| self.0 & b != 0) }
     fn is_empty(self) -> bool { self.0 == 0 }
     fn union(self, other: Self) -> Self { Self(self.0 | other.0) }
@@ -118,26 +157,81 @@ macro_rules! categories {
         #[derive(Debug, Clone, Copy, Deserialize, Serialize)]
         pub enum $name { $(#[serde(rename = $key)] $variant),+ }
         impl $name {
-            fn key(self) -> &'static str { match self { $(Self::$variant => $key),+ } }
+            pub(crate) fn key(self) -> &'static str { match self { $(Self::$variant => $key),+ } }
             fn accepts(key: &str) -> bool { matches!(key, $($key)|+) }
         }
     }
 }
+categories!(ProviderKind { Claude => "claude", Codex => "codex", Google => "google" });
 categories!(Model { ClaudeHaiku => "claude_haiku", ClaudeSonnet => "claude_sonnet",
-    ClaudeOpus => "claude_opus", CodexGpt6 => "codex_gpt6", CodexGpt5 => "codex_gpt5",
+    ClaudeOpus => "claude_opus", ClaudeOther => "claude_other",
+    CodexGpt6 => "codex_gpt6", CodexGpt5 => "codex_gpt5", CodexOther => "codex_other",
     GoogleNeon => "google_neon", GoogleCarbon => "google_carbon", GoogleHydrogen => "google_hydrogen",
     GoogleOrchestrator => "google_orchestrator", GoogleOther => "google_other", Other => "other" });
+impl ActivationStep {
+    const ALL: [Self; 5] = [Self::AppOpened, Self::CliDetected, Self::ProjectOpened, Self::FirstTurnSent, Self::FirstTurnCompleted];
+}
+impl Model {
+    fn provider_for_key(key: &str) -> Option<&'static str> {
+        if key.starts_with("claude_") { Some("claude") }
+        else if key.starts_with("codex_") { Some("codex") }
+        else if key.starts_with("google_") { Some("google") }
+        else { None }
+    }
+}
 categories!(MessageOutcome { Total => "total", Completed => "completed", Failed => "failed", Cancelled => "cancelled" });
+categories!(ProviderOutcomeKey {
+    ClaudeCompleted => "claude_completed", ClaudeFailed => "claude_failed", ClaudeCancelled => "claude_cancelled",
+    CodexCompleted => "codex_completed", CodexFailed => "codex_failed", CodexCancelled => "codex_cancelled",
+    GoogleCompleted => "google_completed", GoogleFailed => "google_failed", GoogleCancelled => "google_cancelled"
+});
+impl ProviderOutcomeKey {
+    pub fn from_parts(provider: ProviderKind, outcome: MessageOutcome) -> Option<Self> {
+        Some(match (provider, outcome) {
+            (ProviderKind::Claude, MessageOutcome::Completed) => Self::ClaudeCompleted,
+            (ProviderKind::Claude, MessageOutcome::Failed) => Self::ClaudeFailed,
+            (ProviderKind::Claude, MessageOutcome::Cancelled) => Self::ClaudeCancelled,
+            (ProviderKind::Codex, MessageOutcome::Completed) => Self::CodexCompleted,
+            (ProviderKind::Codex, MessageOutcome::Failed) => Self::CodexFailed,
+            (ProviderKind::Codex, MessageOutcome::Cancelled) => Self::CodexCancelled,
+            (ProviderKind::Google, MessageOutcome::Completed) => Self::GoogleCompleted,
+            (ProviderKind::Google, MessageOutcome::Failed) => Self::GoogleFailed,
+            (ProviderKind::Google, MessageOutcome::Cancelled) => Self::GoogleCancelled,
+            (_, MessageOutcome::Total) => return None,
+        })
+    }
+}
 categories!(Feature { Chat => "chat", Projects => "projects", Context => "context",
     Activity => "activity", Workbench => "workbench", LivePreview => "live_preview",
     Settings => "settings", Plans => "plans", Questions => "questions", Worktrees => "worktrees",
-    Backup => "backup", Restore => "restore", Export => "export",
+    Worktree => "worktree", Backup => "backup", Restore => "restore", Export => "export",
     Google => "google", GoogleOrchestrator => "google_orchestrator", News => "news",
-    AutoCompact => "auto_compact", QuotaExhausted => "quota_exhausted" });
+    AutoCompact => "auto_compact", QuotaExhausted => "quota_exhausted",
+    Handoff => "handoff", Steer => "steer", QueueEdit => "queue_edit", CliUpdate => "cli_update" });
+categories!(ActivationStep {
+    AppOpened => "app_opened", CliDetected => "cli_detected", ProjectOpened => "project_opened",
+    FirstTurnSent => "first_turn_sent", FirstTurnCompleted => "first_turn_completed"
+});
+categories!(InstallAgeBucket {
+    Day0 => "day_0", Day1To3 => "day_1_3", Day4To7 => "day_4_7", Day8To30 => "day_8_30", Day30Plus => "day_30_plus"
+});
+categories!(CliCombo {
+    None => "none", ClaudeOnly => "claude_only", CodexOnly => "codex_only",
+    GoogleOnly => "google_only", TwoAgents => "two_agents", AllThree => "all_three"
+});
+categories!(MultiAgentDay { SingleProviderDay => "single_provider_day", MultiProviderDay => "multi_provider_day" });
+categories!(UpdaterStep {
+    UpdateAvailable => "update_available", UpdateInstalled => "update_installed", UpdateFailed => "update_failed"
+});
 categories!(Language { Es => "es", En => "en" });
-categories!(ErrorKind { Storage => "storage", Provider => "provider", Network => "network", Internal => "internal" });
+categories!(ErrorKind {
+    CliNotFound => "cli_not_found", CliAuthError => "cli_auth_error", CliNonzeroExit => "cli_nonzero_exit",
+    StreamTimeout => "stream_timeout", GitDiffFail => "git_diff_fail", UpdaterSigFail => "updater_sig_fail",
+    UpdaterInstallFail => "updater_install_fail", CliUpdateFail => "cli_update_fail", InternalError => "internal_error",
+    Storage => "storage", Provider => "provider", Network => "network", Internal => "internal"
+});
 categories!(Operation { Send => "send", Queue => "queue", Backup => "backup", Restore => "restore",
-    Worktree => "worktree", Preview => "preview", Update => "update", Export => "export", Other => "other" });
+    Worktree => "worktree", Preview => "preview", Update => "update", CliUpdate => "cli_update", Export => "export", Other => "other" });
 categories!(Component { Backend => "backend", Webview => "webview", Agents => "agents" });
 
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -146,6 +240,12 @@ pub enum Event {
     Model { model: Model },
     Message {},
     MessageOutcome { outcome: MessageOutcome },
+    ProviderOutcome { provider: ProviderKind, outcome: MessageOutcome },
+    TurnDurationMs { provider: ProviderKind, value: u32 },
+    ProviderUsed { provider: ProviderKind },
+    Activation { step: ActivationStep },
+    CliCombo { combo: CliCombo },
+    Updater { step: UpdaterStep },
     Language { locale: Language },
     Feature { feature: Feature },
     Error { error: ErrorKind },
@@ -161,12 +261,22 @@ impl Event {
             Self::Model { model } => ("models", model.key(), 1),
             Self::Message {} => ("messages", "total", 1),
             Self::MessageOutcome { outcome } => ("messages", outcome.key(), 1),
+            Self::ProviderOutcome { provider, outcome } => {
+                let key = ProviderOutcomeKey::from_parts(provider, outcome)?;
+                ("provider_outcomes", key.key(), 1)
+            }
+            Self::TurnDurationMs { provider, value } if i64::from(value) <= MAX_TURN_DURATION_MS => {
+                ("turn_duration_ms", provider.key(), i64::from(value))
+            }
+            Self::Updater { step } => ("updater", step.key(), 1),
             Self::Language { locale } => ("language", locale.key(), 1),
             Self::Feature { feature } => ("features", feature.key(), 1),
             Self::Error { error } => ("errors", error.key(), 1),
             Self::FailedOperation { operation } => ("failed_operations", operation.key(), 1),
             Self::RamMib { component, value } if value <= 1_048_576 => ("ram_mib", component.key(), value.into()),
             Self::CpuPercent { component, value } if value <= 100 => ("cpu_percent", component.key(), value.into()),
+            // `Activation`, `CliCombo` y `ProviderUsed` tienen deduplicación local en `Store`.
+            Self::Activation { .. } | Self::CliCombo { .. } | Self::ProviderUsed { .. } => return None,
             _ => return None,
         })
     }
@@ -195,6 +305,7 @@ pub enum Automatic { Inactive, Active, Objected }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Snapshot {
     consent: Consent,
+    renewal: bool,
     notice: Notice,
     automatic: Automatic,
     unreachable: bool,
@@ -205,6 +316,7 @@ struct Snapshot {
 impl Snapshot {
     const UNAVAILABLE: Self = Self {
         consent: Consent::Unavailable,
+        renewal: false,
         notice: Notice::NotApplicable,
         automatic: Automatic::Inactive,
         unreachable: false,
@@ -226,6 +338,10 @@ pub struct TelemetryStatus {
     automatic_metrics: Vec<&'static str>,
     consent_metrics: Vec<&'static str>,
     notice_revision: i64,
+    /// Versión de la política a la que se refiere la decisión.
+    consent_version: &'static str,
+    /// Pendiente porque la aceptación guardada es de otra versión de la política.
+    consent_renewal: bool,
     excluded: bool,
     excluded_by_setting: bool,
     excluded_by_env: bool,
@@ -247,9 +363,11 @@ struct WireEvent {
     metric: String,
     key: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    provider: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     value: Option<i64>,
     #[serde(default, rename = "counts", skip_serializing_if = "Option::is_none")]
-    histogram: Option<[i64;9]>,
+    histogram: Option<[i64; 9]>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -258,6 +376,10 @@ struct Batch {
     /// UUID v4 aleatorio de este lote: solo deduplica sus reintentos. No identifica instalaciones.
     batch_id: String,
     version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    channel: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    platform: Option<String>,
     scope: Scope,
     events: Vec<WireEvent>,
 }
@@ -291,10 +413,17 @@ fn allowed(metric: &str, key: &str) -> bool {
     match metric {
         "opens" | "new_installations" | "session_seconds" | "startup_ms" => key == "total",
         "messages" => MessageOutcome::accepts(key),
+        "provider_outcomes" => ProviderOutcomeKey::accepts(key),
+        "turn_duration_ms" => ProviderKind::accepts(key),
         "active_installations" => matches!(key, "day" | "month"),
         "unexpected_closes" => key == "unclean",
         "models" => Model::accepts(key),
         "features" => Feature::accepts(key),
+        "activation" => ActivationStep::accepts(key),
+        "install_age_bucket" => InstallAgeBucket::accepts(key),
+        "cli_combo" => CliCombo::accepts(key),
+        "multi_agent" => MultiAgentDay::accepts(key),
+        "updater" => UpdaterStep::accepts(key),
         "language" => Language::accepts(key),
         "errors" => ErrorKind::accepts(key),
         "failed_operations" => Operation::accepts(key),
@@ -303,17 +432,21 @@ fn allowed(metric: &str, key: &str) -> bool {
     }
 }
 /// Intervalos cerrados de las medidas. Ninguna medida se envía como valor exacto ni como suma.
-fn histogram_edges(metric: &str) -> Option<&'static [i64;8]> {
+fn histogram_edges(metric: &str) -> Option<&'static [i64; 8]> {
     match metric {
-        "session_seconds" => Some(&[60,300,900,1800,3600,7200,14400,28800]),
-        "startup_ms" => Some(&[250,500,1000,2000,4000,8000,16000,32000]),
-        "ram_mib" => Some(&[32,64,128,256,512,1024,2048,4096]),
-        "cpu_percent" => Some(&[1,5,10,20,35,50,75,90]),
+        "session_seconds" => Some(&[60, 300, 900, 1800, 3600, 7200, 14400, 28800]),
+        "startup_ms" => Some(&[250, 500, 1000, 2000, 4000, 8000, 16000, 32000]),
+        "turn_duration_ms" => Some(&[1000, 3000, 8000, 15000, 30000, 60000, 120000, 300000]),
+        "ram_mib" => Some(&[32, 64, 128, 256, 512, 1024, 2048, 4096]),
+        "cpu_percent" => Some(&[1, 5, 10, 20, 35, 50, 75, 90]),
         _ => None,
     }
 }
 fn valid_event(event: &WireEvent) -> bool {
     if !valid_day(&event.day) || !allowed(&event.metric, &event.key) { return false; }
+    if let Some(p) = event.provider.as_deref() {
+        if !ProviderKind::accepts(p) { return false; }
+    }
     match (histogram_edges(&event.metric), event.value, event.histogram) {
         (None, Some(value), None) => (1..=MAX_VALUE).contains(&value),
         (Some(_), None, Some(counts)) => counts.iter().all(|&n| (0..=MAX_SAMPLES).contains(&n))
@@ -323,13 +456,18 @@ fn valid_event(event: &WireEvent) -> bool {
 }
 impl Batch {
     fn valid(&self) -> bool {
-        self.schema == SCHEMA && (ACCEPTED_VERSIONS.contains(&self.version.as_str()) || self.version == VERSION)
+        let valid_channel = self.channel.as_deref().is_none_or(|c| matches!(c, "release" | "dev"));
+        let valid_platform = self.platform.as_deref().is_none_or(|p| {
+            matches!(p, "win-x64" | "macos-arm64" | "macos-x64" | "linux-appimage" | "linux-deb")
+        });
+        self.schema == SCHEMA && valid_version(&self.version)
+            && valid_channel && valid_platform
             && is_uuid(&self.batch_id) && !self.events.is_empty()
             && self.events.len() <= MAX_BATCH && self.events.iter().all(valid_event)
             && (self.scope == Scope::Optional || self.events.iter().all(|e| AUTOMATIC_ELIGIBLE.contains(&e.metric.as_str())))
-            && self.events.iter().enumerate().all(|(index,event)| !self.events[..index].iter()
-                .any(|other| (event.day.as_str(),event.metric.as_str(),event.key.as_str())
-                    == (other.day.as_str(),other.metric.as_str(),other.key.as_str())))
+            && self.events.iter().enumerate().all(|(index, event)| !self.events[..index].iter()
+                .any(|other| (event.day.as_str(), event.metric.as_str(), event.key.as_str())
+                    == (other.day.as_str(), other.metric.as_str(), other.key.as_str())))
     }
 }
 
@@ -369,11 +507,15 @@ impl Store {
             -- heredadas del formato v1: siempre NULL/0 desde el esquema 2.
             CREATE TABLE IF NOT EXISTS consent (singleton INTEGER PRIMARY KEY CHECK(singleton=1),
               enabled INTEGER NOT NULL, installation_id TEXT, session_day TEXT, session_hour INTEGER,
-              session_seconds INTEGER NOT NULL DEFAULT 0);
+              session_seconds INTEGER NOT NULL DEFAULT 0, consent_version TEXT);
             -- Régimen automático: revisión del aviso mostrado (información, no consentimiento) y oposición.
             CREATE TABLE IF NOT EXISTS automatic (singleton INTEGER PRIMARY KEY CHECK(singleton=1),
               notice_revision INTEGER NOT NULL, objected INTEGER NOT NULL CHECK(objected IN (0,1)),
               installation_id TEXT, id_day TEXT);")?;
+        // Sin versión guardada, la decisión es de la política 2.3 o anterior.
+        if !Self::has_column(&tx, "consent", "consent_version")? {
+            tx.execute_batch("ALTER TABLE consent ADD COLUMN consent_version TEXT;")?;
+        }
         if schema < 2 {
             // Formato v1: la cola y el lote pendiente llevaban el identificador de instalación y horas.
             // Se eliminan sin enviarse. Un rechazo previo se conserva; una aceptación previa no se reutiliza
@@ -408,10 +550,33 @@ impl Store {
             -- Un lote inmutable pendiente por categoría, con su día de creación para caducarlo.
             CREATE TABLE IF NOT EXISTS outbox (scope TEXT PRIMARY KEY CHECK(scope IN ('automatic','optional')),
               body TEXT NOT NULL, created_day TEXT NOT NULL);
-            -- Memoria local de lo ya aportado: último día y mes contados como activos y si ya se contó la
-            -- instalación nueva. Nunca sale del equipo.
+            -- Memoria local de lo ya aportado: último día y mes contados como activos, fecha local del
+            -- primer arranque (solo para calcular install_age_bucket localmente; nunca sale del equipo),
+            -- hitos de activación ya contados, último día de cli_combo, proveedores usados hoy y momento del
+            -- último envío del día en curso (solo para espaciarlos; nunca sale del equipo).
             CREATE TABLE IF NOT EXISTS activity (singleton INTEGER PRIMARY KEY CHECK(singleton=1),
-              last_day TEXT, last_month TEXT, installed INTEGER NOT NULL DEFAULT 0 CHECK(installed IN (0,1)));")?;
+              last_day TEXT, last_month TEXT, installed INTEGER NOT NULL DEFAULT 0 CHECK(installed IN (0,1)),
+              first_seen_day TEXT, milestones TEXT NOT NULL DEFAULT '',
+              providers_day TEXT, providers_used TEXT NOT NULL DEFAULT '',
+              cli_combo_day TEXT, live_sent_at INTEGER);")?;
+        // Migración aditiva v3 -> v4 en perfiles ya existentes.
+        for (col, ddl) in [
+            ("first_seen_day", "ALTER TABLE activity ADD COLUMN first_seen_day TEXT;"),
+            ("milestones", "ALTER TABLE activity ADD COLUMN milestones TEXT NOT NULL DEFAULT '';"),
+            ("providers_day", "ALTER TABLE activity ADD COLUMN providers_day TEXT;"),
+            ("providers_used", "ALTER TABLE activity ADD COLUMN providers_used TEXT NOT NULL DEFAULT '';"),
+            ("cli_combo_day", "ALTER TABLE activity ADD COLUMN cli_combo_day TEXT;"),
+            ("live_sent_at", "ALTER TABLE activity ADD COLUMN live_sent_at INTEGER;"),
+        ] {
+            if !Self::has_column(&tx, "activity", col)? {
+                tx.execute_batch(ddl)?;
+            }
+        }
+        // Un perfil que ya aportaba antes de v4 no es una instalación nueva: su antigüedad parte de la
+        // creación de este archivo local (o de su último día activo) y no entra en el embudo de activación.
+        let created = std::fs::metadata(path).and_then(|m| m.created()).ok().map(day_of);
+        tx.execute("UPDATE activity SET first_seen_day=MIN(COALESCE(?1,last_day,?2),COALESCE(last_day,?2)), milestones=?3
+            WHERE first_seen_day IS NULL", params![created, utc_day(0), ActivationStep::ALL.map(|s| s.key()).join(",")])?;
         let [before, after] = LEGACY_V2_VERSIONS;
         if migrate_aggregates {
             tx.execute("INSERT INTO aggregates(day,metric,key,version,value,h0,h1,h2,h3,h4,h5,h6,h7,h8)
@@ -431,6 +596,16 @@ impl Store {
         let page_size:i64=db.query_row("PRAGMA page_size",[],|r|r.get(0))?;
         ensure!(pages.saturating_mul(page_size)<=32*1024*1024,"cola fuera del límite");
         Ok(Self(db, automatic))
+    }
+    fn has_column(db: &Connection, table: &str, column: &str) -> Result<bool> {
+        Ok(db.query_row("SELECT COUNT(*) > 0 FROM pragma_table_info(?1) WHERE name=?2", [table, column], |r| r.get(0))?)
+    }
+    fn live_sent_at(&self) -> Option<i64> {
+        self.0.query_row("SELECT live_sent_at FROM activity WHERE singleton=1", [], |r| r.get(0)).optional().ok().flatten().flatten()
+    }
+    fn mark_live_sent(&self, at: i64) {
+        // Sin fila todavía no hay sesión ni nada que enviar.
+        let _ = self.0.execute("UPDATE activity SET live_sent_at=?1 WHERE singleton=1", [at]);
     }
     fn needs_version(db: &Connection, table: &str) -> Result<bool> {
         Ok(db.query_row("SELECT COUNT(*) > 0 AND COUNT(CASE WHEN name='version' THEN 1 END)=0
@@ -532,8 +707,28 @@ impl Store {
         if active.contains(metric) { Self::add_at(db, day, metric, key, value) } else { Ok(()) }
     }
     fn status(&self) -> Result<Consent> {
-        let row: Option<bool> = self.0.query_row("SELECT enabled FROM consent WHERE singleton=1", [], |r| r.get(0)).optional()?;
-        Ok(match row { None => Consent::Pending, Some(false) => Consent::Disabled, Some(true) => Consent::Enabled })
+        Ok(match self.consent_row()? {
+            Some((false, _)) => Consent::Disabled,
+            Some((true, true)) => Consent::Enabled,
+            None | Some((true, false)) => Consent::Pending,
+        })
+    }
+    /// (aceptado, de la versión vigente de la política).
+    fn consent_row(&self) -> Result<Option<(bool, bool)>> {
+        Ok(self.0.query_row("SELECT enabled, consent_version IS ?1 FROM consent WHERE singleton=1", [CONSENT_VERSION],
+            |r| Ok((r.get(0)?, r.get(1)?))).optional()?)
+    }
+    /// Hay una aceptación, pero de otra versión de la política: no ampara nada hasta renovarla.
+    fn needs_renewal(&self) -> Result<bool> { Ok(self.consent_row()? == Some((true, false))) }
+    /// Borra sin enviar lo reunido con la aceptación de otra versión. La decisión anterior se conserva para
+    /// poder explicar el cambio al volver a preguntar.
+    fn clear_outdated(&mut self) -> Result<()> {
+        let keep_session = self.automatic_active()?;
+        let optional = self.optional_metrics();
+        let tx = self.0.transaction()?;
+        Self::clear_scope(&tx, Scope::Optional, optional, keep_session)?;
+        tx.commit()?;
+        Ok(())
     }
     /// Decisión sobre las estadísticas opcionales. Retirarla borra sus agregados y su lote pendiente; las
     /// automáticas, si siguen activas, no se tocan.
@@ -545,7 +740,7 @@ impl Store {
         let tx = self.0.transaction()?;
         if !enabled { Self::clear_scope(&tx, Scope::Optional, optional, automatic)?; }
         tx.execute("DELETE FROM consent", [])?;
-        tx.execute("INSERT INTO consent(singleton,enabled) VALUES(1,?1)", params![enabled])?;
+        tx.execute("INSERT INTO consent(singleton,enabled,consent_version) VALUES(1,?1,?2)", params![enabled, CONSENT_VERSION])?;
         tx.commit()?;
         Ok(())
     }
@@ -554,14 +749,21 @@ impl Store {
     }
     fn add_versioned(db: &Connection, day: &str, metric: &str, key: &str, value: i64, version: &str) -> Result<()> {
         let histogram = histogram_edges(metric).map(|edges| {
-            let mut bins = [0;9];
+            let mut bins = [0; 9];
             bins[edges.iter().position(|&edge| value <= edge).unwrap_or(8)] = 1;
             bins
         });
-        let event = WireEvent { day: day.into(), metric: metric.into(), key: key.into(),
-            value: histogram.is_none().then_some(value), histogram };
+        let provider = if metric == "models" { Model::provider_for_key(key).map(str::to_owned) } else { None };
+        let event = WireEvent {
+            day: day.into(),
+            metric: metric.into(),
+            key: key.into(),
+            provider,
+            value: histogram.is_none().then_some(value),
+            histogram,
+        };
         ensure!(valid_event(&event), "métrica fuera de contrato");
-        let (value, h) = (if histogram.is_some() { 0 } else { value }, histogram.unwrap_or([0;9]));
+        let (value, h) = (if histogram.is_some() { 0 } else { value }, histogram.unwrap_or([0; 9]));
         // La clave compuesta limita la cardinalidad a 82 días por categoría y versión. Si se llega al límite de un
         // acumulador se descarta la nueva observación.
         db.execute("INSERT INTO aggregates(day,metric,key,version,value,h0,h1,h2,h3,h4,h5,h6,h7,h8)
@@ -570,20 +772,54 @@ impl Store {
             h0=h0+excluded.h0,h1=h1+excluded.h1,h2=h2+excluded.h2,h3=h3+excluded.h3,h4=h4+excluded.h4,
             h5=h5+excluded.h5,h6=h6+excluded.h6,h7=h7+excluded.h7,h8=h8+excluded.h8
             WHERE value+excluded.value<=?15 AND h0+h1+h2+h3+h4+h5+h6+h7+h8+1<=?16",
-            params![day,metric,key,version,value,h[0],h[1],h[2],h[3],h[4],h[5],h[6],h[7],h[8],MAX_VALUE,MAX_SAMPLES])?;
+            params![day, metric, key, version, value, h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7], h[8], MAX_VALUE, MAX_SAMPLES])?;
         Ok(())
     }
+    /// Días entre dos fechas `YYYY-MM-DD` (algoritmo civil de Howard Hinnant).
+    fn days_from_civil(day: &str) -> Option<i64> {
+        let mut parts = day.split('-');
+        let y: i64 = parts.next()?.parse().ok()?;
+        let m: i64 = parts.next()?.parse().ok()?;
+        let d: i64 = parts.next()?.parse().ok()?;
+        if parts.next().is_some() { return None; }
+        let y = y - i64::from(m <= 2);
+        let era = y.div_euclid(400);
+        let yoe = y - era * 400;
+        let mp = m + if m > 2 { -3 } else { 9 };
+        let doy = (153 * mp + 2) / 5 + d - 1;
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+        Some(era * 146097 + doe - 719468)
+    }
+    fn install_age_bucket_for(first_seen: &str, today: &str) -> InstallAgeBucket {
+        let delta = Self::days_from_civil(today)
+            .zip(Self::days_from_civil(first_seen))
+            .map(|(t, f)| (t - f).max(0))
+            .unwrap_or(0);
+        match delta {
+            0 => InstallAgeBucket::Day0,
+            1..=3 => InstallAgeBucket::Day1To3,
+            4..=7 => InstallAgeBucket::Day4To7,
+            8..=30 => InstallAgeBucket::Day8To30,
+            _ => InstallAgeBucket::Day30Plus,
+        }
+    }
     /// Contribución limitada por periodo: como máximo 1 instalación activa por día UTC y 1 por mes natural,
-    /// y 1 instalación nueva por perfil. Solo se recuerda localmente lo ya aportado.
+    /// 1 instalación nueva por perfil y 1 tramo de antigüedad (`install_age_bucket`) por día activo.
+    /// La fecha local del primer arranque (`first_seen_day`) nunca sale del equipo.
     fn mark_active(db: &Connection, active: Metrics, today: &str) -> Result<()> {
-        let row: Option<(Option<String>, Option<String>, bool)> = db.query_row(
-            "SELECT last_day,last_month,installed FROM activity WHERE singleton=1", [],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?;
-        let (mut last_day, mut last_month, mut installed) = row.unwrap_or_default();
+        let row: Option<(Option<String>, Option<String>, bool, Option<String>)> = db.query_row(
+            "SELECT last_day,last_month,installed,first_seen_day FROM activity WHERE singleton=1", [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).optional()?;
+        let (mut last_day, mut last_month, mut installed, mut first_seen) = row.unwrap_or_default();
         let month = &today[..7];
-        let before = (last_day.clone(), last_month.clone(), installed);
+        let before = (last_day.clone(), last_month.clone(), installed, first_seen.clone());
+        let first_day_for_age = first_seen.clone().unwrap_or_else(|| today.to_owned());
+        if first_seen.is_none() {
+            first_seen = Some(first_day_for_age.clone());
+        }
+        let new_day = last_day.as_deref() != Some(today);
         if active.contains("active_installations") {
-            if last_day.as_deref() != Some(today) {
+            if new_day {
                 Self::add_at(db, today, "active_installations", "day", 1)?;
                 last_day = Some(today.into());
             }
@@ -592,23 +828,115 @@ impl Store {
                 last_month = Some(month.into());
             }
         }
+        if new_day && active.contains("install_age_bucket") {
+            let bucket = Self::install_age_bucket_for(&first_day_for_age, today);
+            Self::add_at(db, today, "install_age_bucket", bucket.key(), 1)?;
+            if last_day.as_deref() != Some(today) {
+                last_day = Some(today.into());
+            }
+        }
         if active.contains("new_installations") && !installed {
             Self::add_at(db, today, "new_installations", "total", 1)?;
             installed = true;
         }
-        if before != (last_day.clone(), last_month.clone(), installed) {
-            db.execute("INSERT INTO activity(singleton,last_day,last_month,installed) VALUES(1,?1,?2,?3)
+        if before != (last_day.clone(), last_month.clone(), installed, first_seen.clone()) {
+            db.execute("INSERT INTO activity(singleton,last_day,last_month,installed,first_seen_day) VALUES(1,?1,?2,?3,?4)
                 ON CONFLICT(singleton) DO UPDATE SET last_day=excluded.last_day,last_month=excluded.last_month,
-                installed=excluded.installed", params![last_day, last_month, installed])?;
+                installed=excluded.installed,first_seen_day=COALESCE(activity.first_seen_day,excluded.first_seen_day)",
+                params![last_day, last_month, installed, first_seen])?;
         }
+        Ok(())
+    }
+    /// Registra cada hito del embudo de activación como máximo una vez por perfil (memoria solo local).
+    /// Un hito implica los anteriores: quien envía un turno tiene una CLI y un proyecto, aunque se detectaran
+    /// antes de aceptar las estadísticas. Así ningún paso supera al previo.
+    fn record_activation_once(db: &Connection, active: Metrics, day: &str, step: ActivationStep) -> Result<()> {
+        if !active.contains("activation") { return Ok(()); }
+        let raw: String = db.query_row("SELECT milestones FROM activity WHERE singleton=1", [], |r| r.get(0))
+            .optional()?.unwrap_or_default();
+        let mut reached: Vec<&str> = raw.split(',').filter(|s| !s.is_empty()).collect();
+        let before = reached.len();
+        for implied in ActivationStep::ALL {
+            if !reached.contains(&implied.key()) {
+                Self::add_at(db, day, "activation", implied.key(), 1)?;
+                reached.push(implied.key());
+            }
+            if implied.key() == step.key() { break; }
+        }
+        if reached.len() == before { return Ok(()); }
+        db.execute("INSERT INTO activity(singleton,milestones,first_seen_day) VALUES(1,?1,?2)
+            ON CONFLICT(singleton) DO UPDATE SET milestones=excluded.milestones,
+            first_seen_day=COALESCE(activity.first_seen_day,excluded.first_seen_day)",
+            params![reached.join(","), day])?;
+        Ok(())
+    }
+    /// Registra la combinación de CLIs instalados como máximo una vez por día UTC.
+    fn record_cli_combo_daily(db: &Connection, active: Metrics, day: &str, combo: CliCombo) -> Result<()> {
+        if !active.contains("cli_combo") { return Ok(()); }
+        let last: Option<String> = db.query_row("SELECT cli_combo_day FROM activity WHERE singleton=1", [], |r| r.get(0))
+            .optional()?.flatten();
+        if last.as_deref() == Some(day) { return Ok(()); }
+        Self::add_at(db, day, "cli_combo", combo.key(), 1)?;
+        db.execute("INSERT INTO activity(singleton,cli_combo_day,first_seen_day) VALUES(1,?1,?1)
+            ON CONFLICT(singleton) DO UPDATE SET cli_combo_day=excluded.cli_combo_day,
+            first_seen_day=COALESCE(activity.first_seen_day,excluded.first_seen_day)", [day])?;
+        Ok(())
+    }
+    /// Registra uso diario de proveedores (1 único vs >1 proveedor distinto en el mismo día UTC).
+    fn record_provider_used_daily(db: &Connection, active: Metrics, day: &str, provider: ProviderKind) -> Result<()> {
+        if !active.contains("multi_agent") { return Ok(()); }
+        let row: Option<(Option<String>, String)> = db.query_row(
+            "SELECT providers_day,providers_used FROM activity WHERE singleton=1", [],
+            |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+        let (stored_day, stored_used) = row.unwrap_or_default();
+        let mut used: Vec<&str> = if stored_day.as_deref() == Some(day) {
+            stored_used.split(',').filter(|s| !s.is_empty()).collect()
+        } else {
+            Vec::new()
+        };
+        let pkey = provider.key();
+        if used.contains(&pkey) { return Ok(()); }
+        // El primer proveedor del día cuenta el día; el segundo lo marca además como multi-agente.
+        let prev_len = used.len();
+        used.push(pkey);
+        if prev_len == 0 {
+            Self::add_at(db, day, "multi_agent", MultiAgentDay::SingleProviderDay.key(), 1)?;
+        } else if prev_len == 1 {
+            Self::add_at(db, day, "multi_agent", MultiAgentDay::MultiProviderDay.key(), 1)?;
+        }
+        let joined = used.join(",");
+        db.execute("INSERT INTO activity(singleton,providers_day,providers_used,first_seen_day) VALUES(1,?1,?2,?1)
+            ON CONFLICT(singleton) DO UPDATE SET providers_day=excluded.providers_day,providers_used=excluded.providers_used,
+            first_seen_day=COALESCE(activity.first_seen_day,excluded.first_seen_day)", params![day, joined])?;
         Ok(())
     }
     fn prune_aggregates(db: &Connection) -> Result<()> {
         // Incluso con cambios arbitrarios del reloj, la cola mantiene una cota absoluta.
-        let [v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24, v25, v26, v27, v28, v29, v30, v31, v32] = ACCEPTED_VERSIONS;
-        db.execute("DELETE FROM aggregates WHERE day<?1 OR day>?2 OR version NOT IN (?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24)",
-            params![utc_day(1-LIVE_DAYS), utc_day(0), v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24, v25, v26, v27, v28, v29, v30, v31, v32, VERSION])?;
+        db.execute("DELETE FROM aggregates WHERE day<?1 OR day>?2", params![utc_day(1-LIVE_DAYS), utc_day(0)])?;
+        let versions: Vec<String> = {
+            let mut stmt = db.prepare("SELECT DISTINCT version FROM aggregates")?;
+            let rows = stmt.query_map([], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+            rows
+        };
+        for version in versions {
+            if !valid_version(&version) {
+                db.execute("DELETE FROM aggregates WHERE version=?1", [version])?;
+            }
+        }
         Ok(())
+    }
+    fn record_single_event(db: &Connection, active: Metrics, day: &str, event: Event) -> Result<()> {
+        match event {
+            Event::Activation { step } => Self::record_activation_once(db, active, day, step),
+            Event::CliCombo { combo } => Self::record_cli_combo_daily(db, active, day, combo),
+            Event::ProviderUsed { provider } => Self::record_provider_used_daily(db, active, day, provider),
+            other => {
+                if let Some((metric, key, value)) = other.metric() {
+                    Self::add_gated(db, active, day, metric, key, value)?;
+                }
+                Ok(())
+            }
+        }
     }
     #[cfg_attr(not(test), allow(dead_code))]
     fn record_batch(&mut self, events: &[Event]) -> Result<()> {
@@ -619,10 +947,8 @@ impl Store {
         ensure!(valid_day(day), "día fuera de la ventana");
         let active = self.active()?;
         let tx = self.0.transaction()?;
-        for event in events {
-            if let Some((metric, key, value)) = event.metric() {
-                Self::add_gated(&tx, active, day, metric, key, value)?;
-            }
+        for &event in events {
+            Self::record_single_event(&tx, active, day, event)?;
         }
         Self::prune_aggregates(&tx)?;
         tx.commit()?;
@@ -633,9 +959,7 @@ impl Store {
         let tx = self.0.transaction()?;
         for (day, event) in events {
             if !valid_day(day) { continue; }
-            if let Some((metric, key, value)) = event.metric() {
-                Self::add_gated(&tx, active, day, metric, key, value)?;
-            }
+            Self::record_single_event(&tx, active, day, *event)?;
         }
         Self::prune_aggregates(&tx)?;
         tx.commit()?;
@@ -665,19 +989,20 @@ impl Store {
         let tx = self.0.transaction()?;
         let prior: Option<(String, i64, String)> = tx.query_row("SELECT day,seconds,version FROM session WHERE singleton=1", [],
             |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?;
-        if let Some((day, seconds, version)) = prior.filter(|(d, _, v)| valid_day(d) && (ACCEPTED_VERSIONS.contains(&v.as_str()) || v == VERSION)) {
+        if let Some((day, seconds, version)) = prior.filter(|(d, _, v)| valid_day(d) && valid_version(v)) {
             if active.contains("unexpected_closes") {
-                Self::add_versioned(&tx,&day,"unexpected_closes","unclean",1,&version)?;
+                Self::add_versioned(&tx, &day, "unexpected_closes", "unclean", 1, &version)?;
             }
-            if active.contains("session_seconds") && (0..=7_776_000).contains(&seconds) {
-                Self::add_versioned(&tx,&day,"session_seconds","total",seconds,&version)?;
+            if active.contains("session_seconds") && (0..=MAX_SESSION_SECONDS).contains(&seconds) {
+                Self::add_versioned(&tx, &day, "session_seconds", "total", seconds, &version)?;
             }
         }
         Self::mark_active(&tx, active, &today)?;
-        Self::add_gated(&tx,active,&today,"opens","total",1)?;
-        Self::add_gated(&tx,active,&today,"language",locale.key(),1)?;
+        Self::record_activation_once(&tx, active, &today, ActivationStep::AppOpened)?;
+        Self::add_gated(&tx, active, &today, "opens", "total", 1)?;
+        Self::add_gated(&tx, active, &today, "language", locale.key(), 1)?;
         if let Some(ms) = startup_ms.filter(|ms| *ms <= 600_000) {
-            Self::add_gated(&tx,active,&today,"startup_ms","total",ms.into())?;
+            Self::add_gated(&tx, active, &today, "startup_ms", "total", ms.into())?;
         }
         tx.execute("INSERT INTO session(singleton,day,version,seconds) VALUES(1,?1,?2,0)
             ON CONFLICT(singleton) DO UPDATE SET day=excluded.day,version=excluded.version,seconds=0", params![today, VERSION])?;
@@ -685,10 +1010,10 @@ impl Store {
         tx.commit()?;
         Ok(())
     }
-    /// Punto de control periódico: segundos de la sesión y, si la sesión cruza la medianoche UTC, la
-    /// contribución de actividad del nuevo día.
+    /// Punto de control periódico: segundos activos de la sesión (acotados a 24 h) y, si cruza la
+    /// medianoche UTC, la contribución de actividad del nuevo día.
     fn heartbeat(&self, seconds: i64) -> Result<()> {
-        self.0.execute("UPDATE session SET seconds=?1 WHERE singleton=1", [seconds.clamp(0, 7_776_000)])?;
+        self.0.execute("UPDATE session SET seconds=?1 WHERE singleton=1", [seconds.clamp(0, MAX_SESSION_SECONDS)])?;
         Self::mark_active(&self.0, self.active()?, &utc_day(0))?;
         Ok(())
     }
@@ -697,9 +1022,9 @@ impl Store {
         let tx = self.0.transaction()?;
         if active.contains("session_seconds") {
             let prior: Option<(String, String)> = tx.query_row("SELECT day,version FROM session WHERE singleton=1", [],
-                |r| Ok((r.get(0)?,r.get(1)?))).optional()?;
-            if let Some((day, version)) = prior.filter(|(d, v)| valid_day(d) && (ACCEPTED_VERSIONS.contains(&v.as_str()) || v == VERSION)) {
-                Self::add_versioned(&tx,&day,"session_seconds","total",seconds.clamp(0,7_776_000),&version)?;
+                |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+            if let Some((day, version)) = prior.filter(|(d, v)| valid_day(d) && valid_version(v)) {
+                Self::add_versioned(&tx, &day, "session_seconds", "total", seconds.clamp(0, MAX_SESSION_SECONDS), &version)?;
             }
         }
         tx.execute("DELETE FROM session", [])?;
@@ -708,8 +1033,9 @@ impl Store {
         Ok(())
     }
     /// Siguiente lote que enviar: primero un lote pendiente (mismo UUID y mismo contenido en cada
-    /// reintento) y, si no hay, uno nuevo con los días ya cerrados de una categoría activa.
-    fn batch(&mut self) -> Result<Option<Batch>> { self.batch_until(&utc_day(-SEND_LAG_DAYS)) }
+    /// reintento) y, si no hay, uno nuevo de una categoría activa con los días hasta `cutoff`.
+    #[cfg(test)]
+    fn batch(&mut self) -> Result<Option<Batch>> { self.batch_until(&utc_day(0)) }
     fn batch_until(&mut self, cutoff: &str) -> Result<Option<Batch>> {
         self.prune()?;
         let active = self.active()?;
@@ -735,17 +1061,27 @@ impl Store {
                     let histogram = if measure {
                         Some([r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?,r.get(8)?,r.get(9)?,r.get(10)?,r.get(11)?,r.get(12)?])
                     } else { None };
-                    Ok(WireEvent { day:r.get(0)?, metric, key:r.get(2)?, value:(!measure).then_some(value), histogram })
+                    let key: String = r.get(2)?;
+                    let provider = if metric == "models" { Model::provider_for_key(&key).map(str::to_owned) } else { None };
+                    Ok(WireEvent { day: r.get(0)?, metric, key, provider, value: (!measure).then_some(value), histogram })
                 })?.collect::<rusqlite::Result<Vec<_>>>()?;
                 rows
             };
             for row in &rows {
                 tx.execute("DELETE FROM aggregates WHERE day=?1 AND metric=?2 AND key=?3 AND version=?4",
-                    params![row.day,row.metric,row.key,version])?;
+                    params![row.day, row.metric, row.key, version])?;
             }
             let events: Vec<_> = rows.into_iter().filter(valid_event).collect();
             if events.is_empty() { continue; }
-            let batch = Batch { schema: SCHEMA, batch_id: Uuid::new_v4().to_string(), version, scope, events };
+            let batch = Batch {
+                schema: SCHEMA,
+                batch_id: Uuid::new_v4().to_string(),
+                version,
+                channel: Some(current_channel().to_owned()),
+                platform: current_platform().map(str::to_owned),
+                scope,
+                events,
+            };
             ensure!(batch.valid(), "lote inválido");
             tx.execute("INSERT INTO outbox(scope,body,created_day) VALUES(?1,?2,?3)",
                 params![scope.key(), serde_json::to_string(&batch)?, utc_day(0)])?;
@@ -801,6 +1137,9 @@ pub struct Telemetry {
     generation: Arc<std::sync::atomic::AtomicU64>,
     consent_lock: Arc<tokio::sync::Mutex<()>>,
     policy: Policy,
+    /// Última combinación de CLIs detectada (solo en memoria). La detección del arranque llega antes que la
+    /// sesión de estadísticas, así que se registra al empezar esta y en cada tic (una vez por día UTC).
+    cli_combo: Arc<parking_lot::Mutex<Option<CliCombo>>>,
 }
 /// Métricas automáticas declaradas por la build firmada (vacío salvo base jurídica acreditada).
 fn automatic_config() -> Metrics { Metrics::parse_automatic(option_env!("STUDIO_TELEMETRY_AUTOMATIC")) }
@@ -988,8 +1327,17 @@ impl Telemetry {
         self.excluded_by_env || self.excluded_by_setting.load(Ordering::Acquire) || self.policy.excluded.load(Ordering::Acquire)
     }
     /// Hay algún régimen activo: no está excluido y tiene consentimiento otorgado o régimen automático vivo.
-    fn enabled(&self)->bool {
+    pub(crate) fn enabled(&self)->bool {
         self.available && !self.is_excluded() && (Consent::load(&self.status)==Consent::Enabled || self.policy.live.load(Ordering::Acquire))
+    }
+    pub fn set_cli_combo(&self, combo: CliCombo) {
+        *self.cli_combo.lock() = Some(combo);
+        self.record_cli_combo();
+    }
+    fn record_cli_combo(&self) {
+        let Some(combo) = *self.cli_combo.lock() else { return };
+        self.record(Event::CliCombo { combo });
+        if !matches!(combo, CliCombo::None) { self.record(Event::Activation { step: ActivationStep::CliDetected }); }
     }
     pub fn record(&self, event: Event) {
         if self.enabled() {
@@ -1002,6 +1350,7 @@ impl Telemetry {
     }
     async fn sample_owned(&self, app:&tauri::AppHandle) {
         if !self.enabled() {return}
+        self.record_cli_combo();
         let generation=self.generation.load(Ordering::Acquire);
         let valid=|| self.enabled() && self.generation.load(Ordering::Acquire)==generation;
         let mut events={
@@ -1032,6 +1381,8 @@ impl Telemetry {
             automatic_metrics: automatic.names(),
             consent_metrics: Metrics::ALL.without(automatic).names(),
             notice_revision: NOTICE_REVISION,
+            consent_version: CONSENT_VERSION,
+            consent_renewal: s.renewal,
             excluded,
             excluded_by_setting,
             excluded_by_env: self.excluded_by_env,
@@ -1138,9 +1489,45 @@ fn run_worker(path: PathBuf, transport: Option<(Url,Client)>, rx: mpsc::Receiver
     weak: mpsc::WeakSender<Command>, status: Arc<AtomicU8>, retry_interval:Duration) {
     run_worker_with(path, transport, rx, weak, status, retry_interval, Policy::default());
 }
+fn day_of(time: SystemTime) -> String {
+    civil_day(time.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as i64 / 86_400)
+}
 fn refresh_live(live: &AtomicBool, store: &Option<Store>) {
     live.store(store.as_ref().is_some_and(|s| s.automatic_active().unwrap_or(false)), Ordering::Release);
 }
+/// Reparte los envíos del día en curso: un lote por categoría activa cada `LIVE_INTERVAL`. El resto del
+/// tiempo solo salen días cerrados. El último envío se recuerda en el equipo: reabrir Duovra no lo adelanta.
+struct LiveSend { batches: u8, left: u8, interval: Duration }
+impl LiveSend {
+    fn new(batches: u8, interval: Duration) -> Self { Self { batches, left: 0, interval } }
+    fn cutoff(&mut self, store: &Store) -> String {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
+        // Un envío «futuro» indica que el reloj se ha atrasado: no bloquea el siguiente.
+        if store.live_sent_at().is_none_or(|sent| sent > now || now - sent >= self.interval.as_secs() as i64) {
+            store.mark_live_sent(now);
+            self.left = self.batches;
+        }
+        let live = self.left > 0;
+        self.left = self.left.saturating_sub(1);
+        utc_day(if live { 0 } else { -1 })
+    }
+}
+/// Duración activa de la sesión: suma como máximo un intervalo por tic. Tras una suspensión o hibernación
+/// el reloj salta horas de golpe y ese salto no cuenta como uso. El total se acota a 24 h.
+struct SessionClock {
+    active: Duration,
+    last: Instant,
+}
+impl SessionClock {
+    fn start() -> Self { Self { active: Duration::ZERO, last: Instant::now() } }
+    fn advance(&mut self) -> i64 { self.advance_to(Instant::now()) }
+    fn advance_to(&mut self, now: Instant) -> i64 {
+        self.active += now.saturating_duration_since(self.last).min(INTERVAL);
+        self.last = now;
+        (self.active.as_secs() as i64).min(MAX_SESSION_SECONDS)
+    }
+}
+
 fn run_worker_with(path: PathBuf, transport: Option<(Url,Client)>, mut rx: mpsc::Receiver<Command>,
     weak: mpsc::WeakSender<Command>, status: Arc<AtomicU8>, retry_interval:Duration, policy: Policy) {
     // Sin transporte no hay régimen automático: ni aviso informativo ni identificador.
@@ -1164,6 +1551,9 @@ fn run_worker_with(path: PathBuf, transport: Option<(Url,Client)>, mut rx: mpsc:
         } else if path.exists() {
             initial = Consent::Unavailable;
         }
+    }
+    if let Some(s) = store.as_mut() {
+        if s.needs_renewal().unwrap_or(false) && s.clear_outdated().is_err() { initial = Consent::Unavailable; }
     }
     if !automatic.is_empty() && initial != Consent::Unavailable {
         // Una oposición sin persistir o un rechazo previo del consentimiento se conservan como
@@ -1189,10 +1579,11 @@ fn run_worker_with(path: PathBuf, transport: Option<(Url,Client)>, mut rx: mpsc:
         refresh_live(&live, &store);
     }
     let collecting = || !is_excluded() && (Consent::load(&status) == Consent::Enabled || live.load(Ordering::Acquire));
-    let mut session: Option<Instant> = None;
+    let mut session: Option<SessionClock> = None;
     let mut sampler = BackendSampler::default();
     let mut failures = 0u32;
     let mut retry_after = Instant::now();
+    let mut live_send = LiveSend::new(if automatic.is_empty() { 1 } else { 2 }, LIVE_INTERVAL);
     let mut in_flight: Option<(String, tauri::async_runtime::JoinHandle<()>)> = None;
     let mut deferred = None;
     while let Some(command) = deferred.take().or_else(|| rx.blocking_recv()) {
@@ -1219,6 +1610,7 @@ fn run_worker_with(path: PathBuf, transport: Option<(Url,Client)>, mut rx: mpsc:
                 };
                 let _ = reply.send(Snapshot {
                     consent,
+                    renewal: consent == Consent::Pending && store.as_ref().is_some_and(|s| s.needs_renewal().unwrap_or(false)),
                     notice,
                     automatic: automatic_state,
                     unreachable: failures > 0,
@@ -1312,7 +1704,7 @@ fn run_worker_with(path: PathBuf, transport: Option<(Url,Client)>, mut rx: mpsc:
                     started=Some(false);
                   } else if let Some(store) = store.as_mut() {
                     if store.start_session(locale,startup).is_ok() {
-                        session = Some(Instant::now());
+                        session = Some(SessionClock::start());
                         sampler.sample(store);
                         started=Some(true);
                     } else {
@@ -1339,12 +1731,13 @@ fn run_worker_with(path: PathBuf, transport: Option<(Url,Client)>, mut rx: mpsc:
             }
             Command::Tick if collecting() && transport.is_some() => {
                 if let Some(store) = store.as_mut() {
-                    if let Some(start) = session {
-                        let _ = store.heartbeat(start.elapsed().as_secs().min(7_776_000) as i64);
+                    if let Some(clock) = session.as_mut() {
+                        let secs = clock.advance();
+                        let _ = store.heartbeat(secs);
                         sampler.sample(store);
                     }
                     if in_flight.is_none() && Instant::now() >= retry_after {
-                        if let Ok(Some(batch)) = store.batch() {
+                        if let Ok(Some(batch)) = store.batch_until(&live_send.cutoff(store)) {
                             let id = batch.batch_id.clone();
                             let done_id = id.clone();
                             let (endpoint,client) = transport.as_ref().unwrap();
@@ -1375,14 +1768,15 @@ fn run_worker_with(path: PathBuf, transport: Option<(Url,Client)>, mut rx: mpsc:
             }
             Command::Shutdown(reply) => {
                 if let Some((_, task)) = in_flight.take() { task.abort(); }
-                if let (Some(start),Some(store)) = (session.take(),store.as_mut()) {
+                if let (Some(mut clock), Some(store)) = (session.take(), store.as_mut()) {
                     sampler.sample(store);
-                    let _ = store.close_session(start.elapsed().as_secs().min(7_776_000) as i64);
+                    let secs = clock.advance();
+                    let _ = store.close_session(secs);
                 }
                 // El cierre no espera una conexión lenta ni elimina un lote sin acuse.
                 if collecting() && Instant::now() >= retry_after {
                     if let (Some(store),Some((endpoint,client))) = (store.as_mut(),transport.as_ref()) {
-                        if let Ok(Some(batch)) = store.batch() {
+                        if let Ok(Some(batch)) = store.batch_until(&live_send.cutoff(store)) {
                             let confirmed = tauri::async_runtime::block_on(async {
                                 tokio::time::timeout(Duration::from_secs(2),send_batch(client,endpoint.clone(),&batch))
                                     .await.unwrap_or(false)
@@ -1429,6 +1823,7 @@ pub async fn telemetry_set_excluded(app: tauri::AppHandle, state: State<'_, Tele
 pub async fn telemetry_ready(app:tauri::AppHandle,state: State<'_, Telemetry>, locale: Language, startup_ms: Option<u32>) -> Result<(),String> {
     let started=state.ready(locale,startup_ms).await.ok_or("Telemetría no disponible.")?;
     let sampler=state.inner().clone();
+    if started { crate::distribution::report_update_result(&app,&sampler); }
     if started && sampler.enabled() {tauri::async_runtime::spawn(async move {sampler.sample_owned(&app).await;});}
     Ok(())
 }
@@ -1684,17 +2079,17 @@ mod tests {
         for body in &bodies {
             let mut keys: Vec<_> = body.as_object().unwrap().keys().cloned().collect();
             keys.sort();
-            assert_eq!(keys,["batchId","events","schema","scope","version"],"ningún campo de instalación, usuario, sesión ni equipo");
+            assert_eq!(keys,["batchId","channel","events","platform","schema","scope","version"],"ningún campo de instalación, usuario, sesión ni equipo");
             for event in body["events"].as_array().unwrap() {
                 for key in event.as_object().unwrap().keys() {
-                    assert!(["day","metric","key","value","counts"].contains(&key.as_str()),"campo inesperado {key}");
+                    assert!(["day","metric","key","provider","value","counts"].contains(&key.as_str()),"campo inesperado {key}");
                 }
                 assert_eq!(event["day"].as_str().unwrap().len(),10,"solo el día UTC, sin hora");
             }
         }
         // Lo único común a dos lotes es lo que comparten todas las instalaciones de la misma versión.
-        let shared: Vec<_> = ["schema","version","scope"].iter().filter(|k| bodies[0][**k]==bodies[1][**k]).collect();
-        assert_eq!(shared.len(),3);
+        let shared: Vec<_> = ["schema","version","scope","channel","platform"].iter().filter(|k| bodies[0][**k]==bodies[1][**k]).collect();
+        assert_eq!(shared.len(),5);
         assert_eq!(count(&s,"SELECT count(*) FROM outbox"),0,"el acuse elimina el UUID del lote");
         let text = bodies.iter().map(|b| b.to_string()).collect::<String>();
         // Ninguna clave identificativa (los nombres de métrica `*_installations` son categorías, no claves).
@@ -1745,7 +2140,7 @@ mod tests {
         // Formas inválidas: valor en una medida, histograma en un contador, totales vacíos.
         let mut invalid = cpu.clone(); invalid.value = Some(15); assert!(!valid_event(&invalid));
         invalid = cpu.clone(); invalid.histogram = Some([0;9]); assert!(!valid_event(&invalid));
-        let counter = WireEvent{day:day.clone(),metric:"messages".into(),key:"total".into(),value:Some(1),histogram:Some([1,0,0,0,0,0,0,0,0])};
+        let counter = WireEvent{day:day.clone(),metric:"messages".into(),key:"total".into(),provider:None,value:Some(1),histogram:Some([1,0,0,0,0,0,0,0,0])};
         assert!(!valid_event(&counter));
         // El formato v1 (identificador de instalación y horas) ya no se acepta ni se genera.
         let v1 = format!(r#"{{"batchId":"{}","installationId":"{}","version":"{VERSION}","events":[]}}"#, Uuid::new_v4(), Uuid::new_v4());
@@ -1770,7 +2165,7 @@ mod tests {
         let mut s = store();
         s.set_consent(true).unwrap();
         let day = utc_day(-1);
-        let previous = ACCEPTED_VERSIONS[0];
+        let previous = "1.0.12";
         Store::add_versioned(&s.0, &day, "messages", "total", 2, previous).unwrap();
         Store::add_at(&s.0, &day, "messages", "total", 3).unwrap();
         Store::add_versioned(&s.0, &day, "messages", "total", 9, "0.0.0").unwrap();
@@ -1797,7 +2192,11 @@ mod tests {
         assert_eq!(batch.version, "1.0.13");
         assert!(batch.valid());
         assert_eq!(value(&batch, "messages", "total"), Some(4));
-        assert!(ACCEPTED_VERSIONS.contains(&VERSION));
+        assert!(valid_version(VERSION));
+        assert!(valid_version("1.0.33"));
+        assert!(valid_version("2.0.0"));
+        assert!(!valid_version("1.0.11"));
+        assert!(!valid_version("1.0.32-beta"));
     }
     #[test]
     fn la_actualizacion_conserva_lo_registrado_por_1_0_14() {
@@ -1830,7 +2229,11 @@ mod tests {
         assert_eq!(batch.version, "1.0.15");
         assert!(batch.valid());
         assert_eq!(value(&batch, "messages", "total"), Some(6));
-        assert!(ACCEPTED_VERSIONS.contains(&VERSION));
+        assert!(valid_version(VERSION));
+        assert!(valid_version("1.0.33"));
+        assert!(valid_version("2.0.0"));
+        assert!(!valid_version("1.0.11"));
+        assert!(!valid_version("1.0.32-beta"));
     }
     #[test]
     fn la_actualizacion_conserva_lo_registrado_por_1_0_17() {
@@ -1846,7 +2249,11 @@ mod tests {
         assert_eq!(batch.version, "1.0.17");
         assert!(batch.valid());
         assert_eq!(value(&batch, "messages", "total"), Some(5));
-        assert!(ACCEPTED_VERSIONS.contains(&VERSION));
+        assert!(valid_version(VERSION));
+        assert!(valid_version("1.0.33"));
+        assert!(valid_version("2.0.0"));
+        assert!(!valid_version("1.0.11"));
+        assert!(!valid_version("1.0.32-beta"));
     }
     #[test]
     fn v2_upgrade_keeps_consent_activity_and_the_original_outbox() {
@@ -1856,7 +2263,7 @@ mod tests {
             let mut s = Store::open(&path).unwrap();
             s.set_consent(true).unwrap();
             let day = utc_day(-1);
-            Store::add_versioned(&s.0, &day, "messages", "total", 2, ACCEPTED_VERSIONS[0]).unwrap();
+            Store::add_versioned(&s.0, &day, "messages", "total", 2, "1.0.12").unwrap();
             let batch = s.batch().unwrap().unwrap();
             restore_v2_tables(&s.0).unwrap();
             s.0.execute("INSERT INTO aggregates(day,metric,key,value) VALUES(?1,'messages','total',3)", [&day]).unwrap();
@@ -1924,7 +2331,7 @@ mod tests {
         let mut s = Store::open(&path).unwrap();
         s.set_consent(true).unwrap();
         restore_v2_tables(&s.0).unwrap();
-        s.0.execute("INSERT INTO activity VALUES(1,?1,?2,1)", params![today, &today[..7]]).unwrap();
+        s.0.execute("INSERT INTO activity(singleton,last_day,last_month,installed) VALUES(1,?1,?2,1)", params![today, &today[..7]]).unwrap();
         s.0.execute("INSERT INTO aggregates(day,metric,key,value) VALUES
             (?1,'active_installations','day',1),(?1,'active_installations','month',1),
             (?1,'new_installations','total',1)", [&today]).unwrap();
@@ -2107,16 +2514,137 @@ mod tests {
     }
     // ---- Régimen automático e informativo ----
     fn automatic_set() -> Metrics { Metrics::parse_automatic(Some("opens,new_installations,active_installations,messages,features")) }
+    #[test]
+    fn la_sesion_no_cuenta_la_suspension_y_no_supera_24_horas() {
+        let mut clock = SessionClock::start();
+        let t0 = clock.last;
+        assert_eq!(clock.advance_to(t0 + INTERVAL), 900);
+        // Ocho horas de hibernación entre dos tics cuentan, como máximo, un intervalo.
+        assert_eq!(clock.advance_to(t0 + INTERVAL + Duration::from_secs(8 * 3600)), 1800);
+        let mut now = clock.last;
+        for _ in 0..200 { now += INTERVAL; clock.advance_to(now); }
+        assert_eq!(clock.advance_to(now), MAX_SESSION_SECONDS);
+        let mut s = store();
+        s.set_consent(true).unwrap();
+        s.start_session(Language::Es, None).unwrap();
+        s.close_session(7_776_000).unwrap();
+        let batch = s.batch().unwrap().unwrap();
+        let session = batch.events.iter().find(|e| e.metric == "session_seconds").unwrap();
+        assert_eq!(session.histogram.unwrap(), [0,0,0,0,0,0,0,0,1]);
+    }
+    #[test]
+    fn el_embudo_es_monotono_y_cada_hito_cuenta_una_vez() {
+        let mut s = store();
+        s.set_consent(true).unwrap();
+        s.start_session(Language::Es, None).unwrap();
+        // Sin haber visto la detección ni el proyecto: el turno los implica.
+        let sent = Event::Activation { step: ActivationStep::FirstTurnSent };
+        s.record_batch(&[sent, sent, Event::Activation { step: ActivationStep::CliDetected }]).unwrap();
+        let batch = s.batch().unwrap().unwrap();
+        for key in ["app_opened", "cli_detected", "project_opened", "first_turn_sent"] {
+            assert_eq!(value(&batch, "activation", key), Some(1), "{key}");
+        }
+        assert_eq!(value(&batch, "activation", "first_turn_completed"), None);
+        assert_eq!(value(&batch, "install_age_bucket", "day_0"), Some(1));
+    }
+    #[test]
+    fn un_turno_cuadra_en_todas_las_metricas_y_el_dia_multiagente_cuenta_una_vez() {
+        let mut s = store();
+        s.set_consent(true).unwrap();
+        let turn = |provider, model, outcome| [Event::Message {}, Event::MessageOutcome { outcome }, Event::Model { model },
+            Event::ProviderOutcome { provider, outcome }, Event::ProviderUsed { provider }, Event::TurnDurationMs { provider, value: 4_000 }];
+        s.record_batch(&turn(ProviderKind::Claude, Model::ClaudeOther, MessageOutcome::Completed)).unwrap();
+        s.record_batch(&turn(ProviderKind::Codex, Model::CodexGpt6, MessageOutcome::Failed)).unwrap();
+        s.record_batch(&turn(ProviderKind::Google, Model::GoogleNeon, MessageOutcome::Cancelled)).unwrap();
+        s.record_batch(&[Event::CliCombo { combo: CliCombo::AllThree }, Event::CliCombo { combo: CliCombo::TwoAgents }]).unwrap();
+        let batch = s.batch().unwrap().unwrap();
+        let total = |metric: &str| batch.events.iter().filter(|e| e.metric == metric && e.key != "total").filter_map(|e| e.value).sum::<i64>();
+        assert_eq!(value(&batch, "messages", "total"), Some(3));
+        assert_eq!([total("messages"), total("models"), total("provider_outcomes")], [3, 3, 3]);
+        assert_eq!(value(&batch, "multi_agent", "single_provider_day"), Some(1));
+        assert_eq!(value(&batch, "multi_agent", "multi_provider_day"), Some(1));
+        assert_eq!((value(&batch, "cli_combo", "all_three"), value(&batch, "cli_combo", "two_agents")), (Some(1), None));
+        assert!(batch.events.iter().filter(|e| e.metric == "models").all(|e| e.provider.is_some()));
+        assert_eq!(batch.channel.as_deref(), Some(if cfg!(debug_assertions) { "dev" } else { "release" }));
+        assert_eq!(batch.platform.as_deref(), current_platform());
+    }
+    #[test]
+    fn un_perfil_anterior_no_cuenta_como_instalacion_nueva() {
+        let dir = std::env::temp_dir().join(format!("duovra-telemetry-age-{}", Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("telemetry.sqlite3");
+        {
+            // Perfil de 1.0.32: activo por última vez hace 12 días, sin las columnas de la v4.
+            let mut s = Store::open(&path).unwrap();
+            s.set_consent(true).unwrap();
+            s.0.execute_batch(&format!("DROP TABLE activity; CREATE TABLE activity (singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+                last_day TEXT, last_month TEXT, installed INTEGER NOT NULL DEFAULT 0);
+                INSERT INTO activity VALUES(1,'{0}','{1}',1); PRAGMA user_version=3;", utc_day(-12), &utc_day(-12)[..7])).unwrap();
+        }
+        let mut s = Store::open(&path).unwrap();
+        s.start_session(Language::Es, None).unwrap();
+        s.record_batch(&[Event::Activation { step: ActivationStep::FirstTurnCompleted }]).unwrap();
+        let batch = s.batch().unwrap().unwrap();
+        assert_eq!(value(&batch, "install_age_bucket", "day_8_30"), Some(1));
+        assert_eq!(value(&batch, "new_installations", "total"), None);
+        assert!(batch.events.iter().all(|e| e.metric != "activation"));
+        // La fecha del primer arranque no sale del equipo.
+        assert!(!serde_json::to_string(&batch).unwrap().contains(&utc_day(-12)));
+        drop(s);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn el_dia_en_curso_se_envia_una_vez_por_categoria_y_plazo() {
+        let mut s = store();
+        s.set_consent(true).unwrap(); s.start_session(Language::Es, None).unwrap();
+        let mut live = LiveSend::new(2, Duration::from_secs(3600));
+        let days: Vec<_> = (0..4).map(|_| live.cutoff(&s)).collect();
+        assert_eq!(days, [utc_day(0), utc_day(0), utc_day(-1), utc_day(-1)]);
+        live.interval = Duration::ZERO;
+        assert_eq!(live.cutoff(&s), utc_day(0), "vencido el plazo vuelve a incluir hoy");
+    }
+    #[test]
+    fn el_plazo_del_dia_en_curso_sobrevive_a_los_reinicios() {
+        let temp = TempDb::new();
+        let hour = Duration::from_secs(3600);
+        {
+            let mut s = Store::open(&temp.path()).unwrap();
+            s.set_consent(true).unwrap(); s.start_session(Language::Es, None).unwrap();
+            assert_eq!(LiveSend::new(1, hour).cutoff(&s), utc_day(0));
+        }
+        let s = Store::open(&temp.path()).unwrap();
+        assert_eq!(LiveSend::new(1, hour).cutoff(&s), utc_day(-1), "reabrir Duovra no adelanta el siguiente envío");
+        s.0.execute("UPDATE activity SET live_sent_at=live_sent_at-3601", []).unwrap();
+        assert_eq!(LiveSend::new(1, hour).cutoff(&s), utc_day(0));
+        s.0.execute("UPDATE activity SET live_sent_at=live_sent_at+86400", []).unwrap();
+        assert_eq!(LiveSend::new(1, hour).cutoff(&s), utc_day(0), "un reloj atrasado no bloquea los envíos");
+    }
     fn automatic_store() -> Store { Store::open_with(Path::new(":memory:"), automatic_set()).unwrap() }
     #[test]
     fn automatic_set_fails_closed_and_keeps_the_fifteen_metrics() {
-        // 14 métricas del cliente + descargas de GitHub (fuente externa).
-        assert_eq!(METRICS.len(), 14);
+        assert_eq!(METRICS.len(), 21);
         assert_eq!(Metrics::ALL.names(), METRICS.to_vec());
-        for m in METRICS { assert!(allowed(m, if m=="unexpected_closes" {"unclean"} else if m=="models" {"other"}
-            else if m=="features" {"chat"} else if m=="language" {"es"} else if m=="errors" {"internal"}
-            else if m=="active_installations" {"day"}
-            else if m=="failed_operations" {"other"} else if matches!(m,"ram_mib"|"cpu_percent") {"backend"} else {"total"}), "{m}"); }
+        for m in METRICS {
+            let sample_key = match m {
+                "unexpected_closes" => "unclean",
+                "models" => "other",
+                "features" => "chat",
+                "language" => "es",
+                "errors" => "cli_not_found",
+                "active_installations" => "day",
+                "failed_operations" => "other",
+                "ram_mib" | "cpu_percent" => "backend",
+                "provider_outcomes" => "claude_completed",
+                "turn_duration_ms" => "claude",
+                "activation" => "app_opened",
+                "install_age_bucket" => "day_0",
+                "cli_combo" => "none",
+                "multi_agent" => "single_provider_day",
+                "updater" => "update_available",
+                _ => "total",
+            };
+            assert!(allowed(m, sample_key), "{m}");
+        }
         assert!(Metrics::parse_automatic(None).is_empty());
         assert!(Metrics::parse_automatic(Some("  ")).is_empty());
         assert_eq!(Metrics::parse_automatic(Some("opens, features")).names(), vec!["opens","features"]);
@@ -2125,7 +2653,7 @@ mod tests {
         }
         for m in AUTOMATIC_ELIGIBLE { assert!(METRICS.contains(&m)); }
         assert_eq!(Metrics::ALL.without(Metrics::parse_automatic(Some(AUTOMATIC_ELIGIBLE.join(",").as_str()))).names(),
-            vec!["unexpected_closes","language","errors","failed_operations","ram_mib","cpu_percent"]);
+            vec!["unexpected_closes","updater","language","errors","failed_operations","ram_mib","cpu_percent"]);
     }
     #[test]
     fn informative_notice_is_never_recorded_as_consent() {
@@ -2227,7 +2755,7 @@ mod tests {
             assert_eq!((status.mode,status.notice,status.automatic,status.decision),(Mode::Hybrid,Notice::Pending,Automatic::Inactive,Consent::Pending));
             assert_eq!(status.service,Service::Configured);
             assert_eq!(status.automatic_metrics,vec!["opens","new_installations","active_installations","messages","features"]);
-            assert_eq!(status.consent_metrics.len(),9);
+            assert_eq!(status.consent_metrics.len(), 16);
             t.record(Event::Message{});
             assert_eq!(t.ready(Language::Es,Some(100)).await,None,"sin aviso no hay sesión");
             tokio::time::sleep(Duration::from_millis(240)).await;
@@ -2294,6 +2822,110 @@ mod tests {
             assert!(t.acknowledge_notice().await.is_err());
             t.shutdown().await;worker.join().unwrap();
             assert!(!temp.path().exists());
+        });
+    }
+    /// Perfil real de 1.0.32 (esquema 3, sin `consent_version`) con su decisión y datos en cola.
+    fn profile_1_0_32(path: &Path, enabled: bool) {
+        let mut s = Store::open(path).unwrap();
+        s.set_consent(true).unwrap();
+        s.start_session(Language::Es, None).unwrap();
+        s.batch().unwrap().unwrap();
+        s.record_batch(&[Event::Message{}]).unwrap();
+        if !enabled { s.set_consent(false).unwrap(); }
+        s.0.execute_batch(&format!("DROP TABLE consent;
+            CREATE TABLE consent (singleton INTEGER PRIMARY KEY CHECK(singleton=1), enabled INTEGER NOT NULL,
+              installation_id TEXT, session_day TEXT, session_hour INTEGER, session_seconds INTEGER NOT NULL DEFAULT 0);
+            INSERT INTO consent(singleton,enabled) VALUES(1,{}); PRAGMA user_version=3;", i64::from(enabled))).unwrap();
+    }
+    fn stored_consent(path: &Path) -> (bool, Option<String>) {
+        Connection::open(path).unwrap().query_row("SELECT enabled,consent_version FROM consent", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap()
+    }
+    async fn status_json(t: &Telemetry) -> serde_json::Value { serde_json::to_value(t.status().await).unwrap() }
+    #[test]
+    fn una_aceptacion_de_una_politica_anterior_vuelve_a_preguntar_sin_enviar_nada() {
+        tauri::async_runtime::block_on(async {
+            let fixture=Fixture::new(0);let temp=TempDb::new();
+            profile_1_0_32(&temp.path(), true);
+            let (t,worker)=test_worker(temp.path(),&fixture);
+            let status=status_json(&t).await;
+            assert_eq!((&status["decision"],&status["notice"]),(&"pending".into(),&"pending".into()));
+            assert_eq!((&status["consentVersion"],&status["consentRenewal"]),(&"2.4".into(),&true.into()));
+            assert_eq!((&status["pendingAggregates"],&status["pendingBatches"]),(&0.into(),&0.into()),"la cola de la política anterior se borra");
+            assert_ne!(t.ready(Language::Es,None).await,Some(true));
+            t.record(Event::Message{});
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            assert!(fixture.bodies.lock().is_empty(),"sin la nueva aceptación no sale nada");
+            t.shutdown().await;worker.join().unwrap();
+            // Cerrar sin decidir no cuenta como respuesta: se vuelve a preguntar en el siguiente arranque.
+            let (t,worker)=test_worker(temp.path(),&fixture);
+            assert_eq!(status_json(&t).await["consentRenewal"],true);
+            t.shutdown().await;worker.join().unwrap();
+        });
+    }
+    #[test]
+    fn renovar_el_consentimiento_guarda_la_version_y_no_vuelve_a_preguntar() {
+        tauri::async_runtime::block_on(async {
+            let fixture=Fixture::new(0);let temp=TempDb::new();
+            profile_1_0_32(&temp.path(), true);
+            let (t,worker)=test_worker(temp.path(),&fixture);
+            t.set_consent(true).await.unwrap();
+            let status=status_json(&t).await;
+            assert_eq!((&status["decision"],&status["consentRenewal"]),(&"enabled".into(),&false.into()));
+            assert_eq!(t.ready(Language::Es,None).await,Some(true));
+            fixture.wait_for(1).await;
+            t.shutdown().await;worker.join().unwrap();
+            assert_eq!(stored_consent(&temp.path()),(true,Some("2.4".into())));
+            let (t,worker)=test_worker(temp.path(),&fixture);
+            let status=status_json(&t).await;
+            assert_eq!((&status["decision"],&status["notice"]),(&"enabled".into(),&"shown".into()));
+            t.shutdown().await;worker.join().unwrap();
+        });
+    }
+    #[test]
+    fn rechazar_la_renovacion_se_conserva_y_no_envia_nada() {
+        tauri::async_runtime::block_on(async {
+            let fixture=Fixture::new(0);let temp=TempDb::new();
+            profile_1_0_32(&temp.path(), true);
+            let (t,worker)=test_worker(temp.path(),&fixture);
+            t.set_consent(false).await.unwrap();
+            t.shutdown().await;worker.join().unwrap();
+            assert_eq!(stored_consent(&temp.path()),(false,Some("2.4".into())));
+            let (t,worker)=test_worker(temp.path(),&fixture);
+            let status=status_json(&t).await;
+            assert_eq!((&status["decision"],&status["notice"],&status["consentRenewal"]),(&"disabled".into(),&"shown".into(),&false.into()));
+            t.record(Event::Message{});
+            tokio::time::sleep(Duration::from_millis(240)).await;
+            assert!(fixture.bodies.lock().is_empty());
+            t.shutdown().await;worker.join().unwrap();
+        });
+    }
+    #[test]
+    fn un_rechazo_anterior_no_se_vuelve_a_preguntar_y_un_perfil_nuevo_no_es_renovacion() {
+        tauri::async_runtime::block_on(async {
+            let fixture=Fixture::new(0);
+            let refused=TempDb::new();
+            profile_1_0_32(&refused.path(), false);
+            let (t,worker)=test_worker(refused.path(),&fixture);
+            let status=status_json(&t).await;
+            assert_eq!((&status["decision"],&status["notice"],&status["consentRenewal"]),(&"disabled".into(),&"shown".into(),&false.into()));
+            t.shutdown().await;worker.join().unwrap();
+            let fresh=TempDb::new();
+            let (t,worker)=test_worker(fresh.path(),&fixture);
+            let status=status_json(&t).await;
+            assert_eq!((&status["decision"],&status["notice"],&status["consentRenewal"]),(&"pending".into(),&"pending".into(),&false.into()));
+            t.shutdown().await;worker.join().unwrap();
+        });
+    }
+    #[test]
+    fn una_retirada_sin_confirmar_prevalece_sobre_la_renovacion() {
+        tauri::async_runtime::block_on(async {
+            let fixture=Fixture::new(0);let temp=TempDb::new();
+            profile_1_0_32(&temp.path(), true);
+            write_revocation_marker(&temp.path().with_extension("revoked")).unwrap();
+            let (t,worker)=test_worker(temp.path(),&fixture);
+            let status=status_json(&t).await;
+            assert_eq!((&status["decision"],&status["consentRenewal"]),(&"disabled".into(),&false.into()));
+            t.shutdown().await;worker.join().unwrap();
         });
     }
     #[test]
@@ -2430,5 +3062,62 @@ mod tests {
         assert_eq!(batch_cur.version, VERSION);
         assert!(batch_cur.valid());
         assert_eq!(batch_cur.events.len(), events.len());
+    }
+    #[test]
+    fn v3_enrichment_channel_platform_provider_age_bucket_funnel_and_session_cap() {
+        let mut s = store();
+        s.set_consent(true).unwrap();
+        let today = utc_day(0);
+        // Antigüedad local: se calcula en el equipo sin enviar jamás la fecha exacta.
+        assert_eq!(Store::install_age_bucket_for("2026-12-01", "2026-12-01").key(), "day_0");
+        assert_eq!(Store::install_age_bucket_for("2026-12-01", "2026-12-03").key(), "day_1_3");
+        assert_eq!(Store::install_age_bucket_for("2026-12-01", "2026-12-06").key(), "day_4_7");
+        assert_eq!(Store::install_age_bucket_for("2026-12-01", "2026-12-20").key(), "day_8_30");
+        assert_eq!(Store::install_age_bucket_for("2026-11-01", "2026-12-10").key(), "day_30_plus");
+
+        // Duración de sesión acotada a 24 h (86_400 s), nunca 2160 h.
+        s.start_session(Language::Es, Some(400)).unwrap();
+        s.heartbeat(9_999_999).unwrap();
+        assert_eq!(count(&s, "SELECT seconds FROM session"), MAX_SESSION_SECONDS);
+        s.close_session(9_999_999).unwrap();
+
+        // Hitos de activación (deduplicados una sola vez por perfil), cli_combo diario y multi-agente.
+        s.record_batch_on(&today, &[
+            Event::Activation { step: ActivationStep::AppOpened }, // ya contado en start_session
+            Event::Activation { step: ActivationStep::CliDetected },
+            Event::Activation { step: ActivationStep::CliDetected }, // repetido -> solo 1
+            Event::CliCombo { combo: CliCombo::TwoAgents },
+            Event::CliCombo { combo: CliCombo::AllThree }, // mismo día -> ignorado
+            Event::ProviderUsed { provider: ProviderKind::Claude },
+            Event::ProviderUsed { provider: ProviderKind::Claude }, // mismo proveedor -> no multi
+            Event::ProviderUsed { provider: ProviderKind::Codex }, // 2º proveedor -> multi_provider_day
+            Event::Model { model: Model::ClaudeOther },
+            Event::ProviderOutcome { provider: ProviderKind::Claude, outcome: MessageOutcome::Completed },
+            Event::TurnDurationMs { provider: ProviderKind::Claude, value: 4200 },
+            Event::Feature { feature: Feature::Handoff },
+            Event::Feature { feature: Feature::Steer },
+            Event::Feature { feature: Feature::QueueEdit },
+            Event::Feature { feature: Feature::Worktree },
+            Event::Feature { feature: Feature::CliUpdate },
+            Event::Error { error: ErrorKind::CliAuthError },
+            Event::Updater { step: UpdaterStep::UpdateInstalled },
+        ]).unwrap();
+
+        let batch = s.batch().unwrap().unwrap();
+        assert!(batch.valid());
+        assert_eq!(batch.channel.as_deref(), Some(current_channel()));
+        assert_eq!(batch.platform.as_deref(), current_platform());
+        assert_eq!(value(&batch, "activation", "app_opened"), Some(1));
+        assert_eq!(value(&batch, "activation", "cli_detected"), Some(1));
+        assert_eq!(value(&batch, "install_age_bucket", "day_0"), Some(1));
+        assert_eq!(value(&batch, "cli_combo", "two_agents"), Some(1));
+        assert_eq!(value(&batch, "cli_combo", "all_three"), None);
+        assert_eq!(value(&batch, "multi_agent", "single_provider_day"), Some(1));
+        assert_eq!(value(&batch, "multi_agent", "multi_provider_day"), Some(1));
+        let model_ev = batch.events.iter().find(|e| e.metric == "models" && e.key == "claude_other").unwrap();
+        assert_eq!(model_ev.provider.as_deref(), Some("claude"));
+        assert_eq!(value(&batch, "provider_outcomes", "claude_completed"), Some(1));
+        assert_eq!(value(&batch, "errors", "cli_auth_error"), Some(1));
+        assert_eq!(value(&batch, "updater", "update_installed"), Some(1));
     }
 }

@@ -1,4 +1,5 @@
 import { api, errorText, type GitEntry } from './ipc';
+import { recordTelemetryFeature } from './telemetry';
 import { collectChanges } from './changes';
 import { TURN_DIFF_PATH } from './diff';
 import { displayTitle, relativeTo } from './format';
@@ -224,6 +225,7 @@ export async function executeHandoff(conversationId: string, toAgent: AgentId): 
     const currentState = useStore.getState();
     const targetConv = currentState.conversations.find((c) => c.id === created.id) ?? createdWithStart;
     currentState.setPrefs(created.id, resolvePrefs(targetConv, currentState, toAgent));
+    recordTelemetryFeature('handoff');
     currentState.toast(tr('Relevo preparado para {agent} en este worktree.', { agent: PROVIDERS[toAgent].name }));
     return true;
   } catch (err) {

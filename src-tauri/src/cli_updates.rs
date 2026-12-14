@@ -381,18 +381,28 @@ async fn fetch_latest_remote(client: &reqwest::Client, agent: &str) -> Option<St
     }
 }
 
+/// Devuelve `true` salvo que el usuario haya desactivado explícitamente `updates.cliCheck` en Ajustes.
+pub fn remote_check_enabled(studio: &Studio) -> bool {
+    studio
+        .db
+        .get_setting("updates.cliCheck")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true)
+}
+
 /// Comprueba en paralelo las actualizaciones disponibles para las 3 CLIs instaladas.
 pub async fn check_updates(studio: &Studio, cache: &CliUpdateCache, force: bool) -> Vec<CliUpdateInfo> {
-    let client = if crate::qa_isolation::current().is_some() {
-        None
-    } else {
+    let allow_remote = remote_check_enabled(studio) && crate::qa_isolation::current().is_none();
+    let client = if allow_remote {
         build_http_client()
+    } else {
+        None
     };
 
     let (claude, codex, google) = tokio::join!(
-        check_one(studio, cache, client.as_ref(), "claude", force),
-        check_one(studio, cache, client.as_ref(), "codex", force),
-        check_one(studio, cache, client.as_ref(), "google", force),
+        check_one(studio, cache, client.as_ref(), "claude", force, allow_remote),
+        check_one(studio, cache, client.as_ref(), "codex", force, allow_remote),
+        check_one(studio, cache, client.as_ref(), "google", force, allow_remote),
     );
     vec![claude, codex, google]
 }
@@ -403,6 +413,7 @@ async fn check_one(
     client: Option<&reqwest::Client>,
     agent: &str,
     force: bool,
+    allow_remote: bool,
 ) -> CliUpdateInfo {
     let override_path = studio.db.get_setting_str(&format!("agents.{agent}.path"));
     let Some(exe) = detect::resolve_executable(agent, override_path) else {
@@ -421,7 +432,9 @@ async fn check_one(
     let local_raw = detect::version(&exe).await;
     let installed_semver = local_raw.as_deref().and_then(parse_semver).map(|v| v.to_string());
 
-    let latest_version = if let Some(cached) = (!force).then(|| cache.get_fresh(agent)).flatten() {
+    let latest_version = if !allow_remote {
+        None
+    } else if let Some(cached) = (!force).then(|| cache.get_fresh(agent)).flatten() {
         cached
     } else if let Some(http) = client {
         let fetched = fetch_latest_remote(http, agent).await;

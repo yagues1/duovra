@@ -71,6 +71,7 @@ pub fn create_project(studio: S<'_>, name: String, path: String) -> Res<Value> {
         name.trim().to_string()
     };
     let project = studio.db.create_project(&new_id(), &name, &path).map_err(e)?;
+    studio.analytics(crate::telemetry::Event::Activation { step: crate::telemetry::ActivationStep::ProjectOpened });
     Ok(serde_json::to_value(project).unwrap())
 }
 
@@ -237,6 +238,21 @@ pub async fn detect_agents(studio: S<'_>) -> Res<Value> {
         crate::detect::detect("codex", studio.db.get_setting_str("agents.codex.path")),
         crate::detect::detect("google", studio.db.get_setting_str("agents.google.path")),
     );
+    let c = claude.get("installed").and_then(Value::as_bool).unwrap_or(false);
+    let x = codex.get("installed").and_then(Value::as_bool).unwrap_or(false);
+    let g = google.get("installed").and_then(Value::as_bool).unwrap_or(false);
+    let count = usize::from(c) + usize::from(x) + usize::from(g);
+    let combo = match (count, c, x, g) {
+        (0, ..) => crate::telemetry::CliCombo::None,
+        (3, ..) => crate::telemetry::CliCombo::AllThree,
+        (2, ..) => crate::telemetry::CliCombo::TwoAgents,
+        (1, true, _, _) => crate::telemetry::CliCombo::ClaudeOnly,
+        (1, _, true, _) => crate::telemetry::CliCombo::CodexOnly,
+        _ => crate::telemetry::CliCombo::GoogleOnly,
+    };
+    if let Some(telemetry) = studio.app.try_state::<crate::telemetry::Telemetry>() {
+        telemetry.set_cli_combo(combo);
+    }
     Ok(json!([claude, codex, google]))
 }
 
@@ -255,7 +271,14 @@ pub async fn update_cli(
     cache: State<'_, crate::cli_updates::CliUpdateCache>,
     agent: String,
 ) -> Res<crate::cli_updates::CliUpdateResult> {
-    crate::cli_updates::update_cli(studio.inner(), cache.inner(), &agent).await
+    let res = crate::cli_updates::update_cli(studio.inner(), cache.inner(), &agent).await?;
+    if res.ok {
+        studio.analytics(crate::telemetry::Event::Feature { feature: crate::telemetry::Feature::CliUpdate });
+    } else if !res.blocked_by_active_run {
+        studio.analytics(crate::telemetry::Event::Error { error: crate::telemetry::ErrorKind::CliUpdateFail });
+        studio.analytics(crate::telemetry::Event::FailedOperation { operation: crate::telemetry::Operation::CliUpdate });
+    }
+    Ok(res)
 }
 
 #[tauri::command]
@@ -427,7 +450,9 @@ pub async fn enqueue_message(studio: S<'_>, id: String, request: SendRequest, ac
 
 #[tauri::command]
 pub async fn edit_queued_message(studio: S<'_>, id: String, request: SendRequest, replace_target: bool, account_id: Option<String>) -> Res<crate::db::queue::QueueView> {
-    studio.inner().edit_queued(&id, request, replace_target, account_id.as_deref()).await.map_err(e)
+    let view = studio.inner().edit_queued(&id, request, replace_target, account_id.as_deref()).await.map_err(e)?;
+    studio.analytics(crate::telemetry::Event::Feature { feature: crate::telemetry::Feature::QueueEdit });
+    Ok(view)
 }
 
 #[tauri::command]
@@ -577,7 +602,14 @@ pub fn set_attention_badge(window: tauri::WebviewWindow, count: u32) {
 #[tauri::command]
 pub async fn workspace_git_diff(studio: S<'_>, project_id: String, path: String, scope: DiffScope) -> Res<GitDiff> {
     let root = project_path(&studio, &project_id)?;
-    Workspace::open(&root).map_err(e)?.git_diff(&path, scope).await.map_err(e)
+    let ws = Workspace::open(&root).map_err(|err| {
+        studio.analytics(crate::telemetry::Event::Error { error: crate::telemetry::ErrorKind::GitDiffFail });
+        e(err)
+    })?;
+    ws.git_diff(&path, scope).await.map_err(|err| {
+        studio.analytics(crate::telemetry::Event::Error { error: crate::telemetry::ErrorKind::GitDiffFail });
+        e(err)
+    })
 }
 
 /// Datos reales de los adjuntos para explicar su tratamiento antes de enviar (AUD-005).

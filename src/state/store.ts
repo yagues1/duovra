@@ -1077,6 +1077,10 @@ export const useStore = create<State>((set, get) => ({
   },
 
   async checkCliUpdates(force = false) {
+    if (get().settings['updates.cliCheck'] === false) {
+      set({ cliUpdates: {} });
+      return;
+    }
     try {
       const list = await api.checkCliUpdates(force);
       const next: Partial<Record<AgentId, CliUpdateInfo>> = {};

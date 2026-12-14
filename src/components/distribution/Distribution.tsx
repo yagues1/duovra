@@ -315,7 +315,9 @@ export function UpdateSettings() {
   const { info, status, update, checkError, checkedAt, check, open } = useDistribution();
   const autoCheck = useStore((s) => s.settings['updates.autoCheck'] !== false);
   const notify = useStore((s) => s.settings['updates.notify'] !== false);
+  const cliCheck = useStore((s) => s.settings['updates.cliCheck'] !== false);
   const setSetting = useStore((s) => s.setSetting);
+  const checkCliUpdates = useStore((s) => s.checkCliUpdates);
   const busy = status === 'checking';
   const channel = info?.updaterEnabled;
   return (
@@ -344,6 +346,21 @@ export function UpdateSettings() {
         </Field>
         <Field label={tr('Avisar de versiones nuevas')} hint={tr('Muestra un aviso además del indicador discreto de la barra lateral.')}>
           <Switch label={tr('Avisar de versiones nuevas')} checked={notify} onChange={(v) => void setSetting('updates.notify', v)} />
+        </Field>
+        <Field
+          label={tr('Comprobar versiones de las CLIs')}
+          hint={tr('Consulta npm y GitHub en segundo plano para avisarte si hay nuevas versiones de Claude Code, Codex o Antigravity CLI (agy).')}
+        >
+          <Switch
+            label={tr('Comprobar versiones de las CLIs')}
+            checked={cliCheck}
+            onChange={(v) => {
+              void setSetting('updates.cliCheck', v).then(() => {
+                if (v) void checkCliUpdates(true);
+                else useStore.setState({ cliUpdates: {} });
+              });
+            }}
+          />
         </Field>
         <PlatformUpdateNote />
         <p role="alert" className="studio-error">{checkError}</p>

@@ -5,11 +5,12 @@ use std::{sync::Arc, time::Duration};
 use reqwest::{redirect, ClientBuilder, Url};
 use serde::Serialize;
 use serde_json::Value;
-use tauri::{ipc::Channel, AppHandle, State};
+use tauri::{ipc::Channel, AppHandle, Manager, State};
 use tauri_plugin_updater::{Update, UpdaterExt};
 use tokio::sync::Mutex;
 
 use crate::agents::Studio;
+use crate::telemetry::{ErrorKind, Event, Telemetry, UpdaterStep};
 
 const MAX_REPORT_BYTES: usize = 1_500_000;
 const BUSY: &str = "Ya hay una operación de actualización en curso.";
@@ -117,6 +118,42 @@ pub enum DownloadEvent {
     Verifying,
 }
 
+/// Versión nueva ya contada y, mientras se instala una, `[versión anterior, versión nueva]`. Solo en local.
+const ANNOUNCED: &str = "updates.announced";
+const INSTALLING: &str = "updates.installing";
+
+/// Cuenta cada versión disponible una sola vez por equipo, no en cada comprobación.
+fn report_available(app: &AppHandle, version: &str) {
+    let (Some(telemetry), Some(studio)) = (app.try_state::<Telemetry>(), app.try_state::<Arc<Studio>>()) else { return };
+    if !telemetry.enabled() || studio.db.get_setting_str(ANNOUNCED).as_deref() == Some(version) { return; }
+    telemetry.record(Event::Updater { step: UpdaterStep::UpdateAvailable });
+    let _ = studio.db.set_setting(ANNOUNCED, &serde_json::json!(version));
+}
+
+/// Resultado de la instalación iniciada en el arranque anterior. No se puede saber antes: en Windows el
+/// instalador cierra Duovra nada más empezar.
+pub fn report_update_result(app: &AppHandle, telemetry: &Telemetry) {
+    let Some(studio) = app.try_state::<Arc<Studio>>() else { return };
+    let Some(marker) = studio.db.get_setting(INSTALLING).filter(|v| !v.is_null()) else { return };
+    let _ = studio.db.set_setting(INSTALLING, &Value::Null);
+    match update_installed(&marker, env!("CARGO_PKG_VERSION")) {
+        Some(true) => telemetry.record(Event::Updater { step: UpdaterStep::UpdateInstalled }),
+        Some(false) => report_failed(telemetry, ErrorKind::UpdaterInstallFail),
+        None => {}
+    }
+}
+
+/// `None` si la versión en marcha no es ninguna de las dos (p. ej. se instaló otra a mano).
+fn update_installed(marker: &Value, current: &str) -> Option<bool> {
+    let (from, to) = (marker.get(0)?.as_str()?, marker.get(1)?.as_str()?);
+    if current == to { Some(true) } else if current == from { Some(false) } else { None }
+}
+
+fn report_failed(telemetry: &Telemetry, error: ErrorKind) {
+    telemetry.record(Event::Updater { step: UpdaterStep::UpdateFailed });
+    telemetry.record(Event::Error { error });
+}
+
 #[tauri::command]
 pub async fn check_update(app: AppHandle, state: State<'_, Updates>) -> Result<Option<AvailableUpdate>, String> {
     let mut slot = state.0.try_lock().map_err(|_| BUSY)?;
@@ -147,12 +184,14 @@ pub async fn check_update(app: AppHandle, state: State<'_, Updates>) -> Result<O
     // Una comprobación en segundo plano no invalida el instalador ya verificado para esta versión.
     if !slot.as_ref().is_some_and(|package| package.update.version == update.version && package.bytes.is_some()) {
         *slot = Some(Package { update, bytes: None });
+        report_available(&app, &info.version);
     }
     Ok(Some(info))
 }
 
 #[tauri::command]
 pub async fn download_update(
+    app: AppHandle,
     state: State<'_, Updates>,
     version: String,
     events: Channel<DownloadEvent>,
@@ -171,10 +210,18 @@ pub async fn download_update(
             }
         },
         || { let _ = events.send(DownloadEvent::Verifying); },
-    ).await.map_err(|error| match error {
-        tauri_plugin_updater::Error::Reqwest(_) | tauri_plugin_updater::Error::Network(_) =>
-            "No se pudo descargar el instalador. Comprueba la conexión y reintenta.",
-        _ => "No se pudo verificar la firma o la versión del instalador.",
+    ).await.map_err(|error| {
+        if let Some(telemetry) = app.try_state::<Telemetry>() {
+            report_failed(&telemetry, match error {
+                tauri_plugin_updater::Error::Reqwest(_) | tauri_plugin_updater::Error::Network(_) => ErrorKind::Network,
+                _ => ErrorKind::UpdaterSigFail,
+            });
+        }
+        match error {
+            tauri_plugin_updater::Error::Reqwest(_) | tauri_plugin_updater::Error::Network(_) =>
+                "No se pudo descargar el instalador. Comprueba la conexión y reintenta.",
+            _ => "No se pudo verificar la firma o la versión del instalador.",
+        }
     })?;
     package.bytes = Some(bytes);
     Ok(())
@@ -182,6 +229,7 @@ pub async fn download_update(
 
 #[tauri::command]
 pub fn install_update(
+    app: AppHandle,
     state: State<'_, Updates>,
     studio: State<'_, Arc<Studio>>,
     version: String,
@@ -190,7 +238,28 @@ pub fn install_update(
     let package = slot.as_ref().filter(|p| p.update.version == version)
         .ok_or("Vuelve a comprobar si hay una actualización.")?;
     let bytes = package.bytes.as_ref().ok_or("Descarga y verifica el instalador primero.")?;
-    studio.when_idle_for_update(|| package.update.install(bytes))
+    studio.when_idle_for_update(|| {
+        let _ = studio.db.set_setting(INSTALLING, &serde_json::json!([env!("CARGO_PKG_VERSION"), version]));
+        package.update.install(bytes)
+    })
         .map_err(|error| error.to_string())?
-        .map_err(|_| "No se pudo iniciar el instalador verificado. Puedes reintentar.".into())
+        .map_err(|_| {
+            let _ = studio.db.set_setting(INSTALLING, &Value::Null);
+            if let Some(telemetry) = app.try_state::<Telemetry>() { report_failed(&telemetry, ErrorKind::UpdaterInstallFail); }
+            "No se pudo iniciar el instalador verificado. Puedes reintentar.".into()
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn el_resultado_de_la_actualizacion_se_conoce_en_el_arranque_siguiente() {
+        let marker = serde_json::json!(["1.0.32", "1.0.33"]);
+        assert_eq!(update_installed(&marker, "1.0.33"), Some(true));
+        assert_eq!(update_installed(&marker, "1.0.32"), Some(false), "el instalador se canceló o falló");
+        assert_eq!(update_installed(&marker, "1.0.34"), None);
+        assert_eq!(update_installed(&serde_json::json!("1.0.33"), "1.0.33"), None);
+    }
 }

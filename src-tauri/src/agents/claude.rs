@@ -1894,6 +1894,7 @@ b
             steerable: std::sync::atomic::AtomicBool::new(false),
             quota_exhausted: std::sync::atomic::AtomicBool::new(false),
             compaction_epoch: std::sync::atomic::AtomicU32::new(0),
+            started_at: std::time::Instant::now(),
         });
         let (tx, _rx) = mpsc::unbounded_channel();
         let mut parser = StreamParser { context_window: model_context_window("haiku"), ..Default::default() };
