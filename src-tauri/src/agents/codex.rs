@@ -484,6 +484,12 @@ pub async fn execute(studio: Arc<Studio>, job: RunJob) -> Result<()> {
     // Si los ajustes cambiaron desde que se cargó el hilo, se aplican a este turno y siguientes.
     let wanted = (approval_policy.clone(), sandbox.clone());
     let policy_update = prepare_turn_policy(&mut server.applied.lock(), &thread_id, wanted, run.review.is_some(), &mut params)?;
+    // Las carpetas de un bot van en la política de cada turno: retirar una surte efecto en el siguiente.
+    if let Some(bot) = &run.bot {
+        params["approvalPolicy"] = json!(approval_policy);
+        params["sandboxPolicy"] = sandbox_policy(&sandbox);
+        params["sandboxPolicy"]["writableRoots"] = json!(bot.write_dirs);
+    }
     server.thread_runs.lock().insert(thread_id.clone(), run.id.clone());
     studio.context_sent(&run);
     // Revisión nativa (fase 5): `review/start` inline en el mismo hilo. El App Server no admite

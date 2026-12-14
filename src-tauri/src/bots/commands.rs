@@ -1,0 +1,316 @@
+//! Comandos de la sección Bots. Validan lo que llega de la interfaz; las decisiones son de `supervisor`.
+
+use anyhow::{anyhow, bail, Result};
+use serde_json::{json, Value};
+use std::path::PathBuf;
+use std::sync::Arc;
+use tauri::{AppHandle, State};
+
+use super::{home, policy, supervisor};
+use crate::agents::{redact_secrets, Studio};
+use crate::db::bots::{Bot, BotFolder, BotInput};
+use crate::db::memory::{Memory, MemoryInput};
+use crate::grants::PathGrants;
+use crate::util::{new_id, path_key};
+
+type Res<T> = Result<T, String>;
+type S<'a> = State<'a, Arc<Studio>>;
+
+/// Carpetas elegidas en el selector nativo durante esta sesión: la interfaz no puede proponer otras.
+#[derive(Default)]
+pub struct BotFolders(pub PathGrants);
+
+const SHAPES: [&str; 8] = ["circle", "capsule", "arch", "pebble", "egg", "clover", "triangle", "wave"];
+const COLORS: [&str; 10] = ["bone", "slate", "pink", "coral", "mustard", "olive", "jade", "lagoon", "indigo", "plum"];
+const DETAILS: [&str; 6] = ["none", "antenna", "ears", "tuft", "freckles", "cheeks"];
+const PAGE: i64 = 50;
+
+fn e(err: anyhow::Error) -> String {
+    redact_secrets(&format!("{err:#}"))
+}
+
+fn data_dir(studio: &Studio) -> Result<PathBuf> {
+    studio.db.data_dir().ok_or_else(|| anyhow!("Duovra no tiene carpeta de datos."))
+}
+
+/// Carpetas que un bot nunca recibe: datos de Duovra y perfiles de las CLIs, con sus credenciales.
+fn private_dirs(studio: &Studio) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = studio.db.data_dir().into_iter().collect();
+    if let Some(home) = dirs::home_dir() {
+        dirs.extend([".claude", ".codex", ".gemini", ".ssh"].map(|name| home.join(name)));
+    }
+    dirs.extend(studio.db.list_accounts().unwrap_or_default().into_iter().filter_map(|a| a.config_dir).map(PathBuf::from));
+    dirs
+}
+
+pub(super) fn resolve(studio: &Studio, folder: &BotFolder) -> Result<BotFolder> {
+    policy::resolve_folder(folder, dirs::home_dir().as_deref(), &private_dirs(studio))
+}
+
+pub(super) fn validate(studio: &Studio, mut input: BotInput, allowed: impl Fn(&str) -> bool) -> Result<BotInput> {
+    let clip = |text: &str, max: usize| text.trim().chars().take(max).collect::<String>();
+    input.name = clip(&input.name, 40);
+    input.role = clip(&input.role, 80);
+    input.instructions = clip(&input.instructions, 8_000);
+    if input.name.is_empty() {
+        bail!("Ponle un nombre al bot.");
+    }
+    let avatar = |key: &str, options: &[&str]| input.avatar[key].as_str().is_some_and(|v| options.contains(&v));
+    if !avatar("shape", &SHAPES) || !avatar("color", &COLORS) || !avatar("detail", &DETAILS) {
+        bail!("La mascota no es válida.");
+    }
+    input.avatar = json!({ "v": 1, "shape": input.avatar["shape"], "color": input.avatar["color"], "detail": input.avatar["detail"] });
+    if input.models.is_empty() || input.models.len() > 4 {
+        bail!("Elige un modelo principal y hasta tres de respaldo.");
+    }
+    for m in &input.models {
+        policy::permissions(&m.agent, &input.permission_level)?;
+        if m.model.trim().is_empty() {
+            bail!("Elige un modelo para el bot.");
+        }
+    }
+    let l = &input.limits;
+    let ranges = [(l.max_turns_per_task, 1, 30), (l.max_turns_per_day, 1, 500), (l.max_task_minutes, 1, 240), (l.quota_stop_percent, 10, 100)];
+    if ranges.iter().any(|(value, min, max)| value < min || value > max) || !matches!(input.fallback_mode.as_str(), "off" | "ask" | "auto") {
+        bail!("Alguno de los límites no es válido.");
+    }
+    if input.folders.len() > 8 {
+        bail!("Un bot admite hasta 8 carpetas.");
+    }
+    input.folders = input.folders.iter().map(|f| {
+        if !allowed(&f.path) {
+            bail!("Elige la carpeta con el selector.");
+        }
+        resolve(studio, f)
+    }).collect::<Result<_>>()?;
+    policy::check_overlap(&input.folders)?;
+    Ok(input)
+}
+
+fn summary(studio: &Studio, bot: &Bot) -> Result<Value> {
+    let db = &studio.db;
+    let tasks = db.list_bot_tasks(&bot.id, 1)?;
+    let active = tasks.iter().find(|t| matches!(t.state.as_str(), "running" | "waiting" | "review"));
+    Ok(json!({
+        "bot": bot, "task": active, "last": tasks.iter().rev().find(|t| t.finished_at.is_some()),
+        "queued": tasks.iter().filter(|t| t.state == "queued").count(),
+        "turnsToday": db.bot_turns_today(&bot.id)?,
+        "workDir": db.get_project(&bot.project_id)?.path,
+    }))
+}
+
+#[tauri::command]
+pub fn bots_list(studio: S<'_>) -> Res<Value> {
+    (|| {
+        let bots = studio.db.list_bots()?.iter().map(|b| summary(&studio, b)).collect::<Result<Vec<_>>>()?;
+        Ok(json!({ "bots": bots, "maxConcurrent": supervisor::max_concurrent(&studio) }))
+    })().map_err(e)
+}
+
+#[tauri::command]
+pub fn bot_create(studio: S<'_>, folders: State<'_, BotFolders>, input: BotInput) -> Res<String> {
+    (|| {
+        let input = validate(&studio, input, |p| folders.0.contains(p.as_ref()))?;
+        create(&studio, &input)
+    })().map_err(e)
+}
+
+pub(super) fn create(studio: &Studio, input: &BotInput) -> Result<String> {
+    let id = new_id();
+    let work = home::create(&data_dir(studio)?, &id)?;
+    studio.db.create_bot(&id, &work.to_string_lossy(), input)?;
+    studio.bots.changed(studio, &id);
+    Ok(id)
+}
+
+#[tauri::command]
+pub fn bot_update(studio: S<'_>, folders: State<'_, BotFolders>, bot_id: String, input: BotInput) -> Res<()> {
+    (|| {
+        let _gate = studio.bots.gate.lock();
+        let known: Vec<String> = studio.db.get_bot(&bot_id)?.folders.iter().map(|f| path_key(&f.path)).collect();
+        let input = validate(&studio, input, |p| folders.0.contains(p.as_ref()) || known.contains(&path_key(p)))?;
+        studio.db.update_bot(&bot_id, &input)?;
+        studio.bots.changed(&studio, &bot_id);
+        Ok(())
+    })().map_err(e)
+}
+
+#[tauri::command]
+pub fn bot_delete(studio: S<'_>, bot_id: String, remove_files: bool) -> Res<()> {
+    delete(&studio, &bot_id, remove_files).map_err(e)
+}
+
+pub(super) fn delete(studio: &Arc<Studio>, bot_id: &str, remove_files: bool) -> Result<()> {
+    let _gate = studio.bots.gate.lock();
+    let bot = studio.db.get_bot(bot_id)?;
+    if studio.bots.busy(studio, &bot) {
+        bail!("Detén el bot antes de eliminarlo.");
+    }
+    studio.db.delete_project(&bot.project_id)?;
+    studio.bots.changed(studio, bot_id);
+    if remove_files { home::remove(&data_dir(studio)?, bot_id)?; }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn bot_pick_folder(app: AppHandle, folders: State<'_, BotFolders>, title: String) -> Res<Option<String>> {
+    use tauri_plugin_dialog::DialogExt;
+    let Some(picked) = app.dialog().file().set_title(title.chars().take(120).collect::<String>()).blocking_pick_folder() else {
+        return Ok(None);
+    };
+    let path = picked.into_path().map_err(|err| err.to_string())?;
+    folders.0.grant([path.clone()]);
+    Ok(Some(path.to_string_lossy().into_owned()))
+}
+
+/// Hilo de un bot: una página de mensajes con los turnos y tareas a los que pertenecen.
+#[tauri::command]
+pub fn bot_thread(studio: S<'_>, bot_id: String, before: Option<i64>) -> Res<Value> {
+    thread(&studio, &bot_id, before).map_err(e)
+}
+
+pub(super) fn thread(studio: &Studio, bot_id: &str, before: Option<i64>) -> Result<Value> {
+    let db = &studio.db;
+    let bot = db.get_bot(bot_id)?;
+    let conversation = bot.conversation_id.clone().unwrap_or_default();
+    let messages = db.bot_messages(&conversation, before, PAGE)?;
+    let since = messages.first().map_or(i64::MAX, |m| m.created_at - 60_000);
+    let live = studio.bots.run_of(studio, &bot).and_then(|id| studio.run(&id)).map(|run| {
+        let approvals = studio.bots.live.lock().get(&run.id).map(|l| l.approvals.clone()).unwrap_or_default();
+        json!({ "runId": run.id, "messageId": run.message_id, "items": run.live_items(), "approvals": approvals })
+    });
+    Ok(json!({
+        "summary": summary(studio, &bot)?,
+        "hasMore": messages.len() as i64 == PAGE,
+        "messages": messages,
+        "runs": db.bot_runs_since(bot_id, since)?,
+        "tasks": db.list_bot_tasks(bot_id, 200)?,
+        "live": live,
+        "interactions": db.list_interactions(&conversation)?,
+        "memories": db.list_memories(&conversation, false)?,
+    }))
+}
+
+#[tauri::command]
+pub fn bot_send(studio: S<'_>, grants: State<'_, crate::grants::Attachments>, bot_id: String, text: String, attachments: Vec<String>) -> Res<()> {
+    (|| {
+        if attachments.iter().any(|p| !grants.0.contains(p.as_ref())) {
+            bail!("Vuelve a adjuntar los archivos.");
+        }
+        let bot = studio.db.get_bot(&bot_id)?;
+        let work = studio.db.get_project(&bot.project_id)?.path;
+        let copies = home::receive(work.as_ref(), &attachments)?;
+        supervisor::send(&studio, &bot_id, &text, &copies)
+    })().map_err(e)
+}
+
+#[tauri::command]
+pub async fn bot_stop(studio: S<'_>, bot_id: String) -> Res<()> {
+    supervisor::stop(&studio, &bot_id).await.map_err(e)
+}
+
+#[tauri::command]
+pub async fn bots_stop_all(studio: S<'_>) -> Res<()> {
+    let mut failed = None;
+    for bot in studio.db.list_bots().map_err(e)? {
+        // Solo los que tienen algo entre manos; los libres siguen disponibles.
+        let task = studio.db.active_bot_task(&bot.id).map_err(e)?;
+        let working = studio.bots.busy(&studio, &bot) || task.is_some_and(|t| t.state == "running" || t.wait_reason.as_deref() == Some("retry"))
+            || studio.db.next_bot_task(&bot.id).map_err(e)?.is_some();
+        if working { if let Err(err) = supervisor::stop(&studio, &bot.id).await { failed = Some(err); } }
+    }
+    failed.map_or(Ok(()), |err| Err(e(err)))
+}
+
+#[tauri::command]
+pub fn bot_resume(studio: S<'_>, bot_id: String) -> Res<()> {
+    supervisor::resume(&studio, &bot_id).map_err(e)
+}
+
+#[tauri::command]
+pub fn bot_task_continue(studio: S<'_>, bot_id: String) -> Res<()> {
+    supervisor::proceed(&studio, &bot_id).map_err(e)
+}
+
+#[tauri::command]
+pub fn bot_task_switch(studio: S<'_>, bot_id: String) -> Res<()> {
+    supervisor::switch(&studio, &bot_id).map_err(e)
+}
+
+#[tauri::command]
+pub fn bot_task_close(studio: S<'_>, task_id: String) -> Res<()> {
+    supervisor::close(&studio, &task_id).map_err(e)
+}
+
+#[tauri::command]
+pub fn bot_reset_context(studio: S<'_>, bot_id: String) -> Res<()> {
+    (|| {
+        let _gate = studio.bots.gate.lock();
+        let bot = studio.db.get_bot(&bot_id)?;
+        if studio.bots.busy(&studio, &bot) {
+            bail!("Detén el bot antes de empezar de cero.");
+        }
+        studio.db.reset_bot_context(&bot)?;
+        studio.bots.changed(&studio, &bot_id);
+        Ok(())
+    })().map_err(e)
+}
+
+#[tauri::command]
+pub fn bot_memory_add(studio: S<'_>, bot_id: String, content: String) -> Res<Memory> {
+    (|| {
+        let bot = studio.db.get_bot(&bot_id)?;
+        let conversation = studio.db.ensure_bot_conversation(&bot)?;
+        studio.bots.register(&conversation);
+        let memory = studio.db.save_memory(&MemoryInput {
+            id: None, conversation_id: conversation, content, category: "note".into(), priority: 1, origin: None, source_messages: vec![],
+        })?;
+        studio.bots.changed(&studio, &bot_id);
+        Ok(memory)
+    })().map_err(e)
+}
+
+#[tauri::command]
+pub fn bot_memory_delete(studio: S<'_>, bot_id: String, memory_id: String) -> Res<()> {
+    (|| {
+        let bot = studio.db.get_bot(&bot_id)?;
+        let busy = studio.bots.busy(&studio, &bot);
+        studio.db.delete_bot_memory(&bot.conversation_id.ok_or_else(|| anyhow!("El recuerdo ya no existe."))?, &memory_id, busy)?;
+        studio.bots.changed(&studio, &bot_id);
+        Ok(())
+    })().map_err(e)
+}
+
+#[tauri::command]
+pub async fn bot_files(studio: S<'_>, bot_id: String) -> Res<Vec<Value>> {
+    let work = studio.db.get_bot(&bot_id).and_then(|b| studio.db.get_project(&b.project_id)).map_err(e)?.path;
+    tauri::async_runtime::spawn_blocking(move || home::list(work.as_ref())).await.map_err(|err| err.to_string())
+}
+
+/// Muestra la carpeta del bot, o uno de sus archivos, en el explorador. Nunca ejecuta nada.
+#[tauri::command]
+pub fn bot_reveal(app: AppHandle, studio: S<'_>, bot_id: String, path: Option<String>) -> Res<()> {
+    use tauri_plugin_opener::OpenerExt;
+    (|| {
+        let work = studio.db.get_bot(&bot_id).and_then(|b| studio.db.get_project(&b.project_id))?.path;
+        match path {
+            Some(path) => app.opener().reveal_item_in_dir(home::file(work.as_ref(), &path)?)?,
+            None => {
+                std::fs::create_dir_all(&work)?;
+                app.opener().open_path(work, None::<&str>)?
+            }
+        }
+        Ok(())
+    })().map_err(e)
+}
+
+/// Cuota conocida de cada modelo del bot, para «Hoy». `null` si la CLI no la informa.
+#[tauri::command]
+pub fn bot_quota(studio: S<'_>, bot_id: String) -> Res<Vec<Value>> {
+    (|| {
+        studio.db.get_bot(&bot_id)?.models.iter().map(|m| {
+            let quota = supervisor::quota_of(&studio, m)?;
+            Ok(json!({ "agent": m.agent, "model": m.model, "usedPercent": quota.as_ref().map(|q| q.used_percent), "resetsAt": quota.and_then(|q| q.resets_at) }))
+        }).collect::<Result<Vec<_>>>()
+    })().map_err(e)
+}

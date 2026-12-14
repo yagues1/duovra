@@ -15,6 +15,7 @@ use crate::util::now_ms;
 
 pub(crate) mod artifacts;
 mod background_images;
+pub mod bots;
 pub(crate) use background_images::parse_image_id as background_image_id;
 pub mod queue;
 pub(crate) mod pending_result;
@@ -402,6 +403,7 @@ fn init_schema(conn: &mut Connection) -> Result<()> {
     // Tablas heredadas de Duo Mode (1.0.13–1.0.19, retirado en 1.0.20): se conservan para que el esquema
     // v2 siga idéntico y las bases antiguas abran igual. Ningún código las lee ni las escribe.
     tx.execute_batch(legacy_duo::SCHEMA)?;
+    tx.execute_batch(bots::SCHEMA)?;
     migrate(&tx)?;
     if !had_retirements {
         instructions::migrate_retirements(&tx)?;
@@ -425,12 +427,18 @@ fn backup_before_schema_update(conn: &Connection, path: &Path) -> Result<()> {
         "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='background_images')",
         [], |r| r.get(0),
     )?;
+    let has_bots: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='bots')",
+        [], |r| r.get(0),
+    )?;
     let backup = if version == 0 {
         path.with_extension("pre-0.6.0.sqlite3.bak")
     } else if !has_background_images {
         path.with_extension("pre-1.0.0.sqlite3.bak")
     } else if version < SCHEMA_VERSION {
         path.with_extension("pre-1.0.12.sqlite3.bak")
+    } else if !has_bots {
+        path.with_extension("pre-bots.sqlite3.bak")
     } else {
         return Ok(());
     };
@@ -492,6 +500,7 @@ impl Db {
         db.recover_pending_results()?;
         db.recover_interrupted()?;
         db.recover_interactions()?;
+        db.recover_bots()?;
         let _ = db.recover_background_images();
         Ok(db)
     }
@@ -820,6 +829,7 @@ impl Db {
                       AND role IN ('user','assistant') AND instr(lower(content),lower(?1))>0
                     ORDER BY seq DESC LIMIT 1
                  )
+                 WHERE NOT EXISTS(SELECT 1 FROM bots b WHERE b.project_id=c.project_id)
                  ORDER BY c.updated_at DESC LIMIT 24",
             )?;
             let rows = stmt.query_map([query], |row| {

@@ -587,7 +587,8 @@ impl Db {
                (SELECT COUNT(*) FROM execution_queue q WHERE q.conversation_id=c.id AND q.state IN ('pending','blocked','review')),
                (SELECT reason FROM queue_pauses p WHERE p.conversation_id=c.id)
              FROM conversations c
-             WHERE EXISTS(SELECT 1 FROM execution_queue q WHERE q.conversation_id=c.id AND q.state IN ('pending','blocked','review'))",
+             WHERE EXISTS(SELECT 1 FROM execution_queue q WHERE q.conversation_id=c.id AND q.state IN ('pending','blocked','review'))
+               AND NOT EXISTS(SELECT 1 FROM bots b WHERE b.conversation_id=c.id)",
         )?;
         let rows = st.query_map([], |r| Ok(json!({
             "conversationId": r.get::<_, String>(0)?, "pending": r.get::<_, i64>(1)?, "pauseReason": r.get::<_, Option<String>>(2)?,

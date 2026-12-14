@@ -468,12 +468,18 @@ pub struct Run {
     /// Compactaciones nativas observadas durante este turno (1.0.30). Cada una abre una época nueva
     /// del medidor de contexto: su primera lectura puede ser menor que la anterior.
     compaction_epoch: AtomicU32,
+    /// Carpetas y perfil si el turno es de un bot (ver `crate::bots`). `None` en el Chat.
+    pub bot: Option<crate::bots::Launch>,
     pub started_at: Instant,
 }
 
 impl Run {
     pub fn is_finished(&self) -> bool {
         self.finished.load(Ordering::SeqCst)
+    }
+
+    pub fn live_items(&self) -> Vec<Value> {
+        self.state.lock().items.clone()
     }
 }
 
@@ -554,6 +560,7 @@ pub struct Studio {
     pub(crate) claude_quota: claude_quota::Probe,
     /// Compactaciones nativas en curso por conversación, con propietario único.
     compactions: Mutex<HashMap<String, shared_context::CompactionOwner>>,
+    pub(crate) bots: crate::bots::State,
 }
 
 pub(crate) struct WorkspaceMutation<'a> {
@@ -664,9 +671,11 @@ impl Studio {
     }
 
     pub fn new(app: AppHandle, db: Arc<Db>) -> Arc<Self> {
+        let bots = crate::bots::State::load(&db);
         Arc::new(Studio {
             app,
             db,
+            bots,
             runs: Mutex::new(HashMap::new()),
             conv_runs: Mutex::new(HashMap::new()),
             approvals: Mutex::new(HashMap::new()),
@@ -687,7 +696,9 @@ impl Studio {
     }
 
     pub fn emit(&self, payload: Value) {
-        let _ = self.app.emit("run-event", payload);
+        // Único emisor de eventos de ejecución: los de un bot van por su canal y el Chat no los recibe.
+        let channel = if self.bots.claims(self, &payload) { "bot-event" } else { "run-event" };
+        let _ = self.app.emit(channel, payload);
     }
 
     pub(crate) fn analytics(&self, event: AnalyticsEvent) {
@@ -710,6 +721,24 @@ impl Studio {
         self.runs.lock().get(run_id).cloned()
     }
 
+    /// Ejecución en curso de una conversación.
+    pub(crate) fn run_in(&self, conversation_id: &str) -> Option<String> {
+        self.conv_runs.lock().get(conversation_id).cloned()
+    }
+
+    pub(crate) fn closing(&self) -> bool {
+        self.shutting_down.load(Ordering::SeqCst)
+    }
+
+    /// Turno de un bot: las mismas comprobaciones que un envío del Chat, con la cuenta ya decidida.
+    pub(crate) fn start_bot_turn(self: &Arc<Self>, req: SendRequest, target: queue::ProviderTarget) -> Result<Value> {
+        let _gate = self.lifecycle.lock();
+        if !self.conversation_free(&req.conversation_id)? {
+            return Err(anyhow!("El bot todavía está terminando el turno anterior. Vuelve a intentarlo en unos segundos."));
+        }
+        self.start_run_for(req, None, None, target)?.ok_or_else(|| anyhow!("No se pudo iniciar el turno del bot."))
+    }
+
     pub fn has_active_run_for(&self, agent: &str) -> bool {
         self.runs.lock().values().any(|r| r.agent == agent)
     }
@@ -718,6 +747,7 @@ impl Studio {
         self.runs
             .lock()
             .values()
+            .filter(|r| r.bot.is_none())
             .map(|r| {
                 let st = r.state.lock();
                 json!({
@@ -880,7 +910,9 @@ impl Studio {
         if !cwd.is_dir() {
             return Err(anyhow!("La carpeta del proyecto no existe: {}", root));
         }
-        let history = self.db.list_messages(&conv.id)?;
+        let mut history = self.db.list_messages(&conv.id)?;
+        let bot = crate::bots::launch(self, &conv.id, &req.agent)?;
+        if let Some(bot) = &bot { history.retain(|m| m.seq > bot.context_from_seq); }
         // Revalidar el perfil congelado antes de registrar la ejecución, sin releer la selección activa.
         let current = self.provider_target(&req.agent, target.account_id.as_deref())?;
         if current.config_dir != target.config_dir {
@@ -915,8 +947,12 @@ impl Studio {
         };
         // DUO-AUD-0019: una sesión nueva (si la reanudación falla) nunca conoce el plan, así que su
         // alternativa siempre lleva la versión aprobada; la reanudación solo si no es la que lo propuso.
-        let fresh_text;
+        let mut fresh_text;
         (user_text, fresh_text) = interact::plan_texts(user_text, approved.as_ref(), &req.agent, session.as_ref().map(|s| s.session_id.as_str()));
+        if let Some(bot) = &bot {
+            user_text = bot.wrap(&self.db, &req.agent, session.as_ref().map(|s| s.session_id.as_str()), &user_text);
+            fresh_text = bot.wrap(&self.db, &req.agent, None, &fresh_text);
+        }
 
         let (resume_plan, fresh_plan) = if resume_only {
             let plain = || context::ContextPlan {
@@ -987,6 +1023,7 @@ impl Studio {
             steerable: AtomicBool::new(false),
             quota_exhausted: AtomicBool::new(false),
             compaction_epoch: AtomicU32::new(0),
+            bot,
             started_at: Instant::now(),
         });
         let account_label = run.account_id.as_ref().and_then(|id| {
@@ -1171,6 +1208,7 @@ impl Studio {
     }
 
     fn insights_changed(&self, run: &Run) {
+        if run.bot.is_some() { return; }
         let _ = self.app.emit("agent-insights", &run.message_id);
     }
 
@@ -1533,7 +1571,10 @@ impl Studio {
             "status": status, "message": msg,
         }));
         self.queue_changed(&run.conversation_id);
-        if status == "done" {
+        if run.bot.is_some() {
+            crate::bots::finished(self, run, status, &msg, session.as_deref(), run.quota_exhausted.load(Ordering::SeqCst),
+                run.compaction_epoch.load(Ordering::SeqCst) > 0);
+        } else if status == "done" {
             let context_tokens = msg.usage["contextTokens"].as_i64().filter(|n| *n > 0);
             if self.should_auto_compact_after_turn(
                 &run.conversation_id,
@@ -1582,7 +1623,7 @@ const QUOTA_ERROR_PATTERNS: [&str; 9] = [
     "limit reached", "usagelimit", "credits",
 ];
 
-fn is_quota_error_text(detail: &str) -> bool {
+pub(crate) fn is_quota_error_text(detail: &str) -> bool {
     let lower = detail.trim().to_ascii_lowercase();
     QUOTA_ERROR_PATTERNS.iter().any(|p| lower.contains(p))
 }

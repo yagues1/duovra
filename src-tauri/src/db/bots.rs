@@ -1,0 +1,735 @@
+//! Bots: compañeros persistentes con encargo, memoria, carpeta y límites propios.
+//!
+//! Cada bot se apoya en un proyecto y una única conversación ocultos: reutiliza mensajes, sesiones,
+//! memoria y contexto compartido sin que el Chat los vea (ver `docs/bots-architecture.md`). Aquí solo
+//! vive la persistencia; las decisiones están en `crate::bots`.
+
+use anyhow::{anyhow, bail, Result};
+use rusqlite::{params, Connection, OptionalExtension, Row};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::HashSet;
+
+use super::Db;
+use crate::util::{new_id, now_ms};
+
+pub const SCHEMA: &str = r#"
+CREATE TABLE IF NOT EXISTS bots (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL UNIQUE REFERENCES projects(id) ON DELETE CASCADE,
+  conversation_id TEXT UNIQUE REFERENCES conversations(id) ON DELETE SET NULL,
+  name TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT '',
+  instructions TEXT NOT NULL DEFAULT '',
+  profile_revision INTEGER NOT NULL DEFAULT 1,
+  avatar TEXT NOT NULL,
+  permission_level TEXT NOT NULL DEFAULT 'workspace' CHECK(permission_level IN ('ask','workspace','autonomous')),
+  state TEXT NOT NULL DEFAULT 'active' CHECK(state IN ('active','paused')),
+  max_turns_per_task INTEGER NOT NULL DEFAULT 6 CHECK(max_turns_per_task BETWEEN 1 AND 30),
+  max_turns_per_day INTEGER NOT NULL DEFAULT 40 CHECK(max_turns_per_day BETWEEN 1 AND 500),
+  max_task_minutes INTEGER NOT NULL DEFAULT 30 CHECK(max_task_minutes BETWEEN 1 AND 240),
+  quota_stop_percent INTEGER NOT NULL DEFAULT 85 CHECK(quota_stop_percent BETWEEN 10 AND 100),
+  fallback_mode TEXT NOT NULL DEFAULT 'ask' CHECK(fallback_mode IN ('off','ask','auto')),
+  context_from_seq INTEGER NOT NULL DEFAULT 0,
+  position INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS bot_models (
+  bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+  position INTEGER NOT NULL CHECK(position BETWEEN 0 AND 3),
+  agent TEXT NOT NULL CHECK(agent IN ('claude','codex','google')),
+  model TEXT NOT NULL,
+  effort TEXT,
+  account_id TEXT REFERENCES accounts(id) ON DELETE SET NULL,
+  PRIMARY KEY (bot_id, position)
+);
+CREATE TABLE IF NOT EXISTS bot_folders (
+  bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+  path TEXT NOT NULL,
+  access TEXT NOT NULL DEFAULT 'read' CHECK(access IN ('read','write')),
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (bot_id, path)
+);
+CREATE TABLE IF NOT EXISTS bot_tasks (
+  id TEXT PRIMARY KEY,
+  bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+  source TEXT NOT NULL DEFAULT 'user',
+  prompt TEXT NOT NULL,
+  attachments TEXT NOT NULL DEFAULT '[]',
+  state TEXT NOT NULL DEFAULT 'queued'
+    CHECK(state IN ('queued','running','waiting','review','done','failed','cancelled')),
+  wait_reason TEXT CHECK(wait_reason IN ('permission','question','fallback','quota','limit','day','retry')),
+  resume_at INTEGER,
+  model_position INTEGER NOT NULL DEFAULT 0,
+  position INTEGER NOT NULL,
+  revision INTEGER NOT NULL DEFAULT 0,
+  summary TEXT,
+  error TEXT,
+  grants INTEGER NOT NULL DEFAULT 1,
+  grant_turn INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  started_at INTEGER,
+  finished_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_bot_tasks_queue ON bot_tasks(bot_id, state, position);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_bot_tasks_active ON bot_tasks(bot_id) WHERE state IN ('running','waiting','review');
+CREATE TABLE IF NOT EXISTS bot_runs (
+  id TEXT PRIMARY KEY,
+  task_id TEXT NOT NULL REFERENCES bot_tasks(id) ON DELETE CASCADE,
+  bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+  message_id TEXT REFERENCES messages(id) ON DELETE SET NULL,
+  turn INTEGER NOT NULL,
+  reason TEXT NOT NULL CHECK(reason IN ('start','continue','retry','fallback','answer')),
+  agent TEXT NOT NULL,
+  model TEXT NOT NULL,
+  outcome TEXT CHECK(outcome IN ('done','failed','cancelled','interrupted')),
+  failure TEXT CHECK(failure IN ('quota','overloaded','auth','network','model','permission','other')),
+  had_effects INTEGER NOT NULL DEFAULT 0,
+  auto_denied INTEGER NOT NULL DEFAULT 0,
+  waited_ms INTEGER NOT NULL DEFAULT 0,
+  started_at INTEGER NOT NULL,
+  finished_at INTEGER,
+  UNIQUE (task_id, turn)
+);
+CREATE INDEX IF NOT EXISTS idx_bot_runs_day ON bot_runs(bot_id, started_at);
+CREATE INDEX IF NOT EXISTS idx_bot_runs_message ON bot_runs(message_id);
+CREATE TABLE IF NOT EXISTS bot_profile_deliveries (
+  bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+  agent TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  revision INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (bot_id, agent, session_id)
+);
+"#;
+
+const ACTIVE: &str = "('running','waiting','review')";
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BotModel {
+    pub agent: String,
+    pub model: String,
+    #[serde(default)]
+    pub effort: Option<String>,
+    #[serde(default)]
+    pub account_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BotFolder {
+    pub path: String,
+    pub access: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BotLimits {
+    pub max_turns_per_task: i64,
+    pub max_turns_per_day: i64,
+    pub max_task_minutes: i64,
+    pub quota_stop_percent: i64,
+}
+
+impl Default for BotLimits {
+    fn default() -> Self {
+        BotLimits { max_turns_per_task: 6, max_turns_per_day: 40, max_task_minutes: 30, quota_stop_percent: 85 }
+    }
+}
+
+/// Lo que el usuario edita. Se valida en `crate::bots` antes de guardarse.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BotInput {
+    pub name: String,
+    #[serde(default)]
+    pub role: String,
+    #[serde(default)]
+    pub instructions: String,
+    pub avatar: Value,
+    pub permission_level: String,
+    pub models: Vec<BotModel>,
+    #[serde(default)]
+    pub folders: Vec<BotFolder>,
+    #[serde(default)]
+    pub limits: BotLimits,
+    pub fallback_mode: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Bot {
+    pub id: String,
+    pub project_id: String,
+    pub conversation_id: Option<String>,
+    pub name: String,
+    pub role: String,
+    pub instructions: String,
+    pub profile_revision: i64,
+    pub avatar: Value,
+    pub permission_level: String,
+    pub state: String,
+    pub limits: BotLimits,
+    pub fallback_mode: String,
+    pub context_from_seq: i64,
+    pub models: Vec<BotModel>,
+    pub folders: Vec<BotFolder>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BotTask {
+    pub id: String,
+    pub bot_id: String,
+    pub prompt: String,
+    pub attachments: Vec<String>,
+    pub state: String,
+    pub wait_reason: Option<String>,
+    pub resume_at: Option<i64>,
+    pub model_position: i64,
+    pub revision: i64,
+    pub summary: Option<String>,
+    pub error: Option<String>,
+    pub grants: i64,
+    /// Turnos ya usados al empezar el tramo vigente.
+    pub grant_turn: i64,
+    pub created_at: i64,
+    pub started_at: Option<i64>,
+    pub finished_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BotRun {
+    pub id: String,
+    pub task_id: String,
+    pub bot_id: String,
+    pub message_id: Option<String>,
+    pub turn: i64,
+    pub reason: String,
+    pub agent: String,
+    pub model: String,
+    pub outcome: Option<String>,
+    pub failure: Option<String>,
+    pub had_effects: bool,
+    /// Acciones que Duovra rechazó sola en el nivel «Autónomo».
+    pub auto_denied: i64,
+    pub waited_ms: i64,
+    pub started_at: i64,
+    pub finished_at: Option<i64>,
+}
+
+/// Resultado de un turno, ya clasificado.
+#[derive(Debug, Clone, Default)]
+pub struct RunClose<'a> {
+    pub outcome: &'a str,
+    pub failure: Option<&'a str>,
+    pub had_effects: bool,
+    pub auto_denied: i64,
+    pub waited_ms: i64,
+}
+
+/// Cambio de estado de una tarea. Motivo, renovación y error se reemplazan; el resumen se conserva.
+#[derive(Debug, Clone, Default)]
+pub struct TaskChange<'a> {
+    pub state: &'a str,
+    pub wait_reason: Option<&'a str>,
+    pub resume_at: Option<i64>,
+    pub summary: Option<&'a str>,
+    pub error: Option<&'a str>,
+}
+
+fn map_bot(r: &Row) -> rusqlite::Result<Bot> {
+    Ok(Bot {
+        id: r.get("id")?,
+        project_id: r.get("project_id")?,
+        conversation_id: r.get("conversation_id")?,
+        name: r.get("name")?,
+        role: r.get("role")?,
+        instructions: r.get("instructions")?,
+        profile_revision: r.get("profile_revision")?,
+        avatar: super::json_col(r, "avatar")?,
+        permission_level: r.get("permission_level")?,
+        state: r.get("state")?,
+        limits: BotLimits {
+            max_turns_per_task: r.get("max_turns_per_task")?,
+            max_turns_per_day: r.get("max_turns_per_day")?,
+            max_task_minutes: r.get("max_task_minutes")?,
+            quota_stop_percent: r.get("quota_stop_percent")?,
+        },
+        fallback_mode: r.get("fallback_mode")?,
+        context_from_seq: r.get("context_from_seq")?,
+        models: vec![],
+        folders: vec![],
+        created_at: r.get("created_at")?,
+        updated_at: r.get("updated_at")?,
+    })
+}
+
+fn map_task(r: &Row) -> rusqlite::Result<BotTask> {
+    Ok(BotTask {
+        id: r.get("id")?,
+        bot_id: r.get("bot_id")?,
+        prompt: r.get("prompt")?,
+        attachments: serde_json::from_value(super::json_col(r, "attachments")?).unwrap_or_default(),
+        state: r.get("state")?,
+        wait_reason: r.get("wait_reason")?,
+        resume_at: r.get("resume_at")?,
+        model_position: r.get("model_position")?,
+        revision: r.get("revision")?,
+        summary: r.get("summary")?,
+        error: r.get("error")?,
+        grants: r.get("grants")?,
+        grant_turn: r.get("grant_turn")?,
+        created_at: r.get("created_at")?,
+        started_at: r.get("started_at")?,
+        finished_at: r.get("finished_at")?,
+    })
+}
+
+fn map_run(r: &Row) -> rusqlite::Result<BotRun> {
+    Ok(BotRun {
+        id: r.get("id")?,
+        task_id: r.get("task_id")?,
+        bot_id: r.get("bot_id")?,
+        message_id: r.get("message_id")?,
+        turn: r.get("turn")?,
+        reason: r.get("reason")?,
+        agent: r.get("agent")?,
+        model: r.get("model")?,
+        outcome: r.get("outcome")?,
+        failure: r.get("failure")?,
+        had_effects: r.get("had_effects")?,
+        auto_denied: r.get("auto_denied")?,
+        waited_ms: r.get("waited_ms")?,
+        started_at: r.get("started_at")?,
+        finished_at: r.get("finished_at")?,
+    })
+}
+
+fn complete(c: &Connection, mut bot: Bot) -> rusqlite::Result<Bot> {
+    bot.models = c
+        .prepare_cached("SELECT agent,model,effort,account_id FROM bot_models WHERE bot_id=?1 ORDER BY position")?
+        .query_map([&bot.id], |r| Ok(BotModel { agent: r.get(0)?, model: r.get(1)?, effort: r.get(2)?, account_id: r.get(3)? }))?
+        .collect::<rusqlite::Result<_>>()?;
+    bot.folders = c
+        .prepare_cached("SELECT path,access FROM bot_folders WHERE bot_id=?1 ORDER BY rowid")?
+        .query_map([&bot.id], |r| Ok(BotFolder { path: r.get(0)?, access: r.get(1)? }))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(bot)
+}
+
+fn write_parts(c: &Connection, id: &str, input: &BotInput) -> rusqlite::Result<()> {
+    c.execute("DELETE FROM bot_models WHERE bot_id=?1", [id])?;
+    for (position, m) in input.models.iter().enumerate() {
+        c.execute(
+            "INSERT INTO bot_models(bot_id,position,agent,model,effort,account_id) VALUES(?1,?2,?3,?4,?5,?6)",
+            params![id, position as i64, m.agent, m.model, m.effort, m.account_id],
+        )?;
+    }
+    c.execute("DELETE FROM bot_folders WHERE bot_id=?1", [id])?;
+    for f in &input.folders {
+        c.execute("INSERT INTO bot_folders(bot_id,path,access,created_at) VALUES(?1,?2,?3,?4)", params![id, f.path, f.access, now_ms()])?;
+    }
+    Ok(())
+}
+
+impl Db {
+    /// Crea el bot y su proyecto oculto. La conversación nace con el primer mensaje o recuerdo.
+    pub fn create_bot(&self, id: &str, work: &str, input: &BotInput) -> Result<Bot> {
+        let now = now_ms();
+        {
+            let mut c = self.conn.lock();
+            let tx = c.transaction()?;
+            let project = new_id();
+            tx.execute(
+                "INSERT INTO projects(id,name,path,created_at,updated_at) VALUES(?1,?2,?3,?4,?4)",
+                params![project, input.name, work, now],
+            )?;
+            tx.execute(
+                "INSERT INTO bots(id,project_id,name,role,instructions,avatar,permission_level,max_turns_per_task,max_turns_per_day,
+                   max_task_minutes,quota_stop_percent,fallback_mode,position,created_at,updated_at)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,(SELECT COALESCE(MAX(position),0)+1 FROM bots),?13,?13)",
+                params![id, project, input.name, input.role, input.instructions, input.avatar.to_string(), input.permission_level,
+                    input.limits.max_turns_per_task, input.limits.max_turns_per_day, input.limits.max_task_minutes,
+                    input.limits.quota_stop_percent, input.fallback_mode, now],
+            )?;
+            write_parts(&tx, id, input)?;
+            tx.commit()?;
+        }
+        self.get_bot(id)
+    }
+
+    /// La revisión del perfil solo sube si cambia lo que el agente recibe.
+    pub fn update_bot(&self, id: &str, input: &BotInput) -> Result<Bot> {
+        let old = self.get_bot(id)?;
+        let told = old.name != input.name || old.role != input.role || old.instructions != input.instructions
+            || old.permission_level != input.permission_level || old.folders != input.folders;
+        {
+            let mut c = self.conn.lock();
+            let tx = c.transaction()?;
+            tx.execute(
+                "UPDATE bots SET name=?2,role=?3,instructions=?4,avatar=?5,permission_level=?6,max_turns_per_task=?7,max_turns_per_day=?8,
+                   max_task_minutes=?9,quota_stop_percent=?10,fallback_mode=?11,profile_revision=profile_revision+?12,updated_at=?13 WHERE id=?1",
+                params![id, input.name, input.role, input.instructions, input.avatar.to_string(), input.permission_level,
+                    input.limits.max_turns_per_task, input.limits.max_turns_per_day, input.limits.max_task_minutes,
+                    input.limits.quota_stop_percent, input.fallback_mode, told as i64, now_ms()],
+            )?;
+            write_parts(&tx, id, input)?;
+            tx.execute("UPDATE projects SET name=?2 WHERE id=?1", params![old.project_id, input.name])?;
+            // Una tarea a medias con un respaldo que ya no existe vuelve al modelo principal.
+            tx.execute("UPDATE bot_tasks SET model_position=0 WHERE bot_id=?1 AND model_position>=?2", params![id, input.models.len() as i64])?;
+            tx.commit()?;
+        }
+        self.get_bot(id)
+    }
+
+    pub fn get_bot(&self, id: &str) -> Result<Bot> {
+        let c = self.conn.lock();
+        let bot = c.query_row("SELECT * FROM bots WHERE id=?1", [id], map_bot).optional()?.ok_or_else(|| anyhow!("El bot ya no existe."))?;
+        Ok(complete(&c, bot)?)
+    }
+
+    pub fn bot_of_conversation(&self, conversation_id: &str) -> Result<Option<Bot>> {
+        let c = self.conn.lock();
+        match c.query_row("SELECT * FROM bots WHERE conversation_id=?1", [conversation_id], map_bot).optional()? {
+            Some(bot) => Ok(Some(complete(&c, bot)?)),
+            None => Ok(None),
+        }
+    }
+
+    pub fn list_bots(&self) -> Result<Vec<Bot>> {
+        let c = self.conn.lock();
+        let bots = c.prepare("SELECT * FROM bots ORDER BY position")?.query_map([], map_bot)?.collect::<rusqlite::Result<Vec<_>>>()?;
+        bots.into_iter().map(|b| Ok(complete(&c, b)?)).collect()
+    }
+
+    /// Proyectos y conversaciones que el Chat no debe mostrar nunca.
+    pub fn hidden_bot_ids(&self) -> Result<(HashSet<String>, HashSet<String>)> {
+        let c = self.conn.lock();
+        let read = |sql: &str| -> rusqlite::Result<HashSet<String>> { c.prepare(sql)?.query_map([], |r| r.get(0))?.collect() };
+        Ok((read("SELECT project_id FROM bots")?, read("SELECT c.id FROM conversations c JOIN bots b ON b.project_id=c.project_id")?))
+    }
+
+    /// Conversación permanente del bot; se crea aquí la primera vez.
+    pub fn ensure_bot_conversation(&self, bot: &Bot) -> Result<String> {
+        if let Some(id) = &bot.conversation_id {
+            return Ok(id.clone());
+        }
+        let id = new_id();
+        self.create_conversation_in(&id, &bot.project_id, Some(&bot.name), None)?;
+        // La memoria de un bot no depende del ajuste global de contexto compartido del Chat.
+        self.set_context_prefs(&id, &json!({ "mode": "auto" }))?;
+        self.conn.lock().execute("UPDATE bots SET conversation_id=?2 WHERE id=?1", params![bot.id, id])?;
+        Ok(id)
+    }
+
+    pub fn set_bot_state(&self, id: &str, state: &str) -> Result<()> {
+        self.conn.lock().execute("UPDATE bots SET state=?2,updated_at=?3 WHERE id=?1", params![id, state, now_ms()])?;
+        Ok(())
+    }
+
+    /// «Empezar de cero»: el historial visible y la memoria siguen; el agente deja de recibir lo anterior.
+    pub fn reset_bot_context(&self, bot: &Bot) -> Result<()> {
+        let Some(conversation) = &bot.conversation_id else { return Ok(()) };
+        let mut c = self.conn.lock();
+        let tx = c.transaction()?;
+        tx.execute("DELETE FROM provider_sessions WHERE conversation_id=?1", [conversation])?;
+        tx.execute("DELETE FROM bot_profile_deliveries WHERE bot_id=?1", [&bot.id])?;
+        tx.execute(
+            "UPDATE bots SET context_from_seq=(SELECT COALESCE(MAX(seq),0) FROM messages WHERE conversation_id=?2) WHERE id=?1",
+            params![bot.id, conversation],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    // ---------- Tareas ----------
+
+    pub fn add_bot_task(&self, bot_id: &str, prompt: &str, attachments: &[String]) -> Result<BotTask> {
+        let id = new_id();
+        self.conn.lock().execute(
+            "INSERT INTO bot_tasks(id,bot_id,prompt,attachments,position,created_at)
+             VALUES(?1,?2,?3,?4,(SELECT COALESCE(MAX(position),0)+1 FROM bot_tasks WHERE bot_id=?2),?5)",
+            params![id, bot_id, prompt, json!(attachments).to_string(), now_ms()],
+        )?;
+        self.get_bot_task(&id)
+    }
+
+    pub fn get_bot_task(&self, id: &str) -> Result<BotTask> {
+        self.conn.lock().query_row("SELECT * FROM bot_tasks WHERE id=?1", [id], map_task).optional()?
+            .ok_or_else(|| anyhow!("La tarea ya no existe."))
+    }
+
+    /// Tarea en curso, esperando o en revisión. Como mucho una por bot (índice único).
+    pub fn active_bot_task(&self, bot_id: &str) -> Result<Option<BotTask>> {
+        Ok(self.conn.lock().query_row(&format!("SELECT * FROM bot_tasks WHERE bot_id=?1 AND state IN {ACTIVE}"), [bot_id], map_task).optional()?)
+    }
+
+    pub fn next_bot_task(&self, bot_id: &str) -> Result<Option<BotTask>> {
+        Ok(self.conn.lock().query_row(
+            "SELECT * FROM bot_tasks WHERE bot_id=?1 AND state='queued' ORDER BY position LIMIT 1", [bot_id], map_task,
+        ).optional()?)
+    }
+
+    /// Todas las pendientes y las últimas terminadas, de la más antigua a la más reciente.
+    pub fn list_bot_tasks(&self, bot_id: &str, finished: i64) -> Result<Vec<BotTask>> {
+        let c = self.conn.lock();
+        let rows = c.prepare(
+            "SELECT * FROM bot_tasks WHERE bot_id=?1 AND (state NOT IN ('done','failed','cancelled') OR id IN (
+               SELECT id FROM bot_tasks WHERE bot_id=?1 AND state IN ('done','failed','cancelled') ORDER BY position DESC LIMIT ?2))
+             ORDER BY position",
+        )?.query_map(params![bot_id, finished], map_task)?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    /// Empieza una tarea encolada. `false` si otra llamada se adelantó o ya no está en cola.
+    pub fn begin_bot_task(&self, task: &BotTask) -> Result<bool> {
+        Ok(self.conn.lock().execute(
+            "UPDATE bot_tasks SET state='running',started_at=?3,revision=revision+1 WHERE id=?1 AND revision=?2 AND state='queued'",
+            params![task.id, task.revision, now_ms()],
+        )? == 1)
+    }
+
+    /// Cambia el estado de una tarea sin terminar. Comparar la revisión evita pisar otra decisión.
+    pub fn change_bot_task(&self, task: &BotTask, change: &TaskChange) -> Result<bool> {
+        let ended = matches!(change.state, "done" | "failed" | "cancelled");
+        Ok(self.conn.lock().execute(
+            "UPDATE bot_tasks SET state=?3,wait_reason=?4,resume_at=?5,summary=COALESCE(?6,summary),error=?7,finished_at=?8,revision=revision+1
+             WHERE id=?1 AND revision=?2 AND state NOT IN ('done','failed','cancelled')",
+            params![task.id, task.revision, change.state, change.wait_reason, change.resume_at, change.summary, change.error, ended.then(now_ms)],
+        )? == 1)
+    }
+
+    /// Espera de un permiso o una pregunta dentro de un turno vivo (`None`: ya no espera).
+    pub fn mark_bot_task_waiting(&self, bot_id: &str, reason: Option<&str>) -> Result<()> {
+        let c = self.conn.lock();
+        match reason {
+            Some(reason) => c.execute(
+                "UPDATE bot_tasks SET state='waiting',wait_reason=?2,revision=revision+1 WHERE bot_id=?1 AND state='running'",
+                params![bot_id, reason],
+            )?,
+            None => c.execute(
+                "UPDATE bot_tasks SET state='running',wait_reason=NULL,revision=revision+1
+                 WHERE bot_id=?1 AND state='waiting' AND wait_reason IN ('permission','question')
+                   AND EXISTS(SELECT 1 FROM bot_runs r WHERE r.task_id=bot_tasks.id AND r.finished_at IS NULL)", [bot_id],
+            )?,
+        };
+        Ok(())
+    }
+
+    /// «Continuar»: otro tramo de turnos y minutos para esta tarea, sin cambiar los límites del bot.
+    pub fn grant_bot_task(&self, id: &str) -> Result<()> {
+        self.conn.lock().execute(
+            "UPDATE bot_tasks SET grants=grants+1,grant_turn=(SELECT COALESCE(MAX(turn),0) FROM bot_runs WHERE task_id=?1),revision=revision+1 WHERE id=?1",
+            [id],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_bot_task_model(&self, id: &str, position: i64) -> Result<()> {
+        self.conn.lock().execute("UPDATE bot_tasks SET model_position=?2,revision=revision+1 WHERE id=?1", params![id, position])?;
+        Ok(())
+    }
+
+    // ---------- Turnos ----------
+
+    pub fn open_bot_run(&self, task: &BotTask, message_id: &str, reason: &str, model: &BotModel) -> Result<()> {
+        self.conn.lock().execute(
+            "INSERT INTO bot_runs(id,task_id,bot_id,message_id,turn,reason,agent,model,started_at)
+             VALUES(?1,?2,?3,?4,(SELECT COALESCE(MAX(turn),0)+1 FROM bot_runs WHERE task_id=?2),?5,?6,?7,?8)",
+            params![new_id(), task.id, task.bot_id, message_id, reason, model.agent, model.model, now_ms()],
+        )?;
+        Ok(())
+    }
+
+    /// Cierra el turno de un mensaje. `None` si ya estaba cerrado.
+    pub fn close_bot_run(&self, message_id: &str, close: &RunClose) -> Result<Option<BotRun>> {
+        let c = self.conn.lock();
+        let changed = c.execute(
+            "UPDATE bot_runs SET outcome=?2,failure=?3,had_effects=?4,auto_denied=?5,waited_ms=?6,finished_at=?7
+             WHERE message_id=?1 AND finished_at IS NULL",
+            params![message_id, close.outcome, close.failure, close.had_effects, close.auto_denied, close.waited_ms, now_ms()],
+        )?;
+        if changed == 0 {
+            return Ok(None);
+        }
+        Ok(c.query_row("SELECT * FROM bot_runs WHERE message_id=?1", [message_id], map_run).optional()?)
+    }
+
+    pub fn list_bot_runs(&self, task_id: &str) -> Result<Vec<BotRun>> {
+        let c = self.conn.lock();
+        let rows = c.prepare("SELECT * FROM bot_runs WHERE task_id=?1 ORDER BY turn")?
+            .query_map([task_id], map_run)?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    /// Turnos del bot desde un momento dado, para situar cada mensaje en su tarea.
+    pub fn bot_runs_since(&self, bot_id: &str, since: i64) -> Result<Vec<BotRun>> {
+        let c = self.conn.lock();
+        let rows = c.prepare("SELECT * FROM bot_runs WHERE bot_id=?1 AND started_at>=?2 ORDER BY started_at,turn")?
+            .query_map(params![bot_id, since], map_run)?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    /// Turnos iniciados hoy (hora local del equipo).
+    pub fn bot_turns_today(&self, bot_id: &str) -> Result<i64> {
+        Ok(self.conn.lock().query_row(
+            "SELECT COUNT(*) FROM bot_runs WHERE bot_id=?1
+               AND started_at >= CAST(strftime('%s','now','localtime','start of day','utc') AS INTEGER)*1000",
+            [bot_id], |r| r.get(0),
+        )?)
+    }
+
+    /// Bots ocupando un turno ahora mismo. Los que esperan al usuario no cuentan.
+    pub fn busy_bots(&self) -> Result<i64> {
+        Ok(self.conn.lock().query_row("SELECT COUNT(*) FROM bot_tasks WHERE state='running'", [], |r| r.get(0))?)
+    }
+
+    /// Al abrir Duovra nada continúa solo: lo que estaba a medias queda para revisar.
+    pub(super) fn recover_bots(&self) -> Result<()> {
+        let c = self.conn.lock();
+        c.execute(
+            "UPDATE bot_tasks SET state='review',wait_reason=NULL,resume_at=NULL,revision=revision+1,
+               error='Duovra se cerró durante esta tarea. Revisa lo que hizo antes de continuar.'
+             WHERE state='running' OR (state='waiting' AND (wait_reason='retry' OR EXISTS(
+               SELECT 1 FROM bot_runs r WHERE r.task_id=bot_tasks.id AND r.finished_at IS NULL)))", [],
+        )?;
+        c.execute("UPDATE bot_runs SET outcome='interrupted',had_effects=1,finished_at=?1 WHERE finished_at IS NULL", [now_ms()])?;
+        Ok(())
+    }
+
+    // ---------- Perfil, hilo y memoria ----------
+
+    pub fn bot_profile_delivered(&self, bot_id: &str, agent: &str, session_id: &str) -> Result<Option<i64>> {
+        Ok(self.conn.lock().query_row(
+            "SELECT revision FROM bot_profile_deliveries WHERE bot_id=?1 AND agent=?2 AND session_id=?3",
+            params![bot_id, agent, session_id], |r| r.get(0),
+        ).optional()?)
+    }
+
+    /// `None` olvida la entrega: tras una compactación, el perfil se vuelve a enviar.
+    pub fn record_bot_profile(&self, bot_id: &str, agent: &str, session_id: &str, revision: Option<i64>) -> Result<()> {
+        let c = self.conn.lock();
+        match revision {
+            Some(revision) => c.execute(
+                "INSERT INTO bot_profile_deliveries(bot_id,agent,session_id,revision,updated_at) VALUES(?1,?2,?3,?4,?5)
+                 ON CONFLICT(bot_id,agent,session_id) DO UPDATE SET revision=excluded.revision,updated_at=excluded.updated_at",
+                params![bot_id, agent, session_id, revision, now_ms()],
+            )?,
+            None => c.execute(
+                "DELETE FROM bot_profile_deliveries WHERE bot_id=?1 AND agent=?2 AND session_id=?3", params![bot_id, agent, session_id],
+            )?,
+        };
+        Ok(())
+    }
+
+    /// Página de mensajes, del más antiguo al más reciente, anterior a `before` si se indica.
+    pub fn bot_messages(&self, conversation_id: &str, before: Option<i64>, limit: i64) -> Result<Vec<super::Message>> {
+        let c = self.conn.lock();
+        let mut rows = c.prepare(
+            "SELECT * FROM messages WHERE conversation_id=?1 AND (?2 IS NULL OR seq<?2) ORDER BY seq DESC LIMIT ?3",
+        )?.query_map(params![conversation_id, before, limit], super::map_message)?.collect::<rusqlite::Result<Vec<_>>>()?;
+        rows.reverse();
+        Ok(rows)
+    }
+
+    /// Retira un recuerdo de este bot, nunca de otra conversación.
+    pub fn delete_bot_memory(&self, conversation_id: &str, id: &str, in_flight: bool) -> Result<()> {
+        if self.get_memory(id)?.conversation_id != conversation_id {
+            bail!("El recuerdo no pertenece a este bot.");
+        }
+        self.delete_memory_keeping(id, in_flight)
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    pub(crate) fn input(name: &str) -> BotInput {
+        serde_json::from_value(json!({
+            "name": name, "role": "Prueba", "avatar": { "v": 1, "shape": "circle", "color": "jade", "detail": "none" },
+            "permissionLevel": "workspace", "fallbackMode": "ask",
+            "models": [{ "agent": "claude", "model": "haiku" }, { "agent": "codex", "model": "gpt-6-luna" }],
+        })).unwrap()
+    }
+
+    #[test]
+    fn solo_una_tarea_activa_por_bot_y_la_cola_respeta_el_orden() {
+        let db = Db::open_memory().unwrap();
+        let bot = db.create_bot("b", "C:/bots/b/work", &input("Lía")).unwrap();
+        assert_eq!((bot.models.len(), bot.limits.clone()), (2, BotLimits::default()));
+        let first = db.add_bot_task("b", "uno", &[]).unwrap();
+        let second = db.add_bot_task("b", "dos", &[]).unwrap();
+        assert_eq!(db.next_bot_task("b").unwrap().unwrap().id, first.id);
+        assert!(db.begin_bot_task(&first).unwrap());
+        assert!(!db.begin_bot_task(&first).unwrap(), "una revisión antigua no vuelve a empezar");
+        assert!(db.begin_bot_task(&second).is_err(), "el índice único impide dos activas");
+        let active = db.active_bot_task("b").unwrap().unwrap();
+        assert!(!db.change_bot_task(&first, &TaskChange { state: "done", ..Default::default() }).unwrap());
+        assert!(db.change_bot_task(&active, &TaskChange { state: "done", summary: Some("ok"), ..Default::default() }).unwrap());
+        assert!(db.begin_bot_task(&second).unwrap());
+    }
+
+    #[test]
+    fn el_perfil_solo_cambia_de_revision_si_cambia_lo_que_recibe_el_agente() {
+        let db = Db::open_memory().unwrap();
+        db.create_bot("b", "C:/bots/b/work", &input("Lía")).unwrap();
+        let mut next = input("Lía");
+        next.limits.max_turns_per_task = 9;
+        assert_eq!(db.update_bot("b", &next).unwrap().profile_revision, 1);
+        next.instructions = "Cita siempre la fuente".into();
+        assert_eq!(db.update_bot("b", &next).unwrap().profile_revision, 2);
+    }
+
+    #[test]
+    fn al_reabrir_lo_que_estaba_a_medias_queda_en_revision_y_nada_continua_solo() {
+        let dir = std::env::temp_dir().join(format!("duovra-bots-{}", new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("studio.sqlite3");
+        {
+            let db = Db::open(&path).unwrap();
+            for id in ["a", "b"] {
+                db.create_bot(id, &format!("C:/bots/{id}/work"), &input(id)).unwrap();
+                let task = db.add_bot_task(id, "uno", &[]).unwrap();
+                db.begin_bot_task(&task).unwrap();
+            }
+            let limit = db.active_bot_task("b").unwrap().unwrap();
+            db.change_bot_task(&limit, &TaskChange { state: "waiting", wait_reason: Some("limit"), ..Default::default() }).unwrap();
+        }
+        let db = Db::open(&path).unwrap();
+        assert_eq!(db.active_bot_task("a").unwrap().unwrap().state, "review");
+        // La espera por límite conserva su botón «Continuar» tras reiniciar.
+        assert_eq!(db.active_bot_task("b").unwrap().unwrap().wait_reason.as_deref(), Some("limit"));
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn una_base_anterior_se_respalda_antes_de_anadir_los_bots_y_conserva_sus_datos() {
+        let dir = std::env::temp_dir().join(format!("duovra-prebots-{}", new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("studio.sqlite3");
+        let backup = path.with_extension("pre-bots.sqlite3.bak");
+        {
+            let db = Db::open(&path).unwrap();
+            db.create_project("p", "Mío", "C:/mio").unwrap();
+            db.exec_for_tests("DROP TABLE bot_profile_deliveries; DROP TABLE bot_runs; DROP TABLE bot_tasks;
+                DROP TABLE bot_folders; DROP TABLE bot_models; DROP TABLE bots;").unwrap();
+        }
+        assert!(!backup.exists(), "una base nueva no genera respaldo");
+        let db = Db::open(&path).unwrap();
+        assert!(backup.exists());
+        assert_eq!(db.list_projects().unwrap().len(), 1);
+        assert!(db.list_bots().unwrap().is_empty());
+        let old = Connection::open(&backup).unwrap();
+        assert!(old.prepare("SELECT 1 FROM bots").is_err(), "el respaldo conserva el esquema anterior");
+        drop((old, db));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

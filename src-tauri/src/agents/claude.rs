@@ -189,8 +189,13 @@ pub async fn execute(studio: Arc<Studio>, job: RunJob) -> Result<()> {
             cmd.args(["--resume-session-at", cli_value("el punto de bifurcación", anchor)?]);
         }
     }
+    // Carpetas adicionales de un bot (el Chat no añade ninguna).
+    for dir in run.bot.iter().flat_map(|b| b.write_dirs.iter().chain(&b.read_dirs)) {
+        cmd.args(["--add-dir", dir]);
+    }
     // Ajustes de esta sesión (`--settings`): no modifican ~/.claude/settings.json.
     let session_settings = session_settings(studio.setting_bool("claude.thinkingSummaries", true), run.speed.as_deref().map(|speed| speed != "default"));
+    let session_settings = read_only_settings(session_settings, run.bot.as_ref().map_or(&[], |b| &b.read_dirs));
     if let Some(settings) = &session_settings {
         cmd.args(["--settings", settings]);
     }
@@ -465,6 +470,15 @@ fn session_settings(thinking_summaries: bool, fast: Option<bool>) -> Option<Stri
         settings.insert("fastMode".into(), json!(fast));
     }
     (!settings.is_empty()).then(|| Value::Object(settings).to_string())
+}
+
+/// Añade la regla que impide editar en las carpetas de solo lectura de un bot: `--add-dir` por sí solo
+/// también permite escribir. Sin carpetas, los ajustes quedan idénticos.
+fn read_only_settings(settings: Option<String>, dirs: &[String]) -> Option<String> {
+    if dirs.is_empty() { return settings; }
+    let mut value: Value = settings.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_else(|| json!({}));
+    value["permissions"] = json!({ "deny": dirs.iter().map(|d| crate::bots::policy::deny_edit_rule(d)).collect::<Vec<_>>() });
+    Some(value.to_string())
 }
 
 /// Convierte los mensajes `stream-json` de Claude Code en la cronología normalizada.
@@ -1079,6 +1093,22 @@ impl StreamParser {
         let tool = req["tool_name"].as_str().unwrap_or("Herramienta");
         let input = req["input"].clone();
         let tool_use_id = req["tool_use_id"].as_str().map(str::to_string);
+        // Bot en «Autónomo»: nadie va a responder. Se rechaza al momento, explicando al agente qué hacer.
+        if let Some(message) = studio.bots.deny(run, tool) {
+            let id = tool_use_id.unwrap_or_else(|| request_id.clone());
+            let shown = {
+                let mut state = run.state.lock();
+                state.declined_claude_tools.insert(id.clone());
+                state.get(&id).is_some()
+            };
+            if shown { studio.item(run, json!({ "id": id, "status": "declined" })); }
+            let _ = tx.send(json!({
+                "type": "control_response",
+                "response": { "subtype": "success", "request_id": request_id, "response": { "behavior": "deny", "message": message } }
+            }).to_string());
+            studio.item(run, json!({ "id": format!("auto-deny-{id}"), "kind": "notice", "status": "completed", "text": crate::bots::policy::auto_denial_notice(tool) }));
+            return;
+        }
         // Planes y preguntas (fase 4): tarjetas propias, no una aprobación de herramienta.
         // Claude Code 2.1.325 no repite `plan` en `can_use_tool` (llega `input: {}`): el plan está en el bloque
         // `tool_use` del asistente, que la CLI emite antes de la solicitud (comprobado con una API simulada).
@@ -1894,6 +1924,7 @@ b
             steerable: std::sync::atomic::AtomicBool::new(false),
             quota_exhausted: std::sync::atomic::AtomicBool::new(false),
             compaction_epoch: std::sync::atomic::AtomicU32::new(0),
+            bot: None,
             started_at: std::time::Instant::now(),
         });
         let (tx, _rx) = mpsc::unbounded_channel();

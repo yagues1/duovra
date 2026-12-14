@@ -213,7 +213,9 @@ impl Db {
     pub fn pending_interactions(&self) -> Result<Vec<Value>> {
         let c = self.conn.lock();
         let mut st = c.prepare(
-            "SELECT conversation_id, COUNT(*) FROM interactions WHERE status='pending' GROUP BY conversation_id",
+            "SELECT conversation_id, COUNT(*) FROM interactions WHERE status='pending'
+               AND NOT EXISTS(SELECT 1 FROM bots b WHERE b.conversation_id=interactions.conversation_id)
+             GROUP BY conversation_id",
         )?;
         let rows = st.query_map([], |r| Ok(json!({ "conversationId": r.get::<_, String>(0)?, "count": r.get::<_, i64>(1)? })))?
             .collect::<rusqlite::Result<Vec<_>>>()?;

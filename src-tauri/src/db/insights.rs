@@ -221,6 +221,7 @@ impl Db {
               JOIN conversations c ON c.id=r.conversation_id
               JOIN projects p ON p.id=c.project_id
             WHERE r.duplicate=0 AND r.started_at>=?1 AND (?2 IS NULL OR c.id=?2) AND (?3 IS NULL OR p.id=?3)
+              AND NOT EXISTS(SELECT 1 FROM bots b WHERE b.project_id=p.id)
             GROUP BY p.id,c.id,m.agent,m.model
             ORDER BY COUNT(*) DESC,p.name,c.title,m.agent,m.model",
         )?;
@@ -251,6 +252,7 @@ impl Db {
               'estimatedUsd',SUM(r.cost_estimated),'estimatedCount',COUNT(r.cost_estimated)
             ) FROM run_insights r JOIN messages m ON m.id=r.message_id
             WHERE r.duplicate=0 AND r.started_at>=?1
+              AND NOT EXISTS(SELECT 1 FROM bots b WHERE b.conversation_id=r.conversation_id)
             GROUP BY (r.started_at+?3)/?2, m.agent
             ORDER BY (r.started_at+?3)/?2, m.agent",
         )?;
@@ -271,6 +273,7 @@ mod tests {
         conn.execute_batch(crate::db::queue::SCHEMA).unwrap();
         // El fixture construye Db manualmente: incluye las tablas que init_schema crea al abrir.
         conn.execute_batch(crate::db::artifacts::SCHEMA).unwrap();
+        conn.execute_batch(crate::db::bots::SCHEMA).unwrap();
         conn.execute_batch(
             "INSERT INTO projects VALUES('p','Proyecto','C:/qa',1,1);
              INSERT INTO conversations(id,project_id,title,created_at,updated_at) VALUES('c','p','Conversación',1,1);

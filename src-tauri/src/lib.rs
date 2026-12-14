@@ -9,6 +9,7 @@
 mod agents;
 mod backup;
 mod badge;
+mod bots;
 mod background_images;
 mod cli_updates;
 mod commands;
@@ -82,6 +83,7 @@ pub fn run() {
         .manage(live_preview::LivePreview::default())
         .manage(grants::AccountDirs::default())
         .manage(grants::Attachments::default())
+        .manage(bots::commands::BotFolders::default())
         .setup(|app| {
             if let Some(session) = qa_isolation::current() {
                 app.manage(telemetry::Telemetry::new(None, &app.config().identifier, app.handle().clone(), false));
@@ -183,6 +185,25 @@ pub fn run() {
             telemetry::telemetry_ready,
             telemetry::telemetry_record,
             commands::bootstrap,
+            bots::commands::bots_list,
+            bots::commands::bot_create,
+            bots::commands::bot_update,
+            bots::commands::bot_delete,
+            bots::commands::bot_pick_folder,
+            bots::commands::bot_thread,
+            bots::commands::bot_send,
+            bots::commands::bot_stop,
+            bots::commands::bots_stop_all,
+            bots::commands::bot_resume,
+            bots::commands::bot_task_continue,
+            bots::commands::bot_task_switch,
+            bots::commands::bot_task_close,
+            bots::commands::bot_reset_context,
+            bots::commands::bot_memory_add,
+            bots::commands::bot_memory_delete,
+            bots::commands::bot_files,
+            bots::commands::bot_reveal,
+            bots::commands::bot_quota,
             commands::create_project,
             commands::rename_project,
             commands::delete_project,

@@ -114,6 +114,10 @@ impl Studio {
             tauri::async_runtime::spawn_blocking(move || claude_list(dir.as_deref(), &query, cursor.as_deref()))
                 .await.map_err(|e| anyhow!("{e}"))??
         };
+        // Las sesiones de los bots no se importan al Chat: se reconocen por su carpeta de trabajo.
+        if let Some(bots) = self.db.data_dir().map(|dir| crate::util::path_key(&dir.join("bots").to_string_lossy()) + "/") {
+            items.retain(|item| !item["cwd"].as_str().is_some_and(|cwd| crate::util::path_key(cwd).starts_with(&bots)));
+        }
         for item in &mut items {
             let id = item["sessionId"].as_str().unwrap_or_default().to_owned();
             item["conversationId"] = json!(self.db.session_owner(&target.agent, &id)?);

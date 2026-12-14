@@ -295,7 +295,7 @@ impl Studio {
     }
 
     /// Se llama con lifecycle adquirido.
-    fn conversation_free(&self, cid: &str) -> Result<bool> {
+    pub(super) fn conversation_free(&self, cid: &str) -> Result<bool> {
         self.ensure_workspace_available(&self.db.get_conversation(cid)?.project_id)?;
         if self.conv_runs.lock().contains_key(cid) || self.preparing.lock().contains(cid) || self.steering.lock().contains(cid) || self.compacting(cid) {
             return Ok(false);

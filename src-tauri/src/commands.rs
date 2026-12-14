@@ -26,6 +26,16 @@ fn selected_target(studio: &Studio, agent: &str, selection: Option<crate::agents
     }.map_err(e)
 }
 
+/// Lo que el Chat lista: los proyectos y conversaciones de los bots son internos. El filtro va aquí y
+/// no en la consulta, porque `reserve_workspace_mutation` necesita ver todas las conversaciones.
+pub(crate) fn chat_listing(db: &crate::db::Db) -> anyhow::Result<(Vec<crate::db::Project>, Vec<crate::db::Conversation>)> {
+    let (hidden_projects, hidden_conversations) = db.hidden_bot_ids()?;
+    let (mut projects, mut conversations) = (db.list_projects()?, db.list_conversations()?);
+    projects.retain(|p| !hidden_projects.contains(&p.id));
+    conversations.retain(|c| !hidden_conversations.contains(&c.id));
+    Ok((projects, conversations))
+}
+
 #[tauri::command]
 pub async fn bootstrap(app: AppHandle) -> Res<Value> {
     let studio = app.try_state::<Arc<Studio>>().map(|state| state.inner().clone()).ok_or(
@@ -33,16 +43,17 @@ pub async fn bootstrap(app: AppHandle) -> Res<Value> {
     )?;
     tauri::async_runtime::spawn_blocking(move || {
         let db = &studio.db;
+        let (projects, conversations) = chat_listing(db).map_err(e)?;
         // Esta instantánea también se consulta durante la sesión. La limpieza de provisionales
         // pertenece al arranque de Studio: repetir bootstrap no debe borrar el chat abierto.
         Ok(json!({
-            "projects": db.list_projects().map_err(e)?,
-            "conversations": db.list_conversations().map_err(e)?,
+            "projects": projects,
+            "conversations": conversations,
             "worktrees": db.list_worktrees().map_err(e)?,
             // Proyectos dentro de un repositorio Git (comprobación de disco, sin ejecutar Git).
-            "gitProjects": db.list_projects().map_err(e)?.into_iter()
+            "gitProjects": projects.iter()
                 .filter(|p| std::path::Path::new(&p.path).ancestors().any(|dir| dir.join(".git").exists()))
-                .map(|p| p.id).collect::<Vec<_>>(),
+                .map(|p| p.id.clone()).collect::<Vec<_>>(),
             "settings": db.get_settings().map_err(e)?,
             "restoreNotice": crate::backup::take_notice(db),
             "accounts": db.list_accounts().map_err(e)?,
