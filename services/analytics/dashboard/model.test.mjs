@@ -13,7 +13,6 @@ const raw={range,versions:['1.0.12','1.0.12','<private>'],metrics:[
   {metric:'opens',key:'total',value:0},
   {metric:'startup_ms',key:'total',value:null,samples:3,counts:[0,1,2,0,0,0,0,0,0]},
   {metric:'ram_mib',key:'backend',value:null,samples:2,counts:[0,0,2,0,0,0,0,0,0]},
-  {metric:'ram_mib',key:'webview',value:null,suppressed:true},
   {metric:'models',key:'claude_haiku',value:4},
   {metric:'models',key:'codex_gpt6',value:2},
   {metric:'models',key:'arbitrary private name',value:5}
@@ -37,7 +36,7 @@ test('inclusive UTC date filters enforce retention maximum and calendar validity
 test('stats path is same origin and constrained to version and dates',()=>{
   const current=rangeFor(7,utcDay());
   assert.equal(new URL(statsUrl({...current,version:'1.0.12'}),'https://example.invalid').searchParams.get('version'),'1.0.12');
-  assert.deepEqual(parseRange(new URL(statsUrl({...current,version:'all'}),'https://example.invalid')),{...current,version:'all'});
+  assert.deepEqual(parseRange(new URL(statsUrl({...current,version:'all'}),'https://example.invalid')),{...current,version:'all',platform:'all',channel:'release'});
   assert.throws(()=>statsUrl({...current,version:'../private'}),RangeError);
 });
 test('zero is distinct from absent data and missing days remain gaps',()=>{
@@ -56,8 +55,7 @@ test('measures are estimated from ranges, never presented as exact values',()=>{
   assert.deepEqual(dailyPoints(data,'startup_ms').map(p=>p.value),[750.5,null,375.5]);
   assert.equal(data.metrics.find(r=>r.metric==='startup_ms').estimated,true);
   assert.equal(metricDisplayValue(data,'ram_mib','backend'),96.5);
-  assert.equal(metricDisplayValue(data,'ram_mib','webview'),null,'cifra suprimida por el umbral');
-  assert.equal(data.metrics.find(r=>r.metric==='ram_mib'&&r.key==='webview').suppressed,true);
+  assert.equal(metricDisplayValue(data,'ram_mib','webview'),null,'sin observaciones');
   // El intervalo abierto final usa su límite inferior: la media nunca se exagera.
   assert.equal(estimatedSum('cpu_percent',[0,0,0,0,0,0,0,0,2]),182);
   const inconsistent=normalizeStats({...raw,metrics:[{metric:'cpu_percent',key:'backend',value:null,samples:3,counts:[0,1,0,0,0,0,0,0,0]}]},range);
@@ -127,7 +125,7 @@ test('derived metrics: turn outcomes, messages per active install, provider shar
     versionBreakdown:[
       {version:'1.0.12',activeDays:5,opens:10},
       {version:'1.0.19',activeDays:20,opens:42},
-      {version:'1.0.18',activeDays:null,opens:null,suppressed:true},
+      {version:'1.0.18',activeDays:1,opens:2},
     ],
     metrics:[
       {metric:'messages',key:'total',value:100},
@@ -148,8 +146,7 @@ test('derived metrics: turn outcomes, messages per active install, provider shar
   },range);
   assert.deepEqual(rich.versions,['1.0.19','1.0.18','1.0.12']);
   assert.equal(rich.versionBreakdown[0].version,'1.0.19');
-  assert.equal(rich.versionBreakdown[1].suppressed,true);
-  assert.equal(rich.versionBreakdown[1].activeDays,null);
+  assert.equal(rich.versionBreakdown[1].activeDays,1,'una sola aportación se muestra');
   const msg=messagesSummary(rich);
   assert.equal(msg.displayCompleted,85);
   assert.equal(msg.successRate,85);
@@ -172,4 +169,9 @@ test('derived metrics: turn outcomes, messages per active install, provider shar
   assert.equal(hist.bins.length,9);
   assert.equal(hist.bins[1].count,10);
 });
-
+test('messages and providers use the reconciled turns from the Worker',()=>{
+  const d=normalizeStats({...raw,metrics:[{metric:'messages',key:'total',value:21},{metric:'messages',key:'completed',value:76},{metric:'messages',key:'failed',value:9},{metric:'models',key:'claude_opus',value:45}],
+    turns:{total:107,byProvider:[{provider:'claude',total:45},{provider:'codex',total:14},{provider:'google',total:0},{provider:'other',total:48}]}},range);
+  assert.equal(messagesSummary(d).total,107);
+  assert.equal(providerBreakdown(d).total,107);
+});

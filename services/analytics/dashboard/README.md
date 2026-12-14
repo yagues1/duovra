@@ -7,6 +7,7 @@ El servidor y el CDN deben enviar Cache-Control: private, no-store para el dashb
 ## Datos
 
 - Filtros de 7, 30, 90 días o rango personalizado; fechas inclusivas por día UTC y versión. La cobertura en vivo puede ser inferior a la retención máxima total; se indica cuando la fecha inicial precede a la cobertura informada por la API.
+- Las cifras se publican exactas, sin umbral mínimo de aportaciones.
 - Datos ausentes = no disponible, cero explícito = cero, una única observación = tendencia insuficiente. Las series muestran los días ausentes sin rellenarlos artificialmente. Las métricas de arranque, RAM y CPU muestran value / samples, sin percentiles inferidos. Las categorías de RAM y CPU se presentan por componente, sin sumar medias. El tiempo de sesión es acumulado.
 - Las descargas acumuladas de GitHub se muestran separadas, sin aplicarles filtros de fecha ni versión; no representan instalaciones. Si la fuente no está disponible, el valor se indica como ausente.
 - El panel no contiene ni necesita datos personales, identificadores de instalación o eventos individuales.

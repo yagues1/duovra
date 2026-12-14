@@ -11,7 +11,7 @@ import { dayAt } from '../../services/analytics/contract.mjs';
 const arg = (name, fallback) => process.argv.find((a) => a.startsWith('--' + name + '='))?.slice(name.length + 3) ?? fallback;
 let failFirst = Number(arg('fail-first', '0'));
 const sql = new DatabaseSync(':memory:');
-for (const migration of ['0001_initial.sql', '0002_anonymous_aggregates.sql'])
+for (const migration of ['0001_initial.sql', '0002_anonymous_aggregates.sql', '0003_github_downloads.sql', '0004_telemetry_v3_product_metrics.sql'])
   sql.exec(readFileSync(new URL('../../services/analytics/migrations/' + migration, import.meta.url), 'utf8'));
 const db = {
   prepare(query) { return { bind(...args) { return { query, args }; } }; },
@@ -41,7 +41,7 @@ const server = createServer(async (req, res) => {
   if (req.method === 'GET' && req.url === '/__qa/stats') {
     const today = dayAt();
     // Umbral 1 solo en el arnés (una única instalación sintética); producción exige al menos 3.
-    const stats = await readStats(db, { from: dayAt(Date.now(), -1), to: today, version: 'all' }, Date.now(), { threshold: 1 });
+    const stats = await readStats(db, { from: dayAt(Date.now(), -1), to: today, version: 'all', platform: 'all', channel: 'all' }, Date.now(), { threshold: 1 });
     const count = (t) => sql.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get().n;
     res.writeHead(200, { 'Content-Type': 'application/json' });
     const accepted = log.filter((e) => e.status === 202 && !e.duplicate).length;

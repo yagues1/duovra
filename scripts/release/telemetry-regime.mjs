@@ -47,11 +47,11 @@ export function regimeProblems(basis, { contract = clientContract(), privacy = r
   const problems = [];
   const names = basis.metrics?.map((m) => m.metric) ?? [];
   if (basis.schema !== 2) problems.push('Esquema del manifiesto desconocido (se espera 2)');
-  if (names.length !== 15 || new Set(names).size !== 15) problems.push('El manifiesto debe declarar exactamente las 15 métricas, sin repetir');
+  if (names.length !== 22 || new Set(names).size !== 22) problems.push('El manifiesto debe declarar exactamente las 22 métricas, sin repetir');
   const expected = [...EXTERNAL, ...contract.metrics];
   for (const name of expected) if (!names.includes(name)) problems.push(`Falta la métrica ${name}`);
   for (const name of names) if (!expected.includes(name)) problems.push(`Métrica desconocida ${name}`);
-  if (contract.metrics.length !== 14) problems.push('El cliente debe declarar 14 métricas propias');
+  if (contract.metrics.length !== 21) problems.push('El cliente debe declarar 21 métricas propias');
   if (!basis.requirements || typeof basis.requirements !== 'object') problems.push('Faltan los requisitos generales');
   else for (const name of REQUIREMENTS) if (typeof basis.requirements[name] !== 'boolean') problems.push(`Requisito ${name} sin valor booleano`);
   for (const m of basis.metrics ?? []) {

@@ -162,3 +162,26 @@ test("Google: /auth/* no existe en la ingestión ni en modo Access", async () =>
   assert.equal((await worker.fetch(new Request("https://duovra-analytics-ingest.duovra.workers.dev/auth/login", { headers: ip }), ingest)).status, 404);
   assert.equal((await worker.fetch(get("/auth/login"), env({ AUTH_MODE: "access" }))).status, 404);
 });
+
+test("Acceso anónimo: ninguna ruta, método ni credencial falsa devuelve métricas ni llega a leer D1", async () => {
+  const touched = { db: 0, assets: 0 };
+  const guarded = (extra = {}) => env({
+    ANALYTICS: { prepare() { touched.db++; throw new Error("D1"); }, batch() { touched.db++; throw new Error("D1"); } },
+    ASSETS: { fetch: async () => { touched.assets++; return new Response("panel"); } }, ...extra
+  });
+  const access = { AUTH_MODE: undefined, ACCESS_ISSUER: "https://synthetic.cloudflareaccess.com", ACCESS_AUDIENCE: "a".repeat(64) };
+  const worker = createWorker({ clock: () => NOW, fetcher: async () => Response.json({ keys: [] }) });
+  const paths = ["/", "/index.html", "/app.mjs", "/model.mjs", "/manifest.webmanifest", "/sw.js", "/api/v1/stats",
+    "/api/v1/stats?from=2026-11-29&to=2026-11-29&version=all&channel=all", "/api/v1/ingest-health", "/api/v1/ingest", "/api/v1/", "/api/v2/stats",
+    "/auth/login", "/auth/logout", "/auth/callback?code=x&state=y", "/auth/native/start", "/auth/native/token", "/auth/otra"];
+  const forged = [{}, { Authorization: "Bearer inventado" }, { Cookie: SESSION_COOKIE + "=inventada" }, { "Cf-Access-Jwt-Assertion": "a.b.c" },
+    { "Cf-Access-Authenticated-User-Email": EMAIL }];
+  for (const extra of [{}, access, { ANALYTICS_ROLE: "ingest" }]) for (const path of paths) for (const method of ["GET", "HEAD", "POST", "OPTIONS"]) for (const headers of forged) {
+    const res = await worker.fetch(new Request(ORIGIN + path, { method, headers: { ...ip, ...headers } }), guarded(extra));
+    const body = await res.text(), where = `${extra.ANALYTICS_ROLE ?? extra.ACCESS_ISSUER ?? "google"} ${method} ${path} ${res.status}`;
+    assert.ok(res.status !== 200 || path === "/auth/logout", where);
+    if (path.startsWith("/api/v1/stats") || path === "/api/v1/ingest-health") assert.ok([401, 403, 404, 405].includes(res.status), where);
+    assert.doesNotMatch(body, /metrics|series|turns|versionBreakdown|lastAccepted|rejections|githubDownloads/i, where);
+  }
+  assert.deepEqual(touched, { db: 0, assets: 0 });
+});

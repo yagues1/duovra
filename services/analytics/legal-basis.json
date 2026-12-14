@@ -30,6 +30,13 @@
     { "metric": "cpu_percent", "category": "optional", "accredited": false, "evidence": null },
     { "metric": "unexpected_closes", "category": "optional", "accredited": false, "evidence": null },
     { "metric": "errors", "category": "optional", "accredited": false, "evidence": null },
-    { "metric": "failed_operations", "category": "optional", "accredited": false, "evidence": null }
+    { "metric": "failed_operations", "category": "optional", "accredited": false, "evidence": null },
+    { "metric": "provider_outcomes", "category": "automatic_candidate", "accredited": false, "evidence": null },
+    { "metric": "turn_duration_ms", "category": "automatic_candidate", "accredited": false, "evidence": null },
+    { "metric": "activation", "category": "automatic_candidate", "accredited": false, "evidence": null },
+    { "metric": "install_age_bucket", "category": "automatic_candidate", "accredited": false, "evidence": null },
+    { "metric": "cli_combo", "category": "automatic_candidate", "accredited": false, "evidence": null },
+    { "metric": "multi_agent", "category": "automatic_candidate", "accredited": false, "evidence": null },
+    { "metric": "updater", "category": "optional", "accredited": false, "evidence": null }
   ]
 }

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { automaticMetrics, clientContract, collectionReady, loadLegalBasis, pendingRequirements, regimeProblems, REQUIREMENTS } from './telemetry-regime.mjs';
-import { AUTOMATIC_METRICS, METRICS, VERSION, VERSIONS } from '../../services/analytics/contract.mjs';
+import { AUTOMATIC_METRICS, METRICS, MIN_VERSION, VERSION, isValidVersion } from '../../services/analytics/contract.mjs';
 
 const basis = loadLegalBasis();
 const contract = clientContract();
@@ -21,20 +21,20 @@ test('el manifiesto actual es coherente: recopilación autorizada, solo con cons
   assert.deepEqual(automaticMetrics(basis), [], 'sin acreditación no hay estadísticas automáticas');
   assert.ok(basis.metrics.every((m) => m.category !== 'automatic' && (m.category === 'external') === m.accredited));
   for (const name of REQUIREMENTS) assert.ok(basis.requirementsEvidence?.[name]?.length > 40, `evidencia de ${name}`);
-  assert.equal(basis.metrics.length, 15);
+  assert.equal(basis.metrics.length, 22);
 });
-test('conserva las 15 métricas y las alinea con el cliente Rust y el Worker', () => {
-  assert.equal(contract.metrics.length, 14);
+test('declara las 22 métricas y las alinea con el cliente Rust y el Worker', () => {
+  assert.equal(contract.metrics.length, 21);
   assert.deepEqual(contract.metrics.toSorted(), Object.keys(METRICS).toSorted(), 'mismo catálogo en Rust y en el Worker');
   assert.deepEqual(contract.eligible, [...AUTOMATIC_METRICS], 'mismas métricas automáticas admisibles');
   assert.equal(contract.noticeRevision, basis.noticeRevision);
   const b = clone(); b.metrics.pop();
-  assert.ok(regimeProblems(b).some((p) => /exactamente las 15/.test(p)));
+  assert.ok(regimeProblems(b).some((p) => /exactamente las 22/.test(p)));
   const v1 = clone(); v1.schema = 1;
   assert.ok(regimeProblems(v1).some((p) => /Esquema/.test(p)));
 });
 test('una métrica no elegible nunca puede pasar a automática', () => {
-  for (const name of ['language', 'ram_mib', 'cpu_percent', 'errors', 'failed_operations', 'unexpected_closes']) {
+  for (const name of ['language', 'ram_mib', 'cpu_percent', 'errors', 'failed_operations', 'unexpected_closes', 'updater']) {
     const problems = regimeProblems(accredit(clone(), [name]), { contract, privacy: complete });
     assert.ok(problems.some((p) => p.includes(name) && /AUTOMATIC_ELIGIBLE/.test(p)), name);
   }
@@ -43,18 +43,15 @@ test('el Worker admite las versiones que el cliente conserva en su cola', () => 
   const rust = readFileSync(new URL('../../src-tauri/src/telemetry.rs', import.meta.url), 'utf8');
   const manifest = readFileSync(new URL('../../src-tauri/Cargo.toml', import.meta.url), 'utf8');
   const current = manifest.match(/^version\s*=\s*"([^"]+)"\s*$/m)?.[1];
-  assert.ok(VERSIONS.includes(current), `Cargo.toml (${current}) debe figurar entre las versiones aceptadas en contract.mjs`);
-  assert.ok(VERSIONS.includes(VERSION));
-  const list = rust.match(/const ACCEPTED_VERSIONS[^=]*=\s*\[([^\]]+)\]/)?.[1];
-  assert.ok(list, 'lista cerrada de versiones en Rust');
-  const accepted = list.split(',').map(entry => entry.trim()).filter(Boolean)
-    .map(entry => entry === 'VERSION' ? current : JSON.parse(entry));
-  assert.ok(accepted.includes(current));
-  assert.ok(accepted.every(version => VERSIONS.includes(version)), accepted.join(', '));
+  assert.equal(VERSION, current, 'contract.mjs y Cargo.toml declaran la misma versión');
+  assert.ok(isValidVersion(current));
+  // Validación abierta con el mismo mínimo a ambos lados: una release nueva no exige redesplegar el Worker.
+  const minimum = rust.match(/const MIN_VERSION_TUPLE[^=]*=\s*\((\d+), (\d+), (\d+)\)/)?.slice(1).join('.');
+  assert.equal(minimum, MIN_VERSION);
   const legacyList = rust.match(/const LEGACY_V2_VERSIONS[^=]*=\s*\[([^\]]+)\]/)?.[1];
   assert.ok(legacyList, 'lista de versiones de la migración v2');
   const legacy = JSON.parse(`[${legacyList}]`);
-  assert.ok(legacy.every(version => accepted.includes(version)), legacy.join(', '));
+  assert.ok(legacy.every(isValidVersion), legacy.join(', '));
 });
 test('sin acreditación ni requisitos generales la activación automática queda bloqueada', () => {
   const unaccredited = clone();

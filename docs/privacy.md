@@ -1,10 +1,10 @@
 # Política de privacidad / Privacy policy — Duovra
 
-**Versión 2.3 para Duovra 1.0.32.** Cubre la aplicación de escritorio Duovra (estadísticas de uso, reportes de errores y actualizaciones) y la web oficial `duovra.dev`. Este documento describe el tratamiento implementado; no constituye una certificación de cumplimiento jurídico.
+**Versión 2.4, para las versiones de Duovra posteriores a la 1.0.32.** Cubre la aplicación de escritorio Duovra (estadísticas de uso, reportes de errores y actualizaciones) y la web oficial `duovra.dev`. Este documento describe el tratamiento implementado; no constituye una certificación de cumplimiento jurídico.
 
 Publicada en la web oficial: [español](https://duovra.dev/privacidad) · [English](https://duovra.dev/en/privacy). / *Published on the official website in Spanish and English.*
 
-*Fecha de entrada en vigor: 13 de diciembre de 2026.*
+*Fecha de entrada en vigor: la de publicación de la primera versión posterior a la 1.0.32. Donde el tratamiento de la 1.0.32 y anteriores es distinto, se indica. / Effective from the release of the first version after 1.0.32. Where 1.0.32 and earlier behave differently, this is stated.*
 
 ## Español
 
@@ -28,20 +28,34 @@ Duovra solo se comunica con servicios propios o de terceros en los tres casos si
 
 **Base jurídica: tu consentimiento** (art. 6.1.a RGPD y art. 22.2 LSSI). La primera vez que abres Duovra, un aviso te pregunta una sola vez si quieres compartir estadísticas. «Compartir estadísticas» y «Continuar sin estadísticas» son igual de sencillos; ninguna opción está preseleccionada y **rechazar no limita ninguna función**. No se recoge ni se envía nada antes de que aceptes. Puedes retirar el consentimiento en cualquier momento en Ajustes → Datos y diagnóstico, con efecto inmediato y borrado de lo pendiente en tu equipo.
 
-**Qué se recopila** (solo si aceptas): aperturas, perfiles que aportan por primera vez, instalaciones activas por día y por mes, mensajes enviados (sin contenido), duración de las sesiones (intervalos), tiempo de arranque (intervalos), familias de modelos, funciones utilizadas, idioma de la interfaz, memoria RAM y uso de CPU (intervalos), cierres inesperados, códigos de errores internos y operaciones fallidas. El panel muestra además los **contadores públicos de descargas** de GitHub Releases, que no proceden de tu equipo.
+**Qué se recopila** (solo si aceptas): aperturas, perfiles que aportan por primera vez, instalaciones activas por día y por mes, mensajes enviados (sin contenido), duración de las sesiones (intervalos), tiempo de arranque (intervalos), familias de modelos, funciones utilizadas, idioma de la interfaz, memoria RAM y uso de CPU (intervalos), cierres inesperados, códigos de errores internos y operaciones fallidas. Cada envío indica también la versión de Duovra.
+
+Las versiones posteriores a la 1.0.32 añaden, con el mismo consentimiento y también como contadores:
+
+- **Activación:** si el perfil ha alcanzado cinco hitos (abrir la app, detectar una CLI, abrir un proyecto, enviar el primer turno y completarlo), una sola vez cada uno.
+- **Antigüedad por tramos:** día 0, 1–3, 4–7, 8–30 o más de 30 días. Se calcula en tu equipo; la fecha de primer uso **no se envía nunca**.
+- **Turnos por proveedor:** completados, fallidos o cancelados con Claude, Codex o Google, y su duración (intervalos).
+- **Agentes disponibles:** qué combinación de las tres CLIs está instalada y si usas uno o varios proveedores en un mismo día.
+- **Más funciones:** traspaso entre agentes, mensajes de dirección, edición de la cola, worktrees y actualización de CLIs.
+- **Códigos de error de una lista cerrada** (por ejemplo, «CLI no encontrada» o «tiempo de espera agotado»), sin mensajes ni trazas.
+- **Actualizador:** actualización disponible, instalada o fallida.
+- **Plataforma y canal:** el sistema y el tipo de paquete (por ejemplo, `win-x64` o `linux-deb`) y si es una versión publicada o de desarrollo.
+
+El panel muestra además los **contadores públicos de descargas** de GitHub Releases, que no proceden de tu equipo.
 
 **Cómo funciona.**
 
-- Duovra calcula en tu equipo **totales por día UTC** (contadores e intervalos) y solo envía días ya cerrados. No envía la hora, valores exactos de rendimiento ni eventos individuales.
+- Duovra calcula en tu equipo **totales por día UTC** (contadores e intervalos). Envía los días ya cerrados y, mientras la usas, el total parcial del día en curso, como máximo cada tres horas; la 1.0.32 y anteriores solo envían días cerrados. No envía la hora, valores exactos de rendimiento ni eventos individuales.
 - Los envíos **no llevan ningún identificador** de instalación, usuario, sesión, equipo ni cuenta, ni hashes o huellas digitales. Cada envío lleva un código aleatorio propio que solo sirve para no contarlo dos veces si se reintenta y que no permite relacionar envíos entre sí.
 - Para contar instalaciones activas, tu equipo aporta como máximo «1» por día y «1» por mes natural; lo que ya ha aportado se recuerda solo en tu equipo.
-- En el servidor, cada envío se suma a los totales del día y no se guarda por separado. Las cifras con menos de 3 aportaciones no se muestran en el panel.
+- En el servidor, cada envío se suma a los totales del día y no se guarda por separado. El panel, privado, muestra las cifras exactas, también cuando proceden de muy pocas instalaciones; ninguna lleva un identificador.
+- Para vigilar que la recepción funciona, el servidor guarda la hora, la versión y el canal del último envío aceptado, sin nada más de él, y cuántos envíos rechaza por hora y por qué motivo. No guarda el contenido rechazado ni la dirección IP.
 
 **Nunca** se envían: conversaciones, prompts, respuestas, código, nombres o contenidos de archivos, rutas, proyectos o repositorios, credenciales, claves, tokens, contraseñas, tu correo o identidad, ubicación, nombre del equipo, configuración individual, variables de entorno, comandos, terminal, capturas ni trazas.
 
 **Tu dirección IP.** Para entregar cada envío, tu dirección IP llega a Cloudflare. Duovra la usa solo unos segundos como clave de un limitador contra abusos; **no la guarda**, no la registra, no la combina con el contenido y no la usa para estadísticas (interés legítimo en proteger el servicio, art. 6.1.f RGPD).
 
-**Conservación.** Totales diarios: hasta 90 días (82 activos + 7 de copias de recuperación). Códigos de deduplicación: 10 días. En tu equipo, los totales pendientes caducan con la misma ventana y un envío no confirmado se descarta a los 8 días.
+**Conservación.** Totales diarios: hasta 90 días (82 activos + 7 de copias de recuperación). Códigos de deduplicación y recuentos de envíos rechazados: 10 días. En tu equipo, los totales pendientes caducan con la misma ventana y un envío no confirmado se descarta a los 8 días.
 
 ### 4. Reportes de errores
 
@@ -56,7 +70,7 @@ Duovra solo se comunica con servicios propios o de terceros en los tres casos si
 
 Si la búsqueda automática de actualizaciones está activada, Duovra consulta al iniciar y cada cuatro horas el archivo público de la última versión en GitHub Releases (`github.com/yagues1/duovra`). Al instalar una actualización, descarga el instalador desde GitHub y verifica su firma. Estas peticiones **no incluyen ningún dato tuyo** más allá de los inherentes a cualquier conexión (dirección IP y datos técnicos del navegador o cliente), que GitHub, Inc. trata como responsable independiente según su propia declaración de privacidad. Base jurídica: interés legítimo en mantener la aplicación segura y actualizada (art. 6.1.f RGPD). Puedes desactivar la búsqueda automática en Ajustes → Actualizaciones y avisos.
 
-**Versiones de las CLIs.** Desde la versión 1.0.32, Duovra comprueba si hay actualizaciones de las CLIs que tienes instaladas (`claude`, `codex` y `agy`). Lo hace al iniciar y al revisar las CLIs en la aplicación, y reutiliza el resultado unos 20 minutos salvo que pidas una comprobación nueva. Para ello consulta la última versión publicada en las API públicas de npm (`registry.npmjs.org`) y GitHub (`api.github.com`). **No envía tu código, tus conversaciones, datos de sesión, cuentas ni la versión de tus CLIs**: la comparación se hace en tu equipo. Como en cualquier conexión, esos servicios reciben tu dirección IP y los datos técnicos de la petición, que incluyen el nombre y la versión de Duovra, y npm, Inc. y GitHub, Inc. los tratan según sus propias declaraciones de privacidad. Base jurídica: interés legítimo en avisarte de versiones nuevas (art. 6.1.f RGPD). Esta comprobación es independiente de la búsqueda automática de actualizaciones de Duovra y, por ahora, no tiene un ajuste para desactivarla. Las CLIs solo se actualizan cuando tú lo pides, con su propio instalador o gestor de paquetes.
+**Versiones de las CLIs.** Desde la versión 1.0.32, Duovra comprueba si hay actualizaciones de las CLIs que tienes instaladas (`claude`, `codex` y `agy`). Lo hace al iniciar y al revisar las CLIs en la aplicación, y reutiliza el resultado unos 20 minutos salvo que pidas una comprobación nueva. Para ello consulta la última versión publicada en las API públicas de npm (`registry.npmjs.org`) y GitHub (`api.github.com`). **No envía tu código, tus conversaciones, datos de sesión, cuentas ni la versión de tus CLIs**: la comparación se hace en tu equipo. Como en cualquier conexión, esos servicios reciben tu dirección IP y los datos técnicos de la petición, que incluyen el nombre y la versión de Duovra, y npm, Inc. y GitHub, Inc. los tratan según sus propias declaraciones de privacidad. Base jurídica: interés legítimo en avisarte de versiones nuevas (art. 6.1.f RGPD). Esta comprobación es independiente de la búsqueda automática de actualizaciones de Duovra y, en las versiones posteriores a la 1.0.32, puedes desactivarla en Ajustes → Actualizaciones y avisos → «Comprobar versiones de las CLIs» (está activada de forma predeterminada; la 1.0.32 no tiene ese ajuste). Las CLIs solo se actualizan cuando tú lo pides, con su propio instalador o gestor de paquetes.
 
 ### 6. Web oficial
 
@@ -92,7 +106,7 @@ HTTPS obligatorio; formatos cerrados y validados (las estadísticas rechazan cua
 
 ### 10. Cambios
 
-Cualquier cambio material se publicará aquí con su fecha. Si afecta a las estadísticas, el aviso inicial se mostrará de nuevo una sola vez.
+Cualquier cambio material se publicará aquí con su fecha. Si afecta a las estadísticas, quien las hubiera aceptado verá un aviso con lo que cambia y tendrá que volver a decidir: hasta entonces no se recopila ni se envía nada, y lo que quedara pendiente en el equipo se borra sin enviarse. La decisión se guarda en tu equipo junto con la versión de la política. Un rechazo anterior se conserva y no se vuelve a preguntar.
 
 ## English
 
@@ -116,20 +130,34 @@ Duovra only communicates with its own or third-party services in the following t
 
 **Legal basis: your consent** (GDPR Art. 6(1)(a) and Spanish LSSI Art. 22(2)). The first time you open Duovra, a notice asks you once whether you want to share statistics. "Share statistics" and "Continue without statistics" are equally easy; neither is preselected and **declining does not limit any feature**. Nothing is collected or sent before you accept. You can withdraw consent at any time in Settings → Data and diagnostics; it takes effect immediately and deletes what is pending on your computer.
 
-**What is collected** (only if you accept): launches, profiles contributing for the first time, active installations per day and per month, messages sent (no content), session duration (ranges), startup time (ranges), model families, features used, interface language, RAM and CPU usage (ranges), unexpected closes, internal error codes and failed operations. The dashboard also shows the **public download counters** of GitHub Releases, which do not come from your computer.
+**What is collected** (only if you accept): launches, profiles contributing for the first time, active installations per day and per month, messages sent (no content), session duration (ranges), startup time (ranges), model families, features used, interface language, RAM and CPU usage (ranges), unexpected closes, internal error codes and failed operations. Each upload also states the Duovra version.
+
+Versions after 1.0.32 add the following, under the same consent and also as counters:
+
+- **Activation:** whether the profile has reached five milestones (opening the app, detecting a CLI, opening a project, sending the first turn and completing it), once each.
+- **Age ranges:** day 0, 1–3, 4–7, 8–30 or over 30 days. Calculated on your computer; the date of first use is **never sent**.
+- **Turns per provider:** completed, failed or cancelled with Claude, Codex or Google, and their duration (ranges).
+- **Available agents:** which combination of the three CLIs is installed and whether you use one or several providers on the same day.
+- **More features:** handoff between agents, steering messages, queue editing, worktrees and CLI updates.
+- **Error codes from a closed list** (for example, "CLI not found" or "timed out"), with no messages or traces.
+- **Updater:** update available, installed or failed.
+- **Platform and channel:** the system and package type (for example, `win-x64` or `linux-deb`) and whether it is a released or development build.
+
+The dashboard also shows the **public download counters** of GitHub Releases, which do not come from your computer.
 
 **How it works.**
 
-- Duovra computes **per-UTC-day totals** (counters and ranges) on your computer and only sends days that have ended. It does not send times of day, exact performance values or individual events.
+- Duovra computes **per-UTC-day totals** (counters and ranges) on your computer. It sends days that have ended and, while you use it, the partial total for the current day, at most every three hours; 1.0.32 and earlier only send days that have ended. It does not send times of day, exact performance values or individual events.
 - Uploads **carry no identifier** for installation, user, session, device or account, and no hashes or fingerprints. Each upload carries its own random code used only to avoid counting it twice when retried; it cannot link uploads together.
 - To count active installations, your computer contributes at most "1" per day and "1" per calendar month; what it has already contributed is remembered only on your computer.
-- On the server, each upload is added to the day's totals and is not stored separately. Figures with fewer than 3 contributions are not shown on the dashboard.
+- On the server, each upload is added to the day's totals and is not stored separately. The private dashboard shows exact figures, even when they come from very few installations; none carries an identifier.
+- To check that ingestion works, the server stores the time, version and channel of the last accepted upload, with nothing else from it, and how many uploads it rejects per hour and why. It does not store rejected content or the IP address.
 
 **Never** sent: conversations, prompts, responses, code, file names or contents, paths, projects or repositories, credentials, keys, tokens, passwords, your email or identity, location, computer name, individual configuration, environment variables, commands, terminal, screenshots or traces.
 
 **Your IP address.** To deliver each upload, your IP address reaches Cloudflare. Duovra uses it only for a few seconds as the key of an abuse rate limiter; it **does not store it**, log it, combine it with the content or use it for statistics (legitimate interest in protecting the service, GDPR Art. 6(1)(f)).
 
-**Retention.** Daily totals: up to 90 days (82 live + 7 of recovery copies). Deduplication codes: 10 days. On your computer, pending totals expire within the same window and an unconfirmed upload is discarded after 8 days.
+**Retention.** Daily totals: up to 90 days (82 live + 7 of recovery copies). Deduplication codes and counts of rejected uploads: 10 days. On your computer, pending totals expire within the same window and an unconfirmed upload is discarded after 8 days.
 
 ### 4. Bug reports
 
@@ -144,7 +172,7 @@ Duovra only communicates with its own or third-party services in the following t
 
 If automatic update checks are enabled, Duovra checks the public latest-version file on GitHub Releases (`github.com/yagues1/duovra`) at launch and every four hours. When installing an update, it downloads the installer from GitHub and verifies its signature. These requests **include none of your data** beyond what any connection involves (IP address and technical client data), which GitHub, Inc. processes as an independent controller under its own privacy statement. Legal basis: legitimate interest in keeping the app secure and up to date (GDPR Art. 6(1)(f)). You can turn off automatic checks in Settings → Updates and notices.
 
-**CLI versions.** Since version 1.0.32, Duovra checks whether updates are available for the CLIs you have installed (`claude`, `codex` and `agy`). It does so at launch and when you review the CLIs in the app, and reuses the result for about 20 minutes unless you request a new check. To do this, it looks up the latest published version through the public APIs of npm (`registry.npmjs.org`) and GitHub (`api.github.com`). **It does not send your code, conversations, session data, accounts or the version of your CLIs**: the comparison happens on your computer. As with any connection, those services receive your IP address and technical request data, which includes the name and version of Duovra, and npm, Inc. and GitHub, Inc. process it under their own privacy statements. Legal basis: legitimate interest in letting you know about new versions (GDPR Art. 6(1)(f)). This check is separate from Duovra's automatic update checks and currently has no setting to turn it off. CLIs are only updated when you ask for it, using their own installer or package manager.
+**CLI versions.** Since version 1.0.32, Duovra checks whether updates are available for the CLIs you have installed (`claude`, `codex` and `agy`). It does so at launch and when you review the CLIs in the app, and reuses the result for about 20 minutes unless you request a new check. To do this, it looks up the latest published version through the public APIs of npm (`registry.npmjs.org`) and GitHub (`api.github.com`). **It does not send your code, conversations, session data, accounts or the version of your CLIs**: the comparison happens on your computer. As with any connection, those services receive your IP address and technical request data, which includes the name and version of Duovra, and npm, Inc. and GitHub, Inc. process it under their own privacy statements. Legal basis: legitimate interest in letting you know about new versions (GDPR Art. 6(1)(f)). This check is separate from Duovra's automatic update checks and, in versions after 1.0.32, you can turn it off in Settings → Updates and notices → "Check CLI versions" (on by default; 1.0.32 does not have this setting). CLIs are only updated when you ask for it, using their own installer or package manager.
 
 ### 6. Official website
 
@@ -180,4 +208,4 @@ Mandatory HTTPS; closed, validated formats (statistics reject any identifying fi
 
 ### 10. Changes
 
-Any material change will be published here with its date. If it affects statistics, the initial notice will be shown once again.
+Any material change will be published here with its date. If it affects statistics, anyone who had accepted them will see a notice explaining what changes and will have to decide again: until then nothing is collected or sent, and anything still pending on the computer is deleted without being sent. The decision is stored on your computer together with the policy version. An earlier refusal is kept and is not asked again.

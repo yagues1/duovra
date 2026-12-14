@@ -16,6 +16,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { telemetryEndpointProblem } from './production-endpoints.mjs';
+import { MAX_DAILY_BATCHES, MAX_DAILY_EVENTS } from '../../services/analytics/database.mjs';
 
 const dir = new URL('../../services/analytics/', import.meta.url);
 const examplePath = new URL('wrangler.example.jsonc', dir);
@@ -71,7 +72,7 @@ export function configProblems(config) {
   const emails = String(v.ACCESS_EMAIL_ALLOWLIST ?? '').split(',').map((x) => x.trim()).filter(Boolean);
   if (emails.length !== 1 || !/^[^\s@,]+@[^\s@,]+\.[^\s@,]+$/.test(emails[0])) p.push('ACCESS_EMAIL_ALLOWLIST debe contener exactamente un correo');
   if (v.INGEST_ENABLED !== 'false') p.push('INGEST_ENABLED debe empezar en "false" (recepción cerrada hasta la apertura autorizada)');
-  if (!(Number(v.MAX_DAILY_EVENTS) > 0 && Number(v.MAX_DAILY_EVENTS) <= 5000) || !(Number(v.MAX_DAILY_BATCHES) > 0 && Number(v.MAX_DAILY_BATCHES) <= 1000)) p.push('Los presupuestos diarios no pueden superar 5000 eventos y 1000 lotes');
+  if (!(Number(v.MAX_DAILY_EVENTS) > 0 && Number(v.MAX_DAILY_EVENTS) <= MAX_DAILY_EVENTS) || !(Number(v.MAX_DAILY_BATCHES) > 0 && Number(v.MAX_DAILY_BATCHES) <= MAX_DAILY_BATCHES)) p.push(`Los presupuestos diarios no pueden superar ${MAX_DAILY_EVENTS} eventos y ${MAX_DAILY_BATCHES} lotes`);
   const d1 = config?.d1_databases ?? [];
   if (d1.length !== 1 || d1[0].binding !== 'ANALYTICS' || !D1_NAMES.includes(d1[0].database_name)
     || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(d1[0].database_id ?? '')) p.push('D1: binding ANALYTICS, base duovra-analytics y database_id real (UUID)');
@@ -154,7 +155,7 @@ export function splitProblems(panel, ingest, { open = false } = {}) {
   if ('INGEST_ENABLED' in pv) p.push('panel: no recibe ingestión');
   if (iv.INGEST_ENABLED !== (open ? 'true' : 'false'))
     p.push(open ? 'ingestión: INGEST_ENABLED debe ser "true" tras la apertura autorizada' : 'ingestión: INGEST_ENABLED debe empezar en "false"');
-  if (!(Number(iv.MAX_DAILY_EVENTS) > 0 && Number(iv.MAX_DAILY_EVENTS) <= 5000) || !(Number(iv.MAX_DAILY_BATCHES) > 0 && Number(iv.MAX_DAILY_BATCHES) <= 1000)) p.push('ingestión: presupuestos ≤ 5000 eventos y 1000 lotes');
+  if (!(Number(iv.MAX_DAILY_EVENTS) > 0 && Number(iv.MAX_DAILY_EVENTS) <= MAX_DAILY_EVENTS) || !(Number(iv.MAX_DAILY_BATCHES) > 0 && Number(iv.MAX_DAILY_BATCHES) <= MAX_DAILY_BATCHES)) p.push(`ingestión: presupuestos ≤ ${MAX_DAILY_EVENTS} eventos y ${MAX_DAILY_BATCHES} lotes`);
   if (JSON.stringify(panel?.triggers?.crons) !== '["*/15 * * * *"]') p.push('panel: cron de purga */15 obligatorio');
   if (ingest?.triggers) p.push('ingestión: sin cron (la purga es del panel)');
   const names = (c) => (c?.ratelimits ?? []).map((r) => r.name).sort().join(',');

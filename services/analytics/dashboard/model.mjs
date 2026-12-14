@@ -1,16 +1,24 @@
 export const METRICS = Object.freeze({
   opens:['total'], new_installations:['total'], active_installations:['day','month'],
-  models:['claude_haiku','claude_sonnet','claude_opus','codex_gpt6','codex_gpt5','google_neon','google_carbon','google_hydrogen','google_orchestrator','google_other','other'],
-  messages:['total','completed','failed','cancelled'], session_seconds:['total'],
-  features:['chat','projects','context','activity','workbench','live_preview','settings','plans','questions','worktrees','backup','restore','export','google','google_orchestrator','news','auto_compact','quota_exhausted'],
+  models:['claude_haiku','claude_sonnet','claude_opus','claude_other','codex_gpt6','codex_gpt5','codex_other','google_neon','google_carbon','google_hydrogen','google_orchestrator','google_other','other'],
+  messages:['total','completed','failed','cancelled'],
+  provider_outcomes:['claude_completed','claude_failed','claude_cancelled','codex_completed','codex_failed','codex_cancelled','google_completed','google_failed','google_cancelled'],
+  turn_duration_ms:['claude','codex','google'],
+  session_seconds:['total'],
+  features:['chat','projects','context','activity','workbench','live_preview','settings','plans','questions','worktrees','worktree','backup','restore','export','google','google_orchestrator','news','auto_compact','quota_exhausted','handoff','steer','queue_edit','cli_update'],
+  activation:['app_opened','cli_detected','project_opened','first_turn_sent','first_turn_completed'],
+  install_age_bucket:['day_0','day_1_3','day_4_7','day_8_30','day_30_plus'],
+  cli_combo:['none','claude_only','codex_only','google_only','two_agents','all_three'],
+  multi_agent:['single_provider_day','multi_provider_day'],
+  updater:['update_available','update_installed','update_failed'],
   language:['es','en'], startup_ms:['total'], ram_mib:['backend','webview','agents'],
   cpu_percent:['backend','webview','agents'], unexpected_closes:['unclean'],
-  errors:['storage','provider','network','internal'],
-  failed_operations:['send','queue','backup','restore','worktree','preview','update','export','other']
+  errors:['cli_not_found','cli_auth_error','cli_nonzero_exit','stream_timeout','git_diff_fail','updater_sig_fail','updater_install_fail','cli_update_fail','internal_error','storage','provider','network','internal'],
+  failed_operations:['send','queue','backup','restore','worktree','preview','update','cli_update','export','other']
 });
 export const DAY_MS=86400000;
-export const HISTOGRAM_EDGES=Object.freeze({session_seconds:[60,300,900,1800,3600,7200,14400,28800],startup_ms:[250,500,1000,2000,4000,8000,16000,32000],ram_mib:[32,64,128,256,512,1024,2048,4096],cpu_percent:[1,5,10,20,35,50,75,90]});
-export const MAX_SAMPLE={session_seconds:7776000,startup_ms:600000,ram_mib:1048576,cpu_percent:100};
+export const HISTOGRAM_EDGES=Object.freeze({session_seconds:[60,300,900,1800,3600,7200,14400,28800],startup_ms:[250,500,1000,2000,4000,8000,16000,32000],turn_duration_ms:[1000,3000,8000,15000,30000,60000,120000,300000],ram_mib:[32,64,128,256,512,1024,2048,4096],cpu_percent:[1,5,10,20,35,50,75,90]});
+export const MAX_SAMPLE={session_seconds:86400,startup_ms:600000,turn_duration_ms:1800000,ram_mib:1048576,cpu_percent:100};
 /**
  * Suma estimada de un histograma: punto medio de cada intervalo y, en el último (abierto), su límite
  * inferior. Es una aproximación declarada: el contrato v2 no transmite valores exactos ni sumas.
@@ -66,7 +74,7 @@ function rows(input,range=null){
     const samples=counts?item.samples:null;
     // Medidas: el valor es una suma estimada a partir de los intervalos (nunca exacta).
     const value=duplicate?null:measure?(counts?estimatedSum(item.metric,counts):null):number(item.value);
-    values.set(id,{...(range?{day:item.day}:{}),metric:item.metric,key:item.key,value,samples,counts,...(measure&&counts?{estimated:true}:{}),...(item.suppressed===true?{suppressed:true}:{})});
+    values.set(id,{...(range?{day:item.day}:{}),metric:item.metric,key:item.key,value,samples,counts,...(measure&&counts?{estimated:true}:{})});
   }
   return [...values.values()];
 }
@@ -88,13 +96,11 @@ export function normalizeStats(raw,requested){
   const versionMap=new Map();
   for(const row of Array.isArray(raw.versionBreakdown)?raw.versionBreakdown:[]){
     if(!row||!validVersion(row.version))continue;
-    const suppressed=row.suppressed===true;
     const duplicate=versionMap.has(row.version);
     versionMap.set(row.version,{
       version:row.version,
-      activeDays:duplicate||suppressed?null:number(row.activeDays),
-      opens:duplicate||suppressed?null:number(row.opens),
-      ...(suppressed?{suppressed:true}:{})
+      activeDays:duplicate?null:number(row.activeDays),
+      opens:duplicate?null:number(row.opens)
     });
   }
   return {
@@ -105,13 +111,22 @@ export function normalizeStats(raw,requested){
     activeInstallations:number(raw.activeInstallations),githubDownloads:number(raw.githubDownloads),
     activeSeries:[...active.values()],activeMonths:[...months.values()].sort((a,b)=>a.month<b.month?-1:1),
     githubObservedAt:typeof raw.githubObservedAt==='string'&&Number.isFinite(Date.parse(raw.githubObservedAt))?new Date(raw.githubObservedAt).toISOString():null,
+    githubInstallers:number(raw.github?.installers),githubPortables:number(raw.github?.portables),
+    githubStale:raw.github?.status==='stale',
+    turns:normalizeTurns(raw.turns),
     earliestDay:validDay(raw.retention?.earliestDay)?raw.retention.earliestDay:null
   };
+}
+/** Turnos ya reconciliados por el Worker: misma cifra en mensajes, proveedores y desenlaces. */
+function normalizeTurns(raw){
+  const total=number(raw?.total);
+  if(total===null||!Array.isArray(raw.byProvider))return null;
+  return {total,byProvider:Object.fromEntries(raw.byProvider.map(p=>[p?.provider,number(p?.total)]))};
 }
 export function metricValue(data,metric,key='total'){
   return data.metrics.find(row=>row.metric===metric&&row.key===key)?.value??null;
 }
-export const isMean=metric=>['session_seconds','startup_ms','ram_mib','cpu_percent'].includes(metric);
+export const isMean=metric=>['session_seconds','startup_ms','turn_duration_ms','ram_mib','cpu_percent'].includes(metric);
 export function displayValue(row,metric){
   if(!row||row.value===null)return null;
   if(!isMean(metric))return row.value;
@@ -166,7 +181,7 @@ export function messagesSummary(data){
   const outcomeValues=[completed,failed,cancelled].filter(v=>v!==null);
   const outcomesTotal=outcomeValues.length?outcomeValues.reduce((a,b)=>a+b,0):null;
   const rawTotal=metricValue(data,'messages','total');
-  const total=rawTotal!==null?rawTotal:outcomesTotal;
+  const total=data.turns?.total??(rawTotal!==null?rawTotal:outcomesTotal);
   const hasBreakdown=outcomeValues.length>0;
   return {
     total,completed,failed,cancelled,outcomesTotal,hasBreakdown,
@@ -186,8 +201,8 @@ export function messagesPerActiveInstallation(data){
   return null;
 }
 const PROVIDER_GROUPS=[
-  {id:'claude',keys:['claude_haiku','claude_sonnet','claude_opus']},
-  {id:'codex',keys:['codex_gpt6','codex_gpt5']},
+  {id:'claude',keys:['claude_haiku','claude_sonnet','claude_opus','claude_other']},
+  {id:'codex',keys:['codex_gpt6','codex_gpt5','codex_other']},
   {id:'google',keys:['google_neon','google_carbon','google_hydrogen','google_orchestrator','google_other']},
   {id:'other',keys:['other']}
 ];
@@ -195,7 +210,7 @@ export function providerBreakdown(data){
   const raw=PROVIDER_GROUPS.map(group=>{
     const items=group.keys.map(key=>({key,value:metricDisplayValue(data,'models',key)}));
     const observed=items.filter(item=>item.value!==null);
-    const value=observed.length?observed.reduce((sum,item)=>sum+item.value,0):null;
+    const value=data.turns?.byProvider[group.id]??(observed.length?observed.reduce((sum,item)=>sum+item.value,0):null);
     const orchestratorValue=group.id==='google'?metricDisplayValue(data,'models','google_orchestrator'):null;
     return {id:group.id,value,items,orchestratorValue};
   });
@@ -218,7 +233,7 @@ export function providerBreakdown(data){
 export function histogramSummary(data,metric,key='total'){
   const row=data.metrics.find(item=>item.metric===metric&&item.key===key)??null;
   const edges=HISTOGRAM_EDGES[metric];
-  if(!row||!edges)return {row:null,mean:null,samples:null,median:null,p95:null,bins:[],suppressed:false};
+  if(!row||!edges)return {row:null,mean:null,samples:null,median:null,p95:null,bins:[]};
   const bins=Array.isArray(row.counts)?row.counts.map((count,index)=>({
     index,
     lower:index===0?0:edges[index-1]+1,
@@ -233,8 +248,7 @@ export function histogramSummary(data,metric,key='total'){
     samples:row.samples,
     median:percentileRange(row,metric,.5),
     p95:percentileRange(row,metric,.95),
-    bins,
-    suppressed:row.suppressed===true
+    bins
   };
 }
 

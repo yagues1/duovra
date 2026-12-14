@@ -118,6 +118,7 @@ async function requestStats(requested, signal) {
     headers: { Accept: 'application/json' }, signal,
   });
   if (response.type === 'opaqueredirect' || [301, 302, 303, 307, 308, 401, 403].includes(response.status)) throw new Error('auth');
+  if (response.status === 429) throw new Error('rate');
   if (!response.ok) throw new Error('HTTP error');
   if (!response.headers.get('content-type')?.includes('application/json')) throw new Error('auth');
   return normalizeStats(await response.json(), requested);
@@ -173,7 +174,7 @@ async function load() {
     if (error.message === 'auth') { showAuth(); return; }
     clearPrivate();
     setVersions([], requested.version);
-    setStatus('failed');
+    setStatus(error.message === 'rate' ? 'rateLimited' : 'failed');
   } finally {
     if (current === controller) $('refresh').disabled = false;
   }
@@ -200,7 +201,10 @@ function card(titleKey, value, formatMetric, note, reference = null, extraClass 
 }
 
 function githubNote() {
-  return t('githubNote') + (data.githubObservedAt
+  const split = data.githubInstallers !== null && data.githubPortables !== null
+    ? ' ' + t('installers') + ': ' + format(data.githubInstallers, 'opens') + ' · ' + t('portables') + ': ' + format(data.githubPortables, 'opens') + '.'
+    : '';
+  return t('githubNote') + split + (data.githubStale ? ' ' + t('githubStale') : '') + (data.githubObservedAt
     ? ' ' + t('observedAt') + ': ' + new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' }).format(new Date(data.githubObservedAt)) + ' UTC.'
     : '');
 }
@@ -455,20 +459,16 @@ function renderHighlights() {
     for (const v of list) {
       const row = node('div', null, 'version-row');
       row.append(node('span', v.version, 'version-tag'));
-      if (v.suppressed) {
-        row.append(node('span', t('suppressedVersion'), 'muted'), node('span', '—', 'version-nums'));
-      } else {
-        const share = totalDays > 0 && v.activeDays !== null ? format(100 * v.activeDays / totalDays, 'percent') : '—';
-        const stats = node('span', null, 'version-nums');
-        stats.append(
-          node('strong', format(v.activeDays, 'opens') + ' ' + t('activeDaysColumn').toLowerCase()),
-          document.createTextNode(' · ' + format(v.opens, 'opens') + ' ' + t('opensColumn').toLowerCase() + ' · ' + share),
-        );
-        row.append(node('span', ''), stats);
-        const bar = progressBarSvg((v.activeDays ?? 0) / maxDays, 'bar-fill-accent');
-        bar.classList.add('version-bar');
-        row.append(bar);
-      }
+      const share = totalDays > 0 && v.activeDays !== null ? format(100 * v.activeDays / totalDays, 'percent') : '—';
+      const stats = node('span', null, 'version-nums');
+      stats.append(
+        node('strong', format(v.activeDays, 'opens') + ' ' + t('activeDaysColumn').toLowerCase()),
+        document.createTextNode(' · ' + format(v.opens, 'opens') + ' ' + t('opensColumn').toLowerCase() + ' · ' + share),
+      );
+      row.append(node('span', ''), stats);
+      const bar = progressBarSvg((v.activeDays ?? 0) / maxDays, 'bar-fill-accent');
+      bar.classList.add('version-bar');
+      row.append(bar);
       rowsWrap.append(row);
     }
     panel.append(rowsWrap);
@@ -552,7 +552,7 @@ function renderHistogramCard(metric, key, title) {
   head.append(node('h3', title), node('span', sum.samples ? format(sum.samples, 'opens') + ' ' + t('samplesLabel') : t('unavailable'), 'muted'));
   cardEl.append(head);
 
-  if (sum.suppressed || (!sum.bins.length && sum.mean === null)) {
+  if (!sum.bins.length && sum.mean === null) {
     cardEl.append(node('p', t('unavailable'), 'muted'));
     return cardEl;
   }
