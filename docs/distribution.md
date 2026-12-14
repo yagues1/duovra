@@ -4,7 +4,7 @@ Duovra es compatible con Windows 11 x64 y requiere Microsoft Edge WebView2 Everg
 
 ## Instalar y actualizar
 
-En una instalación estable anterior, respalda el perfil y busca la actualización en **Ajustes → Actualizaciones y avisos**. El actualizador verifica la firma Tauri y la versión firmada antes de abrir el instalador. Si usas el ZIP portátil, descarga y extrae la nueva versión. [Última versión publicada en GitHub](https://github.com/yagues1/duovra/releases/latest)
+En una instalación estable anterior, respalda el perfil y busca la actualización en **Ajustes → Privacidad, datos y sistema → Actualizaciones**. El actualizador verifica la firma Tauri y la versión firmada antes de abrir el instalador. Si usas el ZIP portátil, descarga y extrae la nueva versión. [Última versión publicada en GitHub](https://github.com/yagues1/duovra/releases/latest)
 
 **Recuperación al pasar de 1.0.13 a 1.0.14.** Cierra Duovra y guarda una copia completa del perfil antes de actualizar, incluida la base de telemetría y los archivos WAL/SHM si existen. Conserva también los directorios de configuración de tus CLI por separado. 1.0.14 migra la telemetría al esquema 3 y conserva los agregados de 1.0.12 y 1.0.13 con su versión de origen. 1.0.13 no comprende ese esquema: una reinstalación directa no es una recuperación acreditada. Si necesitas volver, conserva primero una copia completa del perfil posterior y restaura el respaldo completo anterior en un directorio sin WAL ajenos. Los datos creados después del respaldo permanecen en la copia posterior; no mezcles las dos bases manualmente.
 
@@ -18,7 +18,7 @@ Comprueba `SHA256SUMS.txt` tras descargar los paquetes.
 Get-FileHash -Algorithm SHA256 -LiteralPath .\Duovra-1.0.11-windows-x64-setup.exe
 ```
 
-Desde 1.0.1, Duovra comprueba el canal al iniciar y cada cuatro horas si la opción está activada. Puedes buscar manualmente en **Ajustes → Actualizaciones y avisos**. El indicador de la barra lateral abre las notas. **Actualizar ahora** autoriza la descarga, verificación e instalación. Si hay agentes activos, Duovra espera o permite detener sus tareas expresamente. Guarda los borradores, cierra para ejecutar NSIS en modo de progreso, reabre automáticamente y confirma la versión instalada. Si NSIS falla después de que Duovra haya salido, vuelve a abrir Duovra para ver el resultado.
+Desde 1.0.1, Duovra comprueba el canal al iniciar y cada cuatro horas si la opción está activada. Puedes buscar manualmente en **Ajustes → Privacidad, datos y sistema → Actualizaciones**. El indicador de la barra lateral abre las notas. **Actualizar ahora** autoriza la descarga, verificación e instalación. Si hay agentes activos, Duovra espera o permite detener sus tareas expresamente. Guarda los borradores, cierra para ejecutar NSIS en modo de progreso, reabre automáticamente y confirma la versión instalada. Si NSIS falla después de que Duovra haya salido, vuelve a abrir Duovra para ver el resultado.
 
 ## Reportes y privacidad
 
