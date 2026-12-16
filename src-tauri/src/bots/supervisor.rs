@@ -199,6 +199,9 @@ fn settle_turn(studio: &Arc<Studio>, end: &Finished) -> Result<()> {
         if !add.is_empty() || !archive.is_empty() {
             studio.db.import_memories(&message.conversation_id, &message.id, &add, &archive)?;
         }
+        if let Some((role, instructions)) = protocol::accept_soul(reply.soul.as_ref()) {
+            studio.db.update_bot_soul(&bot.id, role.as_deref(), instructions.as_deref())?;
+        }
     }
     let task = studio.db.get_bot_task(&run.task_id)?;
     if !matches!(task.state.as_str(), "running" | "waiting") {
@@ -228,11 +231,19 @@ fn settle_turn(studio: &Arc<Studio>, end: &Finished) -> Result<()> {
     let summary = reply.as_ref().and_then(|r| r.summary.as_deref()).map(str::trim).filter(|s| !s.is_empty())
         .map(|s| s.chars().take(200).collect::<String>());
     let summary = summary.as_deref();
-    match reply.map(|r| r.status).unwrap_or(protocol::Status::Done) {
-        protocol::Status::Done => set(studio, &task, TaskChange { state: "done", summary, ..Default::default() }),
-        protocol::Status::Blocked => set(studio, &task, TaskChange { state: "waiting", wait_reason: Some("question"), summary, ..Default::default() }),
-        protocol::Status::Continue if bot.state != "active" => set(studio, &task, TaskChange { state: "review", summary, ..Default::default() }),
-        protocol::Status::Continue => {
+    let asks_user = protocol::asks_for_user_input(&message.content);
+    match reply.map(|r| r.status) {
+        Some(protocol::Status::Done) => set(studio, &task, TaskChange { state: "done", summary, ..Default::default() }),
+        None if !had_effects && asks_user => set(studio, &task, TaskChange { state: "waiting", wait_reason: Some("question"), summary, ..Default::default() }),
+        None => set(studio, &task, TaskChange { state: "done", summary, ..Default::default() }),
+        Some(protocol::Status::Blocked) => set(studio, &task, TaskChange { state: "waiting", wait_reason: Some("question"), summary, ..Default::default() }),
+        Some(protocol::Status::Continue) if asks_user => {
+            // El modelo pidió información o requisitos al usuario pero marcó `continue`:
+            // pausa de inmediato en «Espera tu respuesta» sin disparar un turno 2 duplicado.
+            set(studio, &task, TaskChange { state: "waiting", wait_reason: Some("question"), summary, ..Default::default() })
+        }
+        Some(protocol::Status::Continue) if bot.state != "active" => set(studio, &task, TaskChange { state: "review", summary, ..Default::default() }),
+        Some(protocol::Status::Continue) => {
             // Dos turnos seguidos topando con rechazos automáticos: insistir solo gastaría los que quedan.
             let runs = studio.db.list_bot_runs(&task.id)?;
             let stuck = runs.len() >= 2 && runs[runs.len() - 2..].iter().all(|r| r.auto_denied > 0);

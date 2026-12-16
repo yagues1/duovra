@@ -9,6 +9,14 @@ import { useStore } from '../../state/store';
 import { tr } from '../../i18n';
 import { Segmented, Select } from '../ui/Controls';
 
+/** Traduce etiquetas genéricas en inglés que devuelven las CLIs (p. ej. Claude Code). */
+export function formatModelName(id: string, label?: string | null): string {
+  const raw = (label ?? id).trim();
+  if (/^default\s*\(recommended\)$/i.test(raw)) return tr('Predeterminado (recomendado)');
+  if (/^default$/i.test(raw)) return tr('Predeterminado');
+  return raw;
+}
+
 /** Nivel de permisos con lo que protege de verdad el proveedor elegido. */
 export function PermissionField({ id, level, agents, onChange }: { id: string; level: PermissionLevel; agents: BotModel['agent'][]; onChange: (level: PermissionLevel) => void }) {
   return (
@@ -70,7 +78,10 @@ export function useBotModels() {
 }
 export type BotModels = ReturnType<typeof useBotModels>;
 
-export const modelLabel = (list: BotModels, m: BotModel) => list[m.agent].find((x) => x.id === m.model)?.label ?? m.model;
+export const modelLabel = (list: BotModels, m: BotModel) => {
+  const found = list[m.agent].find((x) => x.id === m.model);
+  return formatModelName(m.model, found?.label);
+};
 
 export function firstModel(list: BotModels, skip: readonly BotModel[] = []): BotModel | null {
   const free = BOT_AGENTS.flatMap((agent) => list[agent].map((m) => ({ agent, m })))
@@ -86,9 +97,13 @@ export function ModelField({ label, value, list, taken = [], onChange }: { label
   const key = (agent: string, model: string) => `${agent}|${model}`;
   const current = key(value.agent, value.model);
   const used = new Set(taken.map((m) => key(m.agent, m.model)));
-  const options = BOT_AGENTS.flatMap((agent) => list[agent].map((m) => ({ value: key(agent, m.id), label: `${AGENT_NAME[agent]} · ${m.label}` })))
-    .filter((o) => o.value === current || !used.has(o.value));
-  if (!options.some((o) => o.value === current)) options.unshift({ value: current, label: `${AGENT_NAME[value.agent]} · ${value.model}` });
+  const options = BOT_AGENTS.flatMap((agent) => list[agent].map((m) => ({
+    value: key(agent, m.id),
+    label: `${AGENT_NAME[agent]} · ${formatModelName(m.id, m.label)}`,
+  }))).filter((o) => o.value === current || !used.has(o.value));
+  if (!options.some((o) => o.value === current)) {
+    options.unshift({ value: current, label: `${AGENT_NAME[value.agent]} · ${formatModelName(value.model)}` });
+  }
   const info = list[value.agent].find((m) => m.id === value.model);
   return (
     <div className="bot-model">

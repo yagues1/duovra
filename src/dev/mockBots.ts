@@ -16,9 +16,10 @@ const bot = (id: string, name: string, role: string, shape: string, color: strin
 const bots: Row[] = [
   bot('lia', 'Lía', 'Investigación', 'pebble', 'lagoon', 'freckles', { folders: [{ path: 'C:\\Users\\Demo\\Proyectos\\Demo\\docs', access: 'read' }] }),
   bot('nilo', 'Nilo', 'Documentación', 'arch', 'coral', 'antenna'),
-  bot('tobi', 'Tobi', 'Orden de archivos', 'triangle', 'mustard', 'ears', { permissionLevel: 'autonomous', models: [{ agent: 'claude', model: 'haiku', effort: 'medium' }] }),
-  bot('uma', 'Uma', 'Revisión de textos', 'clover', 'plum', 'cheeks', { models: [{ agent: 'codex', model: 'gpt-6-luna', effort: 'high' }] }),
+  bot('tobi', 'Tobi', 'QA y pruebas', 'triangle', 'mustard', 'ears', { permissionLevel: 'autonomous', models: [{ agent: 'claude', model: 'haiku', effort: 'medium' }] }),
+  bot('uma', 'Uma', 'Revisión de código', 'clover', 'plum', 'cheeks', { models: [{ agent: 'codex', model: 'gpt-6-luna', effort: 'high' }] }),
   bot('otto', 'Otto', 'Resumen semanal', 'egg', 'jade', 'tuft', { state: 'paused' }),
+  bot('sara', 'Sara', 'Arquitectura', 'wave', 'indigo', 'none'),
 ];
 const tasks: Row[] = [];
 const runs: Row[] = [];
@@ -74,13 +75,26 @@ const memory = (botId: string, content: string, author: string, source: string[]
   turn(e, 2, 'start', '', []);
   Object.assign(messages.at(-1)!, { status: 'running', items: [], content: '' });
   lives.uma = { runId: 'run-uma', messageId: messages.at(-1)!.id, items: [{ ...read('web/inicio.md'), status: 'running' }], approvals: {} };
+
+  task('otto', 'Recopila los hitos de la semana y deja un resumen.', { state: 'queued', startedAt: null });
+
+  const f = task('sara', 'Comprueba el contrato de eventos entre frontend y backend.', { state: 'review', error: 'No se pudo conectar con el proveedor tras dos intentos.' });
+  turn(f, 1, 'start', '', []);
+  Object.assign(runs.at(-1)!, { outcome: 'failed' });
 }
 
 const active = (id: string) => tasks.find((t) => t.botId === id && ['running', 'waiting', 'review'].includes(t.state));
-const summary = (b: Row) => ({
-  bot: structuredClone(b), task: active(b.id) ?? null, last: tasks.filter((t) => t.botId === b.id && t.finishedAt).at(-1) ?? null,
-  queued: tasks.filter((t) => t.botId === b.id && t.state === 'queued').length, turnsToday: runs.filter((r) => tasks.find((t) => t.id === r.taskId)?.botId === b.id).length + 4, workDir: `${W}\\${b.id}\\work`,
-});
+const summary = (b: Row) => {
+  const act = active(b.id) ?? null;
+  const activeTurn = act ? Math.max(0, ...runs.filter((r) => r.taskId === act.id).map((r) => r.turn), 0) - (act.grantTurn ?? 0) : 0;
+  return {
+    bot: structuredClone(b), task: act, last: tasks.filter((t) => t.botId === b.id && t.finishedAt).at(-1) ?? null,
+    queued: tasks.filter((t) => t.botId === b.id && t.state === 'queued').length,
+    activeTurn: Math.max(0, activeTurn),
+    turnsToday: runs.filter((r) => tasks.find((t) => t.id === r.taskId)?.botId === b.id).length + 4,
+    workDir: `${W}\\${b.id}\\work`,
+  };
+};
 const changed = (botId: string) => emitFixture('bot-event', { type: 'botChanged', botId });
 
 /** Un turno con el mismo orden de eventos que el backend. */
@@ -123,7 +137,7 @@ function play(t: Row, reason: string) {
 }
 
 export function mockBots(cmd: string, a: Row, query: URLSearchParams): unknown {
-  if (query.get('bots') === 'vacio' && bots.length === 5 && bots[0].id === 'lia') { bots.length = 0; tasks.length = 0; }
+  if (query.get('bots') === 'vacio' && bots.length === 6 && bots[0].id === 'lia') { bots.length = 0; tasks.length = 0; }
   const b = bots.find((x) => x.id === a.botId);
   const t = b && active(b.id);
   switch (cmd) {
@@ -160,6 +174,12 @@ export function mockBots(cmd: string, a: Row, query: URLSearchParams): unknown {
       return null;
     case 'bot_task_close': { const x = tasks.find((y) => y.id === a.taskId)!; Object.assign(x, { state: 'cancelled', waitReason: null, finishedAt: Date.now() }); changed(x.botId); return null; }
     case 'bot_memory_add': memory(b!.id, String(a.content), 'user'); changed(b!.id); return memories.at(-1);
+    case 'bot_memory_update': {
+      const m = memories.find((x) => x.id === a.memoryId);
+      if (m) { m.content = String(a.content); m.updatedAt = Date.now(); }
+      changed(b!.id);
+      return m ?? null;
+    }
     case 'bot_memory_delete': memories.splice(memories.findIndex((m) => m.id === a.memoryId), 1); changed(b!.id); return null;
     case 'bot_files': return [{ path: 'entregas/graficos.md', size: 4210, modifiedAt: now - 5e5 }, { path: 'recibidos/catálogo 2026.pdf', size: 3_400_000, modifiedAt: now - 9e6 }];
     case 'bot_quota': return b!.models.map((m: Row, i: number) => ({ agent: m.agent, model: m.model, usedPercent: i ? null : 62, resetsAt: null }));

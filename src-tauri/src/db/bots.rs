@@ -433,6 +433,22 @@ impl Db {
         Ok(())
     }
 
+    /// Actualiza el SOUL (especialidad e instrucciones) tras el onboarding o un ajuste conversacional.
+    /// No toca permisos, modelos, carpetas ni límites.
+    pub fn update_bot_soul(&self, id: &str, role: Option<&str>, instructions: Option<&str>) -> Result<bool> {
+        let old = self.get_bot(id)?;
+        let next_role = role.unwrap_or(&old.role);
+        let next_instructions = instructions.unwrap_or(&old.instructions);
+        if next_role == old.role && next_instructions == old.instructions {
+            return Ok(false);
+        }
+        self.conn.lock().execute(
+            "UPDATE bots SET role=?2,instructions=?3,profile_revision=profile_revision+1,updated_at=?4 WHERE id=?1",
+            params![id, next_role, next_instructions, now_ms()],
+        )?;
+        Ok(true)
+    }
+
     /// «Empezar de cero»: el historial visible y la memoria siguen; el agente deja de recibir lo anterior.
     pub fn reset_bot_context(&self, bot: &Bot) -> Result<()> {
         let Some(conversation) = &bot.conversation_id else { return Ok(()) };

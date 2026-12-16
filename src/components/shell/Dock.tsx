@@ -1,4 +1,4 @@
-import { Bot, ChartNoAxesCombined, CircleHelp, Command, Bug, MessageCircle, PanelLeft, Settings, Sparkles } from 'lucide-react';
+import { ChartNoAxesCombined, CircleHelp, Command, Bug, MessageCircle, PanelLeft, Settings, Sparkles } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import { useStore } from '../../state/store';
 import { botsNeedingYou, useBots } from '../../state/bots';
@@ -48,7 +48,7 @@ export function Dock({ openPalette }: { openPalette: () => void }) {
           <MessageCircle size={20} strokeWidth={1.6} aria-hidden />
         </DockLink>
         <DockLink label={tr('Bots')} current={view === 'bots' && !settingsOpen} onClick={() => setView('bots')}>
-          <Bot size={20} strokeWidth={1.6} aria-hidden />
+          <BuddyDockIcon />
           {botsWaiting > 0 && <span className="dock-wait" aria-hidden />}
         </DockLink>
         {botsWaiting > 0 && <span className="sr-only" role="status">{botsWaiting === 1 ? tr('1 bot te necesita') : tr('{n} bots te necesitan', { n: botsWaiting })}</span>}
@@ -77,6 +77,20 @@ function DockLink({ label, current, onClick, children }: { label: string; curren
       aria-current={current ? 'page' : undefined} data-active={current || undefined} onClick={onClick}>
       {children}
     </button>
+  );
+}
+
+/** Icono amable de Bots coherente con el trazo 1.6 del resto del Dock. */
+function BuddyDockIcon() {
+  return (
+    <svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12 3.2v2.1" />
+      <circle cx="12" cy="2.6" r="0.8" fill="currentColor" stroke="none" />
+      <path d="M5 13.4C5 8.8 8 5.5 12 5.5s7 3.3 7 7.9c0 3.7-2.6 6.1-7 6.1s-7-2.4-7-6.1Z" />
+      <circle cx="9.6" cy="12.4" r="1" fill="currentColor" stroke="none" />
+      <circle cx="14.4" cy="12.4" r="1" fill="currentColor" stroke="none" />
+      <path d="M10.2 15.2q1.8 1.3 3.6 0" />
+    </svg>
   );
 }
 

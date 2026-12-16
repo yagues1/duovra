@@ -200,6 +200,7 @@ pub fn run() {
             bots::commands::bot_task_close,
             bots::commands::bot_reset_context,
             bots::commands::bot_memory_add,
+            bots::commands::bot_memory_update,
             bots::commands::bot_memory_delete,
             bots::commands::bot_files,
             bots::commands::bot_reveal,

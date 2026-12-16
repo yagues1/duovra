@@ -5,6 +5,7 @@ import { operationTarget } from '../activityTimeline';
 import { AGENT_NAME, fmtTime } from '../format';
 import { operationKind } from '../turnActivity';
 import type { TimelineItem } from '../types';
+import type { BuddyMood } from '../../components/bots/Buddy';
 import type { BotAgent, BotLimits, BotLive, BotRun, BotSummary, BotTask, BotThread, PermissionLevel } from './api';
 
 const FENCE = '```duovra-bot';
@@ -68,21 +69,75 @@ export function botMoment({ bot, task }: BotSummary, live?: BotLive): BotMoment 
   return task?.state === 'review' ? 'needs' : 'free';
 }
 
-/** Última operación del turno en pocas palabras. */
+/** Estado visual de la mascota derivado del momento real del bot. */
+export function botMood(summary: BotSummary, live?: BotLive): BuddyMood {
+  const moment = botMoment(summary, live);
+  if (moment === 'working') return 'working';
+  if (moment === 'paused') return 'paused';
+  if (moment === 'needs') {
+    if (summary.task?.state === 'review' && summary.task.error) return 'error';
+    if (summary.task?.waitReason === 'question' && summary.task.error) return 'error';
+    return 'waiting';
+  }
+  if (moment === 'waiting') return 'waiting';
+  if (summary.task?.state === 'failed') return 'error';
+  return 'idle';
+}
+
+const RAW_PATH_RE = /%appdata%|appdata[\\/]|(?:^|\s)cd\s+["']?[a-z]:[\\/]|[a-z]:[\\/][^ \n]{6,}|[\\/]{2}[^\s]+/i;
+
+/** Última operación del turno en pocas palabras naturales, sin exponer rutas crudas ni `cd "C:/..."`. */
 export function liveLine(items: readonly TimelineItem[]): string {
   const item = items.findLast((i) => operationKind(i) !== null || (i.kind === 'text' && i.status === 'running' && !!i.text));
   if (!item) return tr('Pensando…');
-  if (item.kind === 'text') return tr('Escribe su respuesta');
-  const target = operationTarget(item).split('\n')[0];
+  if (item.kind === 'text') return tr('Escribiendo…');
+  const target = operationTarget(item).split('\n')[0].trim();
+  const safeTarget = !target || RAW_PATH_RE.test(target) ? '' : target;
   switch (operationKind(item)) {
-    case 'command': return tr('Ejecuta {target}', { target });
-    case 'read': return tr('Lee {target}', { target });
-    case 'search': return tr('Busca {target}', { target });
-    case 'edit': return tr('Edita {target}', { target });
-    case 'web': return tr('Consulta la web');
-    case 'plan': return tr('Organiza el trabajo');
-    default: return tr('Usa {target}', { target });
+    case 'command': return safeTarget ? tr('Ejecutando {target}', { target: safeTarget }) : tr('Trabajando…');
+    case 'read': return safeTarget ? tr('Leyendo {target}', { target: safeTarget }) : tr('Leyendo archivos…');
+    case 'search': return safeTarget ? tr('Buscando {target}', { target: safeTarget }) : tr('Buscando archivos…');
+    case 'edit': return safeTarget ? tr('Editando {target}', { target: safeTarget }) : tr('Editando archivos…');
+    case 'web': return tr('Consultando la web…');
+    case 'plan': return tr('Organizando ideas…');
+    default: return safeTarget ? tr('Usando {target}', { target: safeTarget }) : tr('Trabajando…');
   }
+}
+
+/** Estado breve y humano para la cabecera flotante del hilo (nunca muestra rutas crudas). */
+export function headerStatusLine(summary: BotSummary, live?: BotLive): string | null {
+  const moment = botMoment(summary, live);
+  if (live && moment === 'needs') return tr('Pide permiso');
+  if (moment === 'working') {
+    if (!live) return tr('Pensando…');
+    const item = live.items.findLast((i) => operationKind(i) !== null || (i.kind === 'text' && i.status === 'running' && !!i.text));
+    if (!item) return tr('Pensando…');
+    if (item.kind === 'text') return tr('Escribiendo…');
+    switch (operationKind(item)) {
+      case 'web': return tr('Consultando la web…');
+      case 'plan': return tr('Organizando ideas…');
+      case 'read': return tr('Leyendo archivos…');
+      case 'edit': return tr('Editando archivos…');
+      default: return tr('Trabajando…');
+    }
+  }
+  if (moment === 'paused') return tr('En pausa');
+  if (summary.task) return taskLine(summary.task, summary.bot);
+  return null;
+}
+
+/** Estado limpio de una palabra para la ficha derecha del bot. */
+export function inspectorStatus(summary: BotSummary, live?: BotLive): {
+  tone: 'online' | 'working' | 'waiting' | 'paused' | 'error';
+  label: string;
+} {
+  const mood = botMood(summary, live);
+  const moment = botMoment(summary, live);
+  if (mood === 'error') return { tone: 'error', label: tr('Requiere atención') };
+  if (moment === 'working') return { tone: 'working', label: tr('Trabajando') };
+  if (moment === 'paused') return { tone: 'paused', label: tr('En pausa') };
+  if (moment === 'needs' || moment === 'waiting') return { tone: 'waiting', label: tr('Esperando') };
+  return { tone: 'online', label: tr('Online') };
 }
 
 /** Por qué está parada una tarea y qué pasa después. */
@@ -114,6 +169,35 @@ export function botLine(summary: BotSummary, live?: BotLive): string {
   return summary.bot.role || (summary.last?.summary ?? tr('Libre'));
 }
 
+/** Única línea secundaria tenue para la lista lateral de bots: estado natural o avance breve. */
+export function teamSubtitle(summary: BotSummary, live?: BotLive): string {
+  const moment = botMoment(summary, live);
+  if (live && moment === 'needs') return tr('Pide permiso');
+  if (moment === 'working') {
+    return live ? liveLine(live.items) : tr('Pensando…');
+  }
+  if (moment === 'paused') {
+    return summary.queued > 0
+      ? `${tr('En pausa')} · ${queueCountLabel(summary.queued)}`
+      : tr('En pausa');
+  }
+  if (summary.task) {
+    return taskLine(summary.task, summary.bot);
+  }
+  if (summary.queued > 0) return queueCountLabel(summary.queued);
+  if (summary.bot.role) return summary.bot.role;
+  if (summary.last?.summary) return summary.last.summary;
+  return summary.bot.instructions.trim() ? tr('Libre') : tr('Nuevo · listo para charlar');
+}
+
+export function queueCountLabel(n: number): string {
+  return n === 1 ? tr('1 tarea en cola') : tr('{n} tareas en cola', { n });
+}
+
+export function fallbackModeLabel(mode: 'off' | 'ask' | 'auto'): string {
+  return mode === 'auto' ? tr('Cambiar solo') : mode === 'ask' ? tr('Preguntar antes') : tr('No usarlo');
+}
+
 export const errorLine = (task: BotTask): string | null => (task.error ? trBackend(task.error) : null);
 
 export const turnsIn = (task: BotTask, runs: readonly BotRun[]): number =>
@@ -122,6 +206,39 @@ export const turnsIn = (task: BotTask, runs: readonly BotRun[]): number =>
 /** Se puede pulsar «Continuar»: parada, sin turno vivo y sin nada que vaya a seguir por su cuenta enseguida. */
 export const canContinue = (task: BotTask, live?: BotLive): boolean =>
   !live && (task.state === 'review' || (task.state === 'waiting' && task.waitReason !== 'permission' && task.waitReason !== 'retry'));
+
+/** Archivos creados o modificados durante una tarea, deduplicados y con ruta limpia. */
+export function changedFiles(items: readonly TimelineItem[], workDir?: string): string[] {
+  const normWork = workDir ? workDir.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase() : '';
+  const clean = (raw: string): string => {
+    const slash = raw.trim().replace(/\\/g, '/');
+    if (normWork && slash.toLowerCase().startsWith(normWork + '/')) {
+      return slash.slice(normWork.length + 1);
+    }
+    return slash;
+  };
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const add = (raw?: string) => {
+    if (!raw) return;
+    const p = clean(raw);
+    if (!p || seen.has(p)) return;
+    seen.add(p);
+    out.push(p);
+  };
+  for (const item of items) {
+    if (item.changes?.length) {
+      for (const c of item.changes) add(c.path);
+    } else if (operationKind(item) === 'edit') {
+      const input = item.input as Record<string, unknown> | undefined;
+      const path = typeof input?.file_path === 'string' ? input.file_path
+        : typeof input?.path === 'string' ? input.path
+          : operationTarget(item);
+      add(path);
+    }
+  }
+  return out;
+}
 
 export type ThreadEntry =
   | { kind: 'user' | 'bot'; key: string; message: BotThread['messages'][number]; run?: BotRun }

@@ -70,6 +70,26 @@ pub fn list(work: &Path) -> Vec<Value> {
     found.into_iter().take(MAX_LISTED).map(|(_, v)| v).collect()
 }
 
+/// Verifica que la ruta `work` pertenezca de verdad a `<datos>/bots/<id>/work` y no sea un enlace.
+pub fn verify_work(data: &Path, id: &str, work_path: &Path) -> Result<PathBuf> {
+    if uuid::Uuid::parse_str(id).is_err() {
+        bail!("Identificador de bot no válido.");
+    }
+    let expected = work(data, id);
+    std::fs::create_dir_all(&expected).context("No se pudo preparar la carpeta del bot")?;
+    let meta = std::fs::symlink_metadata(&expected)?;
+    if !meta.is_dir() || meta.file_type().is_symlink() {
+        bail!("La carpeta del bot no es válida.");
+    }
+    let real_expected = std::fs::canonicalize(&expected)?;
+    let real_work = std::fs::canonicalize(work_path).map_err(|_| anyhow!("La carpeta del bot no existe."))?;
+    let real_root = std::fs::canonicalize(root(data))?;
+    if real_work != real_expected || !real_work.starts_with(&real_root) {
+        bail!("La carpeta indicada no pertenece a este bot.");
+    }
+    Ok(real_work)
+}
+
 /// Ruta real de un archivo del bot, sin salir de su carpeta.
 pub fn file(work: &Path, relative: &str) -> Result<PathBuf> {
     let base = std::fs::canonicalize(work)?;
@@ -112,6 +132,9 @@ mod tests {
         assert_eq!(list(&work).len(), 2);
         assert!(file(&work, "recibidos/nota.txt").is_ok());
         assert!(file(&work, "../../../nota.txt").is_err());
+        assert!(verify_work(&data, &id, &work).is_ok());
+        assert!(verify_work(&data, &id, &data).is_err());
+        assert!(verify_work(&data, "../..", &work).is_err());
         assert!(remove(&data, "../..").is_err());
         remove(&data, &id).unwrap();
         assert!(source.exists() && !root(&data).join(&id).exists());

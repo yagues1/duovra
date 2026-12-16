@@ -1,11 +1,11 @@
-import { Check, ChevronRight, CircleAlert, FileText, Play, Repeat, ShieldAlert, Undo2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { ChevronRight, FileCode2, FileText, Play, Repeat, ShieldAlert, Sparkles, Undo2 } from 'lucide-react';
+import { useState } from 'react';
 import { botsApi, type BotLive, type BotRun, type BotSummary, type BotTask, type BotThread } from '../../lib/bots/api';
-import { canContinue, errorLine, liveLine, taskLine, turnsIn } from '../../lib/bots/present';
+import { canContinue, changedFiles, errorLine, liveLine, taskLine } from '../../lib/bots/present';
 import type { Memory } from '../../lib/context';
-import { activityOperations, operationFailed, summarizeActivity, summaryHeadline } from '../../lib/turnActivity';
+import { activityOperations, operationFailed } from '../../lib/turnActivity';
 import { activityRow } from '../../lib/activityTimeline';
-import { AGENT_NAME, displayCommand, fmtDuration } from '../../lib/format';
+import { AGENT_NAME, basename, displayCommand, fmtDuration } from '../../lib/format';
 import { api } from '../../lib/ipc';
 import type { ApprovalDecision, ApprovalInfo, TimelineItem } from '../../lib/types';
 import { useBots } from '../../state/bots';
@@ -15,8 +15,21 @@ import { QuestionCard } from '../chat/Interactions';
 
 /** Salida que se enseña de cada operación: basta para entenderla sin cargar el hilo. */
 const MAX_OUTPUT = 4_000;
+const MAX_FILE_CHIPS = 4;
 
-/** Una tarea del bot: qué hace ahora, qué necesita y qué ha hecho, siempre en una sola tarjeta. */
+const isWorkRelative = (path: string) => !/^[a-zA-Z]:[\\/]|^\//.test(path) && !path.includes('..');
+
+function stepsLabel(count: number, filesCount: number): string {
+  if (count > 0) return count === 1 ? tr('1 paso') : tr('{n} pasos', { n: count });
+  return filesCount === 1 ? tr('1 archivo') : tr('{n} archivos', { n: filesCount });
+}
+
+/**
+ * Actividad discreta e inline de una tarea del bot:
+ * - Mientras trabaja: pulso suave + texto natural (sin barras de progreso ni turnos).
+ * - Si realizó pasos reales: pill plegable discreto («3 pasos ›»).
+ * - Permisos, preguntas, errores, memoria aprendida y «Continuar» (al pausar por límite) siempre claros.
+ */
 export function WorkCard({ task, runs, summary, thread, live }: { task: BotTask; runs: BotRun[]; summary: BotSummary; thread: BotThread; live?: BotLive }) {
   const act = useBots((s) => s.act);
   const [busy, setBusy] = useState(false);
@@ -25,6 +38,7 @@ export function WorkCard({ task, runs, summary, thread, live }: { task: BotTask;
   const turn = live && mine.has(live.messageId) ? live : undefined;
   const items = thread.messages.filter((m) => mine.has(m.id)).flatMap((m) => (turn?.messageId === m.id ? turn.items : m.items ?? []));
   const { operations } = activityOperations(items);
+  const touched = changedFiles(items, summary.workDir);
   const learned = thread.memories.filter((m) => m.author === 'agent' && !m.archived && m.sourceMessages.some((id) => mine.has(id)));
   const questions = thread.interactions.flatMap((i) => (i.kind === 'question' && mine.has(i.messageId) ? [i] : []));
   const denied = runs.reduce((n, r) => n + r.autoDenied, 0);
@@ -34,61 +48,123 @@ export function WorkCard({ task, runs, summary, thread, live }: { task: BotTask;
   const next = bot.models[task.modelPosition + 1];
   const proceed = canContinue(task, turn);
   const finished = task.state === 'done' || task.state === 'cancelled' || task.state === 'failed';
+  const offer = task.waitReason === 'fallback' && next;
+  const waitingNotice = !running && !approvals.length && !questions.length && !finished && task.waitReason !== 'question' && task.waitReason !== null;
+  const hasDetails = operations.length > 0 || touched.length > 0;
+
   const run = (action: () => Promise<void>) => {
     setBusy(true);
     void act(action).finally(() => setBusy(false));
   };
-  // Una tarea hecha sin operaciones ni nada que contar ya lo dice todo en su respuesta.
-  if (task.state === 'done' && !operations.length && !learned.length && !denied && !questions.length) return null;
-  const offer = task.waitReason === 'fallback' && next;
+
+  if (
+    !running
+    && !approvals.length
+    && !questions.length
+    && !error
+    && !denied
+    && !hasDetails
+    && !proceed
+    && !learned.length
+    && !waitingNotice
+  ) {
+    return null;
+  }
 
   return (
-    <section className="work" data-state={approvals.length ? 'needs' : running ? 'running' : finished ? task.state : 'needs'} aria-label={tr('Tarea de {name}', { name: bot.name })}>
-      <header className="work-head">
-        <span className="work-mark" aria-hidden>{running ? <span className="activity-pulse" /> : task.state === 'done' ? <Check size={13} /> : <CircleAlert size={13} />}</span>
-        <strong role="status">{approvals.length ? tr('Pide permiso') : running ? tr('Trabajando') : taskLine(task, bot)}</strong>
-        {running && <span className="work-meta">{tr('turno {n} de {max}', { n: Math.max(1, turnsIn(task, runs)), max: bot.limits.maxTurnsPerTask })}</span>}
-        {running && task.startedAt && <Elapsed since={task.startedAt} />}
-      </header>
-      {turn && !approvals.length && <p className="work-live">{liveLine(turn.items)}</p>}
+    <div className="work-flow" aria-label={tr('Actividad de {name}', { name: bot.name })}>
+      {running && !approvals.length && (
+        <div className="work-inline" role="status">
+          <span className="work-pulse" aria-hidden />
+          <span className="work-inline-text">{turn ? liveLine(turn.items) : tr('Pensando…')}</span>
+        </div>
+      )}
 
       {approvals.map(([id, info]) => <Approval key={id} id={id} info={info} />)}
+
       {questions.map((q) => (
-        <QuestionCard key={q.id} question={q}
+        <QuestionCard
+          key={q.id}
+          question={q}
           onAnswer={(answers) => act(async () => {
             try { await api.answerQuestion(q.id, answers); }
             catch (e) { void useBots.getState().loadThread(); throw e; }
           })}
-          onDismiss={() => act(() => api.dismissQuestion(q.id))} />
+          onDismiss={() => act(() => api.dismissQuestion(q.id))}
+        />
       ))}
-      {error && <p className="work-error selectable" role={finished ? undefined : 'alert'}>{error}</p>}
-      {denied > 0 && <p className="work-note"><ShieldAlert size={13} aria-hidden /> {denied === 1
-        ? tr('Duovra rechazó 1 acción que el nivel «Autónomo» no permite.')
-        : tr('Duovra rechazó {n} acciones que el nivel «Autónomo» no permite.', { n: denied })}</p>}
 
-      {operations.length > 0 && (
-        <details className="work-detail">
-          <summary><ChevronRight size={13} aria-hidden /> {summaryHeadline(summarizeActivity(items))}</summary>
-          <ul>{operations.map((item) => <Operation key={item.id} item={item} />)}</ul>
+      {error && <p className="work-error selectable" role={finished ? undefined : 'alert'}>{error}</p>}
+
+      {denied > 0 && (
+        <p className="work-note">
+          <ShieldAlert size={13} aria-hidden /> {denied === 1
+            ? tr('Duovra rechazó 1 acción que el nivel «Autónomo» no permite.')
+            : tr('Duovra rechazó {n} acciones que el nivel «Autónomo» no permite.', { n: denied })}
+        </p>
+      )}
+
+      {hasDetails && (
+        <details className="work-steps">
+          <summary className="work-steps-pill">
+            <span>{stepsLabel(operations.length, touched.length)}</span>
+            <ChevronRight size={12} aria-hidden />
+          </summary>
+          <div className="work-steps-body">
+            {touched.length > 0 && (
+              <div className="work-files" aria-label={tr('Archivos tocados')}>
+                {touched.slice(0, MAX_FILE_CHIPS).map((file) => (
+                  isWorkRelative(file)
+                    ? (
+                      <button key={file} type="button" className="work-file-chip" onClick={() => void act(() => botsApi.reveal(bot.id, file))}>
+                        <FileCode2 size={11} aria-hidden />
+                        <span>{file}</span>
+                      </button>
+                    )
+                    : (
+                      <span key={file} className="work-file-chip">
+                        <FileCode2 size={11} aria-hidden />
+                        <span>{basename(file)}</span>
+                      </span>
+                    )
+                ))}
+                {touched.length > MAX_FILE_CHIPS && (
+                  <span className="work-file-more">{tr('+{n} más', { n: touched.length - MAX_FILE_CHIPS })}</span>
+                )}
+              </div>
+            )}
+            {operations.length > 0 && (
+              <ul className="work-ops">{operations.map((item) => <Operation key={item.id} item={item} />)}</ul>
+            )}
+          </div>
         </details>
       )}
 
       {proceed && (
-        <div className="work-actions">
-          {offer && (
-            <button type="button" className="btn btn-primary" disabled={busy} onClick={() => run(() => botsApi.switchModel(bot.id))}>
-              <Repeat size={13} aria-hidden /> {tr('Pasar a {model}', { model: `${AGENT_NAME[next.agent]} · ${next.model}` })}
+        <div className="work-pause" role="status">
+          <p className="work-pause-note">{taskLine(task, bot)}</p>
+          <div className="work-actions">
+            {offer && (
+              <button type="button" className="btn btn-primary" disabled={busy} onClick={() => run(() => botsApi.switchModel(bot.id))}>
+                <Repeat size={13} aria-hidden /> {tr('Pasar a {model}', { model: `${AGENT_NAME[next.agent]} · ${next.model}` })}
+              </button>
+            )}
+            <button type="button" className={offer ? 'btn' : 'btn btn-primary'} disabled={busy} onClick={() => run(() => botsApi.proceed(bot.id))}>
+              <Play size={13} aria-hidden /> {tr('Continuar')}
             </button>
-          )}
-          <button type="button" className={offer ? 'btn' : 'btn btn-primary'} disabled={busy} onClick={() => run(() => botsApi.proceed(bot.id))}>
-            <Play size={13} aria-hidden /> {tr('Continuar')}
-          </button>
-          <button type="button" className="btn" disabled={busy} onClick={() => run(() => botsApi.closeTask(task.id))}>{tr('Cerrar tarea')}</button>
-          {task.waitReason === 'limit' && <span className="work-meta">{tr('Le das otros {turns} turnos o {minutes} min', { turns: bot.limits.maxTurnsPerTask, minutes: bot.limits.maxTaskMinutes })}</span>}
+            <button type="button" className="btn" disabled={busy} onClick={() => run(() => botsApi.closeTask(task.id))}>
+              {tr('Cerrar tarea')}
+            </button>
+          </div>
         </div>
       )}
+
+      {!proceed && waitingNotice && (
+        <p className="work-note" role="status">{taskLine(task, bot)}</p>
+      )}
+
       {learned.length > 0 && <Learned botId={bot.id} memories={learned} />}
-    </section>
+    </div>
   );
 }
 
@@ -96,26 +172,24 @@ function Learned({ botId, memories }: { botId: string; memories: Memory[] }) {
   const act = useBots((s) => s.act);
   return (
     <div className="work-learned">
-      <span className="bot-label">{tr('Ha aprendido')}</span>
-      <ul>{memories.map((m) => (
-        <li key={m.id}>
-          <span className="selectable">{m.content}</span>
-          <button type="button" className="btn-link" aria-label={tr('Olvidar: {text}', { text: m.content })}
-            onClick={() => void act(() => botsApi.deleteMemory(botId, m.id))}><Undo2 size={12} aria-hidden /> {tr('Deshacer')}</button>
-        </li>
-      ))}</ul>
+      <span className="work-learned-head"><Sparkles size={11} aria-hidden /> {tr('Ha aprendido')}</span>
+      <ul>
+        {memories.map((m) => (
+          <li key={m.id}>
+            <span className="selectable">{m.content}</span>
+            <button
+              type="button"
+              className="btn-link"
+              aria-label={tr('Olvidar: {text}', { text: m.content })}
+              onClick={() => void act(() => botsApi.deleteMemory(botId, m.id))}
+            >
+              <Undo2 size={12} aria-hidden /> {tr('Deshacer')}
+            </button>
+          </li>
+        ))}
+      </ul>
     </div>
   );
-}
-
-function Elapsed({ since }: { since: number }) {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 10_000);
-    return () => clearInterval(timer);
-  }, []);
-  const minutes = Math.floor((now - since) / 60_000);
-  return minutes > 0 ? <span className="work-meta">{tr('{n} min', { n: minutes })}</span> : null;
 }
 
 const VERB = {
@@ -164,8 +238,13 @@ function Approval({ id, info }: { id: string; info: ApprovalInfo }) {
       {typeof info.reason === 'string' && <p className="approval-why">{trBackend(info.reason)}</p>}
       {info.cwd && <p className="approval-cwd">{info.cwd}</p>}
       <div className="approval-btns">{info.options.map((option) => (
-        <button key={option} type="button" disabled={busy} className={option === 'accept' ? 'btn approval-primary' : option === 'decline' ? 'btn btn-danger' : 'btn'}
-          onClick={() => { setBusy(true); void act(() => api.respondApproval(id, option)).finally(() => setBusy(false)); }}>
+        <button
+          key={option}
+          type="button"
+          disabled={busy}
+          className={option === 'accept' ? 'btn approval-primary' : option === 'decline' ? 'btn btn-danger' : 'btn'}
+          onClick={() => { setBusy(true); void act(() => api.respondApproval(id, option)).finally(() => setBusy(false)); }}
+        >
           {DECISION[option]?.() ?? option}
         </button>
       ))}</div>

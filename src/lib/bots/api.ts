@@ -32,6 +32,7 @@ export interface Bot extends BotInput {
   conversationId: string | null;
   state: 'active' | 'paused';
   createdAt: number;
+  updatedAt?: number;
 }
 
 export type TaskState = 'queued' | 'running' | 'waiting' | 'review' | 'done' | 'failed' | 'cancelled';
@@ -68,7 +69,7 @@ export interface BotRun {
   startedAt: number;
   finishedAt: number | null;
 }
-export interface BotSummary { bot: Bot; task: BotTask | null; last: BotTask | null; queued: number; turnsToday: number; workDir: string }
+export interface BotSummary { bot: Bot; task: BotTask | null; last: BotTask | null; queued: number; activeTurn?: number; turnsToday: number; workDir: string }
 export interface BotLive { runId: string; messageId: string; items: TimelineItem[]; approvals: Record<string, ApprovalInfo> }
 export interface BotThread {
   summary: BotSummary;
@@ -100,6 +101,7 @@ export const botsApi = {
   closeTask: (taskId: string) => invoke<void>('bot_task_close', { taskId }),
   resetContext: (botId: string) => invoke<void>('bot_reset_context', { botId }),
   addMemory: (botId: string, content: string) => invoke<Memory>('bot_memory_add', { botId, content }),
+  updateMemory: (botId: string, memoryId: string, content: string) => invoke<Memory>('bot_memory_update', { botId, memoryId, content }),
   deleteMemory: (botId: string, memoryId: string) => invoke<void>('bot_memory_delete', { botId, memoryId }),
   files: (botId: string) => invoke<BotFile[]>('bot_files', { botId }),
   reveal: (botId: string, path?: string) => invoke<void>('bot_reveal', { botId, path: path ?? null }),

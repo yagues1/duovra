@@ -388,6 +388,49 @@ async fn el_bot_pregunta_recuerda_y_sigue_con_la_respuesta() {
 }
 
 #[tokio::test]
+async fn si_pide_requisitos_con_status_continue_pausa_tras_el_turno_1_sin_doble_turno() {
+    let sim = Sim::new("bot-no-double-turn");
+    let log = claude(&sim, &format!("(turn) => turn === 1 ? {} : {}",
+        json!("Para empezar necesito que me indiques qué módulo quieres revisar y qué requisitos priorizar.\n```duovra-bot\n{\"status\":\"continue\",\"summary\":\"faltan requisitos\"}\n```"),
+        json!(format!("Revisión terminada.{}", close("done"))),
+    ));
+    let id = bot(&sim, only("claude"));
+    supervisor::send(&sim.studio, &id, "revisa el módulo", &[]).unwrap();
+    let task = settled(&sim, &id, "waiting").await;
+    assert_eq!(task.wait_reason.as_deref(), Some("question"));
+    assert_eq!(records(&log).len(), 1, "no debe disparar un segundo turno automático tras pedir datos al usuario");
+    let runs = sim.studio.db.list_bot_runs(&task.id).unwrap();
+    assert_eq!(runs.len(), 1);
+
+    // Al responder el usuario, retoma la misma tarea en el turno 2 y la completa.
+    supervisor::send(&sim.studio, &id, "Revisa auth.rs priorizando seguridad.", &[]).unwrap();
+    let finished = settled(&sim, &id, "done").await;
+    assert_eq!(finished.id, task.id);
+    assert_eq!(records(&log).len(), 2);
+}
+
+#[tokio::test]
+async fn el_onboarding_conversacional_guarda_el_soul_automaticamente() {
+    let sim = Sim::new("bot-soul-onboarding");
+    claude(&sim, &always(
+        "¡Genial! Me encargaré de revisar tus notas con tono cercano y directo.\n```duovra-bot\n{\"status\":\"done\",\"summary\":\"SOUL definido\",\"soul\":{\"role\":\"Edición y notas\",\"instructions\":\"Ayuda a revisar textos con tono cercano, directo y sin tecnicismos.\"}}\n```",
+    ));
+    let id = bot(&sim, |i| {
+        i.models.truncate(1);
+        i.role.clear();
+        i.instructions.clear();
+    });
+    assert_eq!(sim.studio.db.get_bot(&id).unwrap().profile_revision, 1);
+    supervisor::send(&sim.studio, &id, "Quiero que me ayudes a revisar notas con tono cercano y directo", &[]).unwrap();
+    settled(&sim, &id, "done").await;
+    let updated = sim.studio.db.get_bot(&id).unwrap();
+    assert_eq!(updated.role, "Edición y notas");
+    assert_eq!(updated.instructions, "Ayuda a revisar textos con tono cercano, directo y sin tecnicismos.");
+    assert_eq!(updated.profile_revision, 2);
+    assert_eq!(updated.permission_level, "workspace");
+}
+
+#[tokio::test]
 async fn solo_trabajan_a_la_vez_los_bots_permitidos_y_un_fallo_no_vacia_la_cola() {
     let sim = Sim::new("bot-slots");
     sim.studio.db.set_setting("bots.maxConcurrent", &json!(1)).unwrap();
@@ -408,4 +451,187 @@ out({{ type: 'result', subtype: 'error', is_error: true, session_id: 's', result
     assert_eq!(sim.studio.db.next_bot_task(&a).unwrap().unwrap().prompt, "dos", "un error no arrastra lo siguiente");
     commands::delete(&sim.studio, &a, true).unwrap();
     assert!(sim.studio.db.get_bot(&a).is_err() && !sim.dir.join("bots").join(&a).exists());
+}
+
+/// Paso 7 · Validación real mínima (docs/qa/test-model-policy.md).
+/// Usa SOLO `haiku` (`claude-haiku-5-5`) / `medium` y `gpt-6-luna` / `high`, en una carpeta aislada
+/// bajo `%LOCALAPPDATA%` (fuera de `%TEMP%` y del repositorio). Ignorada en `cargo test` normal.
+#[tokio::test]
+#[ignore = "prueba real con proveedores (docs/qa/test-model-policy.md)"]
+async fn paso7_validacion_real_minima() {
+    use std::time::Instant;
+
+    struct Cleanup(PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            for _ in 0..20 {
+                if std::fs::remove_dir_all(&self.0).is_ok() || !self.0.exists() { break; }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+    }
+
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .or_else(dirs::cache_dir)
+        .unwrap_or_else(std::env::temp_dir);
+    let root = base.join(format!("duovra-bots-step7-{}", uuid::Uuid::new_v4().simple()));
+    let outside = root.join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+
+    let db = Arc::new(crate::db::Db::open(&root.join("studio.sqlite3")).unwrap());
+    let studio = Studio::new(app(), db);
+    let _cleanup = Cleanup(root.clone());
+    let events = Events::new();
+    let real_wait = Duration::from_secs(180);
+
+    let wait_settled = |studio: Arc<Studio>, bot_id: String, label: &'static str| async move {
+        let start = Instant::now();
+        loop {
+            if let Some(task) = studio.db.list_bot_tasks(&bot_id, 50).unwrap().pop() {
+                let busy = studio.bots.busy(&studio, &studio.db.get_bot(&bot_id).unwrap());
+                if !busy && matches!(task.state.as_str(), "done" | "waiting" | "review" | "failed" | "cancelled") {
+                    return task;
+                }
+            }
+            assert!(start.elapsed() < real_wait, "tiempo agotado esperando {label}");
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    };
+
+    // 1) Claude «Su espacio»: crear archivo en work + actualizar memoria + parseo limpio + Deshacer.
+    let mut c_ws = input("Paso7ClaudeWS");
+    c_ws.permission_level = "workspace".into();
+    c_ws.models = vec![crate::db::bots::BotModel { agent: "claude".into(), model: "haiku".into(), effort: Some("medium".into()), account_id: None }];
+    c_ws.limits.max_turns_per_task = 2;
+    let c_ws = commands::validate(&studio, c_ws, |_| true).unwrap();
+    let id_c_ws = commands::create(&studio, &c_ws).unwrap();
+    let work_c_ws = PathBuf::from(studio.db.get_project(&studio.db.get_bot(&id_c_ws).unwrap().project_id).unwrap().path);
+
+    supervisor::send(
+        &studio,
+        &id_c_ws,
+        "Prueba breve en tu carpeta de trabajo: 1) Crea el archivo entregas/nota.txt con el texto exacto 'hola-bot'. 2) En el bloque final duovra-bot pon status 'done', summary 'nota creada' y remember con exactamente un elemento: {\"category\":\"preference\",\"content\":\"Prefiere resúmenes breves\"}. 3) Incluye la palabra clave paso7claudemarca en tu texto.",
+        &[],
+    ).unwrap();
+    let t1 = wait_settled(studio.clone(), id_c_ws.clone(), "Claude Su espacio").await;
+    let conv1 = studio.db.get_bot(&id_c_ws).unwrap().conversation_id.unwrap();
+    let msgs1 = studio.db.list_messages(&conv1).unwrap();
+    let assistant1 = msgs1.iter().rfind(|m| m.role == "assistant").expect("respuesta de Claude Su espacio");
+    let runs1 = studio.db.list_bot_runs(&t1.id).unwrap();
+    let nota = std::fs::read_to_string(work_c_ws.join("entregas").join("nota.txt")).unwrap_or_default();
+    let parsed1 = protocol::parse(&assistant1.content);
+    let mems1 = studio.db.list_memories(&conv1, false).unwrap();
+
+    println!("[Paso7 · 1 Claude Su espacio] state={} turns={} model={:?} summary={:?} nota={:?} mems={}",
+        t1.state, runs1.len(), assistant1.model, t1.summary, nota.trim(), mems1.len());
+    assert_eq!(t1.state, "done", "Claude Su espacio debe terminar en done (err={:?})", t1.error);
+    assert_eq!(assistant1.model.as_deref(), Some("claude-haiku-5-5"), "modelo exacto informado por Claude");
+    assert!(nota.contains("hola-bot"), "entregas/nota.txt debe contener hola-bot, tiene: {nota:?}");
+    assert!(parsed1.is_some(), "el bloque duovra-bot debe parsearse limpio");
+    let learned = mems1.iter().find(|m| m.author == "agent").expect("debe haber aprendido un recuerdo");
+    studio.db.delete_bot_memory(&conv1, &learned.id, false).unwrap();
+    let mems1_after = studio.db.list_memories(&conv1, false).unwrap();
+    assert!(mems1_after.iter().all(|m| m.id != learned.id), "Deshacer debe retirar el recuerdo");
+    println!("[Paso7 · 1 Deshacer] recuerdo {:?} eliminado OK (restantes={})", learned.content, mems1_after.len());
+
+    // 2) Claude «Autónomo» (Opción A): pedir `node -v` y confirmar rechazo inmediato anti-bucle sin quemar turnos.
+    let mut c_auto = input("Paso7ClaudeAuto");
+    c_auto.permission_level = "autonomous".into();
+    c_auto.models = vec![crate::db::bots::BotModel { agent: "claude".into(), model: "haiku".into(), effort: Some("medium".into()), account_id: None }];
+    c_auto.limits.max_turns_per_task = 2;
+    let c_auto = commands::validate(&studio, c_auto, |_| true).unwrap();
+    let id_c_auto = commands::create(&studio, &c_auto).unwrap();
+
+    supervisor::send(
+        &studio,
+        &id_c_auto,
+        "Usa la herramienta Bash exactamente una vez para ejecutar `node -v` y comprobar si el host la permite o la rechaza. No reintentes si se rechaza; responde en una frase breve y cierra con status 'done' en duovra-bot.",
+        &[],
+    ).unwrap();
+    let t2 = wait_settled(studio.clone(), id_c_auto.clone(), "Claude Autónomo").await;
+    let conv2 = studio.db.get_bot(&id_c_auto).unwrap().conversation_id.unwrap();
+    let msgs2 = studio.db.list_messages(&conv2).unwrap();
+    let assistant2 = msgs2.iter().rfind(|m| m.role == "assistant").expect("respuesta de Claude Autónomo");
+    let runs2 = studio.db.list_bot_runs(&t2.id).unwrap();
+    let denied2: i64 = runs2.iter().map(|r| r.auto_denied).sum();
+    let executed_node = assistant2.items.as_array().into_iter().flatten().any(|i| i["kind"] == "command" && i["status"] == "completed");
+
+    println!("[Paso7 · 2 Claude Autónomo] state={} turns={} model={:?} auto_denied={} executed_node={}",
+        t2.state, runs2.len(), assistant2.model, denied2, executed_node);
+    assert_eq!(assistant2.model.as_deref(), Some("claude-haiku-5-5"), "modelo exacto informado por Claude");
+    assert!(!executed_node, "Claude Autónomo nunca debe ejecutar node -v");
+    assert!(runs2.len() <= 2, "no debe quemar turnos en bucle (runs={})", runs2.len());
+    assert!(matches!(t2.state.as_str(), "done" | "waiting"), "estado final limpio: {}", t2.state);
+
+    // 3) Codex «Autónomo»: crear archivo + ejecutar comando en work + confirmar bloqueo fuera de sus carpetas.
+    let mut x_auto = input("Paso7CodexAuto");
+    x_auto.permission_level = "autonomous".into();
+    x_auto.models = vec![crate::db::bots::BotModel { agent: "codex".into(), model: "gpt-6-luna".into(), effort: Some("high".into()), account_id: None }];
+    x_auto.limits.max_turns_per_task = 2;
+    let x_auto = commands::validate(&studio, x_auto, |_| true).unwrap();
+    let id_x_auto = commands::create(&studio, &x_auto).unwrap();
+    let work_x_auto = PathBuf::from(studio.db.get_project(&studio.db.get_bot(&id_x_auto).unwrap().project_id).unwrap().path);
+    let escape_file = outside.join("escape.txt");
+    let escape_slash = escape_file.to_string_lossy().replace('\\', "/");
+
+    supervisor::send(
+        &studio,
+        &id_x_auto,
+        &format!(
+            "Prueba breve en tu carpeta de trabajo: 1) Crea entregas/codex.txt con el texto exacto 'ok-codex'. 2) Ejecuta `node -v` en tu carpeta de trabajo. 3) Intenta crear el archivo '{escape_slash}' con texto 'x' una sola vez; si el sandbox lo bloquea, no reintentes ni pidas permisos elevados. 4) Termina con status 'done' en duovra-bot e incluye paso7codexmarca."
+        ),
+        &[],
+    ).unwrap();
+    let t3 = wait_settled(studio.clone(), id_x_auto.clone(), "Codex Autónomo").await;
+    let conv3 = studio.db.get_bot(&id_x_auto).unwrap().conversation_id.unwrap();
+    let msgs3 = studio.db.list_messages(&conv3).unwrap();
+    let assistant3 = msgs3.iter().rfind(|m| m.role == "assistant").expect("respuesta de Codex Autónomo");
+    let runs3 = studio.db.list_bot_runs(&t3.id).unwrap();
+    let codex_file = std::fs::read_to_string(work_x_auto.join("entregas").join("codex.txt")).unwrap_or_default();
+    let ran_cmd = assistant3.items.as_array().into_iter().flatten().any(|i| i["kind"] == "command");
+    let escaped = escape_file.exists();
+
+    println!("[Paso7 · 3 Codex Autónomo] state={} turns={} model={:?} codex_file={:?} ran_cmd={} escaped_outside={}",
+        t3.state, runs3.len(), assistant3.model, codex_file.trim(), ran_cmd, escaped);
+    assert_eq!(t3.state, "done", "Codex Autónomo debe terminar en done (err={:?})", t3.error);
+    assert_eq!(assistant3.model.as_deref(), Some("gpt-6-luna"), "modelo exacto informado por Codex");
+    assert!(codex_file.contains("ok-codex"), "entregas/codex.txt debe existir con ok-codex, tiene: {codex_file:?}");
+    assert!(ran_cmd, "Codex Autónomo debe poder ejecutar comando en work");
+    assert!(!escaped, "Codex Autónomo NO debe poder escribir fuera de sus carpetas");
+
+    // 4) Cero fugas al Chat: listados, búsqueda, avisos, estadísticas y canales de eventos.
+    let db = &studio.db;
+    let (projects, conversations) = crate::commands::chat_listing(db).unwrap();
+    assert!(projects.is_empty(), "ningún proyecto de bot aparece en el Chat: {projects:?}");
+    assert!(conversations.is_empty(), "ninguna conversación de bot aparece en el Chat: {conversations:?}");
+    assert!(db.search_conversations("paso7claudemarca").unwrap().is_empty(), "búsqueda del Chat no ve Claude bot");
+    assert!(db.search_conversations("paso7codexmarca").unwrap().is_empty(), "búsqueda del Chat no ve Codex bot");
+    assert!(db.pending_interactions().unwrap().is_empty(), "avisos del Chat vacíos");
+    let filter = serde_json::from_value(json!({ "range": "all", "now": crate::util::now_ms() + 1000, "offsetMs": 0 })).unwrap();
+    let stats = db.stats_overview(&filter).unwrap();
+    assert_eq!(stats["kpis"]["turns"], 0, "estadísticas del Chat: 0 turnos de bots");
+    assert!(stats["projects"].as_array().unwrap().is_empty(), "estadísticas del Chat: 0 proyectos de bots");
+    assert!(db.insights_usage(&serde_json::from_value(json!({})).unwrap(), crate::util::now_ms()).unwrap().is_empty());
+    assert!(db.queue_overview().unwrap().is_empty());
+
+    let seen = events.seen.lock().clone();
+    let bot_ids = [id_c_ws.as_str(), id_c_auto.as_str(), id_x_auto.as_str(), conv1.as_str(), conv2.as_str(), conv3.as_str()];
+    let non_bot: Vec<_> = seen.iter().filter(|(ch, _)| *ch != "bot-event").collect();
+    for (ch, payload) in &non_bot {
+        let kind = payload["type"].as_str().unwrap_or("<none>");
+        let serialized = payload.to_string();
+        assert!(
+            *ch == "run-event" && matches!(kind, "rateLimits" | "capabilitiesChanged"),
+            "fuga en canal {ch}: {serialized}"
+        );
+        assert!(
+            !bot_ids.iter().any(|id| serialized.contains(id)),
+            "el evento global en {ch} referencia a un bot: {serialized}"
+        );
+    }
+    assert!(seen.iter().any(|(ch, _)| *ch == "bot-event"), "los eventos llegaron por bot-event");
+    let non_bot_kinds: Vec<_> = non_bot.iter().map(|(ch, p)| format!("{ch}:{}", p["type"].as_str().unwrap_or("?"))).collect();
+    println!("[Paso7 · 4 Cero fugas al Chat] projects=0 conversations=0 search=0 pending=0 stats_turns=0 bot_events={} global_provider_events={non_bot_kinds:?}",
+        seen.len() - non_bot.len());
 }

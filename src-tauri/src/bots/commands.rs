@@ -91,9 +91,17 @@ fn summary(studio: &Studio, bot: &Bot) -> Result<Value> {
     let db = &studio.db;
     let tasks = db.list_bot_tasks(&bot.id, 1)?;
     let active = tasks.iter().find(|t| matches!(t.state.as_str(), "running" | "waiting" | "review"));
+    let active_turn = match active {
+        Some(t) => {
+            let max_turn = db.list_bot_runs(&t.id)?.iter().map(|r| r.turn).max().unwrap_or(0);
+            (max_turn - t.grant_turn).max(0)
+        }
+        None => 0,
+    };
     Ok(json!({
         "bot": bot, "task": active, "last": tasks.iter().rev().find(|t| t.finished_at.is_some()),
         "queued": tasks.iter().filter(|t| t.state == "queued").count(),
+        "activeTurn": active_turn,
         "turnsToday": db.bot_turns_today(&bot.id)?,
         "workDir": db.get_project(&bot.project_id)?.path,
     }))
@@ -271,6 +279,19 @@ pub fn bot_memory_add(studio: S<'_>, bot_id: String, content: String) -> Res<Mem
 }
 
 #[tauri::command]
+pub fn bot_memory_update(studio: S<'_>, bot_id: String, memory_id: String, content: String) -> Res<Memory> {
+    (|| {
+        let bot = studio.db.get_bot(&bot_id)?;
+        let conversation = bot.conversation_id.ok_or_else(|| anyhow!("El recuerdo ya no existe."))?;
+        let memory = studio.db.save_memory(&MemoryInput {
+            id: Some(memory_id), conversation_id: conversation, content, category: "note".into(), priority: 1, origin: None, source_messages: vec![],
+        })?;
+        studio.bots.changed(&studio, &bot_id);
+        Ok(memory)
+    })().map_err(e)
+}
+
+#[tauri::command]
 pub fn bot_memory_delete(studio: S<'_>, bot_id: String, memory_id: String) -> Res<()> {
     (|| {
         let bot = studio.db.get_bot(&bot_id)?;
@@ -287,17 +308,25 @@ pub async fn bot_files(studio: S<'_>, bot_id: String) -> Res<Vec<Value>> {
     tauri::async_runtime::spawn_blocking(move || home::list(work.as_ref())).await.map_err(|err| err.to_string())
 }
 
-/// Muestra la carpeta del bot, o uno de sus archivos, en el explorador. Nunca ejecuta nada.
+/// Muestra la carpeta `work` del bot, o uno de sus archivos, en el explorador. Nunca ejecuta nada
+/// y verifica estrictamente que la ruta pertenezca a `<datos>/bots/<id>/work`.
 #[tauri::command]
 pub fn bot_reveal(app: AppHandle, studio: S<'_>, bot_id: String, path: Option<String>) -> Res<()> {
     use tauri_plugin_opener::OpenerExt;
     (|| {
-        let work = studio.db.get_bot(&bot_id).and_then(|b| studio.db.get_project(&b.project_id))?.path;
+        let work_path = studio.db.get_bot(&bot_id).and_then(|b| studio.db.get_project(&b.project_id))?.path;
+        let safe_work = home::verify_work(&data_dir(&studio)?, &bot_id, work_path.as_ref())?;
         match path {
-            Some(path) => app.opener().reveal_item_in_dir(home::file(work.as_ref(), &path)?)?,
+            Some(path) => {
+                let target = home::file(&safe_work, &path)?;
+                let clean = target.to_string_lossy();
+                let clean = clean.strip_prefix(r"\\?\").unwrap_or(&clean);
+                app.opener().reveal_item_in_dir(clean)?;
+            }
             None => {
-                std::fs::create_dir_all(&work)?;
-                app.opener().open_path(work, None::<&str>)?
+                let clean = safe_work.to_string_lossy();
+                let clean = clean.strip_prefix(r"\\?\").unwrap_or(&clean);
+                app.opener().open_path(clean, None::<&str>)?;
             }
         }
         Ok(())
