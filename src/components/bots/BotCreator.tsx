@@ -1,13 +1,13 @@
 import { ChevronRight, Dices, FolderPlus, Plus, X } from 'lucide-react';
 import { useEffect, useId, useState, type CSSProperties } from 'react';
-import { botsApi, type Bot, type BotInput, type FallbackMode } from '../../lib/bots/api';
+import { botsApi, DEFAULT_CAPABILITIES, type Bot, type BotInput, type FallbackMode } from '../../lib/bots/api';
 import { BUDDY_COLORS, BUDDY_DETAILS, BUDDY_SHAPES, randomAvatar, type Avatar, type BuddyColor, type BuddyDetail, type BuddyShape } from '../../lib/bots/buddy';
 import { useBots } from '../../state/bots';
 import { tr, useTr } from '../../i18n';
 import { segmentedTarget, Segmented } from '../ui/Controls';
 import { BotDialog } from './BotDialog';
 import { Buddy } from './Buddy';
-import { firstModel, inputOf, LimitFields, ModelField, PermissionField, Stepper, useBotModels } from './fields';
+import { CapabilitiesField, firstModel, inputOf, LimitFields, ModelField, PermissionField, Stepper, useBotModels } from './fields';
 
 export type BotConfigTab = 'identity' | 'security';
 
@@ -52,6 +52,7 @@ const blank = (): BotInput => ({
   folders: [],
   limits: { maxTurnsPerTask: 6, maxTurnsPerDay: 40, maxTaskMinutes: 30, quotaStopPercent: 85 },
   fallbackMode: 'ask',
+  capabilities: { ...DEFAULT_CAPABILITIES },
 });
 
 /**
@@ -196,6 +197,13 @@ export function BotCreator({ bot, onClose }: { bot?: Bot; initialTab?: BotConfig
             <div className="bot-cfg-divider" />
 
             <PermissionField id={`perm${id}`} level={draft.permissionLevel} agents={agents} onChange={(permissionLevel) => set({ permissionLevel })} />
+
+            <CapabilitiesField
+              value={draft.capabilities ?? DEFAULT_CAPABILITIES}
+              level={draft.permissionLevel}
+              agents={agents}
+              onChange={(capabilities) => set({ capabilities })}
+            />
 
             <div className="bot-field">
               <div className="bot-field-row">

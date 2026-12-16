@@ -1,4 +1,4 @@
-import { ArrowUp, ChevronLeft, Clock, Ellipsis, Paperclip, Pause, Pencil, Play, RotateCcw, Square, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronLeft, Clock, Ellipsis, Paperclip, Pause, Pencil, Play, RotateCcw, Square, Trash2, X } from 'lucide-react';
 import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import { botsApi, type BotLive, type BotSummary } from '../../lib/bots/api';
 import { BUDDY_COLORS } from '../../lib/bots/buddy';
@@ -29,42 +29,73 @@ export function welcomeGreeting(name: string, hasSoul: boolean): string {
   return tr('Hola, soy {name}. Cuéntame un poco en qué quieres que te ayude y cómo prefieres trabajar conmigo — así voy afinando mi forma de ayudarte desde el principio.', { name });
 }
 
-export function BotThread({ summary, live, inspector, onInspector, onBack, onEdit, onDelete }: {
-  summary: BotSummary; live?: BotLive; inspector: boolean; onInspector: () => void; onBack: () => void; onEdit: () => void; onDelete: () => void;
+export function BotThread({
+  summary,
+  live,
+  inspector,
+  onInspector,
+  onOpenSoul,
+  onOpenArtifact,
+  onBack,
+  onEdit,
+  onDelete,
+}: {
+  summary: BotSummary;
+  live?: BotLive;
+  inspector: boolean;
+  onInspector: () => void;
+  onOpenSoul: () => void;
+  onOpenArtifact: (path: string) => void;
+  onBack: () => void;
+  onEdit: () => void;
+  onDelete: () => void;
 }) {
   useTr();
   const { bot } = summary;
   const thread = useBots((s) => s.thread);
+  const sending = useBots((s) => s.sending[bot.id]);
+  const lastAckAt = useBots((s) => s.lastAckAt[bot.id]);
+  const globalPaused = useBots((s) => s.globalPaused);
   const act = useBots((s) => s.act);
   const loadOlder = useBots((s) => s.loadOlder);
   const entries = useMemo(() => (thread ? threadEntries(thread) : []), [thread]);
   const working = !!live || summary.task?.state === 'running' || summary.task?.waitReason === 'retry';
   const moment = botMoment(summary, live);
   const mood = moodOf(summary, live);
-  const statusLine = headerStatusLine(summary, live);
+  const statusLine = globalPaused && !working ? tr('Autonomía en pausa') : headerStatusLine(summary, live);
   const hasSoul = !!bot.instructions.trim();
   const scroller = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const stuck = useRef(true);
+  const [atBottom, setAtBottom] = useState(true);
+  const [ack, setAck] = useState(false);
   const before = useRef<{ first?: string; height: number }>({ height: 0 });
   const first = thread?.messages[0]?.id;
+
+  // Breve acento de confirmación en la mascota al terminar un turno con éxito.
+  useEffect(() => {
+    if (!lastAckAt || Date.now() - lastAckAt > 2_000) return;
+    setAck(true);
+    const id = window.setTimeout(() => setAck(false), 680);
+    return () => window.clearTimeout(id);
+  }, [lastAckAt]);
 
   if (thread && !entries.length) {
     welcomedBots.add(bot.id);
   }
   const showWelcome = !!thread && !thread.hasMore && (!entries.length || welcomedBots.has(bot.id));
 
-  // Sigue el final mientras el usuario esté abajo; al cargar mensajes anteriores no salta.
+  // Sigue el final solo si el usuario ya estaba cerca del fondo; al cargar mensajes anteriores conserva la posición.
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el) return;
     if (stuck.current) el.scrollTop = el.scrollHeight;
     else if (before.current.first && first !== before.current.first) el.scrollTop += el.scrollHeight - before.current.height;
     before.current = { first, height: el.scrollHeight };
-  }, [entries, live, first, summary.task?.state, summary.task?.waitReason]);
+  }, [entries, live, sending, first, summary.task?.state, summary.task?.waitReason]);
 
-  // Cuando la actividad o las preguntas cambian de altura, mantiene visible el final.
+  // Cuando la actividad o las preguntas cambian de altura, mantiene visible el final si el usuario seguía abajo.
   useEffect(() => {
     const list = listRef.current;
     const el = scroller.current;
@@ -76,6 +107,15 @@ export function BotThread({ summary, live, inspector, onInspector, onBack, onEdi
     return () => ro.disconnect();
   }, []);
 
+  const scrollToBottom = () => {
+    const el = scroller.current;
+    if (!el) return;
+    stuck.current = true;
+    setAtBottom(true);
+    const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    el.scrollTo({ top: el.scrollHeight, behavior: reduced ? 'auto' : 'smooth' });
+  };
+
   const reset = async () => {
     const ok = await confirmDialog({
       title: tr('¿Empezar de cero con {name}?', { name: bot.name }),
@@ -86,6 +126,11 @@ export function BotThread({ summary, live, inspector, onInspector, onBack, onEdi
   };
 
   const hasQueue = (thread?.tasks.some((t) => t.state === 'queued') ?? false);
+  // Evita duplicar la burbuja optimista si el mensaje ya llegó en `thread.messages`.
+  const showSendingBubble = !!sending && !live && !(
+    thread?.messages.at(-1)?.role === 'user'
+    && thread.messages.at(-1)?.content.trim() === sending.text.trim()
+  );
 
   return (
     <section
@@ -108,7 +153,7 @@ export function BotThread({ summary, live, inspector, onInspector, onBack, onEdi
           onClick={onInspector}
         >
           <span className="bt-identity-avatar">
-            <Buddy avatar={bot.avatar} variant="avatar" size={44} mood={mood} />
+            <Buddy avatar={bot.avatar} variant="avatar" size={44} mood={mood} ack={ack} />
           </span>
           <span className="bt-identity-meta">
             <span className="bt-identity-pill">
@@ -151,7 +196,9 @@ export function BotThread({ summary, live, inspector, onInspector, onBack, onEdi
         aria-label={tr('Mensajes')}
         onScroll={(event) => {
           const el = event.currentTarget;
-          stuck.current = el.scrollHeight - el.scrollTop - el.clientHeight < 72;
+          const near = el.scrollHeight - el.scrollTop - el.clientHeight < 72;
+          stuck.current = near;
+          setAtBottom((prev) => (prev === near ? prev : near));
         }}
       >
         <div ref={listRef} className="bt-list" data-has-queue={hasQueue || undefined}>
@@ -169,7 +216,18 @@ export function BotThread({ summary, live, inspector, onInspector, onBack, onEdi
 
           {thread && entries.map((entry, idx) => {
             if (entry.kind === 'task') {
-              return <WorkCard key={entry.key} task={entry.task} runs={entry.runs} summary={summary} thread={thread} live={live} />;
+              return (
+                <WorkCard
+                  key={entry.key}
+                  task={entry.task}
+                  runs={entry.runs}
+                  summary={summary}
+                  thread={thread}
+                  live={live}
+                  onOpenSoul={onOpenSoul}
+                  onOpenArtifact={onOpenArtifact}
+                />
+              );
             }
             const turnBreak = idx > 0 && entry.kind === 'user';
             return (
@@ -182,16 +240,51 @@ export function BotThread({ summary, live, inspector, onInspector, onBack, onEdi
               />
             );
           })}
+
+          {showSendingBubble && (
+            <>
+              <article className="bt-msg bt-sending" data-role="user" data-turn aria-label={tr('Tú')}>
+                {sending.text && <p className="selectable">{sending.text}</p>}
+                {sending.files.length > 0 && (
+                  <ul className="bubble-files">
+                    {sending.files.map((path) => (
+                      <li key={path}><Paperclip size={11} aria-hidden /> {basename(path)}</li>
+                    ))}
+                  </ul>
+                )}
+              </article>
+              <div className="work-flow">
+                <div className="work-inline" role="status">
+                  <span className="work-pulse" aria-hidden />
+                  <span className="work-inline-text">{tr('Pensando…')}</span>
+                </div>
+              </div>
+            </>
+          )}
         </div>
       </div>
+
+      {!atBottom && (
+        <button
+          type="button"
+          className="bt-jump-bottom"
+          aria-label={tr('Ir al último mensaje')}
+          onClick={scrollToBottom}
+        >
+          <ArrowDown size={14} aria-hidden />
+          <span>{tr('Último mensaje')}</span>
+        </button>
+      )}
 
       <BotComposer
         summary={summary}
         hasSoul={hasSoul}
+        globalPaused={globalPaused}
         answering={summary.task?.waitReason === 'question' && !live}
         inputRef={inputRef}
         onSent={() => {
           stuck.current = true;
+          setAtBottom(true);
           requestAnimationFrame(() => {
             const el = scroller.current;
             if (el) el.scrollTop = el.scrollHeight;
@@ -262,12 +355,25 @@ function Menu({ busy, onEdit, onReset, onDelete }: { busy: boolean; onEdit: () =
   );
 }
 
-function BotComposer({ summary, hasSoul, answering, inputRef, onSent }: {
-  summary: BotSummary; hasSoul: boolean; answering: boolean; inputRef: RefObject<HTMLTextAreaElement | null>; onSent: () => void;
+function BotComposer({
+  summary,
+  hasSoul,
+  globalPaused,
+  answering,
+  inputRef,
+  onSent,
+}: {
+  summary: BotSummary;
+  hasSoul: boolean;
+  globalPaused: boolean;
+  answering: boolean;
+  inputRef: RefObject<HTMLTextAreaElement | null>;
+  onSent: () => void;
 }) {
   const { bot, task } = summary;
   const { text, files } = useBots((s) => draftOf(s, bot.id));
   const setDraft = useBots((s) => s.setDraft);
+  const setSending = useBots((s) => s.setSending);
   const act = useBots((s) => s.act);
   const tasks = useBots((s) => s.thread?.tasks);
   const queued = tasks?.filter((t) => t.state === 'queued') ?? [];
@@ -276,9 +382,19 @@ function BotComposer({ summary, hasSoul, answering, inputRef, onSent }: {
   const parked = !!task && !answering && (task.state === 'review' || (task.state === 'waiting' && task.waitReason !== 'permission' && task.waitReason !== 'retry'));
   const send = async () => {
     if (!ready) return;
+    const trimmed = text.trim();
+    const attached = files.slice();
     setBusy(true);
+    if (!globalPaused && bot.state === 'active' && !parked) {
+      setSending(bot.id, { text: trimmed, files: attached, at: Date.now() });
+    }
     onSent();
-    if (await act(() => botsApi.send(bot.id, text.trim(), files))) setDraft(bot.id, { text: '', files: [] });
+    const ok = await act(() => botsApi.send(bot.id, trimmed, attached));
+    if (ok) {
+      setDraft(bot.id, { text: '', files: [] });
+    } else {
+      setSending(bot.id, null);
+    }
     setBusy(false);
   };
   const attach = () => void act(async () => {
@@ -317,9 +433,11 @@ function BotComposer({ summary, hasSoul, answering, inputRef, onSent }: {
             </ul>
           </section>
         )}
-        {bot.state === 'paused'
-          ? <p className="bt-note">{tr('En pausa. Lo que le encargues esperará a que lo reanudes.')}</p>
-          : parked && <p className="bt-note">{tr('Lo siguiente empezará cuando continúes o cierres la tarea actual.')}</p>}
+        {globalPaused
+          ? <p className="bt-note">{tr('Pausa global activa. Lo que encargues quedará en cola hasta que la reanudes.')}</p>
+          : bot.state === 'paused'
+            ? <p className="bt-note">{tr('En pausa. Lo que le encargues esperará a que lo reanudes.')}</p>
+            : parked && <p className="bt-note">{tr('Lo siguiente empezará cuando continúes o cierres la tarea actual.')}</p>}
         <div className="composer bt-composer">
           {files.length > 0 && (
             <ul className="bubble-files">

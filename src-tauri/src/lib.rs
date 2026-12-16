@@ -146,7 +146,9 @@ pub fn run() {
             ));
             if let Some(db) = opened_db {
                 let _ = db.purge_empty_conversations();
-                app.manage(agents::Studio::new(app.handle().clone(), Arc::new(db)));
+                let studio = agents::Studio::new(app.handle().clone(), Arc::new(db));
+                bots::scheduler::start(studio.clone());
+                app.manage(studio);
             }
             if let Some(window) = app.get_webview_window("main") { window_geometry::present(&window)?; }
             Ok(())
@@ -205,6 +207,16 @@ pub fn run() {
             bots::commands::bot_files,
             bots::commands::bot_reveal,
             bots::commands::bot_quota,
+            bots::commands::bots_set_global_pause,
+            bots::commands::bots_set_notifications,
+            bots::commands::bot_routine_create,
+            bots::commands::bot_routine_update,
+            bots::commands::bot_routine_toggle,
+            bots::commands::bot_routine_delete,
+            bots::commands::bot_routine_run_now,
+            bots::commands::bot_routine_proposal_accept,
+            bots::commands::bot_routine_proposal_dismiss,
+            bots::commands::bot_artifact_read,
             commands::create_project,
             commands::rename_project,
             commands::delete_project,
@@ -312,6 +324,7 @@ pub fn run() {
             backup::backup_pick_restore,
             backup::backup_confirm_restore,
             notify::notify_native,
+            notify::notify_bot_native,
             distribution::distribution_info,
             distribution::submit_report,
             distribution::check_update,

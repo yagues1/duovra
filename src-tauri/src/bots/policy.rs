@@ -52,6 +52,16 @@ pub fn auto_denial_notice(tool: &str) -> &'static str {
     }
 }
 
+/// Respuesta cuando el usuario desactivó la capacidad «Ejecutar comandos» en este bot.
+pub fn capability_command_denial() -> &'static str {
+    "Command execution is disabled in this bot's capabilities. This is a fixed policy: do not retry Bash or PowerShell. \
+Continue without running commands, or finish with status \"blocked\" and give the user the exact command."
+}
+
+pub fn capability_command_notice() -> &'static str {
+    "Duovra rechazó la ejecución de un comando porque la capacidad «Ejecutar comandos» está desactivada en este bot."
+}
+
 /// Regla de Claude Code que impide editar en una carpeta de solo lectura (`Edit(//c/ruta/**)`).
 pub fn deny_edit_rule(path: &str) -> String {
     let slashed = path.replace('\\', "/");

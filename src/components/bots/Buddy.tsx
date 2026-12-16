@@ -75,10 +75,12 @@ function DetailLayer({
 
 function EyesLayer({
   mood,
+  ack,
   eyes,
   spread,
 }: {
   mood: BuddyMood;
+  ack?: boolean;
   eyes: number;
   spread: number;
 }) {
@@ -89,12 +91,12 @@ function EyesLayer({
     return (
       <g data-part="eyes" className="buddy-eyes buddy-eyes-closed">
         <path
-          d={`M${left - 2.3} ${eyes + 0.3}Q${left} ${eyes + 2.4} ${left + 2.3} ${eyes + 0.3}M${right - 2.3} ${eyes + 0.3}Q${right} ${eyes + 2.4} ${right + 2.3} ${eyes + 0.3}`}
+          d={`M${left - 2.3} ${eyes + 0.3}Q${left} ${eyes + 2.5} ${left + 2.3} ${eyes + 0.3}M${right - 2.3} ${eyes + 0.3}Q${right} ${eyes + 2.5} ${right + 2.3} ${eyes + 0.3}`}
           stroke={INK}
-          strokeWidth="1.9"
+          strokeWidth="1.95"
           strokeLinecap="round"
           fill="none"
-          opacity=".85"
+          opacity=".84"
         />
       </g>
     );
@@ -104,9 +106,24 @@ function EyesLayer({
     return (
       <g data-part="eyes" className="buddy-eyes buddy-eyes-error">
         <path
-          d={`M${left - 1.9} ${eyes - 1.7}L${left + 1.9} ${eyes + 1.7}M${left + 1.9} ${eyes - 1.7}L${left - 1.9} ${eyes + 1.7}M${right - 1.9} ${eyes - 1.7}L${right + 1.9} ${eyes + 1.7}M${right + 1.9} ${eyes - 1.7}L${right - 1.9} ${eyes + 1.7}`}
+          d={`M${left - 1.9} ${eyes - 1.75}L${left + 1.9} ${eyes + 1.75}M${left + 1.9} ${eyes - 1.75}L${left - 1.9} ${eyes + 1.75}M${right - 1.9} ${eyes - 1.75}L${right + 1.9} ${eyes + 1.75}M${right + 1.9} ${eyes - 1.75}L${right - 1.9} ${eyes + 1.75}`}
           stroke={INK}
-          strokeWidth="1.8"
+          strokeWidth="1.85"
+          strokeLinecap="round"
+          fill="none"
+          opacity=".9"
+        />
+      </g>
+    );
+  }
+
+  if (ack && mood === 'idle') {
+    return (
+      <g data-part="eyes" className="buddy-eyes buddy-eyes-ack">
+        <path
+          d={`M${left - 2.2} ${eyes + 0.7}Q${left} ${eyes - 2.1} ${left + 2.2} ${eyes + 0.7}M${right - 2.2} ${eyes + 0.7}Q${right} ${eyes - 2.1} ${right + 2.2} ${eyes + 0.7}`}
+          stroke={INK}
+          strokeWidth="2"
           strokeLinecap="round"
           fill="none"
           opacity=".9"
@@ -116,11 +133,11 @@ function EyesLayer({
   }
 
   if (mood === 'working') {
-    // Ojos mínimos ligeramente concentrados mirando al frente-derecha.
+    // Gesto atento y enfocado sin recargar el rostro.
     return (
-      <g data-part="eyes" className="buddy-eyes">
-        <rect x={left - 1.6} y={eyes - 2.1} width="3.8" height="4.2" rx="1.9" fill={INK} />
-        <rect x={right - 1.4} y={eyes - 2.1} width="3.8" height="4.2" rx="1.9" fill={INK} />
+      <g data-part="eyes" className="buddy-eyes buddy-eyes-working">
+        <rect x={left - 1.65} y={eyes - 2.05} width="3.9" height="4.1" rx="1.95" fill={INK} />
+        <rect x={right - 1.45} y={eyes - 2.05} width="3.9" height="4.1" rx="1.95" fill={INK} />
       </g>
     );
   }
@@ -128,24 +145,28 @@ function EyesLayer({
   if (mood === 'waiting') {
     // Mirada atenta limpia y ligeramente alzada.
     return (
-      <g data-part="eyes" className="buddy-eyes">
-        <circle cx={left} cy={eyes - 0.7} r="2.25" fill={INK} />
-        <circle cx={right} cy={eyes - 0.7} r="2.25" fill={INK} />
+      <g data-part="eyes" className="buddy-eyes buddy-eyes-waiting">
+        <ellipse cx={left} cy={eyes - 0.75} rx="2.15" ry="2.35" fill={INK} />
+        <ellipse cx={right} cy={eyes - 0.75} rx="2.15" ry="2.35" fill={INK} />
       </g>
     );
   }
 
   return (
-    <g data-part="eyes" className="buddy-eyes">
-      <circle cx={left} cy={eyes} r="2.15" fill={INK} />
-      <circle cx={right} cy={eyes} r="2.15" fill={INK} />
+    <g
+      data-part="eyes"
+      className="buddy-eyes buddy-eyes-idle"
+      style={{ transformOrigin: `32px ${eyes}px` }}
+    >
+      <ellipse cx={left} cy={eyes} rx="2.05" ry="2.2" fill={INK} />
+      <ellipse cx={right} cy={eyes} rx="2.05" ry="2.2" fill={INK} />
     </g>
   );
 }
 
 /**
  * Mascota minimalista mate de un bot: personaje de cuerpo entero (`variant="full"`)
- * o busto centrado listo para recorte circular (`variant="avatar"`).
+ * o busto centrado con recorte circular estricto (`variant="avatar"`).
  * Es decorativa: el estado siempre va escrito en texto al lado.
  * Solo anima a partir de 32 px y respeta siempre `prefers-reduced-motion`.
  */
@@ -155,6 +176,7 @@ export function Buddy({
   variant = 'full',
   mood,
   state,
+  ack,
   still,
   className,
 }: {
@@ -163,6 +185,8 @@ export function Buddy({
   variant?: BuddyVariant;
   mood?: BuddyMood | 'needs';
   state?: BuddyMood | 'needs';
+  /** Breve acento de confirmación tras completar un turno. */
+  ack?: boolean;
   still?: boolean;
   className?: string;
 }) {
@@ -179,6 +203,7 @@ export function Buddy({
   const matteGradId = `${uid}m`;
   const bodyGradId = `${uid}b`;
   const shadowGradId = `${uid}s`;
+  const avatarClipId = `${uid}c`;
 
   return (
     <svg
@@ -190,12 +215,13 @@ export function Buddy({
       data-variant={variant}
       data-mood={current}
       data-state={current}
+      data-ack={ack || undefined}
       data-still={still || size < 32 || undefined}
     >
       <defs>
         <linearGradient id={matteGradId} x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stopColor={tone.top} />
-          <stop offset="58%" stopColor={tone.base} />
+          <stop offset="56%" stopColor={tone.base} />
           <stop offset="100%" stopColor={tone.shade} />
         </linearGradient>
         <linearGradient id={bodyGradId} x1="0" y1="0" x2="0" y2="1">
@@ -203,10 +229,15 @@ export function Buddy({
           <stop offset="100%" stopColor={tone.shade} />
         </linearGradient>
         <radialGradient id={shadowGradId} cx="50%" cy="50%" r="50%">
-          <stop offset="0%" stopColor="#040508" stopOpacity=".42" />
+          <stop offset="0%" stopColor="#040508" stopOpacity=".44" />
           <stop offset="70%" stopColor="#040508" stopOpacity=".16" />
           <stop offset="100%" stopColor="#040508" stopOpacity="0" />
         </radialGradient>
+        {variant === 'avatar' && (
+          <clipPath id={avatarClipId}>
+            <circle cx="32" cy="28" r="24.8" />
+          </clipPath>
+        )}
       </defs>
 
       {variant === 'full' && (
@@ -215,36 +246,39 @@ export function Buddy({
         </g>
       )}
 
-      <g className="buddy-rig">
-        <g data-part="feet" className="buddy-feet">
-          {shape.feet.map((d, i) => (
-            <path key={i} data-foot={i === 0 ? 'left' : 'right'} d={d} fill={tone.foot} />
-          ))}
-        </g>
-
-        <g data-part="body" className="buddy-torso">
-          <path d={shape.body} fill={`url(#${bodyGradId})`} />
-          {shape.seamY != null && (
-            <line
-              x1="20.4"
-              y1={shape.seamY + 0.6}
-              x2="43.6"
-              y2={shape.seamY + 0.6}
-              stroke={tone.foot}
-              strokeOpacity=".28"
-              strokeWidth="1.2"
-              strokeLinecap="round"
-            />
-          )}
-        </g>
-
-        <g className="buddy-upper">
-          {behindHead && <DetailLayer detail={detail} shape={shape} tone={tone} />}
-          <g data-part="head" className="buddy-head">
-            <path d={shape.head} fill={`url(#${matteGradId})`} />
+      <g clipPath={variant === 'avatar' ? `url(#${avatarClipId})` : undefined}>
+        <g className="buddy-rig">
+          <g data-part="feet" className="buddy-feet">
+            {shape.feet.map((d, i) => (
+              <path key={i} data-foot={i === 0 ? 'left' : 'right'} d={d} fill={tone.foot} />
+            ))}
           </g>
-          <EyesLayer mood={current} eyes={shape.eyes} spread={shape.eyeSpread} />
-          {!behindHead && <DetailLayer detail={detail} shape={shape} tone={tone} />}
+
+          <g data-part="body" className="buddy-torso">
+            <path d={shape.body} fill={`url(#${bodyGradId})`} stroke={tone.foot} strokeOpacity=".16" strokeWidth=".65" strokeLinejoin="round" />
+            {shape.seamY != null && (
+              <line
+                x1="20.4"
+                y1={shape.seamY + 0.6}
+                x2="43.6"
+                y2={shape.seamY + 0.6}
+                stroke={tone.foot}
+                strokeOpacity=".28"
+                strokeWidth="1.2"
+                strokeLinecap="round"
+              />
+            )}
+          </g>
+
+          <g className="buddy-upper">
+            {behindHead && <DetailLayer detail={detail} shape={shape} tone={tone} />}
+            <g data-part="head" className="buddy-head">
+              <path d={shape.head} fill={`url(#${matteGradId})`} stroke={tone.foot} strokeOpacity=".16" strokeWidth=".65" strokeLinejoin="round" />
+              <path d={shape.rim} fill="none" stroke={tone.rim} strokeOpacity=".34" strokeWidth="1.25" strokeLinecap="round" />
+            </g>
+            <EyesLayer mood={current} ack={ack} eyes={shape.eyes} spread={shape.eyeSpread} />
+            {!behindHead && <DetailLayer detail={detail} shape={shape} tone={tone} />}
+          </g>
         </g>
       </g>
     </svg>

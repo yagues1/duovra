@@ -6,12 +6,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::{AppHandle, State};
 
-use super::{home, policy, supervisor};
+use super::{home, policy, scheduler, supervisor};
 use crate::agents::{redact_secrets, Studio};
-use crate::db::bots::{Bot, BotFolder, BotInput};
+use crate::db::bots::{Bot, BotFolder, BotInput, BotRoutine, BotRoutineInput};
 use crate::db::memory::{Memory, MemoryInput};
 use crate::grants::PathGrants;
-use crate::util::{new_id, path_key};
+use crate::notify::BOTS_SETTING as BOTS_NOTIFY_SETTING;
+use crate::util::{new_id, now_ms, path_key};
 
 type Res<T> = Result<T, String>;
 type S<'a> = State<'a, Arc<Studio>>;
@@ -111,7 +112,12 @@ fn summary(studio: &Studio, bot: &Bot) -> Result<Value> {
 pub fn bots_list(studio: S<'_>) -> Res<Value> {
     (|| {
         let bots = studio.db.list_bots()?.iter().map(|b| summary(&studio, b)).collect::<Result<Vec<_>>>()?;
-        Ok(json!({ "bots": bots, "maxConcurrent": supervisor::max_concurrent(&studio) }))
+        Ok(json!({
+            "bots": bots,
+            "maxConcurrent": supervisor::max_concurrent(&studio),
+            "globalPaused": supervisor::global_paused(&studio),
+            "notificationsEnabled": studio.setting_bool(BOTS_NOTIFY_SETTING, true),
+        }))
     })().map_err(e)
 }
 
@@ -196,6 +202,10 @@ pub(super) fn thread(studio: &Studio, bot_id: &str, before: Option<i64>) -> Resu
         "live": live,
         "interactions": db.list_interactions(&conversation)?,
         "memories": db.list_memories(&conversation, false)?,
+        "routines": db.list_bot_routines(bot_id)?,
+        "proposals": db.list_bot_routine_proposals(bot_id)?,
+        "artifacts": db.list_bot_turn_artifacts(bot_id)?,
+        "soulUpdates": db.list_bot_soul_updates(bot_id)?,
     }))
 }
 
@@ -342,4 +352,183 @@ pub fn bot_quota(studio: S<'_>, bot_id: String) -> Res<Vec<Value>> {
             Ok(json!({ "agent": m.agent, "model": m.model, "usedPercent": quota.as_ref().map(|q| q.used_percent), "resetsAt": quota.and_then(|q| q.resets_at) }))
         }).collect::<Result<Vec<_>>>()
     })().map_err(e)
+}
+
+/// Pausa o reanuda al instante todos los bots activos y rutinas programadas.
+#[tauri::command]
+pub async fn bots_set_global_pause(studio: S<'_>, paused: bool) -> Res<()> {
+    supervisor::set_global_pause(&studio, paused).await.map_err(e)
+}
+
+/// Activa o desactiva las notificaciones nativas de escritorio de Bots.
+#[tauri::command]
+pub fn bots_set_notifications(studio: S<'_>, enabled: bool) -> Res<()> {
+    (|| {
+        studio.db.set_setting(BOTS_NOTIFY_SETTING, &json!(enabled))?;
+        studio.bots.emit_global(&studio, json!({ "type": "notificationsChanged", "enabled": enabled }));
+        Ok(())
+    })().map_err(e)
+}
+
+// ---------- Rutinas programadas y disparadores locales ----------
+
+#[tauri::command]
+pub fn bot_routine_create(studio: S<'_>, bot_id: String, input: BotRoutineInput) -> Res<BotRoutine> {
+    (|| {
+        let bot = studio.db.get_bot(&bot_id)?;
+        let valid = scheduler::validate_input(input, &bot.folders)?;
+        let work = studio.db.get_project(&bot.project_id)?.path;
+        let next = if valid.enabled {
+            scheduler::compute_next_run_at(&valid.kind, valid.schedule_time.as_deref(), valid.interval_minutes, now_ms(), studio.db.local_offset_ms())
+        } else {
+            None
+        };
+        let fp = scheduler::initial_watch_fingerprint(work.as_ref(), &valid, &bot.folders);
+        let routine = studio.db.create_bot_routine(&bot_id, &valid, next, fp.as_deref())?;
+        studio.bots.changed(&studio, &bot_id);
+        Ok(routine)
+    })().map_err(e)
+}
+
+#[tauri::command]
+pub fn bot_routine_update(studio: S<'_>, routine_id: String, input: BotRoutineInput) -> Res<BotRoutine> {
+    (|| {
+        let existing = studio.db.get_bot_routine(&routine_id)?;
+        let bot = studio.db.get_bot(&existing.bot_id)?;
+        let valid = scheduler::validate_input(input, &bot.folders)?;
+        let work = studio.db.get_project(&bot.project_id)?.path;
+        let next = if valid.enabled {
+            scheduler::compute_next_run_at(&valid.kind, valid.schedule_time.as_deref(), valid.interval_minutes, now_ms(), studio.db.local_offset_ms())
+        } else {
+            None
+        };
+        let fp = if valid.kind == "watch" && (existing.kind != "watch" || existing.watch_target != valid.watch_target) {
+            scheduler::initial_watch_fingerprint(work.as_ref(), &valid, &bot.folders)
+        } else {
+            None
+        };
+        let routine = studio.db.update_bot_routine(&routine_id, &valid, next, fp.as_deref())?;
+        studio.bots.changed(&studio, &bot.id);
+        Ok(routine)
+    })().map_err(e)
+}
+
+#[tauri::command]
+pub fn bot_routine_toggle(studio: S<'_>, routine_id: String, enabled: bool) -> Res<BotRoutine> {
+    (|| {
+        let existing = studio.db.get_bot_routine(&routine_id)?;
+        let bot = studio.db.get_bot(&existing.bot_id)?;
+        let work = studio.db.get_project(&bot.project_id)?.path;
+        let next = if enabled {
+            scheduler::compute_next_run_at(&existing.kind, existing.schedule_time.as_deref(), existing.interval_minutes, now_ms(), studio.db.local_offset_ms())
+        } else {
+            None
+        };
+        let fp = if enabled && existing.kind == "watch" {
+            let input = BotRoutineInput {
+                name: existing.name.clone(),
+                prompt: existing.prompt.clone(),
+                kind: existing.kind.clone(),
+                schedule_time: existing.schedule_time.clone(),
+                interval_minutes: existing.interval_minutes,
+                watch_target: existing.watch_target.clone(),
+                enabled: true,
+            };
+            scheduler::initial_watch_fingerprint(work.as_ref(), &input, &bot.folders)
+        } else {
+            None
+        };
+        let routine = studio.db.set_bot_routine_enabled(&routine_id, enabled, next, fp.as_deref())?;
+        studio.bots.changed(&studio, &bot.id);
+        Ok(routine)
+    })().map_err(e)
+}
+
+#[tauri::command]
+pub fn bot_routine_delete(studio: S<'_>, routine_id: String) -> Res<()> {
+    (|| {
+        let bot_id = studio.db.delete_bot_routine(&routine_id)?;
+        studio.bots.changed(&studio, &bot_id);
+        Ok(())
+    })().map_err(e)
+}
+
+#[tauri::command]
+pub fn bot_routine_run_now(studio: S<'_>, routine_id: String) -> Res<()> {
+    (|| {
+        if supervisor::global_paused(&studio) {
+            bail!("La pausa global de Bots está activa. Reanúdala antes de ejecutar una rutina.");
+        }
+        let routine = studio.db.get_bot_routine(&routine_id)?;
+        let bot = studio.db.get_bot(&routine.bot_id)?;
+        if bot.state != "active" {
+            bail!("El bot está en pausa. Reanúdalo para ejecutar esta rutina.");
+        }
+        let ok = supervisor::enqueue_scheduled(&studio, &bot.id, &routine.id, &routine.prompt)?;
+        if !ok {
+            bail!("Esta rutina ya tiene una ejecución pendiente en la cola.");
+        }
+        let now = now_ms();
+        let next = if routine.enabled {
+            scheduler::compute_next_run_at(&routine.kind, routine.schedule_time.as_deref(), routine.interval_minutes, now, studio.db.local_offset_ms())
+        } else {
+            routine.next_run_at
+        };
+        studio.db.record_bot_routine_eval(&routine.id, next, Some(now), None, Some("queued"), None)?;
+        studio.bots.changed(&studio, &bot.id);
+        Ok(())
+    })().map_err(e)
+}
+
+#[tauri::command]
+pub fn bot_routine_proposal_accept(studio: S<'_>, proposal_id: String, overrides: Option<BotRoutineInput>) -> Res<BotRoutine> {
+    (|| {
+        let prop = studio.db.get_bot_routine_proposal(&proposal_id)?;
+        if prop.status != "pending" {
+            bail!("Esta propuesta de rutina ya fue resuelta.");
+        }
+        let bot = studio.db.get_bot(&prop.bot_id)?;
+        let raw = overrides.unwrap_or(BotRoutineInput {
+            name: prop.name.clone(),
+            prompt: prop.prompt.clone(),
+            kind: prop.kind.clone(),
+            schedule_time: prop.schedule_time.clone(),
+            interval_minutes: prop.interval_minutes,
+            watch_target: prop.watch_target.clone(),
+            enabled: true,
+        });
+        let mut valid = scheduler::validate_input(raw, &bot.folders)?;
+        valid.enabled = true;
+        let work = studio.db.get_project(&bot.project_id)?.path;
+        let next = scheduler::compute_next_run_at(&valid.kind, valid.schedule_time.as_deref(), valid.interval_minutes, now_ms(), studio.db.local_offset_ms());
+        let fp = scheduler::initial_watch_fingerprint(work.as_ref(), &valid, &bot.folders);
+        let routine = studio.db.create_bot_routine(&bot.id, &valid, next, fp.as_deref())?;
+        studio.db.mark_bot_routine_proposal(&prop.id, "accepted", Some(&routine.id))?;
+        studio.bots.changed(&studio, &bot.id);
+        Ok(routine)
+    })().map_err(e)
+}
+
+#[tauri::command]
+pub fn bot_routine_proposal_dismiss(studio: S<'_>, proposal_id: String) -> Res<()> {
+    (|| {
+        let prop = studio.db.get_bot_routine_proposal(&proposal_id)?;
+        studio.db.mark_bot_routine_proposal(&prop.id, "dismissed", None)?;
+        studio.bots.changed(&studio, &prop.bot_id);
+        Ok(())
+    })().map_err(e)
+}
+
+/// Lee de forma segura el contenido de un artefacto dentro de `work/` para el visor integrado.
+#[tauri::command]
+pub async fn bot_artifact_read(studio: S<'_>, bot_id: String, path: String) -> Res<Value> {
+    let data = data_dir(&studio).map_err(e)?;
+    let work_path = studio.db.get_bot(&bot_id).and_then(|b| studio.db.get_project(&b.project_id)).map_err(e)?.path;
+    tauri::async_runtime::spawn_blocking(move || {
+        let safe_work = home::verify_work(&data, &bot_id, work_path.as_ref())?;
+        home::read_artifact(&safe_work, &path)
+    })
+    .await
+    .map_err(|err| err.to_string())?
+    .map_err(e)
 }

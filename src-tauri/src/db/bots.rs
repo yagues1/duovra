@@ -102,6 +102,68 @@ CREATE TABLE IF NOT EXISTS bot_profile_deliveries (
   updated_at INTEGER NOT NULL,
   PRIMARY KEY (bot_id, agent, session_id)
 );
+CREATE TABLE IF NOT EXISTS bot_capabilities (
+  bot_id TEXT PRIMARY KEY REFERENCES bots(id) ON DELETE CASCADE,
+  files INTEGER NOT NULL DEFAULT 1,
+  git INTEGER NOT NULL DEFAULT 1,
+  commands INTEGER NOT NULL DEFAULT 1,
+  auto_memory INTEGER NOT NULL DEFAULT 1,
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS bot_routines (
+  id TEXT PRIMARY KEY,
+  bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  prompt TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK(kind IN ('daily','weekdays','interval','watch')),
+  schedule_time TEXT,
+  interval_minutes INTEGER,
+  watch_target TEXT,
+  watch_fingerprint TEXT,
+  enabled INTEGER NOT NULL DEFAULT 0,
+  next_run_at INTEGER,
+  last_run_at INTEGER,
+  last_status TEXT,
+  last_error TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_bot_routines_bot ON bot_routines(bot_id, enabled);
+CREATE TABLE IF NOT EXISTS bot_routine_proposals (
+  id TEXT PRIMARY KEY,
+  bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+  message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  prompt TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK(kind IN ('daily','weekdays','interval','watch')),
+  schedule_time TEXT,
+  interval_minutes INTEGER,
+  watch_target TEXT,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','accepted','dismissed')),
+  routine_id TEXT REFERENCES bot_routines(id) ON DELETE SET NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_bot_proposals_bot ON bot_routine_proposals(bot_id, status);
+CREATE TABLE IF NOT EXISTS bot_turn_artifacts (
+  id TEXT PRIMARY KEY,
+  bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+  task_id TEXT NOT NULL REFERENCES bot_tasks(id) ON DELETE CASCADE,
+  message_id TEXT REFERENCES messages(id) ON DELETE SET NULL,
+  path TEXT NOT NULL,
+  size INTEGER NOT NULL DEFAULT 0,
+  modified_at INTEGER NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_bot_artifacts_task ON bot_turn_artifacts(task_id);
+CREATE TABLE IF NOT EXISTS bot_soul_updates (
+  message_id TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+  bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+  prev_role TEXT NOT NULL DEFAULT '',
+  prev_instructions TEXT NOT NULL DEFAULT '',
+  next_role TEXT NOT NULL DEFAULT '',
+  next_instructions TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL
+);
 "#;
 
 const ACTIVE: &str = "('running','waiting','review')";
@@ -139,6 +201,29 @@ impl Default for BotLimits {
     }
 }
 
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BotCapabilities {
+    #[serde(default = "default_true")]
+    pub files: bool,
+    #[serde(default = "default_true")]
+    pub git: bool,
+    #[serde(default = "default_true")]
+    pub commands: bool,
+    #[serde(default = "default_true")]
+    pub auto_memory: bool,
+}
+
+impl Default for BotCapabilities {
+    fn default() -> Self {
+        BotCapabilities { files: true, git: true, commands: true, auto_memory: true }
+    }
+}
+
 /// Lo que el usuario edita. Se valida en `crate::bots` antes de guardarse.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -156,6 +241,8 @@ pub struct BotInput {
     #[serde(default)]
     pub limits: BotLimits,
     pub fallback_mode: String,
+    #[serde(default)]
+    pub capabilities: BotCapabilities,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -173,6 +260,7 @@ pub struct Bot {
     pub state: String,
     pub limits: BotLimits,
     pub fallback_mode: String,
+    pub capabilities: BotCapabilities,
     pub context_from_seq: i64,
     pub models: Vec<BotModel>,
     pub folders: Vec<BotFolder>,
@@ -185,6 +273,7 @@ pub struct Bot {
 pub struct BotTask {
     pub id: String,
     pub bot_id: String,
+    pub source: String,
     pub prompt: String,
     pub attachments: Vec<String>,
     pub state: String,
@@ -200,6 +289,85 @@ pub struct BotTask {
     pub created_at: i64,
     pub started_at: Option<i64>,
     pub finished_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BotRoutineInput {
+    pub name: String,
+    pub prompt: String,
+    pub kind: String,
+    #[serde(default)]
+    pub schedule_time: Option<String>,
+    #[serde(default)]
+    pub interval_minutes: Option<i64>,
+    #[serde(default)]
+    pub watch_target: Option<String>,
+    #[serde(default)]
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BotRoutine {
+    pub id: String,
+    pub bot_id: String,
+    pub name: String,
+    pub prompt: String,
+    pub kind: String,
+    pub schedule_time: Option<String>,
+    pub interval_minutes: Option<i64>,
+    pub watch_target: Option<String>,
+    pub watch_fingerprint: Option<String>,
+    pub enabled: bool,
+    pub next_run_at: Option<i64>,
+    pub last_run_at: Option<i64>,
+    pub last_status: Option<String>,
+    pub last_error: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BotRoutineProposal {
+    pub id: String,
+    pub bot_id: String,
+    pub message_id: String,
+    pub name: String,
+    pub prompt: String,
+    pub kind: String,
+    pub schedule_time: Option<String>,
+    pub interval_minutes: Option<i64>,
+    pub watch_target: Option<String>,
+    pub status: String,
+    pub routine_id: Option<String>,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BotTurnArtifact {
+    pub id: String,
+    pub bot_id: String,
+    pub task_id: String,
+    pub message_id: Option<String>,
+    pub path: String,
+    pub size: i64,
+    pub modified_at: i64,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BotSoulUpdate {
+    pub message_id: String,
+    pub bot_id: String,
+    pub prev_role: String,
+    pub prev_instructions: String,
+    pub next_role: String,
+    pub next_instructions: String,
+    pub created_at: i64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -262,6 +430,7 @@ fn map_bot(r: &Row) -> rusqlite::Result<Bot> {
             quota_stop_percent: r.get("quota_stop_percent")?,
         },
         fallback_mode: r.get("fallback_mode")?,
+        capabilities: BotCapabilities::default(),
         context_from_seq: r.get("context_from_seq")?,
         models: vec![],
         folders: vec![],
@@ -274,6 +443,7 @@ fn map_task(r: &Row) -> rusqlite::Result<BotTask> {
     Ok(BotTask {
         id: r.get("id")?,
         bot_id: r.get("bot_id")?,
+        source: r.get("source")?,
         prompt: r.get("prompt")?,
         attachments: serde_json::from_value(super::json_col(r, "attachments")?).unwrap_or_default(),
         state: r.get("state")?,
@@ -311,6 +481,69 @@ fn map_run(r: &Row) -> rusqlite::Result<BotRun> {
     })
 }
 
+fn map_routine(r: &Row) -> rusqlite::Result<BotRoutine> {
+    Ok(BotRoutine {
+        id: r.get("id")?,
+        bot_id: r.get("bot_id")?,
+        name: r.get("name")?,
+        prompt: r.get("prompt")?,
+        kind: r.get("kind")?,
+        schedule_time: r.get("schedule_time")?,
+        interval_minutes: r.get("interval_minutes")?,
+        watch_target: r.get("watch_target")?,
+        watch_fingerprint: r.get("watch_fingerprint")?,
+        enabled: r.get::<_, i64>("enabled")? != 0,
+        next_run_at: r.get("next_run_at")?,
+        last_run_at: r.get("last_run_at")?,
+        last_status: r.get("last_status")?,
+        last_error: r.get("last_error")?,
+        created_at: r.get("created_at")?,
+        updated_at: r.get("updated_at")?,
+    })
+}
+
+fn map_proposal(r: &Row) -> rusqlite::Result<BotRoutineProposal> {
+    Ok(BotRoutineProposal {
+        id: r.get("id")?,
+        bot_id: r.get("bot_id")?,
+        message_id: r.get("message_id")?,
+        name: r.get("name")?,
+        prompt: r.get("prompt")?,
+        kind: r.get("kind")?,
+        schedule_time: r.get("schedule_time")?,
+        interval_minutes: r.get("interval_minutes")?,
+        watch_target: r.get("watch_target")?,
+        status: r.get("status")?,
+        routine_id: r.get("routine_id")?,
+        created_at: r.get("created_at")?,
+    })
+}
+
+fn map_artifact(r: &Row) -> rusqlite::Result<BotTurnArtifact> {
+    Ok(BotTurnArtifact {
+        id: r.get("id")?,
+        bot_id: r.get("bot_id")?,
+        task_id: r.get("task_id")?,
+        message_id: r.get("message_id")?,
+        path: r.get("path")?,
+        size: r.get("size")?,
+        modified_at: r.get("modified_at")?,
+        created_at: r.get("created_at")?,
+    })
+}
+
+fn map_soul_update(r: &Row) -> rusqlite::Result<BotSoulUpdate> {
+    Ok(BotSoulUpdate {
+        message_id: r.get("message_id")?,
+        bot_id: r.get("bot_id")?,
+        prev_role: r.get("prev_role")?,
+        prev_instructions: r.get("prev_instructions")?,
+        next_role: r.get("next_role")?,
+        next_instructions: r.get("next_instructions")?,
+        created_at: r.get("created_at")?,
+    })
+}
+
 fn complete(c: &Connection, mut bot: Bot) -> rusqlite::Result<Bot> {
     bot.models = c
         .prepare_cached("SELECT agent,model,effort,account_id FROM bot_models WHERE bot_id=?1 ORDER BY position")?
@@ -320,6 +553,18 @@ fn complete(c: &Connection, mut bot: Bot) -> rusqlite::Result<Bot> {
         .prepare_cached("SELECT path,access FROM bot_folders WHERE bot_id=?1 ORDER BY rowid")?
         .query_map([&bot.id], |r| Ok(BotFolder { path: r.get(0)?, access: r.get(1)? }))?
         .collect::<rusqlite::Result<_>>()?;
+    bot.capabilities = c
+        .prepare_cached("SELECT files,git,commands,auto_memory FROM bot_capabilities WHERE bot_id=?1")?
+        .query_row([&bot.id], |r| {
+            Ok(BotCapabilities {
+                files: r.get::<_, i64>(0)? != 0,
+                git: r.get::<_, i64>(1)? != 0,
+                commands: r.get::<_, i64>(2)? != 0,
+                auto_memory: r.get::<_, i64>(3)? != 0,
+            })
+        })
+        .optional()?
+        .unwrap_or_default();
     Ok(bot)
 }
 
@@ -335,6 +580,18 @@ fn write_parts(c: &Connection, id: &str, input: &BotInput) -> rusqlite::Result<(
     for f in &input.folders {
         c.execute("INSERT INTO bot_folders(bot_id,path,access,created_at) VALUES(?1,?2,?3,?4)", params![id, f.path, f.access, now_ms()])?;
     }
+    c.execute(
+        "INSERT INTO bot_capabilities(bot_id,files,git,commands,auto_memory,updated_at) VALUES(?1,?2,?3,?4,?5,?6)
+         ON CONFLICT(bot_id) DO UPDATE SET files=excluded.files,git=excluded.git,commands=excluded.commands,auto_memory=excluded.auto_memory,updated_at=excluded.updated_at",
+        params![
+            id,
+            input.capabilities.files as i64,
+            input.capabilities.git as i64,
+            input.capabilities.commands as i64,
+            input.capabilities.auto_memory as i64,
+            now_ms()
+        ],
+    )?;
     Ok(())
 }
 
@@ -368,7 +625,8 @@ impl Db {
     pub fn update_bot(&self, id: &str, input: &BotInput) -> Result<Bot> {
         let old = self.get_bot(id)?;
         let told = old.name != input.name || old.role != input.role || old.instructions != input.instructions
-            || old.permission_level != input.permission_level || old.folders != input.folders;
+            || old.permission_level != input.permission_level || old.folders != input.folders
+            || old.capabilities != input.capabilities;
         {
             let mut c = self.conn.lock();
             let tx = c.transaction()?;
@@ -467,13 +725,25 @@ impl Db {
     // ---------- Tareas ----------
 
     pub fn add_bot_task(&self, bot_id: &str, prompt: &str, attachments: &[String]) -> Result<BotTask> {
+        self.add_bot_task_with_source(bot_id, "user", prompt, attachments)
+    }
+
+    pub fn add_bot_task_with_source(&self, bot_id: &str, source: &str, prompt: &str, attachments: &[String]) -> Result<BotTask> {
         let id = new_id();
         self.conn.lock().execute(
-            "INSERT INTO bot_tasks(id,bot_id,prompt,attachments,position,created_at)
-             VALUES(?1,?2,?3,?4,(SELECT COALESCE(MAX(position),0)+1 FROM bot_tasks WHERE bot_id=?2),?5)",
-            params![id, bot_id, prompt, json!(attachments).to_string(), now_ms()],
+            "INSERT INTO bot_tasks(id,bot_id,source,prompt,attachments,position,created_at)
+             VALUES(?1,?2,?3,?4,?5,(SELECT COALESCE(MAX(position),0)+1 FROM bot_tasks WHERE bot_id=?2),?6)",
+            params![id, bot_id, source, prompt, json!(attachments).to_string(), now_ms()],
         )?;
         self.get_bot_task(&id)
+    }
+
+    /// Comprueba si ya existe una tarea pendiente/activa con ese origen (p. ej. una rutina).
+    pub fn has_pending_bot_task_source(&self, bot_id: &str, source: &str) -> Result<bool> {
+        Ok(self.conn.lock().query_row(
+            "SELECT EXISTS(SELECT 1 FROM bot_tasks WHERE bot_id=?1 AND source=?2 AND state IN ('queued','running','waiting','review'))",
+            params![bot_id, source], |r| r.get(0),
+        )?)
     }
 
     pub fn get_bot_task(&self, id: &str) -> Result<BotTask> {
@@ -661,6 +931,186 @@ impl Db {
         }
         self.delete_memory_keeping(id, in_flight)
     }
+
+    /// Desfase local actual en milisegundos respecto a UTC, calculado por SQLite.
+    pub fn local_offset_ms(&self) -> i64 {
+        self.conn.lock().query_row(
+            "SELECT (CAST(strftime('%s','now','localtime') AS INTEGER) - CAST(strftime('%s','now') AS INTEGER)) * 1000",
+            [],
+            |r| r.get(0),
+        ).unwrap_or(0)
+    }
+
+    // ---------- Rutinas, propuestas, artefactos y cambios de SOUL ----------
+
+    pub fn create_bot_routine(&self, bot_id: &str, input: &BotRoutineInput, next_run_at: Option<i64>, watch_fingerprint: Option<&str>) -> Result<BotRoutine> {
+        let id = new_id();
+        let now = now_ms();
+        self.conn.lock().execute(
+            "INSERT INTO bot_routines(id,bot_id,name,prompt,kind,schedule_time,interval_minutes,watch_target,watch_fingerprint,enabled,next_run_at,created_at,updated_at)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?12)",
+            params![id, bot_id, input.name, input.prompt, input.kind, input.schedule_time, input.interval_minutes, input.watch_target, watch_fingerprint, input.enabled as i64, next_run_at, now],
+        )?;
+        self.get_bot_routine(&id)
+    }
+
+    pub fn get_bot_routine(&self, id: &str) -> Result<BotRoutine> {
+        self.conn.lock().query_row("SELECT * FROM bot_routines WHERE id=?1", [id], map_routine).optional()?
+            .ok_or_else(|| anyhow!("La rutina ya no existe."))
+    }
+
+    pub fn list_bot_routines(&self, bot_id: &str) -> Result<Vec<BotRoutine>> {
+        let c = self.conn.lock();
+        let rows = c.prepare("SELECT * FROM bot_routines WHERE bot_id=?1 ORDER BY created_at")?
+            .query_map([bot_id], map_routine)?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    pub fn list_enabled_bot_routines(&self) -> Result<Vec<BotRoutine>> {
+        let c = self.conn.lock();
+        let rows = c.prepare("SELECT * FROM bot_routines WHERE enabled=1 ORDER BY created_at")?
+            .query_map([], map_routine)?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    pub fn update_bot_routine(&self, id: &str, input: &BotRoutineInput, next_run_at: Option<i64>, watch_fingerprint: Option<&str>) -> Result<BotRoutine> {
+        let changed = self.conn.lock().execute(
+            "UPDATE bot_routines SET name=?2,prompt=?3,kind=?4,schedule_time=?5,interval_minutes=?6,watch_target=?7,watch_fingerprint=COALESCE(?8,watch_fingerprint),enabled=?9,next_run_at=?10,updated_at=?11 WHERE id=?1",
+            params![id, input.name, input.prompt, input.kind, input.schedule_time, input.interval_minutes, input.watch_target, watch_fingerprint, input.enabled as i64, next_run_at, now_ms()],
+        )?;
+        anyhow::ensure!(changed == 1, "La rutina ya no existe.");
+        self.get_bot_routine(id)
+    }
+
+    pub fn set_bot_routine_enabled(&self, id: &str, enabled: bool, next_run_at: Option<i64>, watch_fingerprint: Option<&str>) -> Result<BotRoutine> {
+        let changed = self.conn.lock().execute(
+            "UPDATE bot_routines SET enabled=?2,next_run_at=?3,watch_fingerprint=COALESCE(?4,watch_fingerprint),updated_at=?5 WHERE id=?1",
+            params![id, enabled as i64, next_run_at, watch_fingerprint, now_ms()],
+        )?;
+        anyhow::ensure!(changed == 1, "La rutina ya no existe.");
+        self.get_bot_routine(id)
+    }
+
+    pub fn record_bot_routine_eval(
+        &self,
+        id: &str,
+        next_run_at: Option<i64>,
+        last_run_at: Option<i64>,
+        watch_fingerprint: Option<&str>,
+        last_status: Option<&str>,
+        last_error: Option<&str>,
+    ) -> Result<()> {
+        self.conn.lock().execute(
+            "UPDATE bot_routines SET next_run_at=?2,last_run_at=COALESCE(?3,last_run_at),watch_fingerprint=COALESCE(?4,watch_fingerprint),last_status=?5,last_error=?6,updated_at=?7 WHERE id=?1",
+            params![id, next_run_at, last_run_at, watch_fingerprint, last_status, last_error, now_ms()],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_bot_routine(&self, id: &str) -> Result<String> {
+        let routine = self.get_bot_routine(id)?;
+        self.conn.lock().execute("DELETE FROM bot_routines WHERE id=?1", [id])?;
+        Ok(routine.bot_id)
+    }
+
+    pub fn create_bot_routine_proposal(
+        &self,
+        bot_id: &str,
+        message_id: &str,
+        name: &str,
+        prompt: &str,
+        kind: &str,
+        schedule_time: Option<&str>,
+        interval_minutes: Option<i64>,
+        watch_target: Option<&str>,
+    ) -> Result<BotRoutineProposal> {
+        let id = new_id();
+        self.conn.lock().execute(
+            "INSERT INTO bot_routine_proposals(id,bot_id,message_id,name,prompt,kind,schedule_time,interval_minutes,watch_target,status,created_at)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,'pending',?10)",
+            params![id, bot_id, message_id, name, prompt, kind, schedule_time, interval_minutes, watch_target, now_ms()],
+        )?;
+        self.get_bot_routine_proposal(&id)
+    }
+
+    pub fn get_bot_routine_proposal(&self, id: &str) -> Result<BotRoutineProposal> {
+        self.conn.lock().query_row("SELECT * FROM bot_routine_proposals WHERE id=?1", [id], map_proposal).optional()?
+            .ok_or_else(|| anyhow!("La propuesta de rutina ya no existe."))
+    }
+
+    pub fn list_bot_routine_proposals(&self, bot_id: &str) -> Result<Vec<BotRoutineProposal>> {
+        let c = self.conn.lock();
+        let rows = c.prepare("SELECT * FROM bot_routine_proposals WHERE bot_id=?1 ORDER BY created_at")?
+            .query_map([bot_id], map_proposal)?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    pub fn mark_bot_routine_proposal(&self, id: &str, status: &str, routine_id: Option<&str>) -> Result<()> {
+        self.conn.lock().execute(
+            "UPDATE bot_routine_proposals SET status=?2,routine_id=?3 WHERE id=?1",
+            params![id, status, routine_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn record_bot_turn_artifacts(
+        &self,
+        bot_id: &str,
+        task_id: &str,
+        message_id: Option<&str>,
+        files: &[(String, u64, i64)],
+    ) -> Result<()> {
+        if files.is_empty() {
+            return Ok(());
+        }
+        let now = now_ms();
+        let mut c = self.conn.lock();
+        let tx = c.transaction()?;
+        for (path, size, modified_at) in files {
+            tx.execute(
+                "DELETE FROM bot_turn_artifacts WHERE task_id=?1 AND path=?2",
+                params![task_id, path],
+            )?;
+            tx.execute(
+                "INSERT INTO bot_turn_artifacts(id,bot_id,task_id,message_id,path,size,modified_at,created_at)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+                params![new_id(), bot_id, task_id, message_id, path, *size as i64, *modified_at, now],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn list_bot_turn_artifacts(&self, bot_id: &str) -> Result<Vec<BotTurnArtifact>> {
+        let c = self.conn.lock();
+        let rows = c.prepare("SELECT * FROM bot_turn_artifacts WHERE bot_id=?1 ORDER BY created_at DESC LIMIT 200")?
+            .query_map([bot_id], map_artifact)?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    pub fn record_bot_soul_update(
+        &self,
+        message_id: &str,
+        bot_id: &str,
+        prev_role: &str,
+        prev_instructions: &str,
+        next_role: &str,
+        next_instructions: &str,
+    ) -> Result<()> {
+        self.conn.lock().execute(
+            "INSERT OR REPLACE INTO bot_soul_updates(message_id,bot_id,prev_role,prev_instructions,next_role,next_instructions,created_at)
+             VALUES(?1,?2,?3,?4,?5,?6,?7)",
+            params![message_id, bot_id, prev_role, prev_instructions, next_role, next_instructions, now_ms()],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_bot_soul_updates(&self, bot_id: &str) -> Result<Vec<BotSoulUpdate>> {
+        let c = self.conn.lock();
+        let rows = c.prepare("SELECT * FROM bot_soul_updates WHERE bot_id=?1 ORDER BY created_at DESC LIMIT 100")?
+            .query_map([bot_id], map_soul_update)?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
 }
 
 #[cfg(test)]
@@ -735,7 +1185,8 @@ pub(crate) mod tests {
         {
             let db = Db::open(&path).unwrap();
             db.create_project("p", "Mío", "C:/mio").unwrap();
-            db.exec_for_tests("DROP TABLE bot_profile_deliveries; DROP TABLE bot_runs; DROP TABLE bot_tasks;
+            db.exec_for_tests("DROP TABLE bot_soul_updates; DROP TABLE bot_turn_artifacts; DROP TABLE bot_routine_proposals;
+                DROP TABLE bot_routines; DROP TABLE bot_capabilities; DROP TABLE bot_profile_deliveries; DROP TABLE bot_runs; DROP TABLE bot_tasks;
                 DROP TABLE bot_folders; DROP TABLE bot_models; DROP TABLE bots;").unwrap();
         }
         assert!(!backup.exists(), "una base nueva no genera respaldo");

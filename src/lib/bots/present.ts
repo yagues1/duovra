@@ -1,12 +1,12 @@
 /** Textos y lecturas de la sección Bots: qué hace cada bot, qué necesita y qué puede tocar. Sin React. */
-import { tr } from '../../i18n';
+import { tr, fmt } from '../../i18n';
 import { trBackend } from '../../i18n/backend';
 import { operationTarget } from '../activityTimeline';
-import { AGENT_NAME, fmtTime } from '../format';
+import { AGENT_NAME, basename, fmtTime } from '../format';
 import { operationKind } from '../turnActivity';
 import type { TimelineItem } from '../types';
 import type { BuddyMood } from '../../components/bots/Buddy';
-import type { BotAgent, BotLimits, BotLive, BotRun, BotSummary, BotTask, BotThread, PermissionLevel } from './api';
+import type { BotAgent, BotLimits, BotLive, BotRoutine, BotRun, BotSummary, BotTask, BotThread, PermissionLevel, RoutineKind } from './api';
 
 const FENCE = '```duovra-bot';
 
@@ -199,6 +199,121 @@ export function fallbackModeLabel(mode: 'off' | 'ask' | 'auto'): string {
 }
 
 export const errorLine = (task: BotTask): string | null => (task.error ? trBackend(task.error) : null);
+
+/**
+ * Resume un error del backend en lenguaje humano sin volcar trazas internas, JSON crudos ni rutas.
+ * Devuelve un título breve y una pista accionable.
+ */
+export function humanError(task: BotTask): string | null {
+  const raw = errorLine(task);
+  if (!raw) return null;
+  const lower = raw.toLowerCase();
+  if (/econnrefused|enotfound|etimedout|network|socket|fetch failed|conexi[oó]n|timeout/.test(lower)) {
+    return tr('Hubo un problema temporal de conexión con el proveedor. Puedes reintentar ahora.');
+  }
+  if (/401|403|unauthorized|unauthenticated|auth|sesi[oó]n caducada|login|token/.test(lower)) {
+    return tr('La sesión del proveedor ha caducado o no es válida. Revisa tu cuenta en Ajustes y vuelve a intentarlo.');
+  }
+  if (/429|rate limit|quota|credits|overloaded|usage limit|cuota/.test(lower)) {
+    return tr('El proveedor está sin cuota disponible o saturado en este momento. Espera un poco o continúa con otro modelo.');
+  }
+  if (/enoent|not found in path|no encontrado/.test(lower)) {
+    return tr('No se encontró la herramienta CLI configurada para este bot. Revísala en Ajustes.');
+  }
+  // Si parece una traza cruda (múltiples líneas con `at `, `Traceback`, `stack backtrace` o JSON), la resumimos.
+  if (/\n\s*(at |File "|stack backtrace|Caused by:)/i.test(raw) || raw.trim().startsWith('{') || raw.length > 260) {
+    const firstLine = raw.split('\n').map((l) => l.trim()).find((l) => l && !l.startsWith('{') && !/^at\s/.test(l)) ?? '';
+    const cleaned = firstLine.replace(RAW_PATH_RE, '').replace(/\s{2,}/g, ' ').trim();
+    if (cleaned.length >= 12 && cleaned.length <= 180) return cleaned;
+    return tr('No se pudo completar este turno por un error interno del proveedor. Puedes reintentar o cerrar la tarea.');
+  }
+  return raw;
+}
+
+/** Describe de forma humana cuándo se dispara una rutina. */
+export function routineScheduleLabel(routine: {
+  kind: RoutineKind;
+  scheduleTime?: string | null;
+  intervalMinutes?: number | null;
+  watchTarget?: string | null;
+}): string {
+  switch (routine.kind) {
+    case 'daily':
+      return tr('Todos los días · {time}', { time: routine.scheduleTime ?? '09:00' });
+    case 'weekdays':
+      return tr('Lunes a viernes · {time}', { time: routine.scheduleTime ?? '09:00' });
+    case 'interval': {
+      const mins = routine.intervalMinutes ?? 60;
+      if (mins >= 60 && mins % 60 === 0) {
+        const h = mins / 60;
+        return h === 1 ? tr('Cada hora') : tr('Cada {n} h', { n: h });
+      }
+      return tr('Cada {n} min', { n: mins });
+    }
+    case 'watch': {
+      const target = routine.watchTarget;
+      if (!target || target === 'inbox' || target === 'recibidos') {
+        return tr('Al llegar archivos nuevos');
+      }
+      return tr('Vigila {folder}', { folder: basename(target) });
+    }
+  }
+}
+
+/** Próxima ejecución legible para una rutina activa. */
+export function nextRunLabel(routine: BotRoutine, now = Date.now()): string {
+  if (!routine.enabled) return tr('En pausa');
+  if (routine.kind === 'watch') return tr('Comprobación local activa');
+  if (!routine.nextRunAt) return tr('Pendiente de calcular');
+  const diffMin = Math.round((routine.nextRunAt - now) / 60_000);
+  if (diffMin <= 1) return tr('En breve');
+  if (diffMin < 60) return tr('En {n} min', { n: diffMin });
+  const target = new Date(routine.nextRunAt);
+  const current = new Date(now);
+  const sameDay = target.getFullYear() === current.getFullYear() && target.getMonth() === current.getMonth() && target.getDate() === current.getDate();
+  if (sameDay) return tr('Hoy · {time}', { time: fmtTime(routine.nextRunAt) });
+  return `${fmt.date(routine.nextRunAt, { weekday: 'short', day: 'numeric', month: 'short' })} · ${fmtTime(routine.nextRunAt)}`;
+}
+
+/** Decide si debe emitirse notificación nativa para un evento de bot. */
+export function shouldNotifyBot(ctx: {
+  notificationsEnabled: boolean;
+  view: string;
+  selectedBotId: string | null;
+  botId: string;
+  documentHidden: boolean;
+  windowFocused: boolean;
+}): boolean {
+  if (!ctx.notificationsEnabled) return false;
+  if (ctx.documentHidden || !ctx.windowFocused) return true;
+  return ctx.view !== 'bots' || ctx.selectedBotId !== ctx.botId;
+}
+
+const PREVIEWABLE_EXTS = new Set([
+  'md', 'markdown', 'mdx', 'txt', 'log', 'json', 'jsonl', 'csv', 'tsv', 'html', 'htm',
+  'js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx', 'py', 'rs', 'go', 'java', 'kt', 'cs', 'c', 'cpp', 'h', 'hpp',
+  'css', 'scss', 'sql', 'yaml', 'yml', 'toml', 'xml', 'sh', 'bash', 'ps1', 'bat', 'ini', 'svg',
+]);
+
+export function isPreviewableArtifact(path: string): boolean {
+  const dot = path.lastIndexOf('.');
+  if (dot < 0) return false;
+  return PREVIEWABLE_EXTS.has(path.slice(dot + 1).toLowerCase());
+}
+
+/** Comprueba si el último bloque duovra-bot pide explícitamente continuar en otro turno. */
+export function replyRequestsContinue(content: string): boolean {
+  const at = content.lastIndexOf(FENCE);
+  if (at < 0) return false;
+  const body = content.slice(at + FENCE.length);
+  const inner = body.includes('\n```') ? body.slice(0, body.indexOf('\n```')) : body;
+  try {
+    const parsed = JSON.parse(inner.trim().replace(/`+$/, '')) as { status?: string };
+    return parsed.status === 'continue';
+  } catch {
+    return false;
+  }
+}
 
 export const turnsIn = (task: BotTask, runs: readonly BotRun[]): number =>
   Math.max(0, ...runs.filter((r) => r.taskId === task.id).map((r) => r.turn)) - task.grantTurn;

@@ -195,7 +195,11 @@ pub async fn execute(studio: Arc<Studio>, job: RunJob) -> Result<()> {
     }
     // Ajustes de esta sesión (`--settings`): no modifican ~/.claude/settings.json.
     let session_settings = session_settings(studio.setting_bool("claude.thinkingSummaries", true), run.speed.as_deref().map(|speed| speed != "default"));
-    let session_settings = read_only_settings(session_settings, run.bot.as_ref().map_or(&[], |b| &b.read_dirs));
+    let session_settings = read_only_settings(
+        session_settings,
+        run.bot.as_ref().map_or(&[], |b| &b.read_dirs),
+        run.bot.as_ref().is_some_and(|b| b.deny_commands),
+    );
     if let Some(settings) = &session_settings {
         cmd.args(["--settings", settings]);
     }
@@ -472,12 +476,17 @@ fn session_settings(thinking_summaries: bool, fast: Option<bool>) -> Option<Stri
     (!settings.is_empty()).then(|| Value::Object(settings).to_string())
 }
 
-/// Añade la regla que impide editar en las carpetas de solo lectura de un bot: `--add-dir` por sí solo
-/// también permite escribir. Sin carpetas, los ajustes quedan idénticos.
-fn read_only_settings(settings: Option<String>, dirs: &[String]) -> Option<String> {
-    if dirs.is_empty() { return settings; }
+/// Añade la regla que impide editar en las carpetas de solo lectura de un bot y bloquea comandos si la
+/// capacidad está desactivada. Sin carpetas ni restricciones extra, los ajustes quedan idénticos.
+fn read_only_settings(settings: Option<String>, dirs: &[String], deny_commands: bool) -> Option<String> {
+    if dirs.is_empty() && !deny_commands { return settings; }
     let mut value: Value = settings.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_else(|| json!({}));
-    value["permissions"] = json!({ "deny": dirs.iter().map(|d| crate::bots::policy::deny_edit_rule(d)).collect::<Vec<_>>() });
+    let mut deny: Vec<String> = dirs.iter().map(|d| crate::bots::policy::deny_edit_rule(d)).collect();
+    if deny_commands {
+        deny.push("Bash".into());
+        deny.push("PowerShell".into());
+    }
+    value["permissions"] = json!({ "deny": deny });
     Some(value.to_string())
 }
 
@@ -1106,7 +1115,7 @@ impl StreamParser {
                 "type": "control_response",
                 "response": { "subtype": "success", "request_id": request_id, "response": { "behavior": "deny", "message": message } }
             }).to_string());
-            studio.item(run, json!({ "id": format!("auto-deny-{id}"), "kind": "notice", "status": "completed", "text": crate::bots::policy::auto_denial_notice(tool) }));
+            studio.item(run, json!({ "id": format!("auto-deny-{id}"), "kind": "notice", "status": "completed", "text": studio.bots.deny_notice(run, tool) }));
             return;
         }
         // Planes y preguntas (fase 4): tarjetas propias, no una aprobación de herramienta.

@@ -1,6 +1,6 @@
-# Bots · Arquitectura (Fase 0)
+# Bots · Arquitectura
 
-Estado: **Bloque 1 implementado en `feat/bots`** desde `main` `80ce476` (1.0.33), pendiente de prueba manual y validación real (§10). Opción A elegida para «Autónomo» en Claude Code (§6).
+Estado: **Bloque 1 y Bloque 2 implementados en `feat/bots`** (diseño e implementación 100 % propios bajo licencia MIT, cero código de OpenBot y cero regresiones en el Chat). Opción A activa para «Autónomo» en Claude Code (§6).
 
 Un **bot** es un compañero persistente con nombre, encargo, memoria, carpeta y límites propios. El Chat sirve para dirigir un agente turno a turno; a un bot se le encarga un resultado y se le deja trabajar.
 
@@ -368,7 +368,52 @@ El creador muestra la mascota en grande, tres filas de muestras y «Sorpréndeme
 
 Se trabaja en `feat/bots`, con un commit por paso. Sin publicar.
 
-## 11. Decisiones pendientes
+## 11. Bloque 2 · Autonomía local segura
 
-1. **Regla de coordinación (Bloque 3).** `AGENTS.md` descarta «servicios, servidores ni MCP de coordinación entre Claude y Codex», y Duo Mode se retiró en la 1.0.20. Propuesta: mantenerla y añadir una excepción para la delegación entre bots hecha dentro de la app. No bloquea el Bloque 1.
-2. **Términos de los proveedores (antes del Bloque 2).** Hay que revisar si permiten ejecuciones programadas y desatendidas con una suscripción. No se ha verificado.
+### 11.1 Política de ejecuciones desatendidas y parada global
+
+- Toda rutina programada o vigilada nace **desactivada por defecto** (`enabled = 0`, opt-in explícito por bot y por rutina) y solo se evalúa en local mientras Duovra está abierta.
+- Si una rutina venció mientras Duovra estuvo cerrada, se agrupa en **una única ejecución** y su `next_run_at` se recalcula estrictamente en el futuro.
+- Toda ejecución programada (`bot_tasks.source = 'schedule:<routine_id>'`) pasa por el mismo supervisor y respeta `maxConcurrent`, `max_turns_per_task`, `max_turns_per_day`, `max_task_minutes` y el corte de cuota (`quota_stop_percent`, 85 % por defecto).
+- **Parada global (`bots.globalPaused`):** botón de pausa/reanudación en la cabecera de la barra lateral de Bots (`bots_set_global_pause`). Al activarla, cancela turnos en curso, detiene el despacho de nuevas tareas y congela el evaluador sin modelo hasta que el usuario la reanude.
+
+### 11.2 Evaluador ligero sin modelo (*heartbeat* económico) y rutinas
+
+Tablas añadidas en `src-tauri/src/db/bots.rs` con `CREATE TABLE IF NOT EXISTS` (cero `ALTER` sobre tablas del Chat):
+
+- `bot_routines`: rutinas `daily`, `weekdays`, `interval` (mínimo 15 min, máximo 7 días) y `watch` (disparador barato sin modelo sobre `work/recibidos`/`work/inbox` o una carpeta ya autorizada del bot).
+- `bot_routine_proposals`: propuestas generadas desde el chat mediante el campo opcional `propose_routine` en el bloque `duovra-bot`. Nunca se activan solas: requieren confirmación en 1 clic (`bot_routine_proposal_accept`) o descarte (`bot_routine_proposal_dismiss`).
+- `bot_capabilities`: interruptores por bot (`files`, `git`, `commands`, `auto_memory`), todos activos por defecto.
+- `bot_turn_artifacts`: entregables detectados en `work/` durante cada turno.
+- `bot_soul_updates`: registro de cambios automáticos del SOUL por mensaje, para mostrar el chip al pie con acceso directo a la tarjeta `SOUL`.
+
+`src-tauri/src/bots/scheduler.rs` corre cada 30 s dentro del proceso de Duovra con **0 tokens**:
+- Para `daily`, `weekdays` e `interval`, comprueba `next_run_at <= now`.
+- Para `watch`, compara una huella ligera `(ruta, tamaño, mtime_ms)` sin leer el contenido de los archivos. Si no hay archivos nuevos o modificados (o si solo se borraron archivos), actualiza la huella y no invoca ninguna CLI.
+- Solo cuando la comprobación local da positivo y el bot está dentro de concurrencia, límite diario y cuota, encola la tarea en `supervisor::enqueue_scheduled`.
+
+### 11.3 Artefactos previsualizables en el hilo
+
+- Antes de iniciar un turno, `supervisor::turn` toma una instantánea ligera de `work/` (`home::snapshot_work`). Al cerrar el turno, `home::detect_artifacts` registra los archivos creados o modificados (`.md`, `.txt`, `.json`, `.csv`, `.html`, código).
+- En el hilo (`WorkCard.tsx`), los artefactos se muestran como tarjetas compactas clicables que abren `ArtifactViewer.tsx` vía `bot_artifact_read` (verificado con `home::verify_work` + `home::file`, tope 512 KB, rechazo de binarios).
+- Markdown y CSV se previsualizan con opción de alternar a código; HTML abre por defecto en modo código y ofrece vista previa aislada en `<iframe sandbox="" referrerPolicy="no-referrer">` sin scripts ni acceso a la aplicación; siempre con botones «Copiar» y «Abrir en el sistema».
+
+### 11.4 Capacidades (*skills*) activables por bot
+
+- Cuatro interruptores explícitos en `BotCreator.tsx` y en la pestaña *Seguridad y permisos* de `BotInspector.tsx`:
+  1. *Trabajar con archivos de sus carpetas* (`files`): si se desactiva, el perfil restringe el uso de archivos y no se inyectan carpetas adicionales.
+  2. *Consultar estado y diffs de Git* (`git`): si se desactiva, el perfil prohíbe inspeccionar estado/diffs de Git.
+  3. *Ejecutar comandos* (`commands`): si se desactiva, el perfil lo prohíbe y en Claude Code se añade `Bash`/`PowerShell` a `permissions.deny` + rechazo inmediato en `State::deny`. La interfaz avisa automáticamente si el nivel «Autónomo» en Claude Code (Opción A) o el sandbox de Codex ya restringen su alcance.
+  4. *Actualizar su memoria y SOUL automáticamente* (`auto_memory`): si se desactiva, `supervisor::settle_turn` ignora `remember`, `forget` y `soul`.
+
+### 11.5 Notificaciones nativas de escritorio
+
+- Toggle global persistido en `bots.notifications` (activado por defecto) en la cabecera de la barra lateral de Bots.
+- `notify::notify_bot_native` emite avisos del SO sin filtrar prompts, respuestas ni rutas (respetando el estado de permisos del SO sin fallar en Windows, Linux o macOS).
+- Solo se disparan cuando Duovra está en segundo plano o el usuario no está mirando ese bot, ante tareas largas (≥ 20 s), tareas programadas completadas o esperas de permiso/respuesta/atención.
+- Al pulsar la notificación (`notification-open` con `{ botId }`), la app viene al frente, abre la vista `bots` y selecciona ese bot concreto.
+
+## 12. Decisiones pendientes
+
+1. **Regla de coordinación (Bloque 3).** `AGENTS.md` descarta «servicios, servidores ni MCP de coordinación entre Claude y Codex», y Duo Mode se retiró en la 1.0.20. Propuesta: mantenerla y añadir una excepción para la delegación entre bots hecha dentro de la app.
+2. **Términos de los proveedores.** Verificar de forma periódica las condiciones vigentes de cada proveedor para ejecuciones programadas con suscripción antes de ampliar automatizaciones desatendidas.

@@ -3,6 +3,7 @@
 // provocar un render por token.
 import { listen } from './tauriTransport';
 import { DEFAULT_RUN_EVENT_HANDLER, useStore, type RunEvent } from '../state/store';
+import { useBots } from '../state/bots';
 import { noteContextUsage, useContextStore } from '../state/context';
 import { capLiveOutput } from './liveOutput';
 import { scheduleGitRefresh, shouldRefreshWorktreeDiffs } from './agyDiff';
@@ -73,9 +74,16 @@ export async function subscribeRunEvents(): Promise<() => void> {
   };
 }
 
-/** Un tap en un aviso del sistema abre su conversación; el backend ya trae la ventana al frente. */
+/** Un tap en un aviso del sistema abre su conversación o enfoca el bot concreto; el backend ya trae la ventana al frente. */
 export async function subscribeNotificationOpen(): Promise<() => void> {
-  return listen<{ conversationId: string }>('notification-open', ({ payload }) => {
-    void useStore.getState().selectConversation(payload.conversationId);
+  return listen<{ conversationId?: string; botId?: string }>('notification-open', ({ payload }) => {
+    if (payload.botId) {
+      useStore.getState().setView('bots');
+      useBots.getState().select(payload.botId);
+      return;
+    }
+    if (payload.conversationId) {
+      void useStore.getState().selectConversation(payload.conversationId);
+    }
   });
 }

@@ -453,6 +453,116 @@ out({{ type: 'result', subtype: 'error', is_error: true, session_id: 's', result
     assert!(sim.studio.db.get_bot(&a).is_err() && !sim.dir.join("bots").join(&a).exists());
 }
 
+#[tokio::test]
+async fn parada_global_congela_despacho_y_scheduler_y_reanuda_al_desactivar() {
+    let sim = Sim::new("bot-global-pause");
+    let log = claude(&sim, &always(&format!("listo{}", close("done"))));
+    let id = bot(&sim, only("claude"));
+
+    // Activamos la pausa global: enviar una tarea la encola pero no lanza ningún turno.
+    supervisor::set_global_pause(&sim.studio, true).await.unwrap();
+    assert!(supervisor::global_paused(&sim.studio));
+    supervisor::send(&sim.studio, &id, "en pausa global", &[]).unwrap();
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    assert_eq!(records(&log).len(), 0, "con pausa global no debe lanzarse la CLI");
+    assert_eq!(sim.studio.db.next_bot_task(&id).unwrap().unwrap().prompt, "en pausa global");
+
+    // Una rutina vencida tampoco se dispara mientras la pausa global está activa.
+    let now = crate::util::now_ms();
+    sim.studio.db.create_bot_routine(&id, &crate::db::bots::BotRoutineInput {
+        name: "Diaria".into(), prompt: "Chequeo".into(), kind: "daily".into(),
+        schedule_time: Some("09:00".into()), interval_minutes: None, watch_target: None, enabled: true,
+    }, Some(now - 1_000), None).unwrap();
+    assert_eq!(scheduler::tick(&sim.studio, now, 0), 0);
+
+    // Al desactivar la pausa global, despacha lo que estaba en cola.
+    supervisor::set_global_pause(&sim.studio, false).await.unwrap();
+    settled(&sim, &id, "done").await;
+    assert_eq!(records(&log).len(), 1);
+}
+
+#[tokio::test]
+async fn scheduler_sin_modelo_dispara_watch_solo_con_archivos_nuevos_y_respeta_cuota() {
+    let sim = Sim::new("bot-scheduler");
+    let log = claude(&sim, &always(&format!("procesado{}", close("done"))));
+    let id = bot(&sim, only("claude"));
+    let work = PathBuf::from(sim.studio.db.get_project(&sim.studio.db.get_bot(&id).unwrap().project_id).unwrap().path);
+
+    let input = crate::db::bots::BotRoutineInput {
+        name: "Bandeja".into(), prompt: "Procesa lo nuevo".into(), kind: "watch".into(),
+        schedule_time: None, interval_minutes: None, watch_target: Some("inbox".into()), enabled: true,
+    };
+    let fp = scheduler::initial_watch_fingerprint(&work, &input, &[]);
+    sim.studio.db.create_bot_routine(&id, &input, None, fp.as_deref()).unwrap();
+
+    // Sin archivos nuevos => 0 invocaciones a CLI (0 tokens).
+    let now = crate::util::now_ms();
+    assert_eq!(scheduler::tick(&sim.studio, now, 0), 0);
+    assert_eq!(records(&log).len(), 0);
+
+    // Llega un archivo nuevo a recibidos/ => encola y ejecuta exactamente una vez.
+    std::fs::write(work.join("recibidos/factura.txt"), "importe 100").unwrap();
+    assert_eq!(scheduler::tick(&sim.studio, now + 1_000, 0), 1);
+    let task = settled(&sim, &id, "done").await;
+    assert!(task.source.starts_with("schedule:"));
+    assert!(task.prompt.contains("recibidos/factura.txt"));
+    assert_eq!(records(&log).len(), 1);
+
+    // Otra pasada sin nuevos cambios => 0 tokens.
+    assert_eq!(scheduler::tick(&sim.studio, now + 2_000, 0), 0);
+    assert_eq!(records(&log).len(), 1);
+
+    // Si la cuota alcanza >= 85 %, el scheduler omite la ejecución y no gasta tokens.
+    sim.studio.db.set_setting("quota.claude", &json!({
+        "default": { "windows": { "five_hour": { "usedPercent": 90, "resetsAt": (now / 1000) + 3600 } } }
+    })).unwrap();
+    std::fs::write(work.join("recibidos/factura2.txt"), "importe 200").unwrap();
+    assert_eq!(scheduler::tick(&sim.studio, now + 3_000, 0), 0);
+    assert_eq!(records(&log).len(), 1);
+}
+
+#[tokio::test]
+async fn propuesta_de_rutina_en_protocolo_y_capacidades_del_bot_se_aplican_en_backend() {
+    let sim = Sim::new("bot-caps-prop");
+    let log = claude(&sim, &always(
+        "Te propongo revisarlo cada mañana.\n```duovra-bot\n{\"status\":\"done\",\"remember\":[{\"category\":\"note\",\"content\":\"No debe guardarse\"}],\"soul\":{\"role\":\"Otro\",\"instructions\":\"No debe guardarse\"},\"propose_routine\":{\"name\":\"Resumen diario\",\"prompt\":\"Resume el día\",\"kind\":\"daily\",\"time\":\"09:00\"}}\n```",
+    ));
+    let notes = folder("notas-cap");
+    let id = bot(&sim, |i| {
+        i.models.truncate(1);
+        i.folders = vec![BotFolder { path: notes.clone(), access: "read".into() }];
+        i.capabilities.files = false;
+        i.capabilities.commands = false;
+        i.capabilities.auto_memory = false;
+    });
+
+    supervisor::send(&sim.studio, &id, "revísame esto cada mañana a las 9", &[]).unwrap();
+    settled(&sim, &id, "done").await;
+
+    // 1) auto_memory = false impidió guardar memoria y SOUL.
+    let updated = sim.studio.db.get_bot(&id).unwrap();
+    let conv = updated.conversation_id.clone().unwrap();
+    assert!(sim.studio.db.list_memories(&conv, false).unwrap().is_empty());
+    assert_eq!(updated.role, "Prueba");
+
+    // 2) files = false no pasó --add-dir; commands = false añadió Bash/PowerShell a permissions.deny.
+    let seen = records(&log).pop().unwrap();
+    let argv: Vec<&str> = seen["argv"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
+    assert!(!argv.contains(&"--add-dir"), "con files=false no se pasan carpetas adicionales");
+    let settings_idx = argv.iter().position(|a| *a == "--settings").unwrap();
+    let settings: Value = serde_json::from_str(argv[settings_idx + 1]).unwrap();
+    let deny = settings["permissions"]["deny"].as_array().unwrap();
+    assert!(deny.iter().any(|v| v == "Bash") && deny.iter().any(|v| v == "PowerShell"));
+
+    // 3) La propuesta de rutina queda pendiente y NO crea rutina activa sola.
+    assert!(sim.studio.db.list_bot_routines(&id).unwrap().is_empty());
+    let proposals = sim.studio.db.list_bot_routine_proposals(&id).unwrap();
+    assert_eq!(proposals.len(), 1);
+    assert_eq!(proposals[0].status, "pending");
+    assert_eq!(proposals[0].name, "Resumen diario");
+    let _ = std::fs::remove_dir_all(Path::new(&notes).parent().unwrap());
+}
+
 /// Paso 7 · Validación real mínima (docs/qa/test-model-policy.md).
 /// Usa SOLO `haiku` (`claude-haiku-5-5`) / `medium` y `gpt-6-luna` / `high`, en una carpeta aislada
 /// bajo `%LOCALAPPDATA%` (fuera de `%TEMP%` y del repositorio). Ignorada en `cargo test` normal.

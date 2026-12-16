@@ -1,7 +1,7 @@
 import { Minus, Plus } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import type { BotInput, BotLimits, BotModel, PermissionLevel } from '../../lib/bots/api';
-import { BOT_AGENTS } from '../../lib/bots/api';
+import type { BotCapabilities, BotInput, BotLimits, BotModel, PermissionLevel } from '../../lib/bots/api';
+import { BOT_AGENTS, DEFAULT_CAPABILITIES } from '../../lib/bots/api';
 import { isolationLines, LEVELS, levelName } from '../../lib/bots/present';
 import { AGENT_NAME, effortLabel } from '../../lib/format';
 import type { ModelInfo } from '../../lib/types';
@@ -119,6 +119,83 @@ export function ModelField({ label, value, list, taken = [], onChange }: { label
   );
 }
 
+/** Interruptores de capacidades (skills) activables por bot, informando si el nivel actual restringe comandos. */
+export function CapabilitiesField({
+  value,
+  level,
+  agents,
+  onChange,
+}: {
+  value: BotCapabilities;
+  level: PermissionLevel;
+  agents: BotModel['agent'][];
+  onChange: (next: BotCapabilities) => void;
+}) {
+  const claudeAutonomous = agents[0] === 'claude' && level === 'autonomous';
+  const codexPrimary = agents[0] === 'codex';
+  const items: Array<{
+    key: keyof BotCapabilities;
+    label: string;
+    hint?: string;
+  }> = [
+    {
+      key: 'files',
+      label: tr('Trabajar con archivos de sus carpetas'),
+      hint: tr('Permite leer, crear y editar archivos en su carpeta work y carpetas conectadas.'),
+    },
+    {
+      key: 'git',
+      label: tr('Consultar estado y diffs de Git'),
+      hint: tr('Permite revisar ramas, cambios pendientes y diferencias en repositorios conectados.'),
+    },
+    {
+      key: 'commands',
+      label: tr('Ejecutar comandos'),
+      hint: claudeAutonomous
+        ? tr('Restringido por el nivel «Autónomo» de Claude Code (solo edita archivos). Usa «Su espacio» o Codex para ejecutar comandos.')
+        : codexPrimary
+          ? tr('Respetando el sandbox de Codex (solo escritura dentro de sus carpetas).')
+          : tr('Respeta siempre el nivel de permiso elegido.'),
+    },
+    {
+      key: 'autoMemory',
+      label: tr('Actualizar su memoria y SOUL automáticamente'),
+      hint: tr('Permite que el bot guarde preferencias aprendidas y ajuste su SOUL al conversar.'),
+    },
+  ];
+
+  return (
+    <div className="bot-field">
+      <span className="bot-label">{tr('Capacidades')}</span>
+      <ul className="bot-cap-list">
+        {items.map((item) => {
+          const checked = value[item.key];
+          const restricted = item.key === 'commands' && claudeAutonomous;
+          return (
+            <li key={item.key} className="bot-cap-row" data-restricted={restricted || undefined}>
+              <div className="bot-cap-copy">
+                <strong>{item.label}</strong>
+                {item.hint && <small>{item.hint}</small>}
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={checked}
+                aria-label={item.label}
+                className="bot-switch"
+                data-checked={checked || undefined}
+                onClick={() => onChange({ ...value, [item.key]: !checked })}
+              >
+                <span className="bot-switch-thumb" aria-hidden />
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
 /** Lo editable de un bot, sin los campos que solo lee la interfaz. */
-export const inputOf = ({ name, role, instructions, avatar, permissionLevel, models: list, folders, limits, fallbackMode }: BotInput): BotInput =>
-  ({ name, role, instructions, avatar, permissionLevel, models: list, folders, limits, fallbackMode });
+export const inputOf = ({ name, role, instructions, avatar, permissionLevel, models: list, folders, limits, fallbackMode, capabilities }: BotInput): BotInput =>
+  ({ name, role, instructions, avatar, permissionLevel, models: list, folders, limits, fallbackMode, capabilities: { ...DEFAULT_CAPABILITIES, ...capabilities } });

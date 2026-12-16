@@ -10,10 +10,12 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::{failover, limits, policy, protocol, Finished};
+use super::{failover, home, limits, policy, protocol, Finished};
 use crate::agents::{SendRequest, Studio};
 use crate::db::bots::{Bot, BotModel, BotTask, RunClose, TaskChange};
 use crate::util::now_ms;
+
+pub const GLOBAL_PAUSE_SETTING: &str = "bots.globalPaused";
 
 #[cfg(not(test))]
 const RETRY_DELAY: Duration = Duration::from_secs(30);
@@ -24,6 +26,62 @@ const STUCK: &str = "El bot ha chocado dos turnos seguidos con acciones que su n
 
 pub fn max_concurrent(studio: &Studio) -> i64 {
     studio.db.get_setting("bots.maxConcurrent").and_then(|v| v.as_i64()).unwrap_or(2).clamp(1, 4)
+}
+
+pub fn global_paused(studio: &Studio) -> bool {
+    studio.db.get_setting(GLOBAL_PAUSE_SETTING).and_then(|v| v.as_bool()).unwrap_or(false)
+}
+
+/// Pausa o reanuda al instante toda la autonomía local (bots activos y rutinas programadas).
+pub async fn set_global_pause(studio: &Arc<Studio>, paused: bool) -> Result<()> {
+    let runs_to_cancel: Vec<String> = {
+        let _gate = studio.bots.gate.lock();
+        studio.db.set_setting(GLOBAL_PAUSE_SETTING, &json!(paused))?;
+        let mut active_runs = vec![];
+        if paused {
+            for bot in studio.db.list_bots()? {
+                if let Some(run_id) = studio.bots.run_of(studio, &bot) {
+                    active_runs.push(run_id);
+                } else if let Some(task) = studio.db.active_bot_task(&bot.id)?.filter(|t| t.wait_reason.as_deref() == Some("retry")) {
+                    let error = task.error.clone();
+                    set(studio, &task, TaskChange { state: "review", error: error.as_deref(), ..Default::default() })?;
+                    studio.bots.changed(studio, &bot.id);
+                }
+            }
+        } else {
+            dispatch(studio);
+        }
+        studio.bots.emit_global(studio, json!({ "type": "globalPauseChanged", "paused": paused }));
+        active_runs
+    };
+    for run in runs_to_cancel {
+        if let Err(err) = studio.cancel(&run).await {
+            if studio.run(&run).is_some_and(|r| !r.is_finished()) {
+                return Err(err);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Encola una tarea disparada por una rutina programada o vigilada (0 tokens si está en pausa global).
+pub fn enqueue_scheduled(studio: &Arc<Studio>, bot_id: &str, routine_id: &str, prompt: &str) -> Result<bool> {
+    let _gate = studio.bots.gate.lock();
+    if global_paused(studio) {
+        return Ok(false);
+    }
+    let bot = studio.db.get_bot(bot_id)?;
+    if bot.state != "active" {
+        return Ok(false);
+    }
+    let source = format!("schedule:{routine_id}");
+    if studio.db.has_pending_bot_task_source(bot_id, &source)? {
+        return Ok(false);
+    }
+    studio.db.add_bot_task_with_source(bot_id, &source, prompt, &[])?;
+    dispatch(studio);
+    studio.bots.changed(studio, bot_id);
+    Ok(true)
 }
 
 fn set(studio: &Studio, task: &BotTask, change: TaskChange) -> Result<()> {
@@ -45,6 +103,9 @@ pub fn send(studio: &Arc<Studio>, bot_id: &str, text: &str, attachments: &[Strin
         .filter(|t| t.state == "waiting" && t.wait_reason.as_deref() == Some("question") && !studio.bots.busy(studio, &bot));
     match asked {
         Some(task) => {
+            if global_paused(studio) {
+                bail!("La pausa global de Bots está activa. Reanúdala para responder a este bot.");
+            }
             // Responder es una decisión del usuario: la tarea recibe otro tramo y el bot vuelve a estar activo.
             studio.db.set_bot_state(bot_id, "active")?;
             studio.db.grant_bot_task(&task.id)?;
@@ -62,6 +123,9 @@ pub fn send(studio: &Arc<Studio>, bot_id: &str, text: &str, attachments: &[Strin
 
 /// Empieza la siguiente tarea de cada bot libre mientras haya hueco. Con `gate` tomado.
 fn dispatch(studio: &Arc<Studio>) {
+    if global_paused(studio) {
+        return;
+    }
     let Ok(bots) = studio.db.list_bots() else { return };
     for bot in bots.into_iter().filter(|b| b.state == "active") {
         if studio.db.busy_bots().unwrap_or(i64::MAX) >= max_concurrent(studio) {
@@ -122,6 +186,8 @@ fn turn(studio: &Arc<Studio>, bot_id: &str, task_id: &str, reason: &str, text: O
             }
             let conversation = studio.db.ensure_bot_conversation(&bot)?;
             studio.bots.register(&conversation);
+            let work = studio.db.get_project(&bot.project_id)?.path;
+            let work_before = home::snapshot_work(work.as_ref());
             let (prompt, attachments) = prompt(&task, reason, text);
             let request = SendRequest {
                 conversation_id: conversation, agent: model.agent.clone(), model: model.model.clone(), effort: model.effort.clone(),
@@ -129,6 +195,9 @@ fn turn(studio: &Arc<Studio>, bot_id: &str, task_id: &str, reason: &str, text: O
                 purpose: None, work_mode: None, approved_plan: None, review: None, provider_command: false, ahead_of_queue: false,
             };
             let mut started = studio.start_bot_turn(request, target)?;
+            if let Some(run_id) = started["runId"].as_str() {
+                studio.bots.record_work_before(run_id, work_before);
+            }
             let message = started["assistantMessage"]["id"].as_str().unwrap_or_default().to_owned();
             studio.db.open_bot_run(&task, &message, reason, model)?;
             started["type"] = json!("started");
@@ -194,13 +263,46 @@ fn settle_turn(studio: &Arc<Studio>, end: &Finished) -> Result<()> {
     let bot = studio.db.get_bot(&end.bot_id)?;
     let reply = if end.status == "done" { protocol::parse(&message.content) } else { None };
     if let Some(reply) = &reply {
-        let current = studio.db.list_memories(&message.conversation_id, true)?;
-        let (add, archive) = (protocol::accept(&reply.remember, &current), protocol::retract(&reply.forget, &current));
-        if !add.is_empty() || !archive.is_empty() {
-            studio.db.import_memories(&message.conversation_id, &message.id, &add, &archive)?;
+        if bot.capabilities.auto_memory {
+            let current = studio.db.list_memories(&message.conversation_id, true)?;
+            let (add, archive) = (protocol::accept(&reply.remember, &current), protocol::retract(&reply.forget, &current));
+            if !add.is_empty() || !archive.is_empty() {
+                studio.db.import_memories(&message.conversation_id, &message.id, &add, &archive)?;
+            }
+            if let Some((role, instructions)) = protocol::accept_soul(reply.soul.as_ref()) {
+                let prev_role = bot.role.clone();
+                let prev_instructions = bot.instructions.clone();
+                if studio.db.update_bot_soul(&bot.id, role.as_deref(), instructions.as_deref())? {
+                    let next_role = role.as_deref().unwrap_or(&prev_role);
+                    let next_instructions = instructions.as_deref().unwrap_or(&prev_instructions);
+                    let _ = studio.db.record_bot_soul_update(
+                        &message.id,
+                        &bot.id,
+                        &prev_role,
+                        &prev_instructions,
+                        next_role,
+                        next_instructions,
+                    );
+                }
+            }
         }
-        if let Some((role, instructions)) = protocol::accept_soul(reply.soul.as_ref()) {
-            studio.db.update_bot_soul(&bot.id, role.as_deref(), instructions.as_deref())?;
+        if let Some(proposed) = protocol::accept_routine(reply.propose_routine.as_ref(), &bot.folders) {
+            let _ = studio.db.create_bot_routine_proposal(
+                &bot.id,
+                &message.id,
+                &proposed.name,
+                &proposed.prompt,
+                &proposed.kind,
+                proposed.schedule_time.as_deref(),
+                proposed.interval_minutes,
+                proposed.watch_target.as_deref(),
+            );
+        }
+    }
+    if let Ok(project) = studio.db.get_project(&bot.project_id) {
+        let artifacts = home::detect_artifacts(project.path.as_ref(), &live.work_before, &message.items);
+        if !artifacts.is_empty() {
+            let _ = studio.db.record_bot_turn_artifacts(&bot.id, &run.task_id, Some(&message.id), &artifacts);
         }
     }
     let task = studio.db.get_bot_task(&run.task_id)?;
@@ -212,7 +314,7 @@ fn settle_turn(studio: &Arc<Studio>, end: &Finished) -> Result<()> {
     }
     if let Some(failure) = failure {
         let has_next = (task.model_position + 1) < bot.models.len() as i64;
-        let stopped = bot.state != "active";
+        let stopped = bot.state != "active" || global_paused(studio);
         return match failover::decide(failure, had_effects, run.reason == "retry", has_next, &bot.fallback_mode) {
             _ if stopped => set(studio, &task, TaskChange { state: "review", error: Some(error), ..Default::default() }),
             failover::Step::Retry => {
@@ -242,7 +344,7 @@ fn settle_turn(studio: &Arc<Studio>, end: &Finished) -> Result<()> {
             // pausa de inmediato en «Espera tu respuesta» sin disparar un turno 2 duplicado.
             set(studio, &task, TaskChange { state: "waiting", wait_reason: Some("question"), summary, ..Default::default() })
         }
-        Some(protocol::Status::Continue) if bot.state != "active" => set(studio, &task, TaskChange { state: "review", summary, ..Default::default() }),
+        Some(protocol::Status::Continue) if bot.state != "active" || global_paused(studio) => set(studio, &task, TaskChange { state: "review", summary, ..Default::default() }),
         Some(protocol::Status::Continue) => {
             // Dos turnos seguidos topando con rechazos automáticos: insistir solo gastaría los que quedan.
             let runs = studio.db.list_bot_runs(&task.id)?;
@@ -265,6 +367,9 @@ fn schedule_retry(studio: &Arc<Studio>, bot: &Bot, task_id: &str) -> Result<()> 
         let _gate = studio.bots.gate.lock();
         // Si el usuario ya decidió otra cosa, la revisión es distinta y no hay nada que reintentar.
         let Ok(task) = studio.db.get_bot_task(&task_id) else { return };
+        if global_paused(&studio) {
+            return;
+        }
         if task.revision == expected && task.wait_reason.as_deref() == Some("retry")
             && studio.db.change_bot_task(&task, &TaskChange { state: "running", ..Default::default() }).unwrap_or(false) {
             let _ = turn(&studio, &bot_id, &task_id, "retry", None);
@@ -287,6 +392,9 @@ pub fn proceed(studio: &Arc<Studio>, bot_id: &str) -> Result<()> {
 }
 
 fn proceed_locked(studio: &Arc<Studio>, bot_id: &str) -> Result<()> {
+    if global_paused(studio) {
+        bail!("La pausa global de Bots está activa. Reanúdala para continuar.");
+    }
     let bot = studio.db.get_bot(bot_id)?;
     let task = parked(studio, &bot)?;
     let reason = match studio.db.list_bot_runs(&task.id)?.last() {
@@ -305,6 +413,9 @@ fn proceed_locked(studio: &Arc<Studio>, bot_id: &str) -> Result<()> {
 /// Acepta el modelo de respaldo ofrecido.
 pub fn switch(studio: &Arc<Studio>, bot_id: &str) -> Result<()> {
     let _gate = studio.bots.gate.lock();
+    if global_paused(studio) {
+        bail!("La pausa global de Bots está activa. Reanúdala para continuar.");
+    }
     let bot = studio.db.get_bot(bot_id)?;
     let task = parked(studio, &bot)?;
     if task.model_position + 1 >= bot.models.len() as i64 {
@@ -348,7 +459,7 @@ pub async fn stop(studio: &Arc<Studio>, bot_id: &str) -> Result<()> {
 pub fn resume(studio: &Arc<Studio>, bot_id: &str) -> Result<()> {
     let _gate = studio.bots.gate.lock();
     studio.db.set_bot_state(bot_id, "active")?;
-    if studio.db.active_bot_task(bot_id)?.is_some_and(|t| t.state == "review" && t.error.is_none()) {
+    if !global_paused(studio) && studio.db.active_bot_task(bot_id)?.is_some_and(|t| t.state == "review" && t.error.is_none()) {
         return proceed_locked(studio, bot_id);
     }
     dispatch(studio);

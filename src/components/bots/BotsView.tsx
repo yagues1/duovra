@@ -1,5 +1,5 @@
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { Pause, Play, Plus, Square } from 'lucide-react';
+import { Bell, BellOff, Pause, Play, Plus, Square } from 'lucide-react';
 import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { botsApi, type Bot, type BotSummary } from '../../lib/bots/api';
 import { BUDDY_COLORS } from '../../lib/bots/buddy';
@@ -8,9 +8,10 @@ import { fmtShortRelative } from '../../lib/format';
 import { useLayout } from '../../hooks/useLayout';
 import { useBots } from '../../state/bots';
 import { tr, useTr } from '../../i18n';
+import { ArtifactViewer } from './ArtifactViewer';
 import { BotCreator, type BotConfigTab } from './BotCreator';
 import { BotDialog } from './BotDialog';
-import { BotInspector } from './BotInspector';
+import { BotInspector, type IdentityView, type InspectorTab } from './BotInspector';
 import { BotThread } from './BotThread';
 import { Buddy } from './Buddy';
 
@@ -36,6 +37,8 @@ export function BotsView() {
   const reduced = useReducedMotion();
   // Cerrado por defecto para que el hilo respire; se abre desde la cabecera flotante del bot.
   const [inspector, setInspector] = useState(false);
+  const [inspectorTarget, setInspectorTarget] = useState<{ tab: InspectorTab; identityView?: IdentityView; seq: number }>({ tab: 'activity', seq: 0 });
+  const [artifactPath, setArtifactPath] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<{ bot: Bot; tab: BotConfigTab } | null>(null);
   const [deleting, setDeleting] = useState<Bot | null>(null);
@@ -48,6 +51,10 @@ export function BotsView() {
     void loadThread();
   }, []);
 
+  useEffect(() => {
+    setArtifactPath(null);
+  }, [selected]);
+
   // Siempre hay una conversación abierta: quien te necesita, quien trabaja o el primero de la lista.
   useEffect(() => {
     if (selected || !bots.length) return;
@@ -56,6 +63,10 @@ export function BotsView() {
   }, [selected, bots, live, select]);
 
   const openEdit = (bot: Bot, tab: BotConfigTab = 'identity') => setEditing({ bot, tab });
+  const openSoul = () => {
+    setInspectorTarget((prev) => ({ tab: 'identity', identityView: 'soul', seq: prev.seq + 1 }));
+    setInspector(true);
+  };
   const creator = (creating || editing) && (
     <BotCreator
       key={editing ? `${editing.bot.id}-${editing.tab}` : 'new'}
@@ -98,6 +109,8 @@ export function BotsView() {
           live={live[current.bot.id]}
           inspector={inspector}
           onInspector={() => setInspector((open) => !open)}
+          onOpenSoul={openSoul}
+          onOpenArtifact={(path) => setArtifactPath(path)}
           onBack={() => setPane('team')}
           onEdit={() => openEdit(current.bot, 'identity')}
           onDelete={() => setDeleting(current.bot)}
@@ -126,14 +139,26 @@ export function BotsView() {
             transition={reduced ? { duration: 0 } : { type: 'spring', bounce: 0, duration: 0.28 }}
           >
             <BotInspector
+              key={`${current.bot.id}-${inspectorTarget.seq}`}
               summary={current}
               live={live[current.bot.id]}
+              initialTab={inspectorTarget.tab}
+              initialIdentityView={inspectorTarget.identityView}
+              onOpenArtifact={(path) => setArtifactPath(path)}
               onEdit={(tab) => openEdit(current.bot, tab ?? 'identity')}
               onClose={() => setInspector(false)}
             />
           </motion.div>
         )}
       </AnimatePresence>
+      {current && artifactPath && (
+        <ArtifactViewer
+          botId={current.bot.id}
+          path={artifactPath}
+          workDir={current.workDir}
+          onClose={() => setArtifactPath(null)}
+        />
+      )}
       {creator}
       {deleting && <DeleteBot bot={deleting} onClose={() => setDeleting(null)} />}
     </div>
@@ -144,21 +169,63 @@ function TeamColumn({ onCreate, onPick }: { onCreate: () => void; onPick: (id: s
   const bots = useBots((s) => s.bots);
   const live = useBots((s) => s.live);
   const selected = useBots((s) => s.selected);
+  const globalPaused = useBots((s) => s.globalPaused);
+  const notificationsEnabled = useBots((s) => s.notificationsEnabled);
+  const setGlobalPaused = useBots((s) => s.setGlobalPaused);
+  const setNotificationsEnabled = useBots((s) => s.setNotificationsEnabled);
   const act = useBots((s) => s.act);
+  const [pausing, setPausing] = useState(false);
   const busy = bots.some((b) => live[b.bot.id] || b.task?.state === 'running' || (b.queued > 0 && b.bot.state === 'active'));
   const ordered = useMemo(
     () => bots.slice().sort((a, b) => MOMENT_ORDER[botMoment(a, live[a.bot.id])] - MOMENT_ORDER[botMoment(b, live[b.bot.id])]),
     [bots, live],
   );
 
+  const toggleGlobal = async () => {
+    if (pausing) return;
+    setPausing(true);
+    await setGlobalPaused(!globalPaused);
+    setPausing(false);
+  };
+
   return (
     <nav className="team surface-panel" aria-label={tr('Bots')}>
       <header className="team-head">
         <h2>{tr('Bots')}</h2>
-        <button type="button" className="btn-icon team-new" aria-label={tr('Nuevo bot')} onClick={onCreate}>
-          <Plus size={16} aria-hidden />
-        </button>
+        <div className="team-head-actions">
+          <button
+            type="button"
+            className="btn-icon team-head-btn"
+            aria-pressed={notificationsEnabled}
+            aria-label={notificationsEnabled ? tr('Silenciar avisos de Bots') : tr('Activar avisos de Bots')}
+            onClick={() => void setNotificationsEnabled(!notificationsEnabled)}
+          >
+            {notificationsEnabled ? <Bell size={14} aria-hidden /> : <BellOff size={14} aria-hidden />}
+          </button>
+          <button
+            type="button"
+            className="btn-icon team-head-btn team-global-pause"
+            data-paused={globalPaused || undefined}
+            disabled={pausing}
+            aria-pressed={globalPaused}
+            aria-label={globalPaused ? tr('Reanudar todos los bots y rutinas') : tr('Pausar todos los bots y rutinas')}
+            onClick={() => void toggleGlobal()}
+          >
+            {globalPaused ? <Play size={14} aria-hidden /> : <Pause size={14} aria-hidden />}
+          </button>
+          <button type="button" className="btn-icon team-new" aria-label={tr('Nuevo bot')} onClick={onCreate}>
+            <Plus size={16} aria-hidden />
+          </button>
+        </div>
       </header>
+      {globalPaused && (
+        <div className="team-pause-banner" role="status">
+          <span>{tr('Autonomía en pausa')}</span>
+          <button type="button" className="btn-link" disabled={pausing} onClick={() => void toggleGlobal()}>
+            {tr('Reanudar')}
+          </button>
+        </div>
+      )}
       <div className="team-list">
         <ul>
           {ordered.map((b) => (
@@ -168,7 +235,7 @@ function TeamColumn({ onCreate, onPick }: { onCreate: () => void; onPick: (id: s
           ))}
         </ul>
       </div>
-      {busy && (
+      {busy && !globalPaused && (
         <footer>
           <button type="button" className="btn" onClick={() => void act(() => botsApi.stopAll())}>
             <Square size={12} aria-hidden /> {tr('Detener todos')}

@@ -2,10 +2,13 @@
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 const MAX_ATTACHMENT: u64 = 100 * 1024 * 1024;
 const MAX_LISTED: usize = 200;
+const MAX_ARTIFACT_BYTES: usize = 512 * 1024;
+const MAX_TURN_ARTIFACTS: usize = 12;
 
 pub fn root(data: &Path) -> PathBuf {
     data.join("bots")
@@ -114,6 +117,144 @@ pub fn remove(data: &Path, id: &str) -> Result<()> {
     std::fs::remove_dir_all(&dir).context("No se pudo borrar la carpeta del bot")
 }
 
+/// Extensiones que el visor integrado de Duovra puede previsualizar con seguridad.
+pub fn artifact_kind(path: &str) -> Option<&'static str> {
+    let ext = Path::new(path).extension()?.to_str()?.to_ascii_lowercase();
+    match ext.as_str() {
+        "md" | "markdown" | "mdx" => Some("markdown"),
+        "json" | "jsonl" => Some("json"),
+        "csv" | "tsv" => Some("csv"),
+        "html" | "htm" => Some("html"),
+        "txt" | "log" => Some("text"),
+        "js" | "mjs" | "cjs" | "ts" | "tsx" | "jsx" | "py" | "rs" | "go" | "java" | "kt" | "cs" | "c" | "cpp" | "h" | "hpp"
+        | "css" | "scss" | "sql" | "yaml" | "yml" | "toml" | "xml" | "sh" | "bash" | "ps1" | "bat" | "ini" | "svg" => Some("code"),
+        _ => None,
+    }
+}
+
+/// Instantánea ligera `(ruta_relativa -> (tamaño, modified_ms))` de `work/` para detectar entregas del turno.
+/// Omite `recibidos/` y carpetas ocultas o `node_modules`.
+pub fn snapshot_work(work: &Path) -> HashMap<String, (u64, i64)> {
+    let mut out = HashMap::new();
+    let mut pending = vec![work.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let Ok(kind) = entry.file_type() else { continue };
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if kind.is_dir() {
+                if name.starts_with('.') || name == "node_modules" || name == "recibidos" || name == "inbox" {
+                    continue;
+                }
+                pending.push(entry.path());
+            } else if kind.is_file() {
+                let Ok(meta) = entry.metadata() else { continue };
+                let modified = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as i64);
+                let path = entry.path();
+                let relative = path.strip_prefix(work).unwrap_or(&path).to_string_lossy().replace('\\', "/");
+                out.insert(relative, (meta.len(), modified));
+                if out.len() >= 3_000 {
+                    return out;
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Detecta archivos creados o actualizados en `work/` durante el turno.
+pub fn detect_artifacts(work: &Path, before: &HashMap<String, (u64, i64)>, items: &Value) -> Vec<(String, u64, i64)> {
+    let after = snapshot_work(work);
+    let mut seen = HashSet::new();
+    let mut found: Vec<(String, u64, i64)> = vec![];
+
+    for (rel, &(size, modified)) in &after {
+        if artifact_kind(rel).is_none() {
+            continue;
+        }
+        let changed = match before.get(rel) {
+            None => true,
+            Some(&(prev_size, prev_mod)) => prev_size != size || prev_mod != modified,
+        };
+        if changed && seen.insert(rel.clone()) {
+            found.push((rel.clone(), size, modified));
+        }
+    }
+
+    // Respaldo: si el bot modificó un archivo dentro de work/ en el mismo milisegundo con igual tamaño.
+    let norm_work = work.to_string_lossy().replace('\\', "/").trim_end_matches('/').to_lowercase();
+    if let Some(arr) = items.as_array() {
+        for item in arr {
+            let mut candidates: Vec<String> = vec![];
+            if let Some(changes) = item["changes"].as_array() {
+                for c in changes {
+                    if let Some(p) = c["path"].as_str() { candidates.push(p.to_owned()); }
+                }
+            }
+            if let Some(p) = item["input"]["file_path"].as_str().or_else(|| item["input"]["path"].as_str()) {
+                if matches!(item["tool"].as_str(), Some("Write" | "Edit" | "MultiEdit" | "NotebookEdit")) {
+                    candidates.push(p.to_owned());
+                }
+            }
+            for raw in candidates {
+                let slash = raw.trim().replace('\\', "/");
+                let rel = if slash.to_lowercase().starts_with(&format!("{norm_work}/")) {
+                    slash[norm_work.len() + 1..].to_owned()
+                } else if !slash.starts_with('/') && !slash.contains(':') && !slash.contains("..") {
+                    slash
+                } else {
+                    continue;
+                };
+                if artifact_kind(&rel).is_some() && !seen.contains(&rel) {
+                    if let Some(&(size, modified)) = after.get(&rel) {
+                        seen.insert(rel.clone());
+                        found.push((rel, size, modified));
+                    }
+                }
+            }
+        }
+    }
+
+    found.sort_by(|a, b| {
+        let a_ent = a.0.starts_with("entregas/");
+        let b_ent = b.0.starts_with("entregas/");
+        b_ent.cmp(&a_ent).then_with(|| b.2.cmp(&a.2)).then_with(|| a.0.cmp(&b.0))
+    });
+    found.truncate(MAX_TURN_ARTIFACTS);
+    found
+}
+
+/// Lee un artefacto de `work/` de forma segura para el visor integrado.
+pub fn read_artifact(work: &Path, relative: &str) -> Result<Value> {
+    let clean_rel = relative.trim().replace('\\', "/");
+    let kind = artifact_kind(&clean_rel).ok_or_else(|| anyhow!("Este tipo de archivo no se puede previsualizar aquí. Ábrelo en el sistema."))?;
+    let real = file(work, &clean_rel)?;
+    let meta = std::fs::metadata(&real)?;
+    if !meta.is_file() {
+        bail!("El artefacto no es un archivo.");
+    }
+    let bytes = std::fs::read(&real).context("No se pudo leer el archivo")?;
+    let probe = &bytes[..bytes.len().min(8192)];
+    if probe.contains(&0) {
+        bail!("El archivo es binario. Ábrelo en el sistema.");
+    }
+    let truncated = bytes.len() > MAX_ARTIFACT_BYTES;
+    let slice = if truncated { &bytes[..MAX_ARTIFACT_BYTES] } else { &bytes[..] };
+    let content = String::from_utf8_lossy(slice).into_owned();
+    let modified = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as i64);
+    let name = Path::new(&clean_rel).file_name().and_then(|n| n.to_str()).unwrap_or(&clean_rel).to_owned();
+    let ext = Path::new(&clean_rel).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    Ok(json!({
+        "path": clean_rel,
+        "name": name,
+        "ext": ext,
+        "kind": kind,
+        "size": meta.len(),
+        "modifiedAt": modified,
+        "content": content,
+        "truncated": truncated,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -138,6 +279,27 @@ mod tests {
         assert!(remove(&data, "../..").is_err());
         remove(&data, &id).unwrap();
         assert!(source.exists() && !root(&data).join(&id).exists());
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn detecta_y_lee_artefactos_seguros_en_work() {
+        let data = std::env::temp_dir().join(format!("duovra-art-{}", uuid::Uuid::new_v4()));
+        let id = uuid::Uuid::new_v4().to_string();
+        let work = create(&data, &id).unwrap();
+        let before = snapshot_work(&work);
+
+        std::fs::write(work.join("entregas/informe.md"), "# Informe\n\nTodo correcto.").unwrap();
+        std::fs::write(work.join("entregas/binario.txt"), [0u8, 1, 2, 3]).unwrap();
+        let detected = detect_artifacts(&work, &before, &json!([]));
+        assert!(detected.iter().any(|(p, _, _)| p == "entregas/informe.md"));
+
+        let read = read_artifact(&work, "entregas/informe.md").unwrap();
+        assert_eq!(read["kind"], "markdown");
+        assert_eq!(read["name"], "informe.md");
+        assert!(read["content"].as_str().unwrap().contains("Todo correcto"));
+        assert!(read_artifact(&work, "entregas/binario.txt").is_err(), "rechaza binarios");
+        assert!(read_artifact(&work, "../../../etc/passwd").is_err(), "bloquea traversal");
         let _ = std::fs::remove_dir_all(&data);
     }
 }

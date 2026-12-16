@@ -1,16 +1,35 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { setLocale } from '../../i18n';
+import { ArtifactPreviewBody, parseDelimitedTable } from '../../components/bots/ArtifactViewer';
 import { BotInspector } from '../../components/bots/BotInspector';
 import { welcomeGreeting } from '../../components/bots/BotThread';
 import { Buddy, type BuddyMood } from '../../components/bots/Buddy';
-import { formatModelName, PermissionField } from '../../components/bots/fields';
+import { CapabilitiesField, formatModelName, PermissionField } from '../../components/bots/fields';
 import { WorkCard } from '../../components/bots/WorkCard';
 import { botsNeedingYou, useBots } from '../../state/bots';
 import { useStore } from '../../state/store';
-import type { Bot, BotLive, BotRun, BotSummary, BotTask, BotThread } from './api';
+import { DEFAULT_CAPABILITIES, type Bot, type BotLive, type BotRoutine, type BotRoutineProposal, type BotRun, type BotSummary, type BotTask, type BotThread } from './api';
 import { BUDDY_COLORS, BUDDY_DETAILS, BUDDY_SHAPES, buddyShape, randomAvatar, type Avatar } from './buddy';
-import { botLine, botMoment, botMood, canContinue, changedFiles, headerStatusLine, inspectorStatus, isolationLines, liveLine, taskLine, teamSubtitle, threadEntries, withoutReply } from './present';
+import {
+  botLine,
+  botMoment,
+  botMood,
+  canContinue,
+  changedFiles,
+  headerStatusLine,
+  humanError,
+  inspectorStatus,
+  isolationLines,
+  liveLine,
+  nextRunLabel,
+  routineScheduleLabel,
+  shouldNotifyBot,
+  taskLine,
+  teamSubtitle,
+  threadEntries,
+  withoutReply,
+} from './present';
 
 const LIMITS = { maxTurnsPerTask: 6, maxTurnsPerDay: 40, maxTaskMinutes: 30, quotaStopPercent: 85 };
 
@@ -28,6 +47,7 @@ function makeBot(patch: Partial<Bot> = {}): Bot {
     folders: [],
     limits: LIMITS,
     fallbackMode: 'ask',
+    capabilities: { ...DEFAULT_CAPABILITIES },
     createdAt: 1_700_000_000_000,
     ...patch,
   };
@@ -61,7 +81,20 @@ function makeSummary(patch: Partial<BotSummary> = {}): BotSummary {
 
 afterEach(() => {
   setLocale('es');
-  useBots.setState({ loaded: false, error: null, bots: [], maxConcurrent: 2, selected: null, thread: null, live: {}, drafts: {} });
+  useBots.setState({
+    loaded: false,
+    error: null,
+    bots: [],
+    maxConcurrent: 2,
+    globalPaused: false,
+    notificationsEnabled: true,
+    selected: null,
+    thread: null,
+    live: {},
+    sending: {},
+    lastAckAt: {},
+    drafts: {},
+  });
 });
 
 describe('mascotas SVG minimalistas mate', () => {
@@ -108,7 +141,15 @@ describe('mascotas SVG minimalistas mate', () => {
     expect(smallAvatar).toContain('viewBox="7 3 50 50"');
     expect(smallAvatar).toContain('data-variant="avatar"');
     expect(smallAvatar).toContain('data-still="true"');
+    expect(smallAvatar).toContain('<clipPath');
     expect(smallAvatar).not.toContain('data-part="shadow"');
+
+    const idleAck = renderToStaticMarkup(<Buddy avatar={avatar} variant="avatar" size={44} mood="idle" ack />);
+    expect(idleAck).toContain('data-ack="true"');
+    expect(idleAck).toContain('buddy-eyes-ack');
+
+    const idleNormal = renderToStaticMarkup(<Buddy avatar={avatar} variant="full" size={48} mood="idle" />);
+    expect(idleNormal).toContain('buddy-eyes-idle');
 
     const moods: BuddyMood[] = ['idle', 'working', 'waiting', 'paused', 'error'];
     for (const m of moods) {
@@ -387,5 +428,155 @@ describe('componentes de Bots', () => {
     expect(html).toContain('Edita solo en sus carpetas y no ejecuta programas');
     expect(html).toContain('Con el respaldo de Codex');
     expect(html).not.toMatch(/\stitle=/);
+  });
+
+  it('cierre de turno limpia Pensando… al instante, evita duplicados y registra confirmación en el store', () => {
+    const bot = makeBot();
+    const task = makeTask({ state: 'running' });
+    const summary = makeSummary({ bot, task });
+    const baseMsg = {
+      conversationId: 'conv-bot-1', agent: 'claude' as const, model: 'haiku', effort: 'medium',
+      items: null, error: null, usage: null, contextNote: null, attachments: null, createdAt: 1000, completedAt: null,
+    };
+    const run: BotRun = { id: 'r1', taskId: task.id, messageId: 'a1', turn: 1, reason: 'start', agent: 'claude', model: 'haiku', outcome: null, autoDenied: 0, startedAt: 1000, finishedAt: null };
+    useBots.setState({
+      bots: [summary],
+      selected: bot.id,
+      sending: { [bot.id]: { text: 'Hola', files: [], at: 900 } },
+      thread: { summary, hasMore: false, messages: [], runs: [run], tasks: [task], live: null, interactions: [], memories: [] },
+    });
+
+    useBots.getState().handle([{
+      type: 'started', botId: bot.id, taskId: task.id, conversationId: 'conv-bot-1', runId: 'run-1', renamedTitle: null,
+      userMessage: { ...baseMsg, id: 'u1', seq: 1, role: 'user', status: 'done', content: 'Hola' },
+      assistantMessage: { ...baseMsg, id: 'a1', seq: 2, role: 'assistant', status: 'running', content: '' },
+    }]);
+    expect(useBots.getState().sending[bot.id]).toBeUndefined();
+    expect(useBots.getState().thread?.messages).toHaveLength(2);
+
+    useBots.getState().handle([{
+      type: 'finished', runId: 'run-1', conversationId: 'conv-bot-1', status: 'done',
+      message: { ...baseMsg, id: 'a1', seq: 2, role: 'assistant', status: 'done', content: 'Listo.\n```duovra-bot\n{"status":"done"}\n```' },
+    }]);
+    const after = useBots.getState();
+    expect(after.live[bot.id]).toBeUndefined();
+    expect(after.thread?.messages).toHaveLength(2);
+    expect(after.thread?.tasks[0]?.state).toBe('done');
+    expect(after.lastAckAt[bot.id]).toBeTypeOf('number');
+
+    const html = renderToStaticMarkup(
+      <WorkCard task={after.thread!.tasks[0]} runs={after.thread!.runs} summary={after.bots[0]} thread={after.thread!} />,
+    );
+    expect(html).not.toContain('Pensando…');
+  });
+
+  it('WorkCard muestra artefactos, chip de SOUL con enlace, propuesta de rutina en 1 clic y error humano con Reintentar', () => {
+    const bot = makeBot();
+    const task = makeTask({
+      state: 'review',
+      error: 'Error: ECONNREFUSED 127.0.0.1:443\n    at TCPConnectWrap.afterConnect (net.js:1141:16)',
+    });
+    const run: BotRun = { id: 'r1', taskId: task.id, messageId: 'a1', turn: 1, reason: 'start', agent: 'claude', model: 'haiku', outcome: 'done', autoDenied: 0, startedAt: 1000, finishedAt: 2000 };
+    const proposal: BotRoutineProposal = {
+      id: 'prop-1', botId: bot.id, messageId: 'a1', name: 'Revisión matinal', prompt: 'Resume el buzón',
+      kind: 'daily', scheduleTime: '09:00', intervalMinutes: null, watchTarget: null, status: 'pending', routineId: null, createdAt: 2000,
+    };
+    const summary = makeSummary({ bot, task });
+    const thread: BotThread = {
+      summary, hasMore: false,
+      messages: [{
+        id: 'a1', conversationId: 'conv-bot-1', seq: 2, role: 'assistant', agent: 'claude', model: 'haiku', effort: 'medium',
+        status: 'done', content: 'Hecho', items: null, error: null, usage: null, contextNote: null, attachments: null, createdAt: 1000, completedAt: 2000,
+      }],
+      runs: [run], tasks: [task], live: null, interactions: [], memories: [],
+      artifacts: [{ id: 'art-1', botId: bot.id, taskId: task.id, messageId: 'a1', path: 'entregas/informe.md', size: 2048, modifiedAt: 2000, createdAt: 2000 }],
+      proposals: [proposal],
+      soulUpdates: [{ messageId: 'a1', botId: bot.id, prevRole: '', prevInstructions: '', nextRole: 'Analista', nextInstructions: 'Directo', createdAt: 2000 }],
+    };
+
+    const html = renderToStaticMarkup(
+      <WorkCard task={task} runs={[run]} summary={summary} thread={thread} onOpenSoul={() => undefined} onOpenArtifact={() => undefined} />,
+    );
+    expect(html).toContain('informe.md');
+    expect(html).toContain('Actualizó su SOUL');
+    expect(html).toContain('Ver SOUL');
+    expect(html).toContain('Revisión matinal');
+    expect(html).toContain('Activar rutina');
+    expect(html).toContain('Reintentar');
+    expect(html).not.toContain('TCPConnectWrap');
+    expect(humanError(task)).toContain('conexión');
+  });
+
+  it('ArtifactPreviewBody renderiza Markdown, tabla CSV, JSON formateado y HTML en iframe sandbox seguro', () => {
+    expect(parseDelimitedTable('Nombre,Licencia\n"uPlot",MIT\nChart.js,MIT')).toEqual([
+      ['Nombre', 'Licencia'],
+      ['uPlot', 'MIT'],
+      ['Chart.js', 'MIT'],
+    ]);
+
+    const csvHtml = renderToStaticMarkup(
+      <ArtifactPreviewBody
+        artifact={{ path: 'entregas/datos.csv', name: 'datos.csv', ext: 'csv', kind: 'csv', size: 42, modifiedAt: 1, content: 'A,B\n1,2', truncated: false }}
+        mode="preview"
+        workDir="C:\\bots\\b\\work"
+      />,
+    );
+    expect(csvHtml).toContain('<table');
+    expect(csvHtml).toContain('<th>A</th>');
+
+    const safeHtml = renderToStaticMarkup(
+      <ArtifactPreviewBody
+        artifact={{ path: 'entregas/demo.html', name: 'demo.html', ext: 'html', kind: 'html', size: 42, modifiedAt: 1, content: '<h1>Hola</h1><script>alert(1)</script>', truncated: false }}
+        mode="preview"
+        workDir="C:\\bots\\b\\work"
+      />,
+    );
+    expect(safeHtml).toContain('sandbox=""');
+    expect(safeHtml).toContain('Vista segura sin scripts');
+
+    const jsonCode = renderToStaticMarkup(
+      <ArtifactPreviewBody
+        artifact={{ path: 'entregas/out.json', name: 'out.json', ext: 'json', kind: 'json', size: 12, modifiedAt: 1, content: '{"ok":true}', truncated: false }}
+        mode="code"
+        workDir="C:\\bots\\b\\work"
+      />,
+    );
+    expect(jsonCode).toContain('&quot;ok&quot;: true');
+  });
+
+  it('BotInspector muestra rutinas en Actividad y CapabilitiesField informa de la restricción en Claude Autónomo', () => {
+    const bot = makeBot({ permissionLevel: 'autonomous' });
+    const summary = makeSummary({ bot });
+    const routine: BotRoutine = {
+      id: 'rt-1', botId: bot.id, name: 'Resumen diario', prompt: 'Resume', kind: 'weekdays',
+      scheduleTime: '09:00', intervalMinutes: null, watchTarget: null, watchFingerprint: null,
+      enabled: true, nextRunAt: Date.now() + 30 * 60_000, lastRunAt: null, lastStatus: null, lastError: null,
+      createdAt: 1000, updatedAt: 1000,
+    };
+    useBots.setState({
+      thread: { summary, hasMore: false, messages: [], runs: [], tasks: [], live: null, interactions: [], memories: [], routines: [routine] },
+    });
+
+    const actHtml = renderToStaticMarkup(<BotInspector summary={summary} routines={[routine]} initialTab="activity" onEdit={() => undefined} onClose={() => undefined} />);
+    expect(actHtml).toContain('Rutinas');
+    expect(actHtml).toContain('Resumen diario');
+    expect(actHtml).toContain('Lunes a viernes · 09:00');
+    expect(actHtml).toContain('Ejecutar ahora');
+
+    const capsHtml = renderToStaticMarkup(
+      <CapabilitiesField value={DEFAULT_CAPABILITIES} level="autonomous" agents={['claude']} onChange={() => undefined} />,
+    );
+    expect(capsHtml).toContain('Trabajar con archivos de sus carpetas');
+    expect(capsHtml).toContain('Consultar estado y diffs de Git');
+    expect(capsHtml).toContain('Ejecutar comandos');
+    expect(capsHtml).toContain('Actualizar su memoria y SOUL automáticamente');
+    expect(capsHtml).toContain('Restringido por el nivel «Autónomo» de Claude Code');
+
+    expect(routineScheduleLabel({ kind: 'interval', intervalMinutes: 120 })).toBe('Cada 2 h');
+    expect(nextRunLabel({ ...routine, enabled: false })).toBe('En pausa');
+    expect(shouldNotifyBot({ notificationsEnabled: true, view: 'bots', selectedBotId: 'bot-1', botId: 'bot-1', documentHidden: false, windowFocused: true })).toBe(false);
+    expect(shouldNotifyBot({ notificationsEnabled: true, view: 'chat', selectedBotId: 'bot-1', botId: 'bot-1', documentHidden: false, windowFocused: true })).toBe(true);
+    expect(shouldNotifyBot({ notificationsEnabled: true, view: 'bots', selectedBotId: 'bot-1', botId: 'bot-1', documentHidden: true, windowFocused: false })).toBe(true);
+    expect(shouldNotifyBot({ notificationsEnabled: false, view: 'chat', selectedBotId: null, botId: 'bot-1', documentHidden: true, windowFocused: false })).toBe(false);
   });
 });

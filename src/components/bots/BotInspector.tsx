@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ArrowUpRight,
   Brain,
+  CalendarClock,
   Check,
   ChevronRight,
   Clock,
@@ -11,6 +12,8 @@ import {
   FolderOpen,
   List,
   Pencil,
+  Play,
+  Plus,
   RefreshCw,
   Shield,
   SlidersHorizontal,
@@ -21,11 +24,33 @@ import {
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
-import { botsApi, type BotFile, type BotLive, type BotQuota, type BotSummary, type BotTask } from '../../lib/bots/api';
+import {
+  botsApi,
+  DEFAULT_CAPABILITIES,
+  type BotCapabilities,
+  type BotFile,
+  type BotLive,
+  type BotQuota,
+  type BotRoutine,
+  type BotRoutineInput,
+  type BotSummary,
+  type BotTask,
+  type RoutineKind,
+} from '../../lib/bots/api';
 import { BUDDY_COLORS } from '../../lib/bots/buddy';
-import { botMood, fallbackModeLabel, inspectorStatus, isolationLines, levelName, taskLine } from '../../lib/bots/present';
+import {
+  botMood,
+  fallbackModeLabel,
+  inspectorStatus,
+  isolationLines,
+  isPreviewableArtifact,
+  levelName,
+  nextRunLabel,
+  routineScheduleLabel,
+  taskLine,
+} from '../../lib/bots/present';
 import type { Memory } from '../../lib/context';
-import { AGENT_NAME, effortLabel, fmtRelative, fmtTime } from '../../lib/format';
+import { AGENT_NAME, basename, effortLabel, fmtRelative, fmtTime } from '../../lib/format';
 import { errorText } from '../../lib/ipc';
 import { SPRING } from '../../lib/motion';
 import { useBots } from '../../state/bots';
@@ -36,7 +61,9 @@ import { Buddy } from './Buddy';
 import { inputOf, modelLabel, useBotModels } from './fields';
 
 export type InspectorTab = 'activity' | 'security' | 'identity';
-type IdentityView = 'overview' | 'soul' | 'memory' | 'files';
+export type IdentityView = 'overview' | 'soul' | 'memory' | 'files';
+
+const EMPTY_ROUTINES: BotRoutine[] = [];
 
 interface DayGroup {
   key: 'today' | 'yesterday' | 'earlier';
@@ -85,26 +112,32 @@ function formatShortDate(ts?: number | null): string {
 export function BotInspector({
   summary,
   live,
+  routines,
   initialTab = 'activity',
+  initialIdentityView = 'overview',
+  onOpenArtifact,
   onEdit,
   onClose,
 }: {
   summary: BotSummary;
   live?: BotLive;
+  routines?: BotRoutine[];
   initialTab?: InspectorTab;
+  initialIdentityView?: IdentityView;
+  onOpenArtifact?: (path: string) => void;
   onEdit: (tab?: BotConfigTab) => void;
   onClose: () => void;
 }) {
   useTr();
   const [tab, setTab] = useState<InspectorTab>(initialTab);
-  const [identityView, setIdentityView] = useState<IdentityView>('overview');
+  const [identityView, setIdentityView] = useState<IdentityView>(initialIdentityView);
   const { bot } = summary;
   const mood = botMood(summary, live);
   const status = inspectorStatus(summary, live);
 
   useEffect(() => {
-    setIdentityView('overview');
-  }, [bot.id, tab]);
+    setIdentityView(tab === 'identity' ? initialIdentityView : 'overview');
+  }, [bot.id, tab, initialIdentityView]);
 
   return (
     <aside
@@ -150,13 +183,14 @@ export function BotInspector({
       </header>
 
       <div className="bi-body" key={`${bot.id}-${tab}-${identityView}`}>
-        {tab === 'activity' && <ActivityTab summary={summary} />}
+        {tab === 'activity' && <ActivityTab summary={summary} routinesProp={routines} />}
         {tab === 'security' && <SecurityTab summary={summary} onConfigure={() => onEdit('security')} />}
         {tab === 'identity' && (
           <IdentityTab
             summary={summary}
             view={identityView}
             onView={setIdentityView}
+            onOpenArtifact={onOpenArtifact}
             onEdit={() => onEdit('identity')}
           />
         )}
@@ -214,73 +248,262 @@ function IconSegmented<T extends string>({
   );
 }
 
-function ActivityTab({ summary }: { summary: BotSummary }) {
+function ActivityTab({ summary, routinesProp }: { summary: BotSummary; routinesProp?: BotRoutine[] }) {
   const tasks = useBots((s) => s.thread?.tasks);
+  const storeRoutines = useBots((s) => s.thread?.routines);
+  const routines = routinesProp ?? storeRoutines ?? EMPTY_ROUTINES;
+  const globalPaused = useBots((s) => s.globalPaused);
   const act = useBots((s) => s.act);
   const groups = useMemo(() => groupTasksByDay(tasks ?? []), [tasks]);
 
-  if (!groups.length) {
-    return (
-      <div className="bi-empty-state">
-        <span className="bi-empty-ico" aria-hidden><List size={18} /></span>
-        <p>{tr('Sin actividad todavía.')}</p>
-        <small>{tr('Aquí aparecerán sus encargos ordenados por fecha.')}</small>
-      </div>
-    );
-  }
-
   return (
     <div className="bi-activity">
-      {groups.map((group) => (
-        <section key={group.key} className="bi-day-group" aria-label={group.label}>
-          <h3 className="bi-day-label">{group.label}</h3>
-          <ul className="bi-act-list">
-            {group.tasks.map((t) => {
-              const ts = t.finishedAt ?? t.startedAt ?? t.createdAt;
-              const taskLabel = t.prompt.trim() || t.summary?.trim() || tr('{n} archivos', { n: t.attachments.length });
-              const desc = (t.summary && t.summary.trim() !== taskLabel ? t.summary.trim() : null) ?? taskLine(t, summary.bot);
-              const timeText = group.key === 'earlier'
-                ? `${fmt.date(ts, { day: 'numeric', month: 'short' })} · ${fmtTime(ts)}`
-                : fmtTime(ts);
-              return (
-                <li key={t.id} className="bi-act-row" data-state={t.state}>
-                  <span className="bi-act-ico" aria-hidden>
-                    {t.state === 'running' ? <span className="activity-pulse" />
-                      : t.state === 'done' ? <Check size={13} />
-                        : t.state === 'failed' || t.state === 'review' ? <AlertCircle size={13} />
-                          : <Clock size={13} />}
-                  </span>
-                  <div className="bi-act-content">
-                    <div className="bi-act-top">
-                      <strong className="bi-act-title">{taskLabel}</strong>
-                      <time className="bi-act-time">{timeText}</time>
+      <RoutinesSection summary={summary} routines={routines} globalPaused={globalPaused} />
+
+      {!groups.length ? (
+        <div className="bi-empty-state">
+          <span className="bi-empty-ico" aria-hidden><List size={18} /></span>
+          <p>{tr('Sin actividad todavía.')}</p>
+          <small>{tr('Aquí aparecerán sus encargos ordenados por fecha.')}</small>
+        </div>
+      ) : (
+        groups.map((group) => (
+          <section key={group.key} className="bi-day-group" aria-label={group.label}>
+            <h3 className="bi-day-label">{group.label}</h3>
+            <ul className="bi-act-list">
+              {group.tasks.map((t) => {
+                const ts = t.finishedAt ?? t.startedAt ?? t.createdAt;
+                const taskLabel = t.prompt.trim() || t.summary?.trim() || tr('{n} archivos', { n: t.attachments.length });
+                const desc = (t.summary && t.summary.trim() !== taskLabel ? t.summary.trim() : null) ?? taskLine(t, summary.bot);
+                const timeText = group.key === 'earlier'
+                  ? `${fmt.date(ts, { day: 'numeric', month: 'short' })} · ${fmtTime(ts)}`
+                  : fmtTime(ts);
+                return (
+                  <li key={t.id} className="bi-act-row" data-state={t.state}>
+                    <span className="bi-act-ico" aria-hidden>
+                      {t.state === 'running' ? <span className="activity-pulse" />
+                        : t.state === 'done' ? <Check size={13} />
+                          : t.state === 'failed' || t.state === 'review' ? <AlertCircle size={13} />
+                            : <Clock size={13} />}
+                    </span>
+                    <div className="bi-act-content">
+                      <div className="bi-act-top">
+                        <strong className="bi-act-title">{taskLabel}</strong>
+                        <time className="bi-act-time">{timeText}</time>
+                      </div>
+                      <p className="bi-act-desc">{desc}</p>
                     </div>
-                    <p className="bi-act-desc">{desc}</p>
-                  </div>
-                  {t.state === 'queued' && (
-                    <button
-                      type="button"
-                      className="btn-icon bi-act-cancel"
-                      aria-label={tr('Quitar de la cola: {text}', { text: taskLabel })}
-                      onClick={() => void act(() => botsApi.closeTask(t.id))}
-                    >
-                      <X size={12} aria-hidden />
-                    </button>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-      ))}
+                    {t.state === 'queued' && (
+                      <button
+                        type="button"
+                        className="btn-icon bi-act-cancel"
+                        aria-label={tr('Quitar de la cola: {text}', { text: taskLabel })}
+                        onClick={() => void act(() => botsApi.closeTask(t.id))}
+                      >
+                        <X size={12} aria-hidden />
+                      </button>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        ))
+      )}
     </div>
+  );
+}
+
+function RoutinesSection({
+  summary,
+  routines,
+  globalPaused,
+}: {
+  summary: BotSummary;
+  routines: BotRoutine[];
+  globalPaused: boolean;
+}) {
+  const act = useBots((s) => s.act);
+  const { bot } = summary;
+  const [adding, setAdding] = useState(false);
+  const [name, setName] = useState('');
+  const [prompt, setPrompt] = useState('');
+  const [kind, setKind] = useState<RoutineKind>('daily');
+  const [time, setTime] = useState('09:00');
+  const [interval, setInterval] = useState(60);
+  const [watchTarget, setWatchTarget] = useState('inbox');
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  const create = async () => {
+    if (!name.trim() || !prompt.trim()) return;
+    setBusyId('new');
+    const input: BotRoutineInput = {
+      name: name.trim(),
+      prompt: prompt.trim(),
+      kind,
+      scheduleTime: kind === 'daily' || kind === 'weekdays' ? time : null,
+      intervalMinutes: kind === 'interval' ? Math.max(15, interval) : null,
+      watchTarget: kind === 'watch' ? watchTarget : null,
+      // Las rutinas nuevas siempre nacen desactivadas por política opt-in.
+      enabled: false,
+    };
+    const ok = await act(() => botsApi.createRoutine(bot.id, input));
+    setBusyId(null);
+    if (ok) {
+      setName('');
+      setPrompt('');
+      setAdding(false);
+    }
+  };
+
+  return (
+    <section className="bi-routines" aria-label={tr('Rutinas')}>
+      <div className="bi-routines-head">
+        <span className="bi-card-kicker"><CalendarClock size={12} aria-hidden /> {tr('Rutinas')}</span>
+        <button type="button" className="btn-link" onClick={() => setAdding((v) => !v)}>
+          {adding ? tr('Cancelar') : <><Plus size={12} aria-hidden /> {tr('Nueva')}</>}
+        </button>
+      </div>
+
+      {adding && (
+        <form
+          className="bi-routine-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void create();
+          }}
+        >
+          <input
+            className="input"
+            maxLength={80}
+            required
+            placeholder={tr('Nombre (ej. Revisión matinal)')}
+            aria-label={tr('Nombre de la rutina')}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+          />
+          <textarea
+            className="input"
+            rows={2}
+            maxLength={2000}
+            required
+            placeholder={tr('Qué debe revisar o hacer…')}
+            aria-label={tr('Instrucción de la rutina')}
+            value={prompt}
+            onChange={(e) => setPrompt(e.target.value)}
+          />
+          <div className="bi-routine-row">
+            <select
+              className="input"
+              aria-label={tr('Frecuencia')}
+              value={kind}
+              onChange={(e) => setKind(e.target.value as RoutineKind)}
+            >
+              <option value="daily">{tr('Diaria')}</option>
+              <option value="weekdays">{tr('Días laborables')}</option>
+              <option value="interval">{tr('Cada N minutos')}</option>
+              <option value="watch">{tr('Al cambiar carpeta')}</option>
+            </select>
+            {(kind === 'daily' || kind === 'weekdays') && (
+              <input className="input" type="time" aria-label={tr('Hora')} value={time} onChange={(e) => setTime(e.target.value)} />
+            )}
+            {kind === 'interval' && (
+              <input
+                className="input"
+                type="number"
+                min={15}
+                max={10080}
+                aria-label={tr('Cada cuántos minutos')}
+                value={interval}
+                onChange={(e) => setInterval(Math.max(15, Number(e.target.value) || 15))}
+              />
+            )}
+            {kind === 'watch' && (
+              <select className="input" aria-label={tr('Carpeta vigilada')} value={watchTarget} onChange={(e) => setWatchTarget(e.target.value)}>
+                <option value="inbox">{tr('Bandeja recibidos/')}</option>
+                {bot.folders.map((f) => (
+                  <option key={f.path} value={f.path}>{basename(f.path)}</option>
+                ))}
+              </select>
+            )}
+          </div>
+          <p className="bi-routine-hint">{tr('Se crea en pausa; actívala cuando quieras. Solo se ejecuta con Duovra abierta.')}</p>
+          <div className="bi-mem-edit-actions">
+            <button type="submit" className="btn btn-primary" disabled={busyId === 'new' || !name.trim() || !prompt.trim()}>
+              {tr('Guardar rutina')}
+            </button>
+          </div>
+        </form>
+      )}
+
+      {routines.length === 0 && !adding ? (
+        <p className="bi-routine-empty">{tr('Sin rutinas. Pídele una en el chat o créala aquí.')}</p>
+      ) : (
+        <ul className="bi-routine-list">
+          {routines.map((r) => (
+            <li key={r.id} className="bi-routine-item" data-enabled={r.enabled || undefined}>
+              <div className="bi-routine-main">
+                <div className="bi-routine-top">
+                  <strong>{r.name}</strong>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={r.enabled}
+                    aria-label={r.enabled ? tr('Pausar rutina {name}', { name: r.name }) : tr('Activar rutina {name}', { name: r.name })}
+                    className="bot-switch"
+                    data-checked={r.enabled || undefined}
+                    disabled={busyId === r.id}
+                    onClick={() => {
+                      setBusyId(r.id);
+                      void act(() => botsApi.toggleRoutine(r.id, !r.enabled)).finally(() => setBusyId(null));
+                    }}
+                  >
+                    <span className="bot-switch-thumb" aria-hidden />
+                  </button>
+                </div>
+                <small className="bi-routine-meta">
+                  {routineScheduleLabel(r)} · {globalPaused && r.enabled ? tr('En pausa global') : nextRunLabel(r)}
+                </small>
+                <div className="bi-routine-actions">
+                  <button
+                    type="button"
+                    className="btn-link"
+                    disabled={busyId === r.id || globalPaused || bot.state === 'paused'}
+                    onClick={() => {
+                      setBusyId(r.id);
+                      void act(() => botsApi.runRoutineNow(r.id)).finally(() => setBusyId(null));
+                    }}
+                  >
+                    <Play size={11} aria-hidden /> {tr('Ejecutar ahora')}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-icon bi-routine-del"
+                    aria-label={tr('Eliminar rutina {name}', { name: r.name })}
+                    disabled={busyId === r.id}
+                    onClick={() => {
+                      setBusyId(r.id);
+                      void act(() => botsApi.deleteRoutine(r.id)).finally(() => setBusyId(null));
+                    }}
+                  >
+                    <Trash2 size={12} aria-hidden />
+                  </button>
+                </div>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 
 function SecurityTab({ summary, onConfigure }: { summary: BotSummary; onConfigure: () => void }) {
   const { bot, turnsToday } = summary;
+  const act = useBots((s) => s.act);
   const list = useBotModels();
   const [quota, setQuota] = useState<BotQuota[]>([]);
+  const [savingCap, setSavingCap] = useState<keyof BotCapabilities | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -291,6 +514,25 @@ function SecurityTab({ summary, onConfigure }: { summary: BotSummary; onConfigur
   const turnsPct = Math.min(100, (turnsToday / Math.max(1, bot.limits.maxTurnsPerDay)) * 100);
   const primaryQuota = quota[0]?.usedPercent;
   const lines = isolationLines(bot.models.map((m) => m.agent), bot.permissionLevel);
+  const caps: BotCapabilities = { ...DEFAULT_CAPABILITIES, ...bot.capabilities };
+  const claudeAutonomous = bot.models[0]?.agent === 'claude' && bot.permissionLevel === 'autonomous';
+
+  const toggleCap = async (key: keyof BotCapabilities) => {
+    if (savingCap) return;
+    setSavingCap(key);
+    await act(async () => {
+      await botsApi.update(bot.id, { ...inputOf(bot), capabilities: { ...caps, [key]: !caps[key] } });
+      await useBots.getState().load();
+    });
+    setSavingCap(null);
+  };
+
+  const capRows: Array<{ key: keyof BotCapabilities; label: string; restricted?: boolean }> = [
+    { key: 'files', label: tr('Archivos de sus carpetas') },
+    { key: 'git', label: tr('Estado y diffs de Git') },
+    { key: 'commands', label: tr('Ejecutar comandos'), restricted: claudeAutonomous },
+    { key: 'autoMemory', label: tr('Memoria y SOUL automáticos') },
+  ];
 
   return (
     <div className="bi-stack">
@@ -309,6 +551,34 @@ function SecurityTab({ summary, onConfigure }: { summary: BotSummary; onConfigur
               : tr('+{n} carpetas adicionales conectadas', { n: bot.folders.length })}
           </p>
         )}
+      </section>
+
+      <section className="bi-card">
+        <div className="bi-card-head">
+          <span className="bi-card-kicker">{tr('Capacidades')}</span>
+        </div>
+        <ul className="bi-cap-list">
+          {capRows.map((row) => (
+            <li key={row.key} className="bi-cap-row">
+              <div className="bi-cap-copy">
+                <span>{row.label}</span>
+                {row.restricted && <small>{tr('Restringido en Claude Autónomo')}</small>}
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={caps[row.key]}
+                aria-label={row.label}
+                disabled={savingCap === row.key}
+                className="bot-switch"
+                data-checked={caps[row.key] || undefined}
+                onClick={() => void toggleCap(row.key)}
+              >
+                <span className="bot-switch-thumb" aria-hidden />
+              </button>
+            </li>
+          ))}
+        </ul>
       </section>
 
       <section className="bi-card">
@@ -363,11 +633,13 @@ function IdentityTab({
   summary,
   view,
   onView,
+  onOpenArtifact,
   onEdit,
 }: {
   summary: BotSummary;
   view: IdentityView;
   onView: (next: IdentityView) => void;
+  onOpenArtifact?: (path: string) => void;
   onEdit: () => void;
 }) {
   const { bot } = summary;
@@ -393,7 +665,7 @@ function IdentityTab({
     return <MemoryDetail botId={bot.id} name={bot.name} onBack={() => onView('overview')} />;
   }
   if (view === 'files') {
-    return <FilesDetail summary={summary} onBack={() => onView('overview')} />;
+    return <FilesDetail summary={summary} onBack={() => onView('overview')} onOpenArtifact={onOpenArtifact} />;
   }
 
   const latestMemoryAt = memories.reduce<number | null>((acc, m) => (acc == null || m.updatedAt > acc ? m.updatedAt : acc), null);
@@ -674,7 +946,15 @@ function MemoryDetail({ botId, name, onBack }: { botId: string; name: string; on
   );
 }
 
-function FilesDetail({ summary, onBack }: { summary: BotSummary; onBack: () => void }) {
+function FilesDetail({
+  summary,
+  onBack,
+  onOpenArtifact,
+}: {
+  summary: BotSummary;
+  onBack: () => void;
+  onOpenArtifact?: (path: string) => void;
+}) {
   const { id } = summary.bot;
   const act = useBots((s) => s.act);
   const [state, setState] = useState<{ files?: BotFile[]; error?: string; loading?: boolean }>({});
@@ -713,9 +993,14 @@ function FilesDetail({ summary, onBack }: { summary: BotSummary; onBack: () => v
       <ul className="bi-list bi-files-list">
         {state.files?.map((f) => {
           const { dir, name } = splitFilePath(f.path);
+          const previewable = isPreviewableArtifact(f.path) && !!onOpenArtifact;
           return (
             <li key={f.path}>
-              <button type="button" className="bi-file" onClick={() => void act(() => botsApi.reveal(id, f.path))}>
+              <button
+                type="button"
+                className="bi-file"
+                onClick={() => (previewable ? onOpenArtifact(f.path) : void act(() => botsApi.reveal(id, f.path)))}
+              >
                 <FileText size={14} className="bi-file-ico" aria-hidden />
                 <span className="bi-file-info">
                   <span className="bi-file-name">{name}</span>

@@ -10,6 +10,7 @@ mod home;
 mod limits;
 pub mod policy;
 mod protocol;
+pub mod scheduler;
 mod supervisor;
 #[cfg(all(test, not(target_os = "macos")))]
 mod tests;
@@ -35,6 +36,8 @@ pub struct Live {
     since: Option<Instant>,
     pub waited_ms: i64,
     pub denied: i64,
+    /// Instantánea de `work/` al arrancar el turno, para detectar entregables al cerrar.
+    pub work_before: HashMap<String, (u64, i64)>,
 }
 
 #[derive(Default)]
@@ -61,6 +64,8 @@ pub struct Launch {
     pub revision: i64,
     /// Duovra rechaza lo que la CLI preguntaría (Claude Code en «Autónomo»).
     pub auto_deny: bool,
+    /// La capacidad «Ejecutar comandos» está desactivada explícitamente para este bot.
+    pub deny_commands: bool,
     pub write_dirs: Vec<String>,
     pub read_dirs: Vec<String>,
     /// Perfil completo, para una sesión que no lo conoce.
@@ -143,16 +148,42 @@ impl State {
         }
     }
 
-    /// Respuesta automática de Claude Code en «Autónomo», o `None` si hay que preguntar al usuario.
+    /// Respuesta automática de Claude Code en «Autónomo» o con comandos desactivados, o `None` si hay que preguntar.
     pub fn deny(&self, run: &Run, tool: &str) -> Option<&'static str> {
-        run.bot.as_ref().filter(|b| b.auto_deny)?;
-        self.live.lock().entry(run.id.clone()).or_default().denied += 1;
-        Some(policy::auto_denial(tool))
+        let launch = run.bot.as_ref()?;
+        if launch.auto_deny {
+            self.live.lock().entry(run.id.clone()).or_default().denied += 1;
+            return Some(policy::auto_denial(tool));
+        }
+        if launch.deny_commands && matches!(tool, "Bash" | "PowerShell") {
+            self.live.lock().entry(run.id.clone()).or_default().denied += 1;
+            return Some(policy::capability_command_denial());
+        }
+        None
+    }
+
+    pub fn deny_notice(&self, run: &Run, tool: &str) -> &'static str {
+        let Some(launch) = run.bot.as_ref() else {
+            return policy::auto_denial_notice(tool);
+        };
+        if !launch.auto_deny && launch.deny_commands && matches!(tool, "Bash" | "PowerShell") {
+            policy::capability_command_notice()
+        } else {
+            policy::auto_denial_notice(tool)
+        }
+    }
+
+    pub(crate) fn record_work_before(&self, run_id: &str, snapshot: HashMap<String, (u64, i64)>) {
+        self.live.lock().entry(run_id.to_owned()).or_default().work_before = snapshot;
     }
 
     /// La interfaz vuelve a pedir el estado del bot: el evento no lleva datos que puedan llegar tarde.
     fn changed(&self, studio: &Studio, bot_id: &str) {
         let _ = studio.app.emit("bot-event", json!({ "type": "botChanged", "botId": bot_id }));
+    }
+
+    fn emit_global(&self, studio: &Studio, payload: Value) {
+        let _ = studio.app.emit("bot-event", payload);
     }
 
     fn run_of(&self, studio: &Studio, bot: &Bot) -> Option<String> {
@@ -177,15 +208,18 @@ pub fn launch(studio: &Studio, conversation_id: &str, agent: &str) -> Result<Opt
         None => 1,
     };
     let (mut write_dirs, mut read_dirs) = (vec![], vec![]);
-    for folder in &bot.folders {
-        // La ruta se resolvió al guardarla: si ahora lleva a otro sitio (un enlace cambiado), no se usa.
-        let now = commands::resolve(studio, folder).with_context(|| format!("Revisa la carpeta {} en el perfil del bot", folder.path))?;
-        anyhow::ensure!(now.path == folder.path, "La carpeta {} apunta ahora a otro sitio. Vuelve a añadirla en el perfil del bot.", folder.path);
-        if folder.access == "write" { write_dirs.push(now.path) } else { read_dirs.push(now.path) }
+    if bot.capabilities.files {
+        for folder in &bot.folders {
+            // La ruta se resolvió al guardarla: si ahora lleva a otro sitio (un enlace cambiado), no se usa.
+            let now = commands::resolve(studio, folder).with_context(|| format!("Revisa la carpeta {} en el perfil del bot", folder.path))?;
+            anyhow::ensure!(now.path == folder.path, "La carpeta {} apunta ahora a otro sitio. Vuelve a añadirla en el perfil del bot.", folder.path);
+            if folder.access == "write" { write_dirs.push(now.path) } else { read_dirs.push(now.path) }
+        }
     }
     Ok(Some(Launch {
         revision: bot.profile_revision,
         auto_deny: agent == "claude" && bot.permission_level == policy::AUTONOMOUS,
+        deny_commands: !bot.capabilities.commands,
         write_dirs,
         read_dirs,
         profile: protocol::profile(&bot, agent, &work),

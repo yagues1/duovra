@@ -6,12 +6,13 @@ type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-exp
 const now = Date.now();
 const W = 'C:\\Users\\Demo\\AppData\\Duovra\\bots';
 const LIMITS = { maxTurnsPerTask: 6, maxTurnsPerDay: 40, maxTaskMinutes: 30, quotaStopPercent: 85 };
+const CAPS = { files: true, git: true, commands: true, autoMemory: true };
 let seq = 0;
 const uid = (p: string) => `${p}-${++seq}`;
 
 const bot = (id: string, name: string, role: string, shape: string, color: string, detail: string, extra: Row = {}): Row => ({
   id, conversationId: 'conv-' + id, name, role, instructions: '', avatar: { v: 1, shape, color, detail }, permissionLevel: 'workspace', state: 'active',
-  models: [{ agent: 'claude', model: 'haiku', effort: 'medium' }, { agent: 'codex', model: 'gpt-6-luna', effort: 'high' }], folders: [], limits: LIMITS, fallbackMode: 'ask', createdAt: now, ...extra,
+  models: [{ agent: 'claude', model: 'haiku', effort: 'medium' }, { agent: 'codex', model: 'gpt-6-luna', effort: 'high' }], folders: [], limits: LIMITS, fallbackMode: 'ask', capabilities: { ...CAPS }, createdAt: now, ...extra,
 });
 const bots: Row[] = [
   bot('lia', 'Lía', 'Investigación', 'pebble', 'lagoon', 'freckles', { folders: [{ path: 'C:\\Users\\Demo\\Proyectos\\Demo\\docs', access: 'read' }] }),
@@ -26,7 +27,15 @@ const runs: Row[] = [];
 const messages: Row[] = [];
 const memories: Row[] = [];
 const lives: Record<string, Row> = {};
+const routines: Row[] = [
+  { id: 'rt-1', botId: 'lia', name: 'Revisión matinal', prompt: 'Revisa los informes de la bandeja y prepara un resumen.', kind: 'daily', scheduleTime: '09:00', intervalMinutes: null, watchTarget: null, watchFingerprint: null, enabled: false, nextRunAt: null, lastRunAt: null, lastStatus: null, lastError: null, createdAt: now - 8e6, updatedAt: now - 8e6 },
+];
+const proposals: Row[] = [];
+const artifacts: Row[] = [];
+const soulUpdates: Row[] = [];
 let maxConcurrent = 2;
+let globalPaused = false;
+let notificationsEnabled = true;
 
 function task(botId: string, prompt: string, extra: Row = {}): Row {
   const t = { id: uid('t'), botId, prompt, attachments: [], state: 'done', waitReason: null, resumeAt: null, modelPosition: 0, summary: null, error: null, grants: 1, grantTurn: 0, createdAt: now - 4e6, startedAt: now - 4e6, finishedAt: null, ...extra };
@@ -53,6 +62,7 @@ const memory = (botId: string, content: string, author: string, source: string[]
 {
   const a = task('lia', 'Compara estas tres bibliotecas de gráficos y dime cuál encaja con un proyecto MIT.', { finishedAt: now - 5e5, summary: 'Comparativa de tres bibliotecas' });
   const m = turn(a, 1, 'start', 'Te recomiendo **uPlot**: es MIT, pesa poco y cubre las series temporales que usas.\n\n| Biblioteca | Licencia | Peso |\n|---|---|---|\n| uPlot | MIT | 48 KB |\n| Chart.js | MIT | 200 KB |\n| Highcharts | Comercial | 300 KB |\n\nHe dejado el detalle en `entregas/graficos.md`.' + block('done', 'ok'), [read('docs/licencias.md'), read('docs/graficos.md'), cmd('npm view uplot license', 'MIT'), edit('entregas/graficos.md')]);
+  artifacts.push({ id: uid('art'), botId: 'lia', taskId: a.id, messageId: m, path: 'entregas/graficos.md', size: 4210, modifiedAt: now - 5e5, createdAt: now - 5e5 });
   memory('lia', 'Prefieres bibliotecas con licencia MIT.', 'agent', [m]);
   memory('lia', 'Escribe siempre en español de España.', 'user');
   const b = task('lia', 'Ahora mira si hay avisos de seguridad en las dependencias.', { state: 'running', startedAt: now - 130000 });
@@ -141,7 +151,15 @@ export function mockBots(cmd: string, a: Row, query: URLSearchParams): unknown {
   const b = bots.find((x) => x.id === a.botId);
   const t = b && active(b.id);
   switch (cmd) {
-    case 'bots_list': return { bots: bots.map(summary), maxConcurrent };
+    case 'bots_list': return { bots: bots.map(summary), maxConcurrent, globalPaused, notificationsEnabled };
+    case 'bots_set_global_pause':
+      globalPaused = Boolean(a.paused);
+      emitFixture('bot-event', { type: 'globalPauseChanged', paused: globalPaused });
+      return null;
+    case 'bots_set_notifications':
+      notificationsEnabled = Boolean(a.enabled);
+      emitFixture('bot-event', { type: 'notificationsChanged', enabled: notificationsEnabled });
+      return null;
     case 'bot_create': { const id = uid('bot'); bots.push(bot(id, '', '', 'circle', 'bone', 'none', structuredClone(a.input))); changed(id); return id; }
     case 'bot_update': Object.assign(b!, structuredClone(a.input)); changed(b!.id); return null;
     case 'bot_delete': bots.splice(bots.indexOf(b!), 1); changed(b!.id); return null;
@@ -151,8 +169,60 @@ export function mockBots(cmd: string, a: Row, query: URLSearchParams): unknown {
       return structuredClone({
         summary: summary(b!), hasMore: false, messages: messages.filter((m) => m.conversationId === b!.conversationId), runs: runs.filter((r) => mine.some((x) => x.id === r.taskId)),
         tasks: mine, live: lives[b!.id] ?? null, interactions: [], memories: memories.filter((m) => m.conversationId === b!.conversationId),
+        routines: routines.filter((r) => r.botId === b!.id),
+        proposals: proposals.filter((p) => p.botId === b!.id),
+        artifacts: artifacts.filter((x) => x.botId === b!.id),
+        soulUpdates: soulUpdates.filter((u) => u.botId === b!.id),
       });
     }
+    case 'bot_routine_create': {
+      const r = { id: uid('rt'), botId: a.botId, ...a.input, watchFingerprint: null, nextRunAt: a.input.enabled ? Date.now() + 3_600_000 : null, lastRunAt: null, lastStatus: null, lastError: null, createdAt: Date.now(), updatedAt: Date.now() };
+      routines.push(r);
+      changed(a.botId);
+      return r;
+    }
+    case 'bot_routine_toggle': {
+      const r = routines.find((x) => x.id === a.routineId);
+      if (r) { r.enabled = Boolean(a.enabled); r.nextRunAt = r.enabled ? Date.now() + 3_600_000 : null; changed(r.botId); }
+      return r ?? null;
+    }
+    case 'bot_routine_delete': {
+      const idx = routines.findIndex((x) => x.id === a.routineId);
+      if (idx >= 0) { const [r] = routines.splice(idx, 1); changed(r.botId); }
+      return null;
+    }
+    case 'bot_routine_run_now': {
+      const r = routines.find((x) => x.id === a.routineId);
+      if (r) { const next = task(r.botId, r.prompt, { source: `schedule:${r.id}`, state: 'queued', startedAt: null }); play(next, 'start'); }
+      return null;
+    }
+    case 'bot_routine_proposal_accept': {
+      const p = proposals.find((x) => x.id === a.proposalId);
+      if (p) {
+        p.status = 'accepted';
+        const r = { id: uid('rt'), botId: p.botId, ...(a.overrides ?? p), enabled: true, watchFingerprint: null, nextRunAt: Date.now() + 3_600_000, lastRunAt: null, lastStatus: null, lastError: null, createdAt: Date.now(), updatedAt: Date.now() };
+        routines.push(r);
+        changed(p.botId);
+        return r;
+      }
+      return null;
+    }
+    case 'bot_routine_proposal_dismiss': {
+      const p = proposals.find((x) => x.id === a.proposalId);
+      if (p) { p.status = 'dismissed'; changed(p.botId); }
+      return null;
+    }
+    case 'bot_artifact_read': {
+      const rel = String(a.path ?? 'entregas/graficos.md');
+      const name = rel.split('/').pop() ?? rel;
+      const ext = name.split('.').pop()?.toLowerCase() ?? 'md';
+      return {
+        path: rel, name, ext, kind: ext === 'md' ? 'markdown' : ext === 'json' ? 'json' : ext === 'csv' ? 'csv' : ext === 'html' ? 'html' : 'code',
+        size: 4210, modifiedAt: now - 5e5, truncated: false,
+        content: '# Comparativa de gráficos\n\n- **uPlot**: MIT, 48 KB.\n- **Chart.js**: MIT, 200 KB.\n',
+      };
+    }
+    case 'notify_bot_native': return true;
     case 'bot_send': {
       const answer = t?.waitReason === 'question';
       const next = answer ? t : task(b!.id, String(a.text), { state: 'queued', startedAt: null, attachments: a.attachments });

@@ -74,7 +74,7 @@ pub(crate) mod tests {
 
     pub(crate) fn task(grant_turn: i64) -> BotTask {
         BotTask {
-            id: "t".into(), bot_id: "b".into(), prompt: String::new(), attachments: vec![], state: "running".into(), wait_reason: None,
+            id: "t".into(), bot_id: "b".into(), source: "user".into(), prompt: String::new(), attachments: vec![], state: "running".into(), wait_reason: None,
             resume_at: None, model_position: 0, revision: 0, summary: None, error: None, grants: 1, grant_turn,
             created_at: 0, started_at: None, finished_at: None,
         }

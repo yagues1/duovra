@@ -17,7 +17,9 @@ use crate::agents::Studio;
 
 /// Ajuste persistido (Ajustes → Actualizaciones y avisos). Activado por defecto.
 pub const SETTING: &str = "notify.native";
-/// Evento que recibe la interfaz al pulsar un aviso: `{ conversationId }`.
+/// Ajuste persistido para las notificaciones nativas de Bots. Activado por defecto.
+pub const BOTS_SETTING: &str = "bots.notifications";
+/// Evento que recibe la interfaz al pulsar un aviso: `{ conversationId }` o `{ botId }`.
 pub const OPEN_EVENT: &str = "notification-open";
 const MAX_REMEMBERED: usize = 256;
 
@@ -120,11 +122,95 @@ pub fn notify_native(app: AppHandle, studio: State<'_, Arc<Studio>>, delivered: 
     Ok(true)
 }
 
-/// Un tap en el aviso trae la ventana al frente y pide abrir su conversación.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BotNotice {
+    /// `finished`, `scheduled_finished`, `permission`, `question` o `attention`.
+    pub kind: String,
+    pub key: String,
+    pub bot_id: String,
+    pub bot_name: String,
+    #[serde(default)]
+    pub locale: Option<String>,
+}
+
+/// Texto del aviso para un bot: nunca incluye prompts, respuestas ni rutas.
+pub fn compose_bot_in(kind: &str, bot_name: &str, english: bool) -> Option<(String, String)> {
+    let name: String = bot_name.trim().chars().take(40).collect();
+    let label = if name.is_empty() { "Bot".to_owned() } else { name };
+    if english {
+        let (head, body) = match kind {
+            "finished" => (format!("{label} has finished"), "Open Duovra to review the result.".to_string()),
+            "scheduled_finished" => (format!("{label} finished a routine"), "Open Duovra to see the update.".to_string()),
+            "permission" => (format!("{label} needs your permission"), "Open Duovra to approve or decline.".to_string()),
+            "question" => (format!("{label} is waiting for your reply"), "Open Duovra to answer.".to_string()),
+            "attention" => (format!("{label} needs your attention"), "Open Duovra to review and continue.".to_string()),
+            _ => return None,
+        };
+        return Some((head, body));
+    }
+    let (head, body) = match kind {
+        "finished" => (format!("{label} ha terminado"), "Abre Duovra para revisar el resultado.".to_string()),
+        "scheduled_finished" => (format!("{label} completó una rutina"), "Abre Duovra para ver el resultado.".to_string()),
+        "permission" => (format!("{label} necesita tu permiso"), "Abre Duovra para aprobar o rechazar.".to_string()),
+        "question" => (format!("{label} espera tu respuesta"), "Abre Duovra para contestar.".to_string()),
+        "attention" => (format!("{label} requiere tu atención"), "Abre Duovra para revisar y continuar.".to_string()),
+        _ => return None,
+    };
+    Some((head, body))
+}
+
+/// Muestra un aviso nativo para un bot respetando el toggle global y permisos del SO.
+#[tauri::command]
+pub fn notify_bot_native(app: AppHandle, studio: State<'_, Arc<Studio>>, delivered: State<'_, Delivered>, notice: BotNotice) -> Result<bool, String> {
+    if !studio.setting_bool(BOTS_SETTING, true) {
+        return Ok(false);
+    }
+    let english = notice.locale.as_deref() == Some("en");
+    let (title, body) = compose_bot_in(&notice.kind, &notice.bot_name, english).ok_or("Aviso de bot no reconocido.")?;
+    if notice.key.is_empty() || notice.key.chars().count() > 200 || notice.bot_id.is_empty() {
+        return Err("Aviso de bot no válido.".into());
+    }
+    if !first_delivery(&mut delivered.0.lock(), &notice.key) {
+        return Ok(false);
+    }
+    // En Linux/macOS/Windows respetamos los permisos del SO sin romper el flujo si el usuario los denegó.
+    if let Ok(state) = app.notification().permission_state() {
+        if matches!(state, tauri_plugin_notification::PermissionState::Denied) {
+            return Ok(false);
+        }
+    }
+    match app.notification()
+        .builder()
+        .title(title)
+        .body(body)
+        .extra("botId", json!(notice.bot_id))
+        .show()
+    {
+        Ok(()) => Ok(true),
+        Err(_) => Ok(false),
+    }
+}
+
+/// Un tap en el aviso trae la ventana al frente y pide abrir su conversación o su bot.
 pub fn register_tap_handler(app: &AppHandle) {
     let handle = app.clone();
     let _ = app.notification().on_action(move |performed| {
         if performed.action_id() != "tap" {
+            return;
+        }
+        let bot_id = performed
+            .notification()
+            .and_then(|notification| notification.extra().get("botId"))
+            .and_then(|value| value.as_str())
+            .map(str::to_owned);
+        if let Some(bot_id) = bot_id {
+            if let Some(window) = handle.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+            let _ = handle.emit(OPEN_EVENT, json!({ "botId": bot_id }));
             return;
         }
         let conversation = performed
@@ -198,5 +284,18 @@ mod tests {
         }
         assert_eq!(seen.len(), MAX_REMEMBERED);
         assert!(first_delivery(&mut seen, "run:1:finished"), "una clave antigua puede volver a registrarse tras el límite");
+    }
+
+    #[test]
+    fn avisos_de_bots_en_es_y_en_sin_contenido_privado() {
+        let (title, body) = compose_bot_in("scheduled_finished", "Lía", false).unwrap();
+        assert_eq!(title, "Lía completó una rutina");
+        assert!(!body.contains("PROMPT"));
+        let (title, body) = compose_bot_in("permission", "Lía", true).unwrap();
+        assert_eq!(title, "Lía needs your permission");
+        assert_eq!(body, "Open Duovra to approve or decline.");
+        assert!(compose_bot_in("question", "Nilo", false).is_some());
+        assert!(compose_bot_in("attention", "Nilo", true).is_some());
+        assert!(compose_bot_in("desconocido", "Nilo", false).is_none());
     }
 }
