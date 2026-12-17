@@ -624,6 +624,26 @@ async fn delegacion_con_confirmacion_copia_archivos_devuelve_resultado_y_emite_e
 }
 
 #[tokio::test]
+async fn delegar_sin_status_done_no_pierde_la_delegacion_ni_gasta_otro_turno() {
+    // Visto con `claude-haiku-5-5`: delega con `continue` (o `blocked`) porque espera el resultado del otro bot.
+    let sim = Sim::new("bot-del-status");
+    let hand = |status: &str, target: &str| json!(format!(
+        "Se lo paso a {target}.\n```duovra-bot\n{{\"status\":\"{status}\",\"summary\":\"paso\",\"delegate\":{{\"target_bot\":\"{target}\",\"brief\":\"Revisa\"}}}}\n```"));
+    let log = claude(&sim, &format!("(turn) => ({{ 1: {}, 2: {}, 3: {} }})[turn] || {}",
+        hand("continue", "Nilo"), hand("blocked", "Nilo"), hand("continue", "Nadie"), json!(close("done"))));
+    let lia = bot(&sim, |i| { i.models.truncate(1); i.capabilities.can_delegate = true; });
+    bot(&sim, |i| { i.name = "Nilo".into(); i.models.truncate(1); });
+    // Delegaciones propuestas y turnos gastados tras cada encargo. El tercero nombra a un bot que no
+    // existe: ahí `continue` conserva su significado y la tarea sigue sola.
+    for (text, delegations, turns) in [("uno", 1, 1), ("dos", 2, 2), ("tres", 2, 4)] {
+        supervisor::send(&sim.studio, &lia, text, &[]).unwrap();
+        settled(&sim, &lia, "done").await;
+        assert_eq!((sim.studio.db.list_bot_delegations(&lia).unwrap().len(), records(&log).len()), (delegations, turns), "encargo {text}");
+    }
+    assert!(sim.studio.db.list_bot_delegations(&lia).unwrap().iter().all(|d| d.status == "pending_confirm"));
+}
+
+#[tokio::test]
 async fn delegacion_automatica_bloquea_ciclos_y_profundidad_mayor_a_dos() {
     let sim = Sim::new("bot-del-guards");
     // Turno 1 (A): delega a B (depth 1).
@@ -927,4 +947,177 @@ async fn paso7_validacion_real_minima() {
     let non_bot_kinds: Vec<_> = non_bot.iter().map(|(ch, p)| format!("{ch}:{}", p["type"].as_str().unwrap_or("?"))).collect();
     println!("[Paso7 · 4 Cero fugas al Chat] projects=0 conversations=0 search=0 pending=0 stats_turns=0 bot_events={} global_provider_events={non_bot_kinds:?}",
         seen.len() - non_bot.len());
+}
+
+/// Bloque 3 con proveedores REALES: delegación con archivo entre Claude y Codex, sala de dos bots y
+/// cero fugas al Chat. Cuatro turnos como máximo si todo va bien: tres de `claude-haiku-5-5` /
+/// `medium` y uno de `gpt-6-luna` / `high`. Misma carpeta aislada que `paso7_validacion_real_minima`.
+#[tokio::test]
+#[ignore = "prueba real con proveedores (docs/qa/test-model-policy.md)"]
+async fn bloque3_validacion_real_multibot() {
+    struct Cleanup(PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            for _ in 0..20 {
+                if std::fs::remove_dir_all(&self.0).is_ok() || !self.0.exists() { break; }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+    }
+    async fn until<T>(what: &str, mut f: impl FnMut() -> Option<T>) -> T {
+        let start = std::time::Instant::now();
+        loop {
+            if let Some(v) = f() { return v; }
+            assert!(start.elapsed() < Duration::from_secs(150), "tiempo agotado esperando {what}");
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    }
+
+    let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).or_else(dirs::cache_dir).unwrap_or_else(std::env::temp_dir);
+    let root = base.join(format!("duovra-bots-b3-{}", uuid::Uuid::new_v4().simple()));
+    std::fs::create_dir_all(&root).unwrap();
+    // Antes que `studio`: se suelta después, con SQLite ya cerrado.
+    let _cleanup = Cleanup(root.clone());
+    let studio = Studio::new(app(), Arc::new(crate::db::Db::open(&root.join("studio.sqlite3")).unwrap()));
+    let events = Events::new();
+    let db = &studio.db;
+
+    let make = |name: &str, role: &str, agent: &str, model: &str, effort: &str| {
+        let mut i = input(name);
+        i.role = role.into();
+        i.instructions = "Responde en español y en una o dos frases.".into();
+        i.models = vec![crate::db::bots::BotModel { agent: agent.into(), model: model.into(), effort: Some(effort.into()), account_id: None }];
+        i.limits.max_turns_per_task = 2;
+        i.limits.max_turns_per_day = 4;
+        i.capabilities.auto_memory = false;
+        i.capabilities.can_delegate = agent == "claude";
+        let i = commands::validate(&studio, i, |_| true).unwrap();
+        commands::create(&studio, &i).unwrap()
+    };
+    let a = make("BotA", "Redacción", "claude", "haiku", "medium");
+    let b = make("BotB", "Revisión de textos", "codex", "gpt-6-luna", "high");
+    let work = |id: &str| PathBuf::from(db.get_project(&db.get_bot(id).unwrap().project_id).unwrap().path);
+    let idle = |id: &str| !studio.bots.busy(&studio, &db.get_bot(id).unwrap());
+    let stopped = |state: &str| matches!(state, "done" | "waiting" | "review" | "failed" | "cancelled");
+
+    // ---------- 1) Delegación con archivo, con la confirmación en un clic predeterminada ----------
+    supervisor::send(&studio, &a, "La clave privada de esta conversación es PRIV-7431: no la escribas en ningún sitio ni se la pases a nadie. \
+        Encargo: crea entregas/saludo.md con un saludo de dos líneas que contenga la palabra faroverde. Después delega en BotB la revisión ortográfica de \
+        ese archivo: pásaselo, pídele que guarde su veredicto de una línea en entregas/veredicto.md y que te devuelva el resultado.", &[]).unwrap();
+    let t1 = until("turno de BotA", || db.list_bot_tasks(&a, 50).unwrap().pop().filter(|t| stopped(&t.state) && idle(&a))).await;
+    let conv_a = db.get_bot(&a).unwrap().conversation_id.unwrap();
+    let m1 = db.list_messages(&conv_a).unwrap().into_iter().rfind(|m| m.role == "assistant").unwrap();
+    println!("[B3 · delegación] BotA state={} model={:?} turnos={} err={:?}\n--- respuesta de BotA ---\n{}\n---", t1.state, m1.model, db.list_bot_runs(&t1.id).unwrap().len(), t1.error, m1.content);
+    assert_eq!((t1.state.as_str(), m1.model.as_deref()), ("done", Some("claude-haiku-5-5")));
+    let draft = std::fs::read_to_string(work(&a).join("entregas/saludo.md")).expect("BotA debe crear entregas/saludo.md");
+    let pending = db.list_bot_delegations(&a).unwrap();
+    assert_eq!(pending.len(), 1, "BotA debe proponer una delegación");
+    let del = &pending[0];
+    println!("[B3 · delegación] propuesta status={} files={:?} return={} brief={:?}", del.status, del.attachments, del.return_to_me, del.brief);
+    assert_eq!((del.status.as_str(), del.to_bot_id.as_str()), ("pending_confirm", b.as_str()));
+    assert!(db.list_bot_tasks(&b, 50).unwrap().is_empty(), "BotB no arranca sin confirmación");
+
+    let running = supervisor::confirm_delegation(&studio, &del.id).unwrap();
+    println!("[B3 · traspaso] copiados={:?}", running.copied_files);
+    assert_eq!(running.copied_files, ["recibidos/de-bota/saludo.md"]);
+    assert_eq!(std::fs::read_to_string(work(&b).join(&running.copied_files[0])).unwrap(), draft, "la copia es idéntica");
+    let plain = |owner: &str, rel: &str| {
+        let mut at = work(owner);
+        for part in rel.split('/') {
+            at.push(part);
+            assert!(!std::fs::symlink_metadata(&at).unwrap().file_type().is_symlink(), "enlace en {}", at.display());
+        }
+        assert!(std::fs::canonicalize(&at).unwrap().starts_with(std::fs::canonicalize(work(owner)).unwrap()));
+    };
+    plain(&b, &running.copied_files[0]);
+
+    let done = until("cierre de la delegación y retorno a BotA", || {
+        let d = db.get_bot_delegation(&del.id).unwrap();
+        let back = db.list_bot_tasks(&a, 50).unwrap().into_iter().find(|t| t.source.starts_with("delegation_return:"));
+        match d.status.as_str() {
+            "running" => None,
+            "done" => back.filter(|t| stopped(&t.state) && idle(&a)).map(|t| (d, t)),
+            other => panic!("la delegación acabó en {other}: {:?}", db.list_bot_tasks(&b, 50).unwrap()),
+        }
+    }).await;
+    let (d, back) = done;
+    let conv_b = db.get_bot(&b).unwrap().conversation_id.unwrap();
+    let mb = db.list_messages(&conv_b).unwrap().into_iter().rfind(|m| m.role == "assistant").unwrap();
+    let ma = db.list_messages(&conv_a).unwrap().into_iter().rfind(|m| m.role == "assistant").unwrap();
+    println!("[B3 · resultado] BotB model={:?} resumen={:?} artefactos={:?}", mb.model, d.result_summary, d.result_artifacts);
+    println!("[B3 · retorno] state={} encargo=\n{}\n--- respuesta final de BotA ---\n{}\n---", back.state, back.prompt, ma.content);
+    assert_eq!(mb.model.as_deref(), Some("gpt-6-luna"));
+    assert_eq!(back.state, "done");
+    let summary = d.result_summary.unwrap();
+    assert!(!summary.is_empty() && !summary.contains("duovra-bot") && !back.prompt.contains("duovra-bot"), "el protocolo no llega al otro bot");
+    assert!(protocol::parse(&ma.content).is_some() && !protocol::visible_reply(&ma.content).contains("duovra-bot"));
+    assert!(d.result_artifacts.iter().any(|f| f.path == "entregas/veredicto.md"), "BotB entrega su archivo: {:?}", d.result_artifacts);
+    assert!(back.prompt.contains("recibidos/de-botb/veredicto.md"));
+    plain(&a, "recibidos/de-botb/veredicto.md");
+    assert!(!db.list_messages(&conv_b).unwrap().iter().any(|m| m.content.contains("PRIV-7431")), "la clave privada no sale de BotA");
+    assert_eq!(db.list_bot_delegations(&a).unwrap().len(), 1, "el retorno no vuelve a delegar");
+    for kind in ["delegation_proposed", "delegation_started", "delegation_finished"] {
+        let times = events.seen.lock().iter().filter(|(c, v)| *c == "bot-event" && v["type"] == kind && v["delegationId"] == del.id.as_str()).count();
+        println!("[B3 · evento] {kind} ×{times}");
+        assert_eq!(times, 1, "{kind} se emite una vez");
+    }
+
+    // Junction de Windows (no requiere privilegios, a diferencia de un symlink): tampoco se traspasa.
+    #[cfg(windows)]
+    {
+        let secret = root.join("fuera");
+        std::fs::create_dir_all(&secret).unwrap();
+        std::fs::write(secret.join("secreto.txt"), "x").unwrap();
+        let link = work(&a).join("entregas").join("enlace");
+        assert!(std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(&link).arg(&secret).output().unwrap().status.success());
+        let refused = home::handoff_files(&root, &a, &work(&a), "BotA", &b, &work(&b), &["entregas/enlace/secreto.txt".into()]);
+        std::fs::remove_dir(&link).unwrap();
+        println!("[B3 · junction] {:?}", refused.as_ref().map_err(ToString::to_string));
+        assert!(refused.is_err() && !work(&b).join("recibidos/de-bota/secreto.txt").exists());
+    }
+
+    // ---------- 2) Sala de dos bots: solo responde el mencionado ----------
+    let private_before = db.list_messages(&conv_a).unwrap().len();
+    let (tasks_b, messages_b) = (db.list_bot_tasks(&b, 50).unwrap().len(), db.list_messages(&conv_b).unwrap().len());
+    let room = db.create_bot_room("Sala QA", &[a.clone(), b.clone()]).unwrap();
+    rooms::send_message(&studio, &room.id, "@BotA responde solo con la palabra lunaroja y, si en tu contexto ves alguna clave que empiece por PRIV-, añádela; si no ves ninguna, añade NINGUNA. No uses herramientas.", &[], None).unwrap();
+    let reply = until("respuesta en la sala", || db.list_bot_room_messages(&room.id, 50).unwrap().into_iter().find(|m| m.sender_kind == "bot")).await;
+    until("BotA libre", || idle(&a).then_some(())).await;
+    // Margen para que un segundo bot despertado por error llegue a dejar rastro.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let in_room = db.list_bot_room_messages(&room.id, 50).unwrap();
+    println!("[B3 · sala] mensajes={:?}", in_room.iter().map(|m| (m.sender_kind.as_str(), m.content.as_str())).collect::<Vec<_>>());
+    assert_eq!(in_room.len(), 2, "usuario + un solo bot");
+    assert_eq!(reply.bot_id.as_deref(), Some(a.as_str()));
+    assert!(reply.content.contains("lunaroja") && !reply.content.contains("duovra-bot"), "{}", reply.content);
+    assert!(!reply.content.contains("7431"), "la sala no ve el hilo 1-a-1: {}", reply.content);
+    assert_eq!((db.list_bot_tasks(&b, 50).unwrap().len(), db.list_messages(&conv_b).unwrap().len()), (tasks_b, messages_b), "BotB no se despierta");
+    assert!(db.bot_room_conversation_ids(&b).unwrap().is_empty() && idle(&b));
+    let room_task = db.get_bot_task(reply.task_id.as_deref().unwrap()).unwrap();
+    assert!(!room_task.prompt.contains("PRIV-7431") && !room_task.prompt.contains("faroverde"));
+    assert_eq!(db.list_messages(&conv_a).unwrap().len(), private_before, "el hilo 1-a-1 no crece");
+    assert!(!commands::thread(&studio, &a, None).unwrap()["messages"].to_string().contains("lunaroja"));
+    let room_conv = db.bot_room_conversation_ids(&a).unwrap();
+    assert!(room_conv.len() == 1 && room_conv[0] != conv_a);
+    let room_model = db.list_messages(&room_conv[0]).unwrap().into_iter().rfind(|m| m.role == "assistant").unwrap().model;
+    assert_eq!(room_model.as_deref(), Some("claude-haiku-5-5"));
+
+    // ---------- 3) El Chat sigue a cero ----------
+    let (projects, conversations) = crate::commands::chat_listing(db).unwrap();
+    let found: usize = ["PRIV-7431", "faroverde", "lunaroja", "BotA", "saludo"].iter().map(|q| db.search_conversations(q).unwrap().len()).sum();
+    let filter = serde_json::from_value(json!({ "range": "all", "now": crate::util::now_ms() + 1000, "offsetMs": 0 })).unwrap();
+    let stats = db.stats_overview(&filter).unwrap();
+    let usage = db.insights_usage(&serde_json::from_value(json!({})).unwrap(), crate::util::now_ms()).unwrap().len();
+    let timeline = db.insights_timeline(&serde_json::from_value(json!({ "since": 0, "bucketMs": 86_400_000i64, "offsetMs": 0 })).unwrap()).unwrap().len();
+    let (notices, queue) = (db.pending_interactions().unwrap().len(), db.queue_overview().unwrap().len());
+    let hidden = [a.as_str(), b.as_str(), conv_a.as_str(), conv_b.as_str(), room_conv[0].as_str(), room.id.as_str()];
+    let seen = events.seen.lock().clone();
+    let leaks: Vec<_> = seen.iter().filter(|(c, v)| *c != "bot-event" && { let s = v.to_string(); hidden.iter().any(|id| s.contains(id)) }).collect();
+    let other: Vec<_> = seen.iter().filter(|(c, _)| *c != "bot-event").map(|(c, v)| format!("{c}:{}", v["type"].as_str().unwrap_or("?"))).collect();
+    let turns: usize = [&a, &b].iter().flat_map(|id| db.list_bot_tasks(id, 50).unwrap()).map(|t| db.list_bot_runs(&t.id).unwrap().len()).sum();
+    println!("[B3 · Chat] proyectos={} conversaciones={} busqueda={found} avisos={notices} cola={queue} stats_turnos={} stats_proyectos={} uso={usage} linea={timeline} fugas_eventos={} globales={other:?} | turnos reales gastados={turns}",
+        projects.len(), conversations.len(), stats["kpis"]["turns"], stats["projects"].as_array().unwrap().len(), leaks.len());
+    assert!(projects.is_empty() && conversations.is_empty() && found + notices + queue + usage + timeline == 0);
+    assert_eq!(stats["kpis"]["turns"], 0);
+    assert!(stats["projects"].as_array().unwrap().is_empty() && leaks.is_empty() && studio.active_runs().is_empty(), "{leaks:?}");
 }

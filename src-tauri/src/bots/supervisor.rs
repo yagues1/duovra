@@ -369,8 +369,16 @@ fn settle_turn(studio: &Arc<Studio>, end: &Finished) -> Result<()> {
         .map(|s| s.chars().take(200).collect::<String>());
     let summary_ref = summary.as_deref();
     let asks_user = protocol::asks_for_user_input(&message.content);
+    // Quien delega suele cerrar con `continue` o `blocked` porque espera a su compañero. Su turno acaba ahí
+    // igualmente: el resultado le llega como un encargo nuevo. Si las guardas la rechazan, nada cambia.
+    let hands_off = !asks_user && proposed_delegation.as_ref()
+        .is_some_and(|p| matches!(plan_delegation(studio, &bot, &task, p, room_id.as_deref()), Ok(Some(_))));
     let mut task_completed = false;
     let status_res = match reply.map(|r| r.status) {
+        Some(protocol::Status::Continue | protocol::Status::Blocked) if hands_off => {
+            task_completed = true;
+            set(studio, &task, TaskChange { state: "done", summary: summary_ref, ..Default::default() })
+        }
         Some(protocol::Status::Done) => {
             task_completed = true;
             set(studio, &task, TaskChange { state: "done", summary: summary_ref, ..Default::default() })
@@ -513,14 +521,21 @@ fn target_allows_auto_execution(studio: &Studio, target: &Bot) -> Result<bool> {
     Ok(true)
 }
 
-fn handle_proposed_delegation(
-    studio: &Arc<Studio>,
+struct DelegationPlan {
+    target: Bot,
+    depth: i64,
+    chain: Vec<String>,
+    room_id: Option<String>,
+}
+
+/// Guardas de una delegación propuesta, sin efectos. `None` si no puede hacerse.
+fn plan_delegation(
+    studio: &Studio,
     from_bot: &Bot,
     parent_task: &BotTask,
-    source_message_id: &str,
     proposed: &protocol::ProposedDelegation,
     room_id_override: Option<&str>,
-) -> Result<Option<BotDelegation>> {
+) -> Result<Option<DelegationPlan>> {
     if !from_bot.capabilities.can_delegate {
         return Ok(None);
     }
@@ -547,6 +562,20 @@ fn handle_proposed_delegation(
         return Ok(None);
     }
     chain.push(target.id.clone());
+    Ok(Some(DelegationPlan { target, depth, chain, room_id }))
+}
+
+fn handle_proposed_delegation(
+    studio: &Arc<Studio>,
+    from_bot: &Bot,
+    parent_task: &BotTask,
+    source_message_id: &str,
+    proposed: &protocol::ProposedDelegation,
+    room_id_override: Option<&str>,
+) -> Result<Option<BotDelegation>> {
+    let Some(DelegationPlan { target, depth, chain, room_id }) = plan_delegation(studio, from_bot, parent_task, proposed, room_id_override)? else {
+        return Ok(None);
+    };
 
     let delegation = studio.db.create_bot_delegation(
         &from_bot.id,

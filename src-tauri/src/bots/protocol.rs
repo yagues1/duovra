@@ -392,7 +392,7 @@ pub fn profile(bot: &Bot, agent: &str, work: &str, teammates: &[TeammateBrief]) 
         }
     }
     let delegation_rule = if bot.capabilities.can_delegate {
-        "- delegate: omit normally. Include ONLY when a teammate listed above is clearly better suited for a subtask: {\"target_bot\":\"Name\",\"brief\":\"clear task brief\",\"files\":[\"entregas/file.md\"],\"return_to_me\":true}. Only pass relative paths from your work folder. Never delegate to yourself or create loops.\n"
+        "- delegate: omit normally. Include ONLY when a teammate listed above is clearly better suited for a subtask: {\"target_bot\":\"Name\",\"brief\":\"clear task brief\",\"files\":[\"entregas/file.md\"],\"return_to_me\":true}. Only pass relative paths from your work folder. Delegating ends your turn: use status \"done\" and do not wait or check for the result, it reaches you later as a new message. Never delegate to yourself or create loops.\n"
     } else {
         "- delegate: delegating tasks to other bots is disabled for this bot; always omit delegate.\n"
     };
@@ -556,6 +556,7 @@ mod tests {
         let text = profile(&bot, "claude", "C:/w", &[TeammateBrief { name: "Nilo".into(), summary: "Documentación técnica".into() }]);
         assert!(text.contains("Teammates available for delegation"));
         assert!(text.contains("- Nilo: Documentación técnica"));
+        assert!(text.contains("Delegating ends your turn"));
 
         let reply = parse("Se lo paso a Nilo.\n```duovra-bot\n{\"status\":\"done\",\"delegate\":{\"target_bot\":\"@Nilo\",\"brief\":\"Redacta la guía\",\"files\":[\"entregas/datos.md\",\"../escape.txt\"],\"return_to_me\":true}}\n```").unwrap();
         let accepted = accept_delegation(reply.delegate.as_ref()).unwrap();

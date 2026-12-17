@@ -429,7 +429,7 @@ Nuevas tablas creadas con `CREATE TABLE IF NOT EXISTS` en `src-tauri/src/db/bots
 ### 12.2 Delegación controlada y traspaso seguro de archivos
 
 - **Directorio compacto de equipo (`protocol.rs` + `bots/mod.rs`):** si `can_delegate` está activo, el perfil del bot incluye solo `nombre` y resumen breve del rol/SOUL de los compañeros disponibles (nunca historiales privados ni recuerdos ajenos).
-- **Protocolo `duovra-bot`:** campo opcional `delegate`: `{ target_bot, brief, files?: string[], return_to_me?: boolean }`, validado y saneado contra secretos en `protocol::accept_delegation`.
+- **Protocolo `duovra-bot`:** campo opcional `delegate`: `{ target_bot, brief, files?: string[], return_to_me?: boolean }`, validado y saneado contra secretos en `protocol::accept_delegation`. Delegar cierra el turno aunque el modelo marque `continue` o `blocked`: el resultado vuelve como un encargo nuevo. Si las guardas la rechazan o el bot está preguntando al usuario, el `status` conserva su significado.
 - **Guardas estrictas en Rust (`supervisor.rs`):**
   - Profundidad máxima `depth <= 2` y bloqueo transitivo de ciclos (`A → B → A`, auto-delegación o rebotes vía `return_to_me`) mediante `origin_chain`.
   - Respeta pausa global (`bots.globalPaused`), estado del bot receptor, límite diario de turnos, concurrencia máxima (`maxConcurrent`), corte del 85 % de cuota y las capacidades/permisos reales del bot receptor (incluida Opción A en Claude Code y sandbox en Codex).
