@@ -44,6 +44,7 @@ import { useBots } from '../../state/bots';
 import { trBackend } from '../../i18n/backend';
 import { fmt, tr } from '../../i18n';
 import { QuestionCard } from '../chat/Interactions';
+import { DelegationCard } from './DelegationCard';
 
 /** Salida que se enseña de cada operación: basta para entenderla sin cargar el hilo. */
 const MAX_OUTPUT = 4_000;
@@ -88,6 +89,8 @@ export function WorkCard({
   live,
   onOpenSoul,
   onOpenArtifact,
+  onOpenBotArtifact,
+  onJumpToBot,
 }: {
   task: BotTask;
   runs: BotRun[];
@@ -96,8 +99,11 @@ export function WorkCard({
   live?: BotLive;
   onOpenSoul?: () => void;
   onOpenArtifact?: (path: string) => void;
+  onOpenBotArtifact?: (botId: string, path: string) => void;
+  onJumpToBot?: (botId: string) => void;
 }) {
   const act = useBots((s) => s.act);
+  const allBots = useBots((s) => s.bots);
   const [busy, setBusy] = useState(false);
   const { bot } = summary;
   const mine = new Set(runs.map((r) => r.messageId).filter((id): id is string => !!id));
@@ -109,6 +115,7 @@ export function WorkCard({
   const learned = thread.memories.filter((m) => m.author === 'agent' && !m.archived && m.sourceMessages.some((id) => mine.has(id)));
   const soulUpdated = (thread.soulUpdates ?? []).some((u) => mine.has(u.messageId));
   const proposals = (thread.proposals ?? []).filter((p) => mine.has(p.messageId) && p.status === 'pending');
+  const delegations = (thread.delegations ?? []).filter((d) => d.parentTaskId === task.id && d.fromBotId === bot.id && !d.roomId);
   const artifacts = (thread.artifacts ?? []).filter((a) => a.taskId === task.id);
   const questions = thread.interactions.flatMap((i) => (i.kind === 'question' && mine.has(i.messageId) ? [i] : []));
   const denied = runs.reduce((n, r) => n + r.autoDenied, 0);
@@ -143,6 +150,7 @@ export function WorkCard({
     && !learned.length
     && !soulUpdated
     && !proposals.length
+    && !delegations.length
     && !artifacts.length
     && !waitingNotice
   ) {
@@ -197,6 +205,16 @@ export function WorkCard({
       )}
 
       {proposals.map((prop) => <RoutineProposalCard key={prop.id} proposal={prop} />)}
+
+      {delegations.map((del) => (
+        <DelegationCard
+          key={del.id}
+          delegation={del}
+          bots={allBots.map((b) => b.bot)}
+          onJumpToBot={onJumpToBot}
+          onOpenArtifact={onOpenBotArtifact ?? (onOpenArtifact ? (_bid, path) => onOpenArtifact(path) : undefined)}
+        />
+      ))}
 
       {denied > 0 && (
         <p className="work-note">

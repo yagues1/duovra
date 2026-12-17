@@ -4,8 +4,8 @@
  */
 import { create } from 'zustand';
 import { listen } from '../lib/tauriTransport';
-import { botsApi, type BotLive, type BotSummary, type BotThread } from '../lib/bots/api';
-import { botMoment, replyRequestsContinue, shouldNotifyBot } from '../lib/bots/present';
+import { botsApi, type BotLive, type BotRoom, type BotRoomThread, type BotSummary, type BotThread } from '../lib/bots/api';
+import { botMoment, replyRequestsContinue, shouldNotifyBot, shouldNotifyRoom } from '../lib/bots/present';
 import { errorText } from '../lib/ipc';
 import { capLiveOutput } from '../lib/liveOutput';
 import { mergeTimelineItem, sanitizeMessage, sanitizeTimelineItem } from '../lib/sanitizeItems';
@@ -15,9 +15,13 @@ import { useStore, type RunEvent } from './store';
 
 export type BotEvent =
   | { type: 'botChanged'; botId: string }
+  | { type: 'roomChanged'; roomId: string }
   | { type: 'globalPauseChanged'; paused: boolean }
   | { type: 'notificationsChanged'; enabled: boolean }
-  | (Extract<RunEvent, { type: 'started' }> & { botId: string; taskId: string })
+  | { type: 'delegation_proposed'; delegationId: string; fromBotId: string; toBotId: string; roomId?: string | null }
+  | { type: 'delegation_started'; delegationId: string; fromBotId: string; toBotId: string; parentTaskId: string; childTaskId?: string | null; roomId?: string | null; depth: number }
+  | { type: 'delegation_finished'; delegationId: string; fromBotId: string; toBotId: string; parentTaskId: string; childTaskId?: string | null; roomId?: string | null; status: string; resultSummary?: string | null }
+  | (Extract<RunEvent, { type: 'started' }> & { botId: string; taskId: string; roomId?: string | null })
   | Exclude<RunEvent, { type: 'started' }>;
 
 export interface BotSending {
@@ -26,28 +30,43 @@ export interface BotSending {
   at: number;
 }
 
+export interface RoomDraft {
+  text: string;
+  files: string[];
+  recipientBotId: string | null;
+}
+
 interface BotsState {
   loaded: boolean;
   error: string | null;
   bots: BotSummary[];
+  rooms: BotRoom[];
   maxConcurrent: number;
   globalPaused: boolean;
   notificationsEnabled: boolean;
   selected: string | null;
+  selectedRoom: string | null;
   thread: BotThread | null;
+  roomThread: BotRoomThread | null;
   /** Turno en curso de cada bot. */
   live: Record<string, BotLive>;
   /** Envío en vuelo (sending) antes de que llegue `started`. */
   sending: Record<string, BotSending>;
+  roomSending: Record<string, BotSending>;
   /** Instante del último turno completado con éxito por bot (acento breve de la mascota). */
   lastAckAt: Record<string, number>;
   drafts: Record<string, { text: string; files: string[] }>;
+  roomDrafts: Record<string, RoomDraft>;
   load: () => Promise<void>;
   select: (botId: string | null) => void;
+  selectRoom: (roomId: string | null) => void;
   loadThread: () => Promise<void>;
+  loadRoomThread: () => Promise<void>;
   loadOlder: () => Promise<void>;
   setDraft: (botId: string, patch: Partial<{ text: string; files: string[] }>) => void;
+  setRoomDraft: (roomId: string, patch: Partial<RoomDraft>) => void;
   setSending: (botId: string, payload: BotSending | null) => void;
+  setRoomSending: (roomId: string, payload: BotSending | null) => void;
   handle: (events: BotEvent[]) => void;
   /** Ejecuta una acción, muestra su error y devuelve si salió bien. */
   act: (action: () => Promise<unknown>) => Promise<boolean>;
@@ -57,10 +76,13 @@ interface BotsState {
 }
 
 const EMPTY = { text: '', files: [] };
+const EMPTY_ROOM_DRAFT: RoomDraft = { text: '', files: [], recipientBotId: null };
 const LONG_TASK_MS = 20_000;
 export const draftOf = (s: BotsState, id: string) => s.drafts[id] ?? EMPTY;
+export const roomDraftOf = (s: BotsState, id: string) => s.roomDrafts[id] ?? EMPTY_ROOM_DRAFT;
 let listRead = 0;
 let threadRead = 0;
+let roomThreadRead = 0;
 
 function withItem(items: TimelineItem[], raw: TimelineItem): TimelineItem[] {
   const item = sanitizeTimelineItem(raw);
@@ -82,7 +104,7 @@ function mergeById(previous: Message[], next: Message[]): Message[] {
   return [...all.values()].sort((a, b) => a.seq - b.seq);
 }
 
-type Reducible = Pick<BotsState, 'live' | 'sending' | 'lastAckAt' | 'thread' | 'selected' | 'bots' | 'globalPaused' | 'notificationsEnabled'>;
+type Reducible = Pick<BotsState, 'live' | 'sending' | 'roomSending' | 'lastAckAt' | 'thread' | 'selected' | 'selectedRoom' | 'bots' | 'globalPaused' | 'notificationsEnabled'>;
 
 /** Aplica un evento al turno en curso y al hilo abierto. Los que no son de un turno conocido se ignoran. */
 function reduce(s: Reducible, ev: BotEvent): Partial<BotsState> {
@@ -93,10 +115,13 @@ function reduce(s: Reducible, ev: BotEvent): Partial<BotsState> {
     return { notificationsEnabled: ev.enabled };
   }
   if (ev.type === 'started') {
-    const live = { runId: ev.runId, messageId: ev.assistantMessage.id, items: [], approvals: {} };
+    const live: BotLive = { runId: ev.runId, messageId: ev.assistantMessage.id, roomId: ev.roomId ?? null, items: [], approvals: {} };
     const { [ev.botId]: _, ...sending } = s.sending;
-    const thread = s.thread && s.selected === ev.botId ? { ...s.thread, messages: mergeById(s.thread.messages, [ev.userMessage, ev.assistantMessage]) } : s.thread;
-    return { live: { ...s.live, [ev.botId]: live }, sending, thread };
+    const roomSending = ev.roomId ? (() => { const { [ev.roomId]: __, ...rest } = s.roomSending; return rest; })() : s.roomSending;
+    const thread = !ev.roomId && s.thread && s.selected === ev.botId
+      ? { ...s.thread, messages: mergeById(s.thread.messages, [ev.userMessage, ev.assistantMessage]) }
+      : s.thread;
+    return { live: { ...s.live, [ev.botId]: live }, sending, roomSending, thread };
   }
   if (ev.type === 'interaction') {
     if (!s.thread || s.thread.summary.bot.conversationId !== ev.conversationId) return {};
@@ -122,7 +147,7 @@ function reduce(s: Reducible, ev: BotEvent): Partial<BotsState> {
       const continues = ev.status === 'done' && ev.message?.content ? replyRequestsContinue(ev.message.content) : false;
       const outcome = ev.status === 'done' ? 'done' : ev.status === 'cancelled' ? 'cancelled' : 'failed';
       let thread = s.thread;
-      if (thread && s.selected === botId) {
+      if (!live.roomId && thread && s.selected === botId) {
         const messages = ev.message ? mergeById(thread.messages, [ev.message]) : thread.messages;
         const msgId = ev.message?.id ?? live.messageId;
         const runs = thread.runs.map((r) => (r.messageId === msgId ? { ...r, outcome: outcome as typeof r.outcome, finishedAt: r.finishedAt ?? now } : r));
@@ -154,32 +179,42 @@ export const useBots = create<BotsState>((set, get) => ({
   loaded: false,
   error: null,
   bots: [],
+  rooms: [],
   maxConcurrent: 2,
   globalPaused: false,
   notificationsEnabled: true,
   selected: null,
+  selectedRoom: null,
   thread: null,
+  roomThread: null,
   live: {},
   sending: {},
+  roomSending: {},
   lastAckAt: {},
   drafts: {},
+  roomDrafts: {},
 
   async load() {
     const read = ++listRead;
     try {
-      const { bots, maxConcurrent, globalPaused, notificationsEnabled } = await botsApi.list();
+      const { bots, rooms, maxConcurrent, globalPaused, notificationsEnabled } = await botsApi.list();
       if (read !== listRead) return;
       const ids = new Set(bots.map((b) => b.bot.id));
+      const nextRooms = rooms ?? get().rooms;
+      const roomIds = new Set(nextRooms.map((r) => r.id));
       set((s) => ({
         loaded: true,
         error: null,
         bots,
+        rooms: nextRooms,
         maxConcurrent,
         globalPaused: globalPaused ?? s.globalPaused,
         notificationsEnabled: notificationsEnabled ?? s.notificationsEnabled,
         live: Object.fromEntries(Object.entries(s.live).filter(([id]) => ids.has(id))),
         sending: Object.fromEntries(Object.entries(s.sending).filter(([id]) => ids.has(id))),
+        roomSending: Object.fromEntries(Object.entries(s.roomSending).filter(([id]) => roomIds.has(id))),
         ...(s.selected && !ids.has(s.selected) ? { selected: null, thread: null } : {}),
+        ...(s.selectedRoom && !roomIds.has(s.selectedRoom) ? { selectedRoom: null, roomThread: null } : {}),
       }));
     } catch (e) {
       if (read === listRead) set({ loaded: true, error: errorText(e) });
@@ -187,10 +222,19 @@ export const useBots = create<BotsState>((set, get) => ({
   },
 
   select(botId) {
-    if (botId === get().selected) return;
+    if (botId === get().selected && get().selectedRoom === null) return;
     threadRead++;
-    set({ selected: botId, thread: null });
+    roomThreadRead++;
+    set({ selected: botId, selectedRoom: null, thread: null, roomThread: null });
     if (botId) void get().loadThread();
+  },
+
+  selectRoom(roomId) {
+    if (roomId === get().selectedRoom && get().selected === null) return;
+    threadRead++;
+    roomThreadRead++;
+    set({ selected: null, selectedRoom: roomId, thread: null, roomThread: null });
+    if (roomId) void get().loadRoomThread();
   },
 
   async loadThread() {
@@ -207,8 +251,11 @@ export const useBots = create<BotsState>((set, get) => ({
         const known = s.live[botId];
         const live = { ...s.live };
         // La instantánea solo sustituye al turno que se sigue en directo si es otro: si no, va por detrás.
-        if (!fresh.live) delete live[botId];
-        else if (known?.runId !== fresh.live.runId) live[botId] = { ...fresh.live, items: fresh.live.items.map(sanitizeTimelineItem) };
+        if (!fresh.live) {
+          if (!known?.roomId) delete live[botId];
+        } else if (known?.runId !== fresh.live.runId) {
+          live[botId] = { ...fresh.live, roomId: null, items: fresh.live.items.map(sanitizeTimelineItem) };
+        }
         const { [botId]: _, ...sending } = s.sending;
         return {
           live,
@@ -218,6 +265,32 @@ export const useBots = create<BotsState>((set, get) => ({
       });
     } catch (e) {
       if (read === threadRead) useStore.getState().toast(errorText(e), 'error');
+    }
+  },
+
+  async loadRoomThread() {
+    const roomId = get().selectedRoom;
+    if (!roomId) return;
+    const read = ++roomThreadRead;
+    try {
+      const fresh = await botsApi.roomThread(roomId);
+      if (read !== roomThreadRead) return;
+      set((s) => {
+        const live = { ...s.live };
+        for (const [botId, l] of Object.entries(fresh.live ?? {})) {
+          if (live[botId]?.runId !== l.runId) {
+            live[botId] = { ...l, roomId, items: l.items.map(sanitizeTimelineItem) };
+          }
+        }
+        const { [roomId]: _, ...roomSending } = s.roomSending;
+        return {
+          live,
+          roomSending: fresh.messages.length !== (s.roomThread?.messages.length ?? -1) ? roomSending : s.roomSending,
+          roomThread: fresh,
+        };
+      });
+    } catch (e) {
+      if (read === roomThreadRead) useStore.getState().toast(errorText(e), 'error');
     }
   },
 
@@ -239,6 +312,10 @@ export const useBots = create<BotsState>((set, get) => ({
     set((s) => ({ drafts: { ...s.drafts, [botId]: { ...draftOf(s, botId), ...patch } } }));
   },
 
+  setRoomDraft(roomId, patch) {
+    set((s) => ({ roomDrafts: { ...s.roomDrafts, [roomId]: { ...roomDraftOf(s, roomId), ...patch } } }));
+  },
+
   setSending(botId, payload) {
     set((s) => {
       if (!payload) {
@@ -249,14 +326,26 @@ export const useBots = create<BotsState>((set, get) => ({
     });
   },
 
+  setRoomSending(roomId, payload) {
+    set((s) => {
+      if (!payload) {
+        const { [roomId]: _, ...roomSending } = s.roomSending;
+        return { roomSending };
+      }
+      return { roomSending: { ...s.roomSending, [roomId]: payload } };
+    });
+  },
+
   handle(events) {
     set((s) => {
       let next: Reducible = {
         live: s.live,
         sending: s.sending,
+        roomSending: s.roomSending,
         lastAckAt: s.lastAckAt,
         thread: s.thread,
         selected: s.selected,
+        selectedRoom: s.selectedRoom,
         bots: s.bots,
         globalPaused: s.globalPaused,
         notificationsEnabled: s.notificationsEnabled,
@@ -304,28 +393,65 @@ export const botsNeedingYou = (s: Pick<BotsState, 'bots' | 'live'>): number =>
 function maybeNotifyBot(
   botId: string,
   botName: string,
-  kind: 'finished' | 'scheduled_finished' | 'permission' | 'question' | 'attention',
+  kind: 'finished' | 'scheduled_finished' | 'permission' | 'question' | 'attention' | 'delegation_confirm' | 'delegation_finished',
   key: string,
+  room?: { id: string; name: string },
 ) {
   const botsState = useBots.getState();
   const view = useStore.getState().view;
   const hidden = typeof document !== 'undefined' ? document.hidden : false;
   const focused = typeof document !== 'undefined' && typeof document.hasFocus === 'function' ? document.hasFocus() : true;
-  if (!shouldNotifyBot({
+  const allow = room
+    ? shouldNotifyRoom({
+        notificationsEnabled: botsState.notificationsEnabled,
+        view,
+        selectedRoomId: botsState.selectedRoom,
+        roomId: room.id,
+        documentHidden: hidden,
+        windowFocused: focused,
+      })
+    : shouldNotifyBot({
+        notificationsEnabled: botsState.notificationsEnabled,
+        view,
+        selectedBotId: botsState.selected,
+        botId,
+        documentHidden: hidden,
+        windowFocused: focused,
+      });
+  if (!allow) return;
+  void botsApi.notifyNative({
+    kind,
+    key,
+    botId,
+    botName,
+    roomId: room?.id,
+    roomName: room?.name,
+    locale: getLocale(),
+  }).catch(() => undefined);
+}
+
+function maybeNotifyRoom(roomId: string, roomName: string, key: string) {
+  const botsState = useBots.getState();
+  const view = useStore.getState().view;
+  const hidden = typeof document !== 'undefined' ? document.hidden : false;
+  const focused = typeof document !== 'undefined' && typeof document.hasFocus === 'function' ? document.hasFocus() : true;
+  if (!shouldNotifyRoom({
     notificationsEnabled: botsState.notificationsEnabled,
     view,
-    selectedBotId: botsState.selected,
-    botId,
+    selectedRoomId: botsState.selectedRoom,
+    roomId,
     documentHidden: hidden,
     windowFocused: focused,
   })) {
     return;
   }
   void botsApi.notifyNative({
-    kind,
+    kind: 'room_reply',
     key,
-    botId,
-    botName,
+    botId: '',
+    botName: '',
+    roomId,
+    roomName,
     locale: getLocale(),
   }).catch(() => undefined);
 }
@@ -336,6 +462,7 @@ export async function subscribeBotEvents(): Promise<() => void> {
   let frame = 0;
   let timer = 0;
   const changed = new Set<string>();
+  const changedRooms = new Set<string>();
   const flush = () => {
     cancelAnimationFrame(frame);
     frame = 0;
@@ -346,11 +473,15 @@ export async function subscribeBotEvents(): Promise<() => void> {
   const refresh = async () => {
     timer = 0;
     const prevBots = new Map(useBots.getState().bots.map((b) => [b.bot.id, b]));
-    const { selected, load, loadThread } = useBots.getState();
+    const prevRooms = new Map(useBots.getState().rooms.map((r) => [r.id, r]));
+    const { selected, selectedRoom, load, loadThread, loadRoomThread } = useBots.getState();
     const touched = new Set(changed);
+    const touchedRooms = new Set(changedRooms);
     changed.clear();
+    changedRooms.clear();
     await load();
     if (selected && touched.has(selected)) void loadThread();
+    if (selectedRoom && touchedRooms.has(selectedRoom)) void loadRoomThread();
 
     // Evalúa cambios de estado para emitir notificaciones nativas solo cuando procede.
     const nextBots = useBots.getState().bots;
@@ -374,9 +505,22 @@ export async function subscribeBotEvents(): Promise<() => void> {
         const durationMs = (next.last.finishedAt ?? 0) - (next.last.startedAt ?? next.last.createdAt);
         if (scheduled) {
           maybeNotifyBot(next.bot.id, next.bot.name, 'scheduled_finished', `bot:done:${next.last.id}`);
-        } else if (durationMs >= LONG_TASK_MS) {
+        } else if (durationMs >= LONG_TASK_MS && !next.last.source?.startsWith('room:')) {
           maybeNotifyBot(next.bot.id, next.bot.name, 'finished', `bot:done:${next.last.id}`);
         }
+      }
+    }
+
+    const nextRooms = useBots.getState().rooms;
+    for (const room of nextRooms) {
+      if (!touchedRooms.has(room.id)) continue;
+      const prev = prevRooms.get(room.id);
+      if (
+        room.lastMessage
+        && room.lastMessage.senderKind === 'bot'
+        && room.lastMessage.createdAt !== prev?.lastMessage?.createdAt
+      ) {
+        maybeNotifyRoom(room.id, room.name, `room:reply:${room.id}:${room.lastMessage.createdAt}`);
       }
     }
   };
@@ -384,6 +528,30 @@ export async function subscribeBotEvents(): Promise<() => void> {
     if (payload.type === 'botChanged') {
       flush();
       changed.add(payload.botId);
+      timer ||= window.setTimeout(() => void refresh(), 40);
+      return;
+    }
+    if (payload.type === 'roomChanged') {
+      flush();
+      changedRooms.add(payload.roomId);
+      timer ||= window.setTimeout(() => void refresh(), 40);
+      return;
+    }
+    if (payload.type === 'delegation_proposed' || payload.type === 'delegation_started' || payload.type === 'delegation_finished') {
+      flush();
+      changed.add(payload.fromBotId);
+      changed.add(payload.toBotId);
+      if (payload.roomId) changedRooms.add(payload.roomId);
+      const state = useBots.getState();
+      const roomObj = payload.roomId ? state.rooms.find((r) => r.id === payload.roomId) : undefined;
+      const roomTarget = roomObj ? { id: roomObj.id, name: roomObj.name } : undefined;
+      if (payload.type === 'delegation_proposed') {
+        const fromName = state.bots.find((b) => b.bot.id === payload.fromBotId)?.bot.name ?? 'Bot';
+        maybeNotifyBot(payload.fromBotId, fromName, 'delegation_confirm', `bot:del:confirm:${payload.delegationId}`, roomTarget);
+      } else if (payload.type === 'delegation_finished' && payload.status === 'done') {
+        const toName = state.bots.find((b) => b.bot.id === payload.toBotId)?.bot.name ?? 'Bot';
+        maybeNotifyBot(payload.fromBotId, toName, 'delegation_finished', `bot:del:done:${payload.delegationId}`, roomTarget);
+      }
       timer ||= window.setTimeout(() => void refresh(), 40);
       return;
     }
@@ -396,9 +564,16 @@ export async function subscribeBotEvents(): Promise<() => void> {
       const state = useBots.getState();
       const found = Object.entries(state.live).find(([, l]) => l.runId === payload.runId);
       if (found) {
-        const [botId] = found;
+        const [botId, live] = found;
         const botName = state.bots.find((b) => b.bot.id === botId)?.bot.name ?? 'Bot';
-        maybeNotifyBot(botId, botName, 'permission', `bot:approval:${payload.approvalId}`);
+        const roomObj = live.roomId ? state.rooms.find((r) => r.id === live.roomId) : undefined;
+        maybeNotifyBot(
+          botId,
+          botName,
+          'permission',
+          `bot:approval:${payload.approvalId}`,
+          roomObj ? { id: roomObj.id, name: roomObj.name } : undefined,
+        );
       }
     }
     queue.push(payload);

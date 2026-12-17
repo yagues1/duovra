@@ -6,6 +6,8 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 const MAX_ATTACHMENT: u64 = 100 * 1024 * 1024;
+const MAX_HANDOFF_BYTES: u64 = 10 * 1024 * 1024;
+const MAX_HANDOFF_FILES: usize = 10;
 const MAX_LISTED: usize = 200;
 const MAX_ARTIFACT_BYTES: usize = 512 * 1024;
 const MAX_TURN_ARTIFACTS: usize = 12;
@@ -223,6 +225,138 @@ pub fn detect_artifacts(work: &Path, before: &HashMap<String, (u64, i64)>, items
     found
 }
 
+/// Slug seguro ASCII para subcarpetas `recibidos/de-<slug>/`.
+pub fn slugify(name: &str) -> String {
+    let mut out = String::new();
+    let mut prev_dash = false;
+    for ch in name.trim().chars() {
+        let mapped = match ch.to_ascii_lowercase() {
+            'á' | 'à' | 'ä' | 'â' => Some('a'),
+            'é' | 'è' | 'ë' | 'ê' => Some('e'),
+            'í' | 'ì' | 'ï' | 'î' => Some('i'),
+            'ó' | 'ò' | 'ö' | 'ô' => Some('o'),
+            'ú' | 'ù' | 'ü' | 'û' => Some('u'),
+            'ñ' => Some('n'),
+            c if c.is_ascii_alphanumeric() => Some(c),
+            _ => None,
+        };
+        if let Some(c) = mapped {
+            out.push(c);
+            prev_dash = false;
+        } else if !out.is_empty() && !prev_dash {
+            out.push('-');
+            prev_dash = true;
+        }
+        if out.len() >= 32 {
+            break;
+        }
+    }
+    let trimmed = out.trim_matches('-');
+    if trimmed.is_empty() { "bot".to_owned() } else { trimmed.to_owned() }
+}
+
+/// Comprueba que una ruta relativa dentro de `base` no contenga traversal, prefijos absolutos ni symlinks en ningún tramo.
+fn verify_relative_no_symlink(base: &Path, relative: &str) -> Result<PathBuf> {
+    let clean = relative.trim().replace('\\', "/");
+    let clean = clean.trim_start_matches("./");
+    if clean.is_empty() || clean.starts_with('/') || clean.contains(':') || clean.contains('\0') {
+        bail!("Ruta de archivo no válida para traspaso: {relative}");
+    }
+    let mut cur = base.to_path_buf();
+    let mut depth = 0usize;
+    for comp in Path::new(clean).components() {
+        match comp {
+            std::path::Component::Normal(part) => {
+                cur.push(part);
+                let meta = std::fs::symlink_metadata(&cur)
+                    .with_context(|| format!("No se encuentra el archivo {clean}"))?;
+                if meta.file_type().is_symlink() {
+                    bail!("No se permiten enlaces simbólicos al pasar archivos entre bots: {clean}");
+                }
+                depth += 1;
+            }
+            _ => bail!("Ruta relativa no válida para traspaso: {relative}"),
+        }
+    }
+    if depth == 0 {
+        bail!("Ruta vacía para traspaso.");
+    }
+    let real_base = std::fs::canonicalize(base)?;
+    let real_target = std::fs::canonicalize(&cur)?;
+    if !real_target.starts_with(&real_base) {
+        bail!("El archivo sale de la carpeta del bot origen: {clean}");
+    }
+    let meta = std::fs::symlink_metadata(&real_target)?;
+    if !meta.is_file() || meta.file_type().is_symlink() {
+        bail!("Solo se pueden pasar archivos normales entre bots: {clean}");
+    }
+    if meta.len() > MAX_HANDOFF_BYTES {
+        bail!("«{clean}» supera el límite de 10 MB para traspasos entre bots.");
+    }
+    Ok(real_target)
+}
+
+/// Copia segura de archivos explícitos desde `bots/<from>/work/` hacia `bots/<to>/work/recibidos/de-<from_slug>/`.
+/// Valida ambas carpetas con `verify_work`, rechaza symlinks y traversal, y nunca abre carpetas compartidas globales.
+#[allow(clippy::too_many_arguments)]
+pub fn handoff_files(
+    data: &Path,
+    from_bot_id: &str,
+    from_work: &Path,
+    from_bot_name: &str,
+    to_bot_id: &str,
+    to_work: &Path,
+    relative_files: &[String],
+) -> Result<Vec<String>> {
+    if relative_files.is_empty() {
+        return Ok(vec![]);
+    }
+    if relative_files.len() > MAX_HANDOFF_FILES {
+        bail!("Demasiados archivos en una sola delegación (máximo {MAX_HANDOFF_FILES}).");
+    }
+    let safe_from = verify_work(data, from_bot_id, from_work)?;
+    let safe_to = verify_work(data, to_bot_id, to_work)?;
+    let slug = slugify(from_bot_name);
+    let inbox = safe_to.join("recibidos");
+    if let Ok(meta) = std::fs::symlink_metadata(&inbox) {
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            bail!("La carpeta recibidos/ del bot receptor no es válida.");
+        }
+    }
+    let dest_dir = inbox.join(format!("de-{slug}"));
+    if let Ok(meta) = std::fs::symlink_metadata(&dest_dir) {
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            bail!("La carpeta de entrega entre bots no es válida.");
+        }
+    }
+    std::fs::create_dir_all(&dest_dir).context("No se pudo preparar la carpeta de entrega del bot receptor")?;
+
+    let mut copied = Vec::with_capacity(relative_files.len());
+    for rel in relative_files {
+        let src = verify_relative_no_symlink(&safe_from, rel)?;
+        let name = src
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| anyhow!("Nombre de archivo no válido: {rel}"))?;
+        let (stem, extension) = name
+            .rsplit_once('.')
+            .filter(|(s, _)| !s.is_empty())
+            .map_or((name, String::new()), |(s, e)| (s, format!(".{e}")));
+        let target = (1..)
+            .map(|n| dest_dir.join(if n == 1 { name.to_owned() } else { format!("{stem} ({n}){extension}") }))
+            .find(|p| !p.exists())
+            .expect("nombre libre");
+        std::fs::copy(&src, &target).with_context(|| format!("No se pudo copiar {name} al bot receptor"))?;
+        let rel_dest = target
+            .strip_prefix(&safe_to)
+            .unwrap_or(&target)
+            .to_string_lossy()
+            .replace('\\', "/");
+        copied.push(rel_dest);
+    }
+    Ok(copied)
+}
+
 /// Lee un artefacto de `work/` de forma segura para el visor integrado.
 pub fn read_artifact(work: &Path, relative: &str) -> Result<Value> {
     let clean_rel = relative.trim().replace('\\', "/");
@@ -300,6 +434,51 @@ mod tests {
         assert!(read["content"].as_str().unwrap().contains("Todo correcto"));
         assert!(read_artifact(&work, "entregas/binario.txt").is_err(), "rechaza binarios");
         assert!(read_artifact(&work, "../../../etc/passwd").is_err(), "bloquea traversal");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn handoff_copia_archivos_seguro_y_bloquea_traversal_y_tamanos() {
+        let data = std::env::temp_dir().join(format!("duovra-handoff-{}", uuid::Uuid::new_v4()));
+        let from_id = uuid::Uuid::new_v4().to_string();
+        let to_id = uuid::Uuid::new_v4().to_string();
+        let from_work = create(&data, &from_id).unwrap();
+        let to_work = create(&data, &to_id).unwrap();
+
+        std::fs::write(from_work.join("entregas/resumen.md"), "# Hola").unwrap();
+        let outside = data.join("secreto.txt");
+        std::fs::write(&outside, "privado").unwrap();
+
+        let copied = handoff_files(&data, &from_id, &from_work, "Lía QA", &to_id, &to_work, &["entregas/resumen.md".into()]).unwrap();
+        assert_eq!(copied, vec!["recibidos/de-lia-qa/resumen.md"]);
+        assert_eq!(std::fs::read_to_string(to_work.join(&copied[0])).unwrap(), "# Hola");
+
+        // Bloquea path traversal y rutas absolutas.
+        assert!(handoff_files(&data, &from_id, &from_work, "Lía", &to_id, &to_work, &["../../../secreto.txt".into()]).is_err());
+        assert!(handoff_files(&data, &from_id, &from_work, "Lía", &to_id, &to_work, &[outside.to_string_lossy().into_owned()]).is_err());
+
+        // Bloquea si work no corresponde al bot real.
+        assert!(handoff_files(&data, &from_id, &data, "Lía", &to_id, &to_work, &["secreto.txt".into()]).is_err());
+
+        // Bloquea enlaces simbólicos (si el SO permite crear symlinks en este entorno).
+        #[cfg(windows)]
+        let link_res = std::os::windows::fs::symlink_file(&outside, from_work.join("entregas/enlace.txt"));
+        #[cfg(unix)]
+        let link_res = std::os::unix::fs::symlink(&outside, from_work.join("entregas/enlace.txt"));
+        if link_res.is_ok() {
+            assert!(
+                handoff_files(&data, &from_id, &from_work, "Lía", &to_id, &to_work, &["entregas/enlace.txt".into()]).is_err(),
+                "debe rechazar enlaces simbólicos al pasar archivos entre bots"
+            );
+        }
+
+        // Bloquea archivo mayor de 10 MB.
+        let big = from_work.join("entregas/grande.bin");
+        let f = std::fs::File::create(&big).unwrap();
+        f.set_len(MAX_HANDOFF_BYTES + 1).unwrap();
+        drop(f);
+        assert!(handoff_files(&data, &from_id, &from_work, "Lía", &to_id, &to_work, &["entregas/grande.bin".into()]).is_err());
+
         let _ = std::fs::remove_dir_all(&data);
     }
 }

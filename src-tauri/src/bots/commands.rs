@@ -6,9 +6,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::{AppHandle, State};
 
-use super::{home, policy, scheduler, supervisor};
+use super::{home, policy, rooms, scheduler, supervisor};
 use crate::agents::{redact_secrets, Studio};
-use crate::db::bots::{Bot, BotFolder, BotInput, BotRoutine, BotRoutineInput};
+use crate::db::bots::{Bot, BotDelegation, BotFolder, BotInput, BotRoom, BotRoomMessage, BotRoutine, BotRoutineInput};
 use crate::db::memory::{Memory, MemoryInput};
 use crate::grants::PathGrants;
 use crate::notify::BOTS_SETTING as BOTS_NOTIFY_SETTING;
@@ -75,6 +75,9 @@ pub(super) fn validate(studio: &Studio, mut input: BotInput, allowed: impl Fn(&s
     if ranges.iter().any(|(value, min, max)| value < min || value > max) || !matches!(input.fallback_mode.as_str(), "off" | "ask" | "auto") {
         bail!("Alguno de los límites no es válido.");
     }
+    if !matches!(input.capabilities.delegation_mode.as_str(), "confirm" | "auto") {
+        input.capabilities.delegation_mode = "confirm".to_owned();
+    }
     if input.folders.len() > 8 {
         bail!("Un bot admite hasta 8 carpetas.");
     }
@@ -112,8 +115,10 @@ fn summary(studio: &Studio, bot: &Bot) -> Result<Value> {
 pub fn bots_list(studio: S<'_>) -> Res<Value> {
     (|| {
         let bots = studio.db.list_bots()?.iter().map(|b| summary(&studio, b)).collect::<Result<Vec<_>>>()?;
+        let rooms = studio.db.list_bot_rooms()?;
         Ok(json!({
             "bots": bots,
+            "rooms": rooms,
             "maxConcurrent": supervisor::max_concurrent(&studio),
             "globalPaused": supervisor::global_paused(&studio),
             "notificationsEnabled": studio.setting_bool(BOTS_NOTIFY_SETTING, true),
@@ -189,10 +194,15 @@ pub(super) fn thread(studio: &Studio, bot_id: &str, before: Option<i64>) -> Resu
     let conversation = bot.conversation_id.clone().unwrap_or_default();
     let messages = db.bot_messages(&conversation, before, PAGE)?;
     let since = messages.first().map_or(i64::MAX, |m| m.created_at - 60_000);
-    let live = studio.bots.run_of(studio, &bot).and_then(|id| studio.run(&id)).map(|run| {
-        let approvals = studio.bots.live.lock().get(&run.id).map(|l| l.approvals.clone()).unwrap_or_default();
-        json!({ "runId": run.id, "messageId": run.message_id, "items": run.live_items(), "approvals": approvals })
-    });
+    let live = bot
+        .conversation_id
+        .as_deref()
+        .and_then(|cid| studio.run_in(cid))
+        .and_then(|id| studio.run(&id))
+        .map(|run| {
+            let approvals = studio.bots.live.lock().get(&run.id).map(|l| l.approvals.clone()).unwrap_or_default();
+            json!({ "runId": run.id, "messageId": run.message_id, "items": run.live_items(), "approvals": approvals })
+        });
     Ok(json!({
         "summary": summary(studio, &bot)?,
         "hasMore": messages.len() as i64 == PAGE,
@@ -206,6 +216,7 @@ pub(super) fn thread(studio: &Studio, bot_id: &str, before: Option<i64>) -> Resu
         "proposals": db.list_bot_routine_proposals(bot_id)?,
         "artifacts": db.list_bot_turn_artifacts(bot_id)?,
         "soulUpdates": db.list_bot_soul_updates(bot_id)?,
+        "delegations": db.list_bot_delegations(bot_id)?,
     }))
 }
 
@@ -530,5 +541,142 @@ pub async fn bot_artifact_read(studio: S<'_>, bot_id: String, path: String) -> R
     })
     .await
     .map_err(|err| err.to_string())?
+    .map_err(e)
+}
+
+// ---------- Delegaciones y Salas Multi-Bot (Bloque 3) ----------
+
+#[tauri::command]
+pub fn bot_delegation_confirm(studio: S<'_>, delegation_id: String) -> Res<BotDelegation> {
+    supervisor::confirm_delegation(&studio, &delegation_id).map_err(e)
+}
+
+#[tauri::command]
+pub fn bot_delegation_cancel(studio: S<'_>, delegation_id: String) -> Res<BotDelegation> {
+    supervisor::cancel_delegation(&studio, &delegation_id).map_err(e)
+}
+
+#[tauri::command]
+pub fn bot_send_mention(
+    studio: S<'_>,
+    grants: State<'_, crate::grants::Attachments>,
+    from_bot_id: String,
+    to_bot_id: String,
+    text: String,
+    attachments: Vec<String>,
+) -> Res<BotDelegation> {
+    (|| {
+        if attachments.iter().any(|p| !grants.0.contains(p.as_ref())) {
+            bail!("Vuelve a adjuntar los archivos.");
+        }
+        supervisor::send_mention_delegation(&studio, &from_bot_id, &to_bot_id, &text, &attachments)
+    })()
+    .map_err(e)
+}
+
+#[tauri::command]
+pub fn bot_rooms_list(studio: S<'_>) -> Res<Vec<BotRoom>> {
+    studio.db.list_bot_rooms().map_err(e)
+}
+
+#[tauri::command]
+pub fn bot_room_create(studio: S<'_>, name: String, member_ids: Vec<String>) -> Res<BotRoom> {
+    (|| {
+        let (clean_name, unique) = rooms::validate_room(&studio, &name, &member_ids)?;
+        let room = studio.db.create_bot_room(&clean_name, &unique)?;
+        studio.bots.room_changed(&studio, &room.id);
+        Ok(room)
+    })()
+    .map_err(e)
+}
+
+#[tauri::command]
+pub fn bot_room_update(studio: S<'_>, room_id: String, name: String, member_ids: Vec<String>) -> Res<BotRoom> {
+    (|| {
+        let (clean_name, unique) = rooms::validate_room(&studio, &name, &member_ids)?;
+        let room = studio.db.update_bot_room(&room_id, &clean_name, &unique)?;
+        studio.bots.room_changed(&studio, &room.id);
+        Ok(room)
+    })()
+    .map_err(e)
+}
+
+#[tauri::command]
+pub fn bot_room_delete(studio: S<'_>, room_id: String) -> Res<()> {
+    (|| {
+        let _gate = studio.bots.gate.lock();
+        let room = studio.db.get_bot_room(&room_id)?;
+        for bot_id in &room.member_ids {
+            if let Ok(bot) = studio.db.get_bot(bot_id) {
+                if let Ok(convs) = studio.db.bot_room_conversation_ids(&bot.id) {
+                    for cid in convs {
+                        if studio.db.room_of_conversation(&cid).ok().flatten().as_deref() == Some(room_id.as_str())
+                            && studio.run_in(&cid).is_some()
+                        {
+                            bail!("Detén los bots activos en esta sala antes de eliminarla.");
+                        }
+                    }
+                }
+            }
+        }
+        studio.bots.room_queues.lock().remove(&room_id);
+        studio.db.delete_bot_room(&room_id)?;
+        studio.bots.room_changed(&studio, &room_id);
+        Ok(())
+    })()
+    .map_err(e)
+}
+
+#[tauri::command]
+pub fn bot_room_thread(studio: S<'_>, room_id: String) -> Res<Value> {
+    room_thread(&studio, &room_id).map_err(e)
+}
+
+pub(super) fn room_thread(studio: &Studio, room_id: &str) -> Result<Value> {
+    let db = &studio.db;
+    let room = db.get_bot_room(room_id)?;
+    let messages = db.list_bot_room_messages(room_id, 120)?;
+    let delegations = db.list_room_delegations(room_id)?;
+    let mut live_by_bot = serde_json::Map::new();
+    for bot_id in &room.member_ids {
+        if let Ok(convs) = db.bot_room_conversation_ids(bot_id) {
+            for cid in convs {
+                if db.room_of_conversation(&cid).ok().flatten().as_deref() == Some(room_id) {
+                    if let Some(run_id) = studio.run_in(&cid) {
+                        if let Some(run) = studio.run(&run_id) {
+                            let approvals = studio.bots.live.lock().get(&run.id).map(|l| l.approvals.clone()).unwrap_or_default();
+                            live_by_bot.insert(
+                                bot_id.clone(),
+                                json!({ "runId": run.id, "messageId": run.message_id, "roomId": room_id, "items": run.live_items(), "approvals": approvals }),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(json!({
+        "room": room,
+        "messages": messages,
+        "delegations": delegations,
+        "live": live_by_bot,
+    }))
+}
+
+#[tauri::command]
+pub fn bot_room_send(
+    studio: S<'_>,
+    grants: State<'_, crate::grants::Attachments>,
+    room_id: String,
+    text: String,
+    attachments: Vec<String>,
+    recipient_bot_id: Option<String>,
+) -> Res<BotRoomMessage> {
+    (|| {
+        if attachments.iter().any(|p| !grants.0.contains(p.as_ref())) {
+            bail!("Vuelve a adjuntar los archivos.");
+        }
+        rooms::send_message(&studio, &room_id, &text, &attachments, recipient_bot_id.as_deref())
+    })()
     .map_err(e)
 }

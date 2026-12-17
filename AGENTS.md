@@ -19,7 +19,7 @@ Nombre: **Duovra**. Proyecto open source con licencia MIT en `yagues1/duovra`; r
 - Completa cada release estable sincronizando y verificando la web oficial en ES/EN. Sigue [el procedimiento de publicación y sincronización](docs/RELEASE-WEB-SYNC.md).
 - No inventes resultados de pruebas, compatibilidad ni rendimiento: informa solo de lo que has ejecutado y verificado.
 - No copies credenciales, tokens ni archivos `.env` de otros proyectos.
-- No introduzcas servicios, servidores ni MCP de coordinación entre Claude y Codex: está descartado. Duo Mode (1.0.13–1.0.19) se retiró en 1.0.20; `docs/duo-mode-1.0.13.md` queda como registro histórico.
+- No introduzcas servicios, servidores ni MCP de coordinación entre Claude y Codex: está descartado. Duo Mode (1.0.13–1.0.19) se retiró en 1.0.20; `docs/duo-mode-1.0.13.md` queda como registro histórico. **Excepción acotada (Bots — Bloque 3):** se permite la delegación y mensajería entre bots **exclusivamente en proceso dentro del supervisor Rust y SQLite de Duovra**, sin servidores MCP ni servicios externos y reutilizando el protocolo interno `duovra-bot`.
 - Documentación y comunicación en español; términos técnicos e identificadores en su forma original.
 
 ## Pruebas con proveedores reales (política permanente)

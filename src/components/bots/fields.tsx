@@ -1,6 +1,6 @@
 import { Minus, Plus } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import type { BotCapabilities, BotInput, BotLimits, BotModel, PermissionLevel } from '../../lib/bots/api';
+import type { BotCapabilities, BotInput, BotLimits, BotModel, DelegationMode, PermissionLevel } from '../../lib/bots/api';
 import { BOT_AGENTS, DEFAULT_CAPABILITIES } from '../../lib/bots/api';
 import { isolationLines, LEVELS, levelName } from '../../lib/bots/present';
 import { AGENT_NAME, effortLabel } from '../../lib/format';
@@ -134,7 +134,7 @@ export function CapabilitiesField({
   const claudeAutonomous = agents[0] === 'claude' && level === 'autonomous';
   const codexPrimary = agents[0] === 'codex';
   const items: Array<{
-    key: keyof BotCapabilities;
+    key: 'files' | 'git' | 'commands' | 'autoMemory' | 'canDelegate';
     label: string;
     hint?: string;
   }> = [
@@ -162,7 +162,13 @@ export function CapabilitiesField({
       label: tr('Actualizar su memoria y SOUL automáticamente'),
       hint: tr('Permite que el bot guarde preferencias aprendidas y ajuste su SOUL al conversar.'),
     },
+    {
+      key: 'canDelegate',
+      label: tr('Delegar tareas a otros bots'),
+      hint: tr('Permite proponer o pasar subtareas a otros bots del equipo respetando sus permisos y límites.'),
+    },
   ];
+  const delegationMode: DelegationMode = value.delegationMode === 'auto' ? 'auto' : 'confirm';
 
   return (
     <div className="bot-field">
@@ -192,6 +198,22 @@ export function CapabilitiesField({
           );
         })}
       </ul>
+      {value.canDelegate && (
+        <div className="bot-delegation-mode">
+          <span className="bot-label">{tr('Modo de delegación')}</span>
+          <Segmented
+            id="bot-delegation-mode"
+            label={tr('Modo de delegación')}
+            className="bot-segmented"
+            value={delegationMode}
+            onChange={(next) => onChange({ ...value, delegationMode: next })}
+            options={[
+              { value: 'confirm', label: tr('Pedir confirmación (1 clic)') },
+              { value: 'auto', label: tr('Delegación automática') },
+            ]}
+          />
+        </div>
+      )}
     </div>
   );
 }

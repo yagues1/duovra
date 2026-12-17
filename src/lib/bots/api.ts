@@ -14,13 +14,23 @@ export type FallbackMode = 'off' | 'ask' | 'auto';
 export interface BotModel { agent: BotAgent; model: string; effort: string | null; accountId?: string | null }
 export interface BotFolder { path: string; access: 'read' | 'write' }
 export interface BotLimits { maxTurnsPerTask: number; maxTurnsPerDay: number; maxTaskMinutes: number; quotaStopPercent: number }
+export type DelegationMode = 'confirm' | 'auto';
 export interface BotCapabilities {
   files: boolean;
   git: boolean;
   commands: boolean;
   autoMemory: boolean;
+  canDelegate: boolean;
+  delegationMode: DelegationMode;
 }
-export const DEFAULT_CAPABILITIES: BotCapabilities = { files: true, git: true, commands: true, autoMemory: true };
+export const DEFAULT_CAPABILITIES: BotCapabilities = {
+  files: true,
+  git: true,
+  commands: true,
+  autoMemory: true,
+  canDelegate: false,
+  delegationMode: 'confirm',
+};
 
 /** Lo que edita el usuario. */
 export interface BotInput {
@@ -137,11 +147,76 @@ export interface BotSoulUpdate {
   nextInstructions: string;
   createdAt: number;
 }
+export interface BotDelegationArtifact {
+  path: string;
+  size: number;
+  modifiedAt: number;
+}
+export type DelegationStatus = 'pending_confirm' | 'running' | 'done' | 'failed' | 'cancelled' | 'rejected';
+export interface BotDelegation {
+  id: string;
+  fromBotId: string;
+  toBotId: string;
+  parentTaskId: string;
+  childTaskId: string | null;
+  roomId: string | null;
+  depth: number;
+  brief: string;
+  attachments: string[];
+  copiedFiles: string[];
+  returnToMe: boolean;
+  sourceMessageId: string | null;
+  originChain: string[];
+  status: DelegationStatus;
+  resultSummary: string | null;
+  resultArtifacts: BotDelegationArtifact[];
+  createdAt: number;
+  finishedAt: number | null;
+}
+export interface BotRoomArtifact {
+  botId: string;
+  path: string;
+  size: number;
+  modifiedAt: number;
+}
+export interface BotRoomMessage {
+  id: string;
+  roomId: string;
+  senderKind: 'user' | 'bot' | 'system';
+  botId: string | null;
+  taskId: string | null;
+  content: string;
+  mentions: string[];
+  artifacts: BotRoomArtifact[];
+  createdAt: number;
+}
+export interface BotRoomMessageSummary {
+  senderKind: 'user' | 'bot' | 'system';
+  botId: string | null;
+  content: string;
+  createdAt: number;
+}
+export interface BotRoom {
+  id: string;
+  name: string;
+  memberIds: string[];
+  createdAt: number;
+  updatedAt: number;
+  lastMessage: BotRoomMessageSummary | null;
+}
+export interface BotRoomThread {
+  room: BotRoom;
+  messages: BotRoomMessage[];
+  delegations: BotDelegation[];
+  live: Record<string, BotLive>;
+}
 export interface BotNativeNotice {
-  kind: 'finished' | 'scheduled_finished' | 'permission' | 'question' | 'attention';
+  kind: 'finished' | 'scheduled_finished' | 'permission' | 'question' | 'attention' | 'delegation_confirm' | 'delegation_finished' | 'room_reply';
   key: string;
   botId: string;
   botName: string;
+  roomId?: string;
+  roomName?: string;
   locale?: 'es' | 'en';
 }
 export interface BotRun {
@@ -159,7 +234,7 @@ export interface BotRun {
   finishedAt: number | null;
 }
 export interface BotSummary { bot: Bot; task: BotTask | null; last: BotTask | null; queued: number; activeTurn?: number; turnsToday: number; workDir: string }
-export interface BotLive { runId: string; messageId: string; items: TimelineItem[]; approvals: Record<string, ApprovalInfo> }
+export interface BotLive { runId: string; messageId: string; roomId?: string | null; items: TimelineItem[]; approvals: Record<string, ApprovalInfo> }
 export interface BotThread {
   summary: BotSummary;
   hasMore: boolean;
@@ -173,12 +248,13 @@ export interface BotThread {
   proposals?: BotRoutineProposal[];
   artifacts?: BotTurnArtifact[];
   soulUpdates?: BotSoulUpdate[];
+  delegations?: BotDelegation[];
 }
 export interface BotFile { path: string; size: number; modifiedAt: number }
 export interface BotQuota { agent: BotAgent; model: string; usedPercent: number | null; resetsAt: number | null }
 
 export const botsApi = {
-  list: () => invoke<{ bots: BotSummary[]; maxConcurrent: number; globalPaused?: boolean; notificationsEnabled?: boolean }>('bots_list'),
+  list: () => invoke<{ bots: BotSummary[]; rooms?: BotRoom[]; maxConcurrent: number; globalPaused?: boolean; notificationsEnabled?: boolean }>('bots_list'),
   create: (input: BotInput) => invoke<string>('bot_create', { input }),
   update: (botId: string, input: BotInput) => invoke<void>('bot_update', { botId, input }),
   remove: (botId: string, removeFiles: boolean) => invoke<void>('bot_delete', { botId, removeFiles }),
@@ -210,4 +286,15 @@ export const botsApi = {
   acceptProposal: (proposalId: string, overrides?: BotRoutineInput | null) => invoke<BotRoutine>('bot_routine_proposal_accept', { proposalId, overrides: overrides ?? null }),
   dismissProposal: (proposalId: string) => invoke<void>('bot_routine_proposal_dismiss', { proposalId }),
   notifyNative: (notice: BotNativeNotice) => invoke<boolean>('notify_bot_native', { notice }),
+  confirmDelegation: (delegationId: string) => invoke<BotDelegation>('bot_delegation_confirm', { delegationId }),
+  cancelDelegation: (delegationId: string) => invoke<BotDelegation>('bot_delegation_cancel', { delegationId }),
+  sendMention: (fromBotId: string, toBotId: string, text: string, attachments: string[]) =>
+    invoke<BotDelegation>('bot_send_mention', { fromBotId, toBotId, text, attachments }),
+  roomsList: () => invoke<BotRoom[]>('bot_rooms_list'),
+  createRoom: (name: string, memberIds: string[]) => invoke<BotRoom>('bot_room_create', { name, memberIds }),
+  updateRoom: (roomId: string, name: string, memberIds: string[]) => invoke<BotRoom>('bot_room_update', { roomId, name, memberIds }),
+  deleteRoom: (roomId: string) => invoke<void>('bot_room_delete', { roomId }),
+  roomThread: (roomId: string) => invoke<BotRoomThread>('bot_room_thread', { roomId }),
+  sendRoomMessage: (roomId: string, text: string, attachments: string[], recipientBotId?: string | null) =>
+    invoke<BotRoomMessage>('bot_room_send', { roomId, text, attachments, recipientBotId: recipientBotId ?? null }),
 };

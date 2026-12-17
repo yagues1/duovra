@@ -250,9 +250,9 @@ impl Db {
               'outputTokens',SUM(r.output),'outputCount',COUNT(r.output),
               'reportedUsd',SUM(r.cost_reported),'reportedCount',COUNT(r.cost_reported),
               'estimatedUsd',SUM(r.cost_estimated),'estimatedCount',COUNT(r.cost_estimated)
-            ) FROM run_insights r JOIN messages m ON m.id=r.message_id
+            ) FROM run_insights r JOIN messages m ON m.id=r.message_id JOIN conversations c ON c.id=r.conversation_id
             WHERE r.duplicate=0 AND r.started_at>=?1
-              AND NOT EXISTS(SELECT 1 FROM bots b WHERE b.conversation_id=r.conversation_id)
+              AND NOT EXISTS(SELECT 1 FROM bots b WHERE b.project_id=c.project_id)
             GROUP BY (r.started_at+?3)/?2, m.agent
             ORDER BY (r.started_at+?3)/?2, m.agent",
         )?;

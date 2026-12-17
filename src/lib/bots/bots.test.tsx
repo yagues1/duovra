@@ -3,13 +3,17 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { setLocale } from '../../i18n';
 import { ArtifactPreviewBody, parseDelimitedTable } from '../../components/bots/ArtifactViewer';
 import { BotInspector } from '../../components/bots/BotInspector';
+import { BotRoomInspector } from '../../components/bots/BotRoomInspector';
+import { BotRoomThread } from '../../components/bots/BotRoomThread';
 import { welcomeGreeting } from '../../components/bots/BotThread';
 import { Buddy, type BuddyMood } from '../../components/bots/Buddy';
+import { DelegationCard } from '../../components/bots/DelegationCard';
 import { CapabilitiesField, formatModelName, PermissionField } from '../../components/bots/fields';
+import { filterMentionOptions, MentionAutocomplete } from '../../components/bots/MentionAutocomplete';
 import { WorkCard } from '../../components/bots/WorkCard';
 import { botsNeedingYou, useBots } from '../../state/bots';
 import { useStore } from '../../state/store';
-import { DEFAULT_CAPABILITIES, type Bot, type BotLive, type BotRoutine, type BotRoutineProposal, type BotRun, type BotSummary, type BotTask, type BotThread } from './api';
+import { DEFAULT_CAPABILITIES, type Bot, type BotDelegation, type BotLive, type BotRoom, type BotRoomThread as BotRoomThreadData, type BotRoutine, type BotRoutineProposal, type BotRun, type BotSummary, type BotTask, type BotThread } from './api';
 import { BUDDY_COLORS, BUDDY_DETAILS, BUDDY_SHAPES, buddyShape, randomAvatar, type Avatar } from './buddy';
 import {
   botLine,
@@ -17,6 +21,8 @@ import {
   botMood,
   canContinue,
   changedFiles,
+  extractMentionedBots,
+  findMentionQuery,
   headerStatusLine,
   humanError,
   inspectorStatus,
@@ -25,6 +31,7 @@ import {
   nextRunLabel,
   routineScheduleLabel,
   shouldNotifyBot,
+  shouldNotifyRoom,
   taskLine,
   teamSubtitle,
   threadEntries,
@@ -85,15 +92,20 @@ afterEach(() => {
     loaded: false,
     error: null,
     bots: [],
+    rooms: [],
     maxConcurrent: 2,
     globalPaused: false,
     notificationsEnabled: true,
     selected: null,
+    selectedRoom: null,
     thread: null,
+    roomThread: null,
     live: {},
     sending: {},
+    roomSending: {},
     lastAckAt: {},
     drafts: {},
+    roomDrafts: {},
   });
 });
 
@@ -578,5 +590,115 @@ describe('componentes de Bots', () => {
     expect(shouldNotifyBot({ notificationsEnabled: true, view: 'chat', selectedBotId: 'bot-1', botId: 'bot-1', documentHidden: false, windowFocused: true })).toBe(true);
     expect(shouldNotifyBot({ notificationsEnabled: true, view: 'bots', selectedBotId: 'bot-1', botId: 'bot-1', documentHidden: true, windowFocused: false })).toBe(true);
     expect(shouldNotifyBot({ notificationsEnabled: false, view: 'chat', selectedBotId: null, botId: 'bot-1', documentHidden: true, windowFocused: false })).toBe(false);
+  });
+
+  it('Bloque 3: autocompletado @, tarjeta de delegación, vista de sala y 5.ª capacidad canDelegate', () => {
+    const lia = makeBot({ id: 'bot-1', name: 'Lía', role: 'Investigación', capabilities: { ...DEFAULT_CAPABILITIES, canDelegate: true, delegationMode: 'confirm' } });
+    const nilo = makeBot({ id: 'bot-2', name: 'Nilo', role: 'Documentación', avatar: { v: 1, shape: 'pebble', color: 'coral', detail: 'none' } });
+    const bots = [lia, nilo];
+
+    // 1) Autocompletado @ (en salas incluye @todos, en 1-a-1 solo bots).
+    expect(findMentionQuery('Hola @ni', 8)).toEqual({ start: 5, end: 8, query: 'ni' });
+    expect(findMentionQuery('correo@dominio.com', 18)).toBeNull();
+    const roomOpts = filterMentionOptions(bots, '', true);
+    expect(roomOpts.map((o) => o.id)).toEqual(['todos', 'bot-1', 'bot-2']);
+    const mentionHtml = renderToStaticMarkup(
+      <MentionAutocomplete options={roomOpts} activeIndex={0} onHover={() => undefined} onSelect={() => undefined} />,
+    );
+    expect(mentionHtml).toContain('@todos');
+    expect(mentionHtml).toContain('Lía');
+    expect(mentionHtml).toContain('Nilo');
+    expect(mentionHtml).toContain('<clipPath');
+
+    expect(extractMentionedBots('@Nilo y luego @Lia', bots).bots.map((b) => b.id)).toEqual(['bot-2', 'bot-1']);
+    expect(extractMentionedBots('@todos revisad', bots).all).toBe(true);
+
+    // 2) Tarjeta de delegación: confirmación en 1 clic y completada con artefacto + salto rápido.
+    const pendingDel: BotDelegation = {
+      id: 'del-1', fromBotId: lia.id, toBotId: nilo.id, parentTaskId: 't1', childTaskId: null, roomId: null,
+      depth: 1, brief: 'Redacta la guía final', attachments: ['entregas/datos.md'], copiedFiles: [],
+      returnToMe: true, sourceMessageId: null, originChain: [lia.id, nilo.id], status: 'pending_confirm',
+      resultSummary: null, resultArtifacts: [], createdAt: 1000, finishedAt: null,
+    };
+    const pendingHtml = renderToStaticMarkup(<DelegationCard delegation={pendingDel} bots={bots} />);
+    expect(pendingHtml).toContain('Lía propone pasárselo a Nilo');
+    expect(pendingHtml).toContain('Redacta la guía final');
+    expect(pendingHtml).toContain('entregas/datos.md');
+    expect(pendingHtml).toContain('Confirmar');
+    expect(pendingHtml).toContain('Cancelar');
+
+    const doneDel: BotDelegation = {
+      ...pendingDel,
+      id: 'del-2',
+      status: 'done',
+      resultSummary: 'Guía lista en entregas/guia.md',
+      resultArtifacts: [{ path: 'entregas/guia.md', size: 1200, modifiedAt: 2000 }],
+      finishedAt: 2000,
+    };
+    const doneHtml = renderToStaticMarkup(
+      <DelegationCard delegation={doneDel} bots={bots} onJumpToBot={() => undefined} onOpenArtifact={() => undefined} />,
+    );
+    expect(doneHtml).toContain('Completado');
+    expect(doneHtml).toContain('guia.md');
+    expect(doneHtml).toContain('Ver en Nilo');
+
+    // 3) Vista de sala + ficha de sala + selector explícito «Para: @Bot».
+    const room: BotRoom = {
+      id: 'room-1', name: 'Equipo de producto', memberIds: [lia.id, nilo.id],
+      createdAt: 1000, updatedAt: 2000,
+      lastMessage: { senderKind: 'bot', botId: nilo.id, content: 'Resumen listo', createdAt: 2000 },
+    };
+    const roomThread: BotRoomThreadData = {
+      room,
+      messages: [
+        { id: 'rm1', roomId: room.id, senderKind: 'user', botId: null, taskId: null, content: '@Nilo resume esto', mentions: [nilo.id], artifacts: [], createdAt: 1500 },
+        { id: 'rm2', roomId: room.id, senderKind: 'bot', botId: nilo.id, taskId: 't-nilo', content: 'Resumen listo', mentions: [], artifacts: [{ botId: nilo.id, path: 'entregas/resumen.md', size: 512, modifiedAt: 2000 }], createdAt: 2000 },
+      ],
+      delegations: [{ ...doneDel, roomId: room.id, parentTaskId: 't-nilo' }],
+      live: {},
+    };
+    const roomHtml = renderToStaticMarkup(
+      <BotRoomThread
+        room={room}
+        roomThread={roomThread}
+        allBots={bots}
+        liveMap={{}}
+        inspector={false}
+        onInspector={() => undefined}
+        onJumpToBot={() => undefined}
+        onOpenArtifact={() => undefined}
+        onBack={() => undefined}
+      />,
+    );
+    expect(roomHtml).toContain('Equipo de producto');
+    expect(roomHtml).toContain('Para: @Nilo');
+    expect(roomHtml).toContain('resumen.md');
+    expect(roomHtml).toContain('room-avatar-stack');
+
+    const roomInspectorHtml = renderToStaticMarkup(
+      <BotRoomInspector
+        room={room}
+        roomThread={roomThread}
+        allBots={bots}
+        onJumpToBot={() => undefined}
+        onOpenArtifact={() => undefined}
+        onDeleted={() => undefined}
+        onClose={() => undefined}
+      />,
+    );
+    expect(roomInspectorHtml).toContain('Miembros (2/5)');
+    expect(roomInspectorHtml).toContain('Eliminar sala');
+
+    // 4) 5.ª capacidad canDelegate + modo de delegación + notificaciones de sala.
+    const capsHtml = renderToStaticMarkup(
+      <CapabilitiesField value={{ ...DEFAULT_CAPABILITIES, canDelegate: true, delegationMode: 'confirm' }} level="workspace" agents={['claude']} onChange={() => undefined} />,
+    );
+    expect(capsHtml).toContain('Delegar tareas a otros bots');
+    expect(capsHtml).toContain('Pedir confirmación (1 clic)');
+    expect(capsHtml).toContain('Delegación automática');
+
+    expect(shouldNotifyRoom({ notificationsEnabled: true, view: 'bots', selectedRoomId: 'room-1', roomId: 'room-1', documentHidden: false, windowFocused: true })).toBe(false);
+    expect(shouldNotifyRoom({ notificationsEnabled: true, view: 'bots', selectedRoomId: null, roomId: 'room-1', documentHidden: false, windowFocused: true })).toBe(true);
+    expect(shouldNotifyRoom({ notificationsEnabled: true, view: 'bots', selectedRoomId: 'room-1', roomId: 'room-1', documentHidden: true, windowFocused: false })).toBe(true);
   });
 });

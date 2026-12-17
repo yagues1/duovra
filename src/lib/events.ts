@@ -74,9 +74,14 @@ export async function subscribeRunEvents(): Promise<() => void> {
   };
 }
 
-/** Un tap en un aviso del sistema abre su conversación o enfoca el bot concreto; el backend ya trae la ventana al frente. */
+/** Un tap en un aviso del sistema abre su conversación, sala o enfoca el bot concreto; el backend ya trae la ventana al frente. */
 export async function subscribeNotificationOpen(): Promise<() => void> {
-  return listen<{ conversationId?: string; botId?: string }>('notification-open', ({ payload }) => {
+  return listen<{ conversationId?: string; botId?: string; roomId?: string }>('notification-open', ({ payload }) => {
+    if (payload.roomId) {
+      useStore.getState().setView('bots');
+      useBots.getState().selectRoom(payload.roomId);
+      return;
+    }
     if (payload.botId) {
       useStore.getState().setView('bots');
       useBots.getState().select(payload.botId);

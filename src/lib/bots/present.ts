@@ -6,7 +6,7 @@ import { AGENT_NAME, basename, fmtTime } from '../format';
 import { operationKind } from '../turnActivity';
 import type { TimelineItem } from '../types';
 import type { BuddyMood } from '../../components/bots/Buddy';
-import type { BotAgent, BotLimits, BotLive, BotRoutine, BotRun, BotSummary, BotTask, BotThread, PermissionLevel, RoutineKind } from './api';
+import type { Bot, BotAgent, BotLimits, BotLive, BotRoutine, BotRun, BotSummary, BotTask, BotThread, PermissionLevel, RoutineKind } from './api';
 
 const FENCE = '```duovra-bot';
 
@@ -289,6 +289,68 @@ export function shouldNotifyBot(ctx: {
   return ctx.view !== 'bots' || ctx.selectedBotId !== ctx.botId;
 }
 
+/** Decide si debe emitirse notificación nativa para un evento de sala. */
+export function shouldNotifyRoom(ctx: {
+  notificationsEnabled: boolean;
+  view: string;
+  selectedRoomId: string | null;
+  roomId: string;
+  documentHidden: boolean;
+  windowFocused: boolean;
+}): boolean {
+  if (!ctx.notificationsEnabled) return false;
+  if (ctx.documentHidden || !ctx.windowFocused) return true;
+  return ctx.view !== 'bots' || ctx.selectedRoomId !== ctx.roomId;
+}
+
+export function foldText(s: string): string {
+  return s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+}
+
+/** Detecta si el cursor está escribiendo una mención `@consulta` para mostrar el autocompletado ligero. */
+export function findMentionQuery(text: string, cursor: number): { start: number; end: number; query: string } | null {
+  const safeCursor = Math.max(0, Math.min(cursor, text.length));
+  const before = text.slice(0, safeCursor);
+  const match = /(^|[\s([{"'])@([^\s@]{0,32})$/.exec(before);
+  if (!match) return null;
+  const query = match[2];
+  const start = safeCursor - query.length - 1;
+  return { start, end: safeCursor, query };
+}
+
+/** Extrae qué bots (y si `@todos`) se mencionan en un texto, en orden de aparición. */
+export function extractMentionedBots(text: string, bots: readonly Bot[]): { all: boolean; bots: Bot[] } {
+  const folded = foldText(text);
+  const all = /(^|[^a-z0-9_-])@(todos|all)(?=$|[^a-z0-9_-])/.test(folded);
+  if (all) return { all: true, bots: bots.filter((b) => b.state === 'active') };
+
+  const ordered = bots
+    .map((bot) => ({ bot, name: foldText(bot.name.trim()) }))
+    .filter((x) => x.name.length > 0)
+    .sort((a, b) => b.name.length - a.name.length);
+
+  const found: Bot[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; i < folded.length; i++) {
+    if (folded[i] !== '@') continue;
+    if (i > 0 && /[a-z0-9_-]/.test(folded[i - 1])) continue;
+    const after = folded.slice(i + 1);
+    for (const item of ordered) {
+      if (after.startsWith(item.name)) {
+        const nextCh = after[item.name.length];
+        if (!nextCh || !/[a-z0-9_-]/.test(nextCh)) {
+          if (!seen.has(item.bot.id)) {
+            seen.add(item.bot.id);
+            found.push(item.bot);
+          }
+          break;
+        }
+      }
+    }
+  }
+  return { all: false, bots: found };
+}
+
 const PREVIEWABLE_EXTS = new Set([
   'md', 'markdown', 'mdx', 'txt', 'log', 'json', 'jsonl', 'csv', 'tsv', 'html', 'htm',
   'js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx', 'py', 'rs', 'go', 'java', 'kt', 'cs', 'c', 'cpp', 'h', 'hpp',
@@ -375,7 +437,7 @@ export function threadEntries(thread: BotThread): ThreadEntry[] {
     if (run) end.set(run.taskId, out.length);
   });
   const cards = thread.tasks
-    .filter((task) => task.state !== 'queued' && (end.has(task.id) || ['running', 'waiting', 'review'].includes(task.state)))
+    .filter((task) => task.state !== 'queued' && !task.source?.startsWith('room:') && (end.has(task.id) || ['running', 'waiting', 'review'].includes(task.state)))
     .map((task) => ({ at: end.get(task.id) ?? out.length, entry: { kind: 'task' as const, key: 'task:' + task.id, task, runs: thread.runs.filter((r) => r.taskId === task.id) } }))
     .sort((a, b) => b.at - a.at);
   for (const { at, entry } of cards) out.splice(at, 0, entry);

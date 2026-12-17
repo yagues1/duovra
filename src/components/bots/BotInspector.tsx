@@ -503,7 +503,7 @@ function SecurityTab({ summary, onConfigure }: { summary: BotSummary; onConfigur
   const act = useBots((s) => s.act);
   const list = useBotModels();
   const [quota, setQuota] = useState<BotQuota[]>([]);
-  const [savingCap, setSavingCap] = useState<keyof BotCapabilities | null>(null);
+  const [savingCap, setSavingCap] = useState<'files' | 'git' | 'commands' | 'autoMemory' | 'canDelegate' | 'delegationMode' | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -517,7 +517,7 @@ function SecurityTab({ summary, onConfigure }: { summary: BotSummary; onConfigur
   const caps: BotCapabilities = { ...DEFAULT_CAPABILITIES, ...bot.capabilities };
   const claudeAutonomous = bot.models[0]?.agent === 'claude' && bot.permissionLevel === 'autonomous';
 
-  const toggleCap = async (key: keyof BotCapabilities) => {
+  const toggleCap = async (key: 'files' | 'git' | 'commands' | 'autoMemory' | 'canDelegate') => {
     if (savingCap) return;
     setSavingCap(key);
     await act(async () => {
@@ -527,11 +527,22 @@ function SecurityTab({ summary, onConfigure }: { summary: BotSummary; onConfigur
     setSavingCap(null);
   };
 
-  const capRows: Array<{ key: keyof BotCapabilities; label: string; restricted?: boolean }> = [
+  const setDelegationMode = async (mode: 'confirm' | 'auto') => {
+    if (savingCap || caps.delegationMode === mode) return;
+    setSavingCap('delegationMode');
+    await act(async () => {
+      await botsApi.update(bot.id, { ...inputOf(bot), capabilities: { ...caps, delegationMode: mode } });
+      await useBots.getState().load();
+    });
+    setSavingCap(null);
+  };
+
+  const capRows: Array<{ key: 'files' | 'git' | 'commands' | 'autoMemory' | 'canDelegate'; label: string; restricted?: boolean }> = [
     { key: 'files', label: tr('Archivos de sus carpetas') },
     { key: 'git', label: tr('Estado y diffs de Git') },
     { key: 'commands', label: tr('Ejecutar comandos'), restricted: claudeAutonomous },
     { key: 'autoMemory', label: tr('Memoria y SOUL automáticos') },
+    { key: 'canDelegate', label: tr('Delegar tareas a otros bots') },
   ];
 
   return (
@@ -579,6 +590,29 @@ function SecurityTab({ summary, onConfigure }: { summary: BotSummary; onConfigur
             </li>
           ))}
         </ul>
+        {caps.canDelegate && (
+          <div className="bi-del-mode">
+            <span className="bi-del-mode-label">{tr('Al delegar')}</span>
+            <div className="bi-del-mode-btns" role="group" aria-label={tr('Modo de delegación')}>
+              <button
+                type="button"
+                className={caps.delegationMode !== 'auto' ? 'btn btn-primary' : 'btn'}
+                disabled={savingCap === 'delegationMode'}
+                onClick={() => void setDelegationMode('confirm')}
+              >
+                {tr('Confirmar (1 clic)')}
+              </button>
+              <button
+                type="button"
+                className={caps.delegationMode === 'auto' ? 'btn btn-primary' : 'btn'}
+                disabled={savingCap === 'delegationMode'}
+                onClick={() => void setDelegationMode('auto')}
+              >
+                {tr('Automática')}
+              </button>
+            </div>
+          </div>
+        )}
       </section>
 
       <section className="bi-card">

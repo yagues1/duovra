@@ -6,7 +6,7 @@ type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-exp
 const now = Date.now();
 const W = 'C:\\Users\\Demo\\AppData\\Duovra\\bots';
 const LIMITS = { maxTurnsPerTask: 6, maxTurnsPerDay: 40, maxTaskMinutes: 30, quotaStopPercent: 85 };
-const CAPS = { files: true, git: true, commands: true, autoMemory: true };
+const CAPS = { files: true, git: true, commands: true, autoMemory: true, canDelegate: false, delegationMode: 'confirm' };
 let seq = 0;
 const uid = (p: string) => `${p}-${++seq}`;
 
@@ -15,7 +15,10 @@ const bot = (id: string, name: string, role: string, shape: string, color: strin
   models: [{ agent: 'claude', model: 'haiku', effort: 'medium' }, { agent: 'codex', model: 'gpt-6-luna', effort: 'high' }], folders: [], limits: LIMITS, fallbackMode: 'ask', capabilities: { ...CAPS }, createdAt: now, ...extra,
 });
 const bots: Row[] = [
-  bot('lia', 'Lía', 'Investigación', 'pebble', 'lagoon', 'freckles', { folders: [{ path: 'C:\\Users\\Demo\\Proyectos\\Demo\\docs', access: 'read' }] }),
+  bot('lia', 'Lía', 'Investigación', 'pebble', 'lagoon', 'freckles', {
+    folders: [{ path: 'C:\\Users\\Demo\\Proyectos\\Demo\\docs', access: 'read' }],
+    capabilities: { ...CAPS, canDelegate: true, delegationMode: 'confirm' },
+  }),
   bot('nilo', 'Nilo', 'Documentación', 'arch', 'coral', 'antenna'),
   bot('tobi', 'Tobi', 'QA y pruebas', 'triangle', 'mustard', 'ears', { permissionLevel: 'autonomous', models: [{ agent: 'claude', model: 'haiku', effort: 'medium' }] }),
   bot('uma', 'Uma', 'Revisión de código', 'clover', 'plum', 'cheeks', { models: [{ agent: 'codex', model: 'gpt-6-luna', effort: 'high' }] }),
@@ -33,6 +36,36 @@ const routines: Row[] = [
 const proposals: Row[] = [];
 const artifacts: Row[] = [];
 const soulUpdates: Row[] = [];
+const delegations: Row[] = [];
+const rooms: Row[] = [
+  {
+    id: 'room-producto',
+    name: 'Equipo de producto',
+    memberIds: ['lia', 'nilo', 'uma'],
+    createdAt: now - 3e6,
+    updatedAt: now - 4e5,
+    lastMessage: { senderKind: 'bot', botId: 'nilo', content: 'He dejado el borrador del resumen ejecutivo listo para revisión.', createdAt: now - 4e5 },
+  },
+];
+const roomMessages: Record<string, Row[]> = {
+  'room-producto': [
+    {
+      id: 'rm-1', roomId: 'room-producto', senderKind: 'user', botId: null, taskId: null,
+      content: '@Lía analiza qué librería de gráficos MIT pesa menos y pásale el resumen a @Nilo.',
+      mentions: ['lia', 'nilo'], artifacts: [], createdAt: now - 9e5,
+    },
+    {
+      id: 'rm-2', roomId: 'room-producto', senderKind: 'bot', botId: 'lia', taskId: 'rm-task-lia',
+      content: 'He comparado uPlot (48 KB), Chart.js (200 KB) y ECharts. Recomiendo **uPlot** por ligereza y licencia MIT.',
+      mentions: [], artifacts: [{ botId: 'lia', path: 'entregas/graficos.md', size: 4210, modifiedAt: now - 6e5 }], createdAt: now - 6e5,
+    },
+    {
+      id: 'rm-3', roomId: 'room-producto', senderKind: 'bot', botId: 'nilo', taskId: 'rm-task-nilo',
+      content: 'He dejado el borrador del resumen ejecutivo listo para revisión.',
+      mentions: [], artifacts: [{ botId: 'nilo', path: 'entregas/resumen-ejecutivo.md', size: 2180, modifiedAt: now - 4e5 }], createdAt: now - 4e5,
+    },
+  ],
+};
 let maxConcurrent = 2;
 let globalPaused = false;
 let notificationsEnabled = true;
@@ -63,6 +96,46 @@ const memory = (botId: string, content: string, author: string, source: string[]
   const a = task('lia', 'Compara estas tres bibliotecas de gráficos y dime cuál encaja con un proyecto MIT.', { finishedAt: now - 5e5, summary: 'Comparativa de tres bibliotecas' });
   const m = turn(a, 1, 'start', 'Te recomiendo **uPlot**: es MIT, pesa poco y cubre las series temporales que usas.\n\n| Biblioteca | Licencia | Peso |\n|---|---|---|\n| uPlot | MIT | 48 KB |\n| Chart.js | MIT | 200 KB |\n| Highcharts | Comercial | 300 KB |\n\nHe dejado el detalle en `entregas/graficos.md`.' + block('done', 'ok'), [read('docs/licencias.md'), read('docs/graficos.md'), cmd('npm view uplot license', 'MIT'), edit('entregas/graficos.md')]);
   artifacts.push({ id: uid('art'), botId: 'lia', taskId: a.id, messageId: m, path: 'entregas/graficos.md', size: 4210, modifiedAt: now - 5e5, createdAt: now - 5e5 });
+  delegations.push({
+    id: 'del-demo-1',
+    fromBotId: 'lia',
+    toBotId: 'nilo',
+    parentTaskId: a.id,
+    childTaskId: 't-del-nilo',
+    roomId: null,
+    depth: 1,
+    brief: 'Redacta una ficha corta de una página sobre uPlot para documentación interna.',
+    attachments: ['entregas/graficos.md'],
+    copiedFiles: ['recibidos/de-lia/graficos.md'],
+    returnToMe: true,
+    sourceMessageId: m,
+    originChain: ['lia', 'nilo'],
+    status: 'done',
+    resultSummary: 'Ficha lista en entregas/ficha-uplot.md con tabla comparativa y licencia MIT.',
+    resultArtifacts: [{ path: 'entregas/ficha-uplot.md', size: 1940, modifiedAt: now - 4.5e5 }],
+    createdAt: now - 4.8e5,
+    finishedAt: now - 4.5e5,
+  });
+  delegations.push({
+    id: 'del-demo-room',
+    fromBotId: 'lia',
+    toBotId: 'nilo',
+    parentTaskId: 'rm-task-lia',
+    childTaskId: 'rm-task-nilo',
+    roomId: 'room-producto',
+    depth: 1,
+    brief: 'Convierte la comparativa de gráficos en un resumen ejecutivo para el equipo.',
+    attachments: ['entregas/graficos.md'],
+    copiedFiles: ['recibidos/de-lia/graficos.md'],
+    returnToMe: true,
+    sourceMessageId: null,
+    originChain: ['lia', 'nilo'],
+    status: 'done',
+    resultSummary: 'Resumen ejecutivo redactado en entregas/resumen-ejecutivo.md.',
+    resultArtifacts: [{ path: 'entregas/resumen-ejecutivo.md', size: 2180, modifiedAt: now - 4e5 }],
+    createdAt: now - 5.5e5,
+    finishedAt: now - 4e5,
+  });
   memory('lia', 'Prefieres bibliotecas con licencia MIT.', 'agent', [m]);
   memory('lia', 'Escribe siempre en español de España.', 'user');
   const b = task('lia', 'Ahora mira si hay avisos de seguridad en las dependencias.', { state: 'running', startedAt: now - 130000 });
@@ -151,7 +224,7 @@ export function mockBots(cmd: string, a: Row, query: URLSearchParams): unknown {
   const b = bots.find((x) => x.id === a.botId);
   const t = b && active(b.id);
   switch (cmd) {
-    case 'bots_list': return { bots: bots.map(summary), maxConcurrent, globalPaused, notificationsEnabled };
+    case 'bots_list': return { bots: bots.map(summary), rooms: structuredClone(rooms), maxConcurrent, globalPaused, notificationsEnabled };
     case 'bots_set_global_pause':
       globalPaused = Boolean(a.paused);
       emitFixture('bot-event', { type: 'globalPauseChanged', paused: globalPaused });
@@ -173,7 +246,116 @@ export function mockBots(cmd: string, a: Row, query: URLSearchParams): unknown {
         proposals: proposals.filter((p) => p.botId === b!.id),
         artifacts: artifacts.filter((x) => x.botId === b!.id),
         soulUpdates: soulUpdates.filter((u) => u.botId === b!.id),
+        delegations: delegations.filter((d) => d.fromBotId === b!.id || d.toBotId === b!.id),
       });
+    }
+    case 'bot_delegation_confirm': {
+      const d = delegations.find((x) => x.id === a.delegationId);
+      if (d) {
+        d.status = 'done';
+        d.resultSummary = 'Encargo completado en vista simulada.';
+        d.finishedAt = Date.now();
+        changed(d.fromBotId);
+        changed(d.toBotId);
+      }
+      return d ?? null;
+    }
+    case 'bot_delegation_cancel': {
+      const d = delegations.find((x) => x.id === a.delegationId);
+      if (d) {
+        d.status = 'cancelled';
+        d.finishedAt = Date.now();
+        changed(d.fromBotId);
+      }
+      return d ?? null;
+    }
+    case 'bot_send_mention': {
+      const d = {
+        id: uid('del'),
+        fromBotId: a.fromBotId,
+        toBotId: a.toBotId,
+        parentTaskId: tasks.filter((x) => x.botId === a.fromBotId).at(-1)?.id ?? 't-mention',
+        childTaskId: uid('t'),
+        roomId: null,
+        depth: 1,
+        brief: String(a.text),
+        attachments: [],
+        copiedFiles: [],
+        returnToMe: false,
+        sourceMessageId: null,
+        originChain: [a.fromBotId, a.toBotId],
+        status: 'running',
+        resultSummary: null,
+        resultArtifacts: [],
+        createdAt: Date.now(),
+        finishedAt: null,
+      };
+      delegations.push(d);
+      const next = task(a.toBotId, String(a.text), { state: 'queued', startedAt: null });
+      play(next, 'start');
+      changed(a.fromBotId);
+      return d;
+    }
+    case 'bot_rooms_list': return structuredClone(rooms);
+    case 'bot_room_create': {
+      const r = { id: uid('room'), name: String(a.name), memberIds: [...a.memberIds], createdAt: Date.now(), updatedAt: Date.now(), lastMessage: null };
+      rooms.unshift(r);
+      roomMessages[r.id] = [];
+      emitFixture('bot-event', { type: 'roomChanged', roomId: r.id });
+      return structuredClone(r);
+    }
+    case 'bot_room_update': {
+      const r = rooms.find((x) => x.id === a.roomId);
+      if (r) {
+        r.name = String(a.name);
+        r.memberIds = [...a.memberIds];
+        r.updatedAt = Date.now();
+        emitFixture('bot-event', { type: 'roomChanged', roomId: r.id });
+      }
+      return structuredClone(r ?? null);
+    }
+    case 'bot_room_delete': {
+      const idx = rooms.findIndex((x) => x.id === a.roomId);
+      if (idx >= 0) rooms.splice(idx, 1);
+      delete roomMessages[a.roomId];
+      emitFixture('bot-event', { type: 'roomChanged', roomId: a.roomId });
+      return null;
+    }
+    case 'bot_room_thread': {
+      const r = rooms.find((x) => x.id === a.roomId);
+      return structuredClone({
+        room: r,
+        messages: roomMessages[a.roomId] ?? [],
+        delegations: delegations.filter((d) => d.roomId === a.roomId),
+        live: {},
+      });
+    }
+    case 'bot_room_send': {
+      const r = rooms.find((x) => x.id === a.roomId);
+      const userMsg = {
+        id: uid('rm'), roomId: a.roomId, senderKind: 'user', botId: null, taskId: null,
+        content: String(a.text), mentions: [], artifacts: [], createdAt: Date.now(),
+      };
+      (roomMessages[a.roomId] ??= []).push(userMsg);
+      if (r) {
+        r.updatedAt = userMsg.createdAt;
+        r.lastMessage = { senderKind: 'user', botId: null, content: userMsg.content, createdAt: userMsg.createdAt };
+        const responderId = a.recipientBotId ?? r.memberIds[0];
+        const responder = bots.find((x) => x.id === responderId) ?? bots[0];
+        setTimeout(() => {
+          const reply = {
+            id: uid('rm'), roomId: a.roomId, senderKind: 'bot', botId: responder.id, taskId: null,
+            content: `Recibido en **${r.name}**. Me pongo con ello y os aviso al terminar.`,
+            mentions: [], artifacts: [], createdAt: Date.now(),
+          };
+          (roomMessages[a.roomId] ??= []).push(reply);
+          r.updatedAt = reply.createdAt;
+          r.lastMessage = { senderKind: 'bot', botId: responder.id, content: reply.content, createdAt: reply.createdAt };
+          emitFixture('bot-event', { type: 'roomChanged', roomId: r.id });
+        }, 450);
+        emitFixture('bot-event', { type: 'roomChanged', roomId: r.id });
+      }
+      return structuredClone(userMsg);
     }
     case 'bot_routine_create': {
       const r = { id: uid('rt'), botId: a.botId, ...a.input, watchFingerprint: null, nextRunAt: a.input.enabled ? Date.now() + 3_600_000 : null, lastRunAt: null, lastStatus: null, lastError: null, createdAt: Date.now(), updatedAt: Date.now() };

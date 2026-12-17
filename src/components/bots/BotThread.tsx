@@ -2,7 +2,7 @@ import { ArrowDown, ArrowUp, ChevronLeft, Clock, Ellipsis, Paperclip, Pause, Pen
 import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import { botsApi, type BotLive, type BotSummary } from '../../lib/bots/api';
 import { BUDDY_COLORS } from '../../lib/bots/buddy';
-import { botMoment, botMood, headerStatusLine, queueCountLabel, threadEntries, withoutReply } from '../../lib/bots/present';
+import { botMoment, botMood, extractMentionedBots, findMentionQuery, headerStatusLine, queueCountLabel, threadEntries, withoutReply } from '../../lib/bots/present';
 import { layoutTurn } from '../../lib/turnActivity';
 import { basename, fmtTime } from '../../lib/format';
 import { api } from '../../lib/ipc';
@@ -13,6 +13,8 @@ import { Markdown } from '../chat/Markdown';
 import { confirmDialog } from '../ui/Dialog';
 import { MenuItem, MenuSeparator, Popover } from '../ui/Popover';
 import { Buddy, type BuddyMood } from './Buddy';
+import { DelegationCard } from './DelegationCard';
+import { filterMentionOptions, MentionAutocomplete, type MentionOption } from './MentionAutocomplete';
 import { WorkCard } from './WorkCard';
 
 /** Recuerda los bots que mostraron saludo inicial en esta sesión para no borrarlo al responder. */
@@ -36,6 +38,8 @@ export function BotThread({
   onInspector,
   onOpenSoul,
   onOpenArtifact,
+  onOpenBotArtifact,
+  onJumpToBot,
   onBack,
   onEdit,
   onDelete,
@@ -46,23 +50,35 @@ export function BotThread({
   onInspector: () => void;
   onOpenSoul: () => void;
   onOpenArtifact: (path: string) => void;
+  onOpenBotArtifact?: (botId: string, path: string) => void;
+  onJumpToBot?: (botId: string) => void;
   onBack: () => void;
   onEdit: () => void;
   onDelete: () => void;
 }) {
   useTr();
   const { bot } = summary;
+  const directLive = live?.roomId ? undefined : live;
   const thread = useBots((s) => s.thread);
+  const allBots = useBots((s) => s.bots);
   const sending = useBots((s) => s.sending[bot.id]);
   const lastAckAt = useBots((s) => s.lastAckAt[bot.id]);
   const globalPaused = useBots((s) => s.globalPaused);
   const act = useBots((s) => s.act);
   const loadOlder = useBots((s) => s.loadOlder);
   const entries = useMemo(() => (thread ? threadEntries(thread) : []), [thread]);
-  const working = !!live || summary.task?.state === 'running' || summary.task?.waitReason === 'retry';
-  const moment = botMoment(summary, live);
-  const mood = moodOf(summary, live);
-  const statusLine = globalPaused && !working ? tr('Autonomía en pausa') : headerStatusLine(summary, live);
+  const orphanDelegations = useMemo(() => {
+    if (!thread?.delegations?.length) return [];
+    const shownTaskIds = new Set(entries.filter((e) => e.kind === 'task').map((e) => e.task.id));
+    return thread.delegations
+      .filter((d) => d.fromBotId === bot.id && !d.roomId && !shownTaskIds.has(d.parentTaskId))
+      .slice()
+      .reverse();
+  }, [thread?.delegations, entries, bot.id]);
+  const working = !!directLive || (summary.task?.state === 'running' && !summary.task?.source?.startsWith('room:')) || summary.task?.waitReason === 'retry';
+  const moment = botMoment(summary, directLive);
+  const mood = moodOf(summary, directLive);
+  const statusLine = globalPaused && !working ? tr('Autonomía en pausa') : headerStatusLine(summary, directLive);
   const hasSoul = !!bot.instructions.trim();
   const scroller = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -223,9 +239,11 @@ export function BotThread({
                   runs={entry.runs}
                   summary={summary}
                   thread={thread}
-                  live={live}
+                  live={directLive}
                   onOpenSoul={onOpenSoul}
                   onOpenArtifact={onOpenArtifact}
+                  onOpenBotArtifact={onOpenBotArtifact}
+                  onJumpToBot={onJumpToBot}
                 />
               );
             }
@@ -235,11 +253,21 @@ export function BotThread({
                 key={entry.key}
                 message={entry.message}
                 turnBreak={turnBreak}
-                live={live?.messageId === entry.message.id ? live : undefined}
+                live={directLive?.messageId === entry.message.id ? directLive : undefined}
                 workDir={summary.workDir}
               />
             );
           })}
+
+          {orphanDelegations.map((del) => (
+            <DelegationCard
+              key={del.id}
+              delegation={del}
+              bots={allBots.map((b) => b.bot)}
+              onJumpToBot={onJumpToBot}
+              onOpenArtifact={onOpenBotArtifact ?? ((_bid, path) => onOpenArtifact(path))}
+            />
+          ))}
 
           {showSendingBubble && (
             <>
@@ -280,7 +308,7 @@ export function BotThread({
         summary={summary}
         hasSoul={hasSoul}
         globalPaused={globalPaused}
-        answering={summary.task?.waitReason === 'question' && !live}
+        answering={summary.task?.waitReason === 'question' && !directLive}
         inputRef={inputRef}
         onSent={() => {
           stuck.current = true;
@@ -372,12 +400,51 @@ function BotComposer({
 }) {
   const { bot, task } = summary;
   const { text, files } = useBots((s) => draftOf(s, bot.id));
+  const allBots = useBots((s) => s.bots);
   const setDraft = useBots((s) => s.setDraft);
   const setSending = useBots((s) => s.setSending);
   const act = useBots((s) => s.act);
   const tasks = useBots((s) => s.thread?.tasks);
-  const queued = tasks?.filter((t) => t.state === 'queued') ?? [];
+  const queued = tasks?.filter((t) => t.state === 'queued' && !t.source?.startsWith('room:')) ?? [];
   const [busy, setBusy] = useState(false);
+  const [cursor, setCursor] = useState(0);
+  const [mentionIdx, setMentionIdx] = useState(0);
+  const [routeToMention, setRouteToMention] = useState(true);
+
+  const otherBots = useMemo(
+    () => allBots.map((b) => b.bot).filter((b) => b.id !== bot.id),
+    [allBots, bot.id],
+  );
+  const mentionMatch = useMemo(() => findMentionQuery(text, cursor), [text, cursor]);
+  const mentionOptions = useMemo(
+    () => (mentionMatch ? filterMentionOptions(otherBots, mentionMatch.query, false) : []),
+    [otherBots, mentionMatch],
+  );
+  useEffect(() => { setMentionIdx(0); }, [mentionMatch?.query]);
+
+  const mentionedOther = useMemo(
+    () => extractMentionedBots(text, otherBots).bots[0] ?? null,
+    [text, otherBots],
+  );
+  useEffect(() => {
+    if (!mentionedOther) setRouteToMention(true);
+  }, [mentionedOther?.id]);
+
+  const insertMention = (option: MentionOption) => {
+    if (!mentionMatch) return;
+    const next = text.slice(0, mentionMatch.start) + option.insert + text.slice(mentionMatch.end);
+    const nextCursor = mentionMatch.start + option.insert.length;
+    setDraft(bot.id, { text: next });
+    setCursor(nextCursor);
+    requestAnimationFrame(() => {
+      const el = inputRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(nextCursor, nextCursor);
+      }
+    });
+  };
+
   const ready = !busy && (!!text.trim() || files.length > 0);
   const parked = !!task && !answering && (task.state === 'review' || (task.state === 'waiting' && task.waitReason !== 'permission' && task.waitReason !== 'retry'));
   const send = async () => {
@@ -385,6 +452,19 @@ function BotComposer({
     const trimmed = text.trim();
     const attached = files.slice();
     setBusy(true);
+    if (mentionedOther && routeToMention && !answering) {
+      onSent();
+      const ok = await act(async () => {
+        await botsApi.sendMention(bot.id, mentionedOther.id, trimmed, attached);
+        await useBots.getState().loadThread();
+      });
+      if (ok) {
+        setDraft(bot.id, { text: '', files: [] });
+        setCursor(0);
+      }
+      setBusy(false);
+      return;
+    }
     if (!globalPaused && bot.state === 'active' && !parked) {
       setSending(bot.id, { text: trimmed, files: attached, at: Date.now() });
     }
@@ -392,6 +472,7 @@ function BotComposer({
     const ok = await act(() => botsApi.send(bot.id, trimmed, attached));
     if (ok) {
       setDraft(bot.id, { text: '', files: [] });
+      setCursor(0);
     } else {
       setSending(bot.id, null);
     }
@@ -438,7 +519,33 @@ function BotComposer({
           : bot.state === 'paused'
             ? <p className="bt-note">{tr('En pausa. Lo que le encargues esperará a que lo reanudes.')}</p>
             : parked && <p className="bt-note">{tr('Lo siguiente empezará cuando continúes o cierres la tarea actual.')}</p>}
-        <div className="composer bt-composer">
+        {mentionedOther && !answering && (
+          <div className="bt-mention-route" role="status">
+            <span>
+              {routeToMention
+                ? tr('Se encargará directamente a @{name}', { name: mentionedOther.name })
+                : tr('Se enviará solo a {name}', { name: bot.name })}
+            </span>
+            <button
+              type="button"
+              className="btn-link"
+              onClick={() => setRouteToMention((v) => !v)}
+            >
+              {routeToMention
+                ? tr('Solo para {name}', { name: bot.name })
+                : tr('Encargar a @{name}', { name: mentionedOther.name })}
+            </button>
+          </div>
+        )}
+        <div className="composer bt-composer bt-composer-wrap">
+          {mentionOptions.length > 0 && (
+            <MentionAutocomplete
+              options={mentionOptions}
+              activeIndex={Math.min(mentionIdx, mentionOptions.length - 1)}
+              onHover={setMentionIdx}
+              onSelect={insertMention}
+            />
+          )}
           {files.length > 0 && (
             <ul className="bubble-files">
               {files.map((path) => (
@@ -458,8 +565,35 @@ function BotComposer({
             value={text}
             aria-label={tr('Mensaje para {name}', { name: bot.name })}
             placeholder={placeholder}
-            onChange={(event) => setDraft(bot.id, { text: event.target.value })}
+            onChange={(event) => {
+              setDraft(bot.id, { text: event.target.value });
+              setCursor(event.target.selectionStart ?? event.target.value.length);
+            }}
+            onClick={(event) => setCursor(event.currentTarget.selectionStart ?? 0)}
+            onKeyUp={(event) => setCursor(event.currentTarget.selectionStart ?? 0)}
             onKeyDown={(event) => {
+              if (mentionOptions.length > 0) {
+                if (event.key === 'ArrowDown') {
+                  event.preventDefault();
+                  setMentionIdx((i) => (i + 1) % mentionOptions.length);
+                  return;
+                }
+                if (event.key === 'ArrowUp') {
+                  event.preventDefault();
+                  setMentionIdx((i) => (i - 1 + mentionOptions.length) % mentionOptions.length);
+                  return;
+                }
+                if (event.key === 'Enter' || event.key === 'Tab') {
+                  event.preventDefault();
+                  insertMention(mentionOptions[Math.min(mentionIdx, mentionOptions.length - 1)]);
+                  return;
+                }
+                if (event.key === 'Escape') {
+                  event.preventDefault();
+                  setCursor(-1);
+                  return;
+                }
+              }
               if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
               event.preventDefault();
               void send();

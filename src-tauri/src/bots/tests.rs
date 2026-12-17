@@ -563,6 +563,189 @@ async fn propuesta_de_rutina_en_protocolo_y_capacidades_del_bot_se_aplican_en_ba
     let _ = std::fs::remove_dir_all(Path::new(&notes).parent().unwrap());
 }
 
+#[tokio::test]
+async fn delegacion_con_confirmacion_copia_archivos_devuelve_resultado_y_emite_eventos() {
+    let sim = Sim::new("bot-del-confirm");
+    let log = claude(
+        &sim,
+        &format!(
+            "(turn) => turn === 1 ? {} : turn === 2 ? {} : {}",
+            json!("Preparé el borrador y se lo paso a Nilo.\n```duovra-bot\n{\"status\":\"done\",\"summary\":\"Borrador listo\",\"delegate\":{\"target_bot\":\"Nilo\",\"brief\":\"Revisa el borrador adjunto\",\"files\":[\"entregas/borrador.md\"],\"return_to_me\":true}}\n```"),
+            json!("Revisión de Nilo completa.\n```duovra-bot\n{\"status\":\"done\",\"summary\":\"Revisión aprobada por Nilo\"}\n```"),
+            json!("He integrado la revisión de Nilo para ti.\n```duovra-bot\n{\"status\":\"done\",\"summary\":\"Entrega final\"}\n```"),
+        ),
+    );
+    let events = Events::new();
+    let lia = bot(&sim, |i| {
+        i.name = "Lía".into();
+        i.models.truncate(1);
+        i.capabilities.can_delegate = true;
+        i.capabilities.delegation_mode = "confirm".into();
+    });
+    let nilo = bot(&sim, |i| {
+        i.name = "Nilo".into();
+        i.models.truncate(1);
+    });
+
+    // Creamos un archivo en bots/<lia>/work/entregas/borrador.md para traspaso seguro.
+    let lia_work = PathBuf::from(sim.studio.db.get_project(&sim.studio.db.get_bot(&lia).unwrap().project_id).unwrap().path);
+    let nilo_work = PathBuf::from(sim.studio.db.get_project(&sim.studio.db.get_bot(&nilo).unwrap().project_id).unwrap().path);
+    std::fs::write(lia_work.join("entregas/borrador.md"), "# Borrador inicial").unwrap();
+
+    supervisor::send(&sim.studio, &lia, "prepara el borrador y delega la revisión a Nilo", &[]).unwrap();
+    settled(&sim, &lia, "done").await;
+
+    // 1) En modo `confirm`, la delegación queda pendiente y Nilo aún no ha consumido ningún turno.
+    let dels = sim.studio.db.list_bot_delegations(&lia).unwrap();
+    assert_eq!(dels.len(), 1);
+    assert_eq!(dels[0].status, "pending_confirm");
+    assert_eq!(dels[0].to_bot_id, nilo);
+    assert_eq!(records(&log).len(), 1, "sin confirmación Nilo no debe arrancar");
+
+    // 2) Confirmación en 1 clic: copia archivo a recibidos/de-lia/, ejecuta Nilo y devuelve a Lía.
+    let confirmed = supervisor::confirm_delegation(&sim.studio, &dels[0].id).unwrap();
+    assert_eq!(confirmed.status, "running");
+    assert_eq!(confirmed.copied_files, vec!["recibidos/de-lia/borrador.md"]);
+    assert_eq!(std::fs::read_to_string(nilo_work.join("recibidos/de-lia/borrador.md")).unwrap(), "# Borrador inicial");
+
+    // Esperamos a que Nilo cierre y a que Lía termine el retorno (`return_to_me = true`).
+    sim.until("delegación terminada y retorno completado", WAIT, |s| {
+        let d = s.studio.db.get_bot_delegation(&dels[0].id).unwrap();
+        let lia_tasks = s.studio.db.list_bot_tasks(&lia, 10).unwrap();
+        let ret_done = lia_tasks.iter().any(|t| t.source.starts_with("delegation_return:") && t.state == "done");
+        (d.status == "done" && ret_done).then_some(())
+    }).await;
+
+    let final_del = sim.studio.db.get_bot_delegation(&dels[0].id).unwrap();
+    assert_eq!(final_del.result_summary.as_deref(), Some("Revisión aprobada por Nilo"));
+    let seen = events.seen.lock().clone();
+    assert!(seen.iter().any(|(ch, v)| *ch == "bot-event" && v["type"] == "delegation_started" && v["delegationId"] == dels[0].id));
+    assert!(seen.iter().any(|(ch, v)| *ch == "bot-event" && v["type"] == "delegation_finished" && v["delegationId"] == dels[0].id && v["status"] == "done"));
+}
+
+#[tokio::test]
+async fn delegacion_automatica_bloquea_ciclos_y_profundidad_mayor_a_dos() {
+    let sim = Sim::new("bot-del-guards");
+    // Turno 1 (A): delega a B (depth 1).
+    // Turno 2 (B): delega a C (depth 2).
+    // Turno 3 (C): intenta delegar a D (depth 3 -> bloqueado!).
+    // Turno 4 (A, otra tarea): intenta auto-delegarse a A (-> bloqueado!).
+    // Turno 5 (A, tercera tarea): delega a B (depth 1).
+    // Turno 6 (B): intenta devolver en ciclo a A (-> bloqueado!).
+    let log = claude(
+        &sim,
+        &format!(
+            "(turn) => ({{ 1: {}, 2: {}, 3: {}, 4: {}, 5: {}, 6: {} }})[turn] || {}",
+            json!("Paso a Beta.\n```duovra-bot\n{\"status\":\"done\",\"delegate\":{\"target_bot\":\"Beta\",\"brief\":\"Paso 1\",\"return_to_me\":false}}\n```"),
+            json!("Paso a Gamma.\n```duovra-bot\n{\"status\":\"done\",\"delegate\":{\"target_bot\":\"Gamma\",\"brief\":\"Paso 2\",\"return_to_me\":false}}\n```"),
+            json!("Intento pasar a Delta.\n```duovra-bot\n{\"status\":\"done\",\"delegate\":{\"target_bot\":\"Delta\",\"brief\":\"Paso 3 prohibido\",\"return_to_me\":false}}\n```"),
+            json!("Intento auto-delegarme.\n```duovra-bot\n{\"status\":\"done\",\"delegate\":{\"target_bot\":\"Alfa\",\"brief\":\"Auto\",\"return_to_me\":false}}\n```"),
+            json!("Paso a Beta ciclo.\n```duovra-bot\n{\"status\":\"done\",\"delegate\":{\"target_bot\":\"Beta\",\"brief\":\"Ciclo\",\"return_to_me\":false}}\n```"),
+            json!("Intento volver a Alfa.\n```duovra-bot\n{\"status\":\"done\",\"delegate\":{\"target_bot\":\"Alfa\",\"brief\":\"Rebote prohibido\",\"return_to_me\":false}}\n```"),
+            json!(close("done")),
+        ),
+    );
+    let make = |name: &str| {
+        bot(&sim, |i| {
+            i.name = name.into();
+            i.models.truncate(1);
+            i.capabilities.can_delegate = true;
+            i.capabilities.delegation_mode = "auto".into();
+        })
+    };
+    let (a, b, c, d) = (make("Alfa"), make("Beta"), make("Gamma"), make("Delta"));
+
+    // 1) Cadena Alfa -> Beta (depth 1) -> Gamma (depth 2) -> Delta (depth 3 bloqueado).
+    supervisor::send(&sim.studio, &a, "inicia cadena", &[]).unwrap();
+    sim.until("Gamma termina en depth 2", WAIT, |s| {
+        let tasks = s.studio.db.list_bot_tasks(&c, 10).unwrap();
+        (tasks.iter().any(|t| t.state == "done") && !s.studio.bots.busy(&s.studio, &s.studio.db.get_bot(&c).unwrap())).then_some(())
+    }).await;
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    assert!(sim.studio.db.list_bot_tasks(&d, 10).unwrap().is_empty(), "depth > 2 debe bloquearse siempre");
+    assert_eq!(records(&log).len(), 3);
+
+    // 2) Auto-delegación Alfa -> Alfa bloqueada.
+    supervisor::send(&sim.studio, &a, "prueba auto", &[]).unwrap();
+    sim.until("turno 4 completado", WAIT, |_| (records(&log).len() == 4).then_some(())).await;
+    settled(&sim, &a, "done").await;
+    assert!(sim.studio.db.list_bot_delegations(&a).unwrap().iter().all(|del| del.to_bot_id != a));
+
+    // 3) Ciclo Alfa -> Beta -> Alfa bloqueado.
+    supervisor::send(&sim.studio, &a, "prueba ciclo", &[]).unwrap();
+    sim.until("Beta termina turno 6", WAIT, |_| (records(&log).len() == 6).then_some(())).await;
+    settled(&sim, &b, "done").await;
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    assert_eq!(records(&log).len(), 6, "el ciclo Beta -> Alfa no debe lanzar un turno 7");
+}
+
+#[tokio::test]
+async fn salas_multibot_enrutan_secuencialmente_aislan_contexto_y_cero_fugas_al_chat() {
+    let sim = Sim::new("bot-rooms-leak");
+    let log = claude(
+        &sim,
+        &format!(
+            "(turn) => turn === 1 ? {} : turn === 2 ? {} : {}",
+            json!("Respuesta privada 1-a-1.\n```duovra-bot\n{\"status\":\"done\",\"summary\":\"1a1\"}\n```"),
+            json!("Opinión de Lía sobre salasecreta3.\n```duovra-bot\n{\"status\":\"done\",\"summary\":\"ok lia\"}\n```"),
+            json!("Opinión de Nilo sobre salasecreta3.\n```duovra-bot\n{\"status\":\"done\",\"summary\":\"ok nilo\"}\n```"),
+        ),
+    );
+    let events = Events::new();
+    let lia = bot(&sim, |i| { i.name = "Lía".into(); i.models.truncate(1); });
+    let nilo = bot(&sim, |i| { i.name = "Nilo".into(); i.models.truncate(1); });
+
+    // Primero enviamos un mensaje privado 1-a-1 a Lía para comprobar que nunca se mezcla en la sala.
+    supervisor::send(&sim.studio, &lia, "privadosecreto1a1", &[]).unwrap();
+    settled(&sim, &lia, "done").await;
+
+    // Creamos una sala con Lía y Nilo y enviamos `@todos`.
+    let room = sim.studio.db.create_bot_room("Mesa técnica", &[lia.clone(), nilo.clone()]).unwrap();
+    rooms::send_message(&sim.studio, &room.id, "@todos dad vuestra opinión sobre salasecreta3", &[], None).unwrap();
+
+    sim.until("ambos bots respondieron en orden en la sala", WAIT, |s| {
+        let msgs = s.studio.db.list_bot_room_messages(&room.id, 50).unwrap();
+        let bots_replied: Vec<_> = msgs.iter().filter(|m| m.sender_kind == "bot").collect();
+        (bots_replied.len() == 2).then_some(())
+    }).await;
+
+    let room_msgs = sim.studio.db.list_bot_room_messages(&room.id, 50).unwrap();
+    assert_eq!(room_msgs.len(), 3);
+    assert_eq!(room_msgs[0].sender_kind, "user");
+    assert_eq!(room_msgs[1].bot_id.as_deref(), Some(lia.as_str()));
+    assert_eq!(room_msgs[2].bot_id.as_deref(), Some(nilo.as_str()));
+
+    // Aislamiento de contexto: Nilo recibió la respuesta previa de Lía en la sala, pero nadie recibió `privadosecreto1a1`.
+    let calls = records(&log);
+    assert_eq!(calls.len(), 3);
+    let lia_room_prompt = calls[1]["text"].as_str().unwrap();
+    let nilo_room_prompt = calls[2]["text"].as_str().unwrap();
+    assert!(lia_room_prompt.contains("salasecreta3") && !lia_room_prompt.contains("privadosecreto1a1"));
+    assert!(nilo_room_prompt.contains("Opinión de Lía") && !nilo_room_prompt.contains("privadosecreto1a1"));
+
+    // El chat privado 1-a-1 de Lía no contiene mensajes de la sala.
+    let lia_thread = commands::thread(&sim.studio, &lia, None).unwrap();
+    assert!(!lia_thread["messages"].to_string().contains("salasecreta3"));
+
+    // Cero fugas al Chat: listados, búsqueda, estadísticas, insights, interacciones, cola y canal `run-event`.
+    let db = &sim.studio.db;
+    let (projects, conversations) = crate::commands::chat_listing(db).unwrap();
+    assert_eq!(projects.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), [sim.project.as_str()]);
+    assert_eq!(conversations.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), [sim.conversation.as_str()]);
+    assert!(db.search_conversations("salasecreta3").unwrap().is_empty(), "la sala no aparece en búsqueda del Chat");
+    assert!(db.search_conversations("privadosecreto1a1").unwrap().is_empty());
+    let filter = serde_json::from_value(json!({ "range": "all", "now": crate::util::now_ms() + 1000, "offsetMs": 0 })).unwrap();
+    assert_eq!(db.stats_overview(&filter).unwrap()["kpis"]["turns"], 0);
+    assert!(db.insights_usage(&serde_json::from_value(json!({})).unwrap(), crate::util::now_ms()).unwrap().is_empty());
+    assert!(db.insights_timeline(&serde_json::from_value(json!({ "since": 0, "bucketMs": 86_400_000i64, "offsetMs": 0 })).unwrap()).unwrap().is_empty());
+    assert!(db.pending_interactions().unwrap().is_empty());
+    assert!(db.queue_overview().unwrap().is_empty());
+
+    let seen = events.seen.lock().clone();
+    assert!(!seen.iter().any(|(ch, v)| *ch == "run-event" && v.to_string().contains("salasecreta3")), "el Chat no recibe eventos de sala");
+    assert!(seen.iter().any(|(ch, v)| *ch == "bot-event" && v["type"] == "roomChanged" && v["roomId"] == room.id));
+}
+
 /// Paso 7 · Validación real mínima (docs/qa/test-model-policy.md).
 /// Usa SOLO `haiku` (`claude-haiku-5-5`) / `medium` y `gpt-6-luna` / `high`, en una carpeta aislada
 /// bajo `%LOCALAPPDATA%` (fuera de `%TEMP%` y del repositorio). Ignorada en `cargo test` normal.

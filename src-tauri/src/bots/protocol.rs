@@ -16,6 +16,29 @@ pub const MAX_MEMORY_CHARS: usize = 300;
 pub const MAX_ACTIVE: usize = 80;
 pub const MAX_SOUL_ROLE_CHARS: usize = 80;
 pub const MAX_SOUL_INSTRUCTIONS_CHARS: usize = 4_000;
+pub const MAX_DELEGATION_BRIEF_CHARS: usize = 2_000;
+pub const MAX_DELEGATION_FILES: usize = 10;
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TeammateBrief {
+    pub name: String,
+    pub summary: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct ProposedDelegation {
+    #[serde(alias = "targetBot", alias = "target")]
+    pub target_bot: String,
+    pub brief: String,
+    #[serde(default)]
+    pub files: Vec<String>,
+    #[serde(default = "default_true", alias = "returnToMe")]
+    pub return_to_me: bool,
+}
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -66,6 +89,9 @@ pub struct Reply {
     /// Propuesta de rutina programada o vigilada (nunca se activa sin confirmación explícita).
     #[serde(default, alias = "proposeRoutine", alias = "routine")]
     pub propose_routine: Option<ProposedRoutine>,
+    /// Delegación controlada a otro bot del equipo (respetando profundidad, ciclos y permisos en Rust).
+    #[serde(default)]
+    pub delegate: Option<ProposedDelegation>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -283,8 +309,41 @@ pub fn accept_routine(proposed: Option<&ProposedRoutine>, folders: &[BotFolder])
     scheduler::validate_input(input, folders).ok()
 }
 
+/// Valida una propuesta de delegación: limpia límites, descarta secretos y rechaza rutas inseguras.
+pub fn accept_delegation(proposed: Option<&ProposedDelegation>) -> Option<ProposedDelegation> {
+    let raw = proposed?;
+    let target_bot: String = raw.target_bot.trim().trim_start_matches('@').chars().take(40).collect();
+    let brief: String = raw.brief.trim().chars().take(MAX_DELEGATION_BRIEF_CHARS).collect();
+    if target_bot.is_empty() || brief.is_empty() {
+        return None;
+    }
+    if crate::agents::redact_secrets(&brief) != brief {
+        return None;
+    }
+    let files: Vec<String> = raw
+        .files
+        .iter()
+        .take(MAX_DELEGATION_FILES)
+        .filter_map(|f| {
+            let clean = f.trim().replace('\\', "/");
+            let clean = clean.trim_start_matches("./").to_owned();
+            if clean.is_empty() || clean.starts_with('/') || clean.contains(':') || clean.contains("..") || clean.contains('\0') {
+                None
+            } else {
+                Some(clean)
+            }
+        })
+        .collect();
+    Some(ProposedDelegation {
+        target_bot,
+        brief,
+        files,
+        return_to_me: raw.return_to_me,
+    })
+}
+
 /// Identidad, encargo y reglas. Viaja al abrir una sesión, al cambiar el perfil y tras compactar.
-pub fn profile(bot: &Bot, agent: &str, work: &str) -> String {
+pub fn profile(bot: &Bot, agent: &str, work: &str, teammates: &[TeammateBrief]) -> String {
     let mut out = format!(
         "<duovra_bot_profile revision=\"{}\">\nYou are \"{}\", a persistent teammate inside Duovra. You talk naturally with the user and help them get work done autonomously.\n",
         bot.profile_revision, bot.name);
@@ -322,6 +381,21 @@ pub fn profile(bot: &Bot, agent: &str, work: &str) -> String {
         (_, AUTONOMOUS) => "\nPermissions: work only inside those folders. Nobody can approve anything during the task.\n",
         _ => "\nPermissions: some actions ask the user for approval. If one is rejected, do not repeat it: find another way or stop and explain.\n",
     });
+    if bot.capabilities.can_delegate && !teammates.is_empty() {
+        out.push_str("\nTeammates available for delegation (names & brief roles only):\n");
+        for tm in teammates {
+            if tm.summary.is_empty() {
+                out.push_str(&format!("- {}\n", tm.name));
+            } else {
+                out.push_str(&format!("- {}: {}\n", tm.name, tm.summary));
+            }
+        }
+    }
+    let delegation_rule = if bot.capabilities.can_delegate {
+        "- delegate: omit normally. Include ONLY when a teammate listed above is clearly better suited for a subtask: {\"target_bot\":\"Name\",\"brief\":\"clear task brief\",\"files\":[\"entregas/file.md\"],\"return_to_me\":true}. Only pass relative paths from your work folder. Never delegate to yourself or create loops.\n"
+    } else {
+        "- delegate: delegating tasks to other bots is disabled for this bot; always omit delegate.\n"
+    };
     let memory_rules = if bot.capabilities.auto_memory {
         let soul_hint = if has_soul {
             "- soul: omit normally. Include {\"role\":\"short specialty\",\"instructions\":\"updated working style\"} ONLY when the user explicitly asks to adjust your role, tone, or way of working.\n"
@@ -342,6 +416,7 @@ End every reply with this block and nothing after it. Duovra hides it from the u
 {{\"status\":\"done\",\"summary\":\"one line\",\"remember\":[],\"forget\":[]}}\n```\n\
 - status: \"done\" when the reply or task is complete; \"blocked\" whenever you ask the user for missing information, clarification, files, confirmation, or requirements (NEVER use \"continue\" while waiting for the user's answer); \"continue\" ONLY if you can make real autonomous progress right now in another turn without user input.\n\
 {memory_rules}\
+{delegation_rule}\
 - propose_routine: omit normally. Include ONLY when the user asks for a recurring check or scheduled task (e.g. \"check this every morning at 9\" or \"watch my inbox\"): {{\"name\":\"short title\",\"prompt\":\"clear task prompt\",\"kind\":\"daily|weekdays|interval|watch\",\"time\":\"09:00\",\"interval_minutes\":60,\"watch_target\":\"inbox\"}} (for daily/weekdays set time HH:MM; for interval set interval_minutes >= 15; for watch set watch_target \"inbox\" or an authorized folder). Duovra will show a 1-click confirmation card—never assume it is active until the user confirms.\n</duovra_bot_profile>\n\n"));
     out
 }
@@ -411,10 +486,10 @@ mod tests {
         let mut input = crate::db::bots::tests::input("Lía");
         input.permission_level = AUTONOMOUS.into();
         let bot = db.create_bot("b", "C:/w", &input).unwrap();
-        assert!(profile(&bot, "claude", "C:/w").contains("Running commands or programs is disabled"));
-        assert!(!profile(&bot, "codex", "C:/w").contains("Running commands or programs is disabled"));
-        assert!(profile(&bot, "claude", "C:/w").contains("Onboarding (your SOUL is not defined yet)"));
-        assert!(profile(&bot, "claude", "C:/w").contains("Do NOT mention internal folder names"));
+        assert!(profile(&bot, "claude", "C:/w", &[]).contains("Running commands or programs is disabled"));
+        assert!(!profile(&bot, "codex", "C:/w", &[]).contains("Running commands or programs is disabled"));
+        assert!(profile(&bot, "claude", "C:/w", &[]).contains("Onboarding (your SOUL is not defined yet)"));
+        assert!(profile(&bot, "claude", "C:/w", &[]).contains("Do NOT mention internal folder names"));
     }
 
     #[test]
@@ -464,10 +539,32 @@ mod tests {
         input.capabilities.commands = false;
         input.capabilities.auto_memory = false;
         let bot = db.create_bot("b", "C:/w", &input).unwrap();
-        let text = profile(&bot, "claude", "C:/w");
+        let text = profile(&bot, "claude", "C:/w", &[]);
         assert!(text.contains("working with local files is disabled"));
         assert!(text.contains("Git inspection and diffs are disabled"));
         assert!(text.contains("running shell commands or programs is disabled"));
         assert!(text.contains("automatic memory and SOUL updates are disabled"));
+        assert!(text.contains("delegating tasks to other bots is disabled"));
+    }
+
+    #[test]
+    fn directorio_de_equipo_y_bloque_delegate_se_validan() {
+        let db = crate::db::Db::open_memory().unwrap();
+        let mut input = crate::db::bots::tests::input("Lía");
+        input.capabilities.can_delegate = true;
+        let bot = db.create_bot("b", "C:/w", &input).unwrap();
+        let text = profile(&bot, "claude", "C:/w", &[TeammateBrief { name: "Nilo".into(), summary: "Documentación técnica".into() }]);
+        assert!(text.contains("Teammates available for delegation"));
+        assert!(text.contains("- Nilo: Documentación técnica"));
+
+        let reply = parse("Se lo paso a Nilo.\n```duovra-bot\n{\"status\":\"done\",\"delegate\":{\"target_bot\":\"@Nilo\",\"brief\":\"Redacta la guía\",\"files\":[\"entregas/datos.md\",\"../escape.txt\"],\"return_to_me\":true}}\n```").unwrap();
+        let accepted = accept_delegation(reply.delegate.as_ref()).unwrap();
+        assert_eq!(accepted.target_bot, "Nilo");
+        assert_eq!(accepted.brief, "Redacta la guía");
+        assert_eq!(accepted.files, vec!["entregas/datos.md"]);
+        assert!(accepted.return_to_me);
+
+        let leaky = ProposedDelegation { target_bot: "Nilo".into(), brief: "Usa password: hunter2".into(), files: vec![], return_to_me: false };
+        assert!(accept_delegation(Some(&leaky)).is_none());
     }
 }

@@ -10,6 +10,7 @@ mod home;
 mod limits;
 pub mod policy;
 mod protocol;
+pub mod rooms;
 pub mod scheduler;
 mod supervisor;
 #[cfg(all(test, not(target_os = "macos")))]
@@ -18,7 +19,9 @@ mod tests;
 use anyhow::{Context, Result};
 use parking_lot::{Mutex, RwLock};
 use serde_json::{json, Value};
-use std::collections::{HashMap, HashSet};
+use std::collections::hash_map::DefaultHasher;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 use std::time::Instant;
 use tauri::Emitter;
@@ -45,6 +48,7 @@ pub struct State {
     /// Conversaciones de bots. Vacío en quien no usa Bots: el Chat no paga nada.
     conversations: RwLock<HashSet<String>>,
     live: Mutex<HashMap<String, Live>>,
+    pub(crate) room_queues: Mutex<HashMap<String, VecDeque<rooms::RoomTurnTicket>>>,
     pub(crate) gate: Mutex<()>,
 }
 
@@ -182,17 +186,74 @@ impl State {
         let _ = studio.app.emit("bot-event", json!({ "type": "botChanged", "botId": bot_id }));
     }
 
+    pub(crate) fn room_changed(&self, studio: &Studio, room_id: &str) {
+        let _ = studio.app.emit("bot-event", json!({ "type": "roomChanged", "roomId": room_id }));
+    }
+
     fn emit_global(&self, studio: &Studio, payload: Value) {
         let _ = studio.app.emit("bot-event", payload);
     }
 
     fn run_of(&self, studio: &Studio, bot: &Bot) -> Option<String> {
-        studio.run_in(bot.conversation_id.as_deref()?)
+        if let Some(conv) = bot.conversation_id.as_deref() {
+            if let Some(run) = studio.run_in(conv) {
+                return Some(run);
+            }
+        }
+        if let Ok(convs) = studio.db.bot_room_conversation_ids(&bot.id) {
+            for conv in convs {
+                if let Some(run) = studio.run_in(&conv) {
+                    return Some(run);
+                }
+            }
+        }
+        None
     }
 
     fn busy(&self, studio: &Studio, bot: &Bot) -> bool {
         self.run_of(studio, bot).is_some()
     }
+}
+
+fn teammate_summary(bot: &Bot) -> String {
+    let role = bot.role.trim();
+    if !role.is_empty() {
+        return role.chars().take(80).collect();
+    }
+    let first = bot.instructions.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
+    first.chars().take(80).collect()
+}
+
+fn teammates_for(studio: &Studio, bot: &Bot, room_id: Option<&str>) -> Vec<protocol::TeammateBrief> {
+    if !bot.capabilities.can_delegate {
+        return vec![];
+    }
+    let Ok(all) = studio.db.list_bots() else { return vec![] };
+    let allowed_ids: Option<HashSet<String>> = room_id
+        .and_then(|rid| studio.db.get_bot_room(rid).ok())
+        .map(|room| room.member_ids.into_iter().collect());
+    all.into_iter()
+        .filter(|other| other.id != bot.id && other.state == "active")
+        .filter(|other| allowed_ids.as_ref().is_none_or(|ids| ids.contains(&other.id)))
+        .take(12)
+        .map(|other| protocol::TeammateBrief {
+            summary: teammate_summary(&other),
+            name: other.name,
+        })
+        .collect()
+}
+
+fn effective_revision(bot: &Bot, teammates: &[protocol::TeammateBrief]) -> i64 {
+    if !bot.capabilities.can_delegate || teammates.is_empty() {
+        return bot.profile_revision;
+    }
+    let mut h = DefaultHasher::new();
+    bot.profile_revision.hash(&mut h);
+    for tm in teammates {
+        tm.name.hash(&mut h);
+        tm.summary.hash(&mut h);
+    }
+    (h.finish() & 0x7FFF_FFFF_FFFF_FFFF) as i64
 }
 
 /// Carpetas y perfil de una conversación. `None` en el Chat.
@@ -201,6 +262,7 @@ pub fn launch(studio: &Studio, conversation_id: &str, agent: &str) -> Result<Opt
         return Ok(None);
     }
     let Some(bot) = studio.db.bot_of_conversation(conversation_id)? else { return Ok(None) };
+    let room_id = studio.db.room_of_conversation(conversation_id)?;
     let work = studio.db.get_project(&bot.project_id)?.path;
     let task = studio.db.active_bot_task(&bot.id)?;
     let turn = match &task {
@@ -216,15 +278,17 @@ pub fn launch(studio: &Studio, conversation_id: &str, agent: &str) -> Result<Opt
             if folder.access == "write" { write_dirs.push(now.path) } else { read_dirs.push(now.path) }
         }
     }
+    let teammates = teammates_for(studio, &bot, room_id.as_deref());
+    let revision = effective_revision(&bot, &teammates);
     Ok(Some(Launch {
-        revision: bot.profile_revision,
+        revision,
         auto_deny: agent == "claude" && bot.permission_level == policy::AUTONOMOUS,
         deny_commands: !bot.capabilities.commands,
         write_dirs,
         read_dirs,
-        profile: protocol::profile(&bot, agent, &work),
+        profile: protocol::profile(&bot, agent, &work, &teammates),
         reminder: protocol::reminder(turn, bot.limits.max_turns_per_task),
-        context_from_seq: bot.context_from_seq,
+        context_from_seq: if room_id.is_some() { 0 } else { bot.context_from_seq },
         bot_id: bot.id,
     }))
 }

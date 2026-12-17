@@ -164,6 +164,68 @@ CREATE TABLE IF NOT EXISTS bot_soul_updates (
   next_instructions TEXT NOT NULL DEFAULT '',
   created_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS bot_delegation_settings (
+  bot_id TEXT PRIMARY KEY REFERENCES bots(id) ON DELETE CASCADE,
+  can_delegate INTEGER NOT NULL DEFAULT 0,
+  delegation_mode TEXT NOT NULL DEFAULT 'confirm' CHECK(delegation_mode IN ('confirm','auto')),
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS bot_rooms (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS bot_room_members (
+  room_id TEXT NOT NULL REFERENCES bot_rooms(id) ON DELETE CASCADE,
+  bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+  added_at INTEGER NOT NULL,
+  PRIMARY KEY (room_id, bot_id)
+);
+CREATE INDEX IF NOT EXISTS idx_bot_room_members_bot ON bot_room_members(bot_id);
+CREATE TABLE IF NOT EXISTS bot_room_conversations (
+  room_id TEXT NOT NULL REFERENCES bot_rooms(id) ON DELETE CASCADE,
+  bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+  conversation_id TEXT NOT NULL UNIQUE REFERENCES conversations(id) ON DELETE CASCADE,
+  PRIMARY KEY (room_id, bot_id)
+);
+CREATE TABLE IF NOT EXISTS bot_room_messages (
+  id TEXT PRIMARY KEY,
+  room_id TEXT NOT NULL REFERENCES bot_rooms(id) ON DELETE CASCADE,
+  sender_kind TEXT NOT NULL CHECK(sender_kind IN ('user','bot','system')),
+  bot_id TEXT REFERENCES bots(id) ON DELETE SET NULL,
+  task_id TEXT REFERENCES bot_tasks(id) ON DELETE SET NULL,
+  content TEXT NOT NULL,
+  mentions_json TEXT NOT NULL DEFAULT '[]',
+  artifacts_json TEXT NOT NULL DEFAULT '[]',
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_bot_room_messages_room ON bot_room_messages(room_id, created_at);
+CREATE TABLE IF NOT EXISTS bot_delegations (
+  id TEXT PRIMARY KEY,
+  from_bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+  to_bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+  parent_task_id TEXT NOT NULL REFERENCES bot_tasks(id) ON DELETE CASCADE,
+  child_task_id TEXT REFERENCES bot_tasks(id) ON DELETE SET NULL,
+  room_id TEXT REFERENCES bot_rooms(id) ON DELETE SET NULL,
+  depth INTEGER NOT NULL DEFAULT 1,
+  brief TEXT NOT NULL,
+  attachments_json TEXT NOT NULL DEFAULT '[]',
+  copied_files_json TEXT NOT NULL DEFAULT '[]',
+  return_to_me INTEGER NOT NULL DEFAULT 1,
+  source_message_id TEXT REFERENCES messages(id) ON DELETE SET NULL,
+  origin_chain_json TEXT NOT NULL DEFAULT '[]',
+  status TEXT NOT NULL DEFAULT 'pending_confirm'
+    CHECK(status IN ('pending_confirm','running','done','failed','cancelled','rejected')),
+  result_summary TEXT,
+  result_artifacts_json TEXT NOT NULL DEFAULT '[]',
+  created_at INTEGER NOT NULL,
+  finished_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_bot_delegations_from ON bot_delegations(from_bot_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_bot_delegations_to ON bot_delegations(to_bot_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_bot_delegations_parent ON bot_delegations(parent_task_id);
+CREATE INDEX IF NOT EXISTS idx_bot_delegations_child ON bot_delegations(child_task_id);
 "#;
 
 const ACTIVE: &str = "('running','waiting','review')";
@@ -205,6 +267,10 @@ fn default_true() -> bool {
     true
 }
 
+fn default_delegation_mode() -> String {
+    "confirm".to_owned()
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BotCapabilities {
@@ -216,11 +282,22 @@ pub struct BotCapabilities {
     pub commands: bool,
     #[serde(default = "default_true")]
     pub auto_memory: bool,
+    #[serde(default)]
+    pub can_delegate: bool,
+    #[serde(default = "default_delegation_mode")]
+    pub delegation_mode: String,
 }
 
 impl Default for BotCapabilities {
     fn default() -> Self {
-        BotCapabilities { files: true, git: true, commands: true, auto_memory: true }
+        BotCapabilities {
+            files: true,
+            git: true,
+            commands: true,
+            auto_memory: true,
+            can_delegate: false,
+            delegation_mode: "confirm".to_owned(),
+        }
     }
 }
 
@@ -368,6 +445,80 @@ pub struct BotSoulUpdate {
     pub next_role: String,
     pub next_instructions: String,
     pub created_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BotDelegationArtifact {
+    pub path: String,
+    pub size: i64,
+    pub modified_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BotDelegation {
+    pub id: String,
+    pub from_bot_id: String,
+    pub to_bot_id: String,
+    pub parent_task_id: String,
+    pub child_task_id: Option<String>,
+    pub room_id: Option<String>,
+    pub depth: i64,
+    pub brief: String,
+    pub attachments: Vec<String>,
+    pub copied_files: Vec<String>,
+    pub return_to_me: bool,
+    pub source_message_id: Option<String>,
+    pub origin_chain: Vec<String>,
+    pub status: String,
+    pub result_summary: Option<String>,
+    pub result_artifacts: Vec<BotDelegationArtifact>,
+    pub created_at: i64,
+    pub finished_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BotRoomArtifact {
+    pub bot_id: String,
+    pub path: String,
+    pub size: i64,
+    pub modified_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BotRoomMessage {
+    pub id: String,
+    pub room_id: String,
+    pub sender_kind: String,
+    pub bot_id: Option<String>,
+    pub task_id: Option<String>,
+    pub content: String,
+    pub mentions: Vec<String>,
+    pub artifacts: Vec<BotRoomArtifact>,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BotRoomMessageSummary {
+    pub sender_kind: String,
+    pub bot_id: Option<String>,
+    pub content: String,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BotRoom {
+    pub id: String,
+    pub name: String,
+    pub member_ids: Vec<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+    pub last_message: Option<BotRoomMessageSummary>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -544,6 +695,62 @@ fn map_soul_update(r: &Row) -> rusqlite::Result<BotSoulUpdate> {
     })
 }
 
+fn map_delegation(r: &Row) -> rusqlite::Result<BotDelegation> {
+    Ok(BotDelegation {
+        id: r.get("id")?,
+        from_bot_id: r.get("from_bot_id")?,
+        to_bot_id: r.get("to_bot_id")?,
+        parent_task_id: r.get("parent_task_id")?,
+        child_task_id: r.get("child_task_id")?,
+        room_id: r.get("room_id")?,
+        depth: r.get("depth")?,
+        brief: r.get("brief")?,
+        attachments: serde_json::from_value(super::json_col(r, "attachments_json")?).unwrap_or_default(),
+        copied_files: serde_json::from_value(super::json_col(r, "copied_files_json")?).unwrap_or_default(),
+        return_to_me: r.get::<_, i64>("return_to_me")? != 0,
+        source_message_id: r.get("source_message_id")?,
+        origin_chain: serde_json::from_value(super::json_col(r, "origin_chain_json")?).unwrap_or_default(),
+        status: r.get("status")?,
+        result_summary: r.get("result_summary")?,
+        result_artifacts: serde_json::from_value(super::json_col(r, "result_artifacts_json")?).unwrap_or_default(),
+        created_at: r.get("created_at")?,
+        finished_at: r.get("finished_at")?,
+    })
+}
+
+fn map_room_message(r: &Row) -> rusqlite::Result<BotRoomMessage> {
+    Ok(BotRoomMessage {
+        id: r.get("id")?,
+        room_id: r.get("room_id")?,
+        sender_kind: r.get("sender_kind")?,
+        bot_id: r.get("bot_id")?,
+        task_id: r.get("task_id")?,
+        content: r.get("content")?,
+        mentions: serde_json::from_value(super::json_col(r, "mentions_json")?).unwrap_or_default(),
+        artifacts: serde_json::from_value(super::json_col(r, "artifacts_json")?).unwrap_or_default(),
+        created_at: r.get("created_at")?,
+    })
+}
+
+fn complete_room(c: &Connection, id: String, name: String, created_at: i64, updated_at: i64) -> rusqlite::Result<BotRoom> {
+    let member_ids = c
+        .prepare_cached("SELECT bot_id FROM bot_room_members WHERE room_id=?1 ORDER BY added_at, rowid")?
+        .query_map([&id], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let last_message = c
+        .prepare_cached("SELECT sender_kind,bot_id,content,created_at FROM bot_room_messages WHERE room_id=?1 ORDER BY created_at DESC, rowid DESC LIMIT 1")?
+        .query_row([&id], |r| {
+            Ok(BotRoomMessageSummary {
+                sender_kind: r.get(0)?,
+                bot_id: r.get(1)?,
+                content: r.get(2)?,
+                created_at: r.get(3)?,
+            })
+        })
+        .optional()?;
+    Ok(BotRoom { id, name, member_ids, created_at, updated_at, last_message })
+}
+
 fn complete(c: &Connection, mut bot: Bot) -> rusqlite::Result<Bot> {
     bot.models = c
         .prepare_cached("SELECT agent,model,effort,account_id FROM bot_models WHERE bot_id=?1 ORDER BY position")?
@@ -553,6 +760,11 @@ fn complete(c: &Connection, mut bot: Bot) -> rusqlite::Result<Bot> {
         .prepare_cached("SELECT path,access FROM bot_folders WHERE bot_id=?1 ORDER BY rowid")?
         .query_map([&bot.id], |r| Ok(BotFolder { path: r.get(0)?, access: r.get(1)? }))?
         .collect::<rusqlite::Result<_>>()?;
+    let (can_delegate, delegation_mode) = c
+        .prepare_cached("SELECT can_delegate,delegation_mode FROM bot_delegation_settings WHERE bot_id=?1")?
+        .query_row([&bot.id], |r| Ok((r.get::<_, i64>(0)? != 0, r.get::<_, String>(1)?)))
+        .optional()?
+        .unwrap_or_else(|| (false, "confirm".to_owned()));
     bot.capabilities = c
         .prepare_cached("SELECT files,git,commands,auto_memory FROM bot_capabilities WHERE bot_id=?1")?
         .query_row([&bot.id], |r| {
@@ -561,10 +773,16 @@ fn complete(c: &Connection, mut bot: Bot) -> rusqlite::Result<Bot> {
                 git: r.get::<_, i64>(1)? != 0,
                 commands: r.get::<_, i64>(2)? != 0,
                 auto_memory: r.get::<_, i64>(3)? != 0,
+                can_delegate,
+                delegation_mode: delegation_mode.clone(),
             })
         })
         .optional()?
-        .unwrap_or_default();
+        .unwrap_or_else(|| BotCapabilities {
+            can_delegate,
+            delegation_mode,
+            ..BotCapabilities::default()
+        });
     Ok(bot)
 }
 
@@ -580,6 +798,7 @@ fn write_parts(c: &Connection, id: &str, input: &BotInput) -> rusqlite::Result<(
     for f in &input.folders {
         c.execute("INSERT INTO bot_folders(bot_id,path,access,created_at) VALUES(?1,?2,?3,?4)", params![id, f.path, f.access, now_ms()])?;
     }
+    let now = now_ms();
     c.execute(
         "INSERT INTO bot_capabilities(bot_id,files,git,commands,auto_memory,updated_at) VALUES(?1,?2,?3,?4,?5,?6)
          ON CONFLICT(bot_id) DO UPDATE SET files=excluded.files,git=excluded.git,commands=excluded.commands,auto_memory=excluded.auto_memory,updated_at=excluded.updated_at",
@@ -589,8 +808,14 @@ fn write_parts(c: &Connection, id: &str, input: &BotInput) -> rusqlite::Result<(
             input.capabilities.git as i64,
             input.capabilities.commands as i64,
             input.capabilities.auto_memory as i64,
-            now_ms()
+            now
         ],
+    )?;
+    let mode = if input.capabilities.delegation_mode == "auto" { "auto" } else { "confirm" };
+    c.execute(
+        "INSERT INTO bot_delegation_settings(bot_id,can_delegate,delegation_mode,updated_at) VALUES(?1,?2,?3,?4)
+         ON CONFLICT(bot_id) DO UPDATE SET can_delegate=excluded.can_delegate,delegation_mode=excluded.delegation_mode,updated_at=excluded.updated_at",
+        params![id, input.capabilities.can_delegate as i64, mode, now],
     )?;
     Ok(())
 }
@@ -654,7 +879,14 @@ impl Db {
 
     pub fn bot_of_conversation(&self, conversation_id: &str) -> Result<Option<Bot>> {
         let c = self.conn.lock();
-        match c.query_row("SELECT * FROM bots WHERE conversation_id=?1", [conversation_id], map_bot).optional()? {
+        match c
+            .query_row(
+                "SELECT b.* FROM bots b JOIN conversations c ON c.project_id=b.project_id WHERE c.id=?1",
+                [conversation_id],
+                map_bot,
+            )
+            .optional()?
+        {
             Some(bot) => Ok(Some(complete(&c, bot)?)),
             None => Ok(None),
         }
@@ -684,6 +916,51 @@ impl Db {
         self.set_context_prefs(&id, &json!({ "mode": "auto" }))?;
         self.conn.lock().execute("UPDATE bots SET conversation_id=?2 WHERE id=?1", params![bot.id, id])?;
         Ok(id)
+    }
+
+    /// Conversación aislada del bot dentro de una sala: nunca se mezcla con su chat 1-a-1.
+    pub fn ensure_bot_room_conversation(&self, room_id: &str, bot: &Bot) -> Result<String> {
+        if let Some(id) = self
+            .conn
+            .lock()
+            .query_row(
+                "SELECT conversation_id FROM bot_room_conversations WHERE room_id=?1 AND bot_id=?2",
+                params![room_id, bot.id],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?
+        {
+            return Ok(id);
+        }
+        let id = new_id();
+        self.create_conversation_in(&id, &bot.project_id, Some(&format!("Sala · {}", bot.name)), None)?;
+        self.set_context_prefs(&id, &json!({ "mode": "off" }))?;
+        self.conn.lock().execute(
+            "INSERT INTO bot_room_conversations(room_id,bot_id,conversation_id) VALUES(?1,?2,?3)",
+            params![room_id, bot.id, id],
+        )?;
+        Ok(id)
+    }
+
+    pub fn bot_room_conversation_ids(&self, bot_id: &str) -> Result<Vec<String>> {
+        let c = self.conn.lock();
+        let rows = c
+            .prepare("SELECT conversation_id FROM bot_room_conversations WHERE bot_id=?1")?
+            .query_map([bot_id], |r| r.get(0))?
+            .collect::<rusqlite::Result<Vec<String>>>()?;
+        Ok(rows)
+    }
+
+    pub fn room_of_conversation(&self, conversation_id: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .lock()
+            .query_row(
+                "SELECT room_id FROM bot_room_conversations WHERE conversation_id=?1",
+                [conversation_id],
+                |r| r.get(0),
+            )
+            .optional()?)
     }
 
     pub fn set_bot_state(&self, id: &str, state: &str) -> Result<()> {
@@ -1088,6 +1365,232 @@ impl Db {
         Ok(rows)
     }
 
+    pub fn list_bot_turn_artifacts_for_task(&self, task_id: &str) -> Result<Vec<BotTurnArtifact>> {
+        let c = self.conn.lock();
+        let rows = c.prepare("SELECT * FROM bot_turn_artifacts WHERE task_id=?1 ORDER BY created_at ASC")?
+            .query_map([task_id], map_artifact)?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    pub fn list_bot_soul_updates(&self, bot_id: &str) -> Result<Vec<BotSoulUpdate>> {
+        let c = self.conn.lock();
+        let rows = c.prepare("SELECT * FROM bot_soul_updates WHERE bot_id=?1 ORDER BY created_at DESC LIMIT 100")?
+            .query_map([bot_id], map_soul_update)?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    // ---------- Delegaciones entre bots (Bloque 3) ----------
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_bot_delegation(
+        &self,
+        from_bot_id: &str,
+        to_bot_id: &str,
+        parent_task_id: &str,
+        room_id: Option<&str>,
+        depth: i64,
+        brief: &str,
+        attachments: &[String],
+        return_to_me: bool,
+        source_message_id: Option<&str>,
+        origin_chain: &[String],
+        status: &str,
+    ) -> Result<BotDelegation> {
+        let id = new_id();
+        let now = now_ms();
+        self.conn.lock().execute(
+            "INSERT INTO bot_delegations(id,from_bot_id,to_bot_id,parent_task_id,room_id,depth,brief,attachments_json,copied_files_json,return_to_me,source_message_id,origin_chain_json,status,result_artifacts_json,created_at)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,'[]',?9,?10,?11,?12,'[]',?13)",
+            params![
+                id,
+                from_bot_id,
+                to_bot_id,
+                parent_task_id,
+                room_id,
+                depth,
+                brief,
+                json!(attachments).to_string(),
+                return_to_me as i64,
+                source_message_id,
+                json!(origin_chain).to_string(),
+                status,
+                now
+            ],
+        )?;
+        self.get_bot_delegation(&id)
+    }
+
+    pub fn get_bot_delegation(&self, id: &str) -> Result<BotDelegation> {
+        self.conn
+            .lock()
+            .query_row("SELECT * FROM bot_delegations WHERE id=?1", [id], map_delegation)
+            .optional()?
+            .ok_or_else(|| anyhow!("La delegación ya no existe."))
+    }
+
+    pub fn delegation_by_child_task(&self, child_task_id: &str) -> Result<Option<BotDelegation>> {
+        Ok(self
+            .conn
+            .lock()
+            .query_row("SELECT * FROM bot_delegations WHERE child_task_id=?1", [child_task_id], map_delegation)
+            .optional()?)
+    }
+
+    pub fn list_bot_delegations(&self, bot_id: &str) -> Result<Vec<BotDelegation>> {
+        let c = self.conn.lock();
+        let rows = c
+            .prepare("SELECT * FROM bot_delegations WHERE from_bot_id=?1 OR to_bot_id=?1 ORDER BY created_at DESC LIMIT 100")?
+            .query_map([bot_id], map_delegation)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    pub fn list_room_delegations(&self, room_id: &str) -> Result<Vec<BotDelegation>> {
+        let c = self.conn.lock();
+        let rows = c
+            .prepare("SELECT * FROM bot_delegations WHERE room_id=?1 ORDER BY created_at ASC LIMIT 200")?
+            .query_map([room_id], map_delegation)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    pub fn mark_bot_delegation_running(&self, id: &str, child_task_id: &str, copied_files: &[String]) -> Result<BotDelegation> {
+        self.conn.lock().execute(
+            "UPDATE bot_delegations SET status='running',child_task_id=?2,copied_files_json=?3 WHERE id=?1",
+            params![id, child_task_id, json!(copied_files).to_string()],
+        )?;
+        self.get_bot_delegation(id)
+    }
+
+    pub fn finish_bot_delegation(
+        &self,
+        id: &str,
+        status: &str,
+        result_summary: Option<&str>,
+        result_artifacts: &[BotDelegationArtifact],
+    ) -> Result<BotDelegation> {
+        self.conn.lock().execute(
+            "UPDATE bot_delegations SET status=?2,result_summary=?3,result_artifacts_json=?4,finished_at=?5 WHERE id=?1",
+            params![id, status, result_summary, json!(result_artifacts).to_string(), now_ms()],
+        )?;
+        self.get_bot_delegation(id)
+    }
+
+    // ---------- Salas Multi-Bot (Bloque 3) ----------
+
+    pub fn create_bot_room(&self, name: &str, member_ids: &[String]) -> Result<BotRoom> {
+        let id = new_id();
+        let now = now_ms();
+        {
+            let mut c = self.conn.lock();
+            let tx = c.transaction()?;
+            tx.execute(
+                "INSERT INTO bot_rooms(id,name,created_at,updated_at) VALUES(?1,?2,?3,?3)",
+                params![id, name, now],
+            )?;
+            for (idx, bot_id) in member_ids.iter().enumerate() {
+                tx.execute(
+                    "INSERT INTO bot_room_members(room_id,bot_id,added_at) VALUES(?1,?2,?3)",
+                    params![id, bot_id, now + idx as i64],
+                )?;
+            }
+            tx.commit()?;
+        }
+        self.get_bot_room(&id)
+    }
+
+    pub fn get_bot_room(&self, room_id: &str) -> Result<BotRoom> {
+        let c = self.conn.lock();
+        let (id, name, created_at, updated_at): (String, String, i64, i64) = c
+            .query_row("SELECT id,name,created_at,updated_at FROM bot_rooms WHERE id=?1", [room_id], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+            })
+            .optional()?
+            .ok_or_else(|| anyhow!("La sala ya no existe."))?;
+        Ok(complete_room(&c, id, name, created_at, updated_at)?)
+    }
+
+    pub fn list_bot_rooms(&self) -> Result<Vec<BotRoom>> {
+        let c = self.conn.lock();
+        let rows: Vec<(String, String, i64, i64)> = c
+            .prepare("SELECT id,name,created_at,updated_at FROM bot_rooms ORDER BY updated_at DESC, created_at DESC")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        rows.into_iter().map(|(id, name, ca, ua)| Ok(complete_room(&c, id, name, ca, ua)?)).collect()
+    }
+
+    pub fn update_bot_room(&self, room_id: &str, name: &str, member_ids: &[String]) -> Result<BotRoom> {
+        let now = now_ms();
+        {
+            let mut c = self.conn.lock();
+            let tx = c.transaction()?;
+            let changed = tx.execute("UPDATE bot_rooms SET name=?2,updated_at=?3 WHERE id=?1", params![room_id, name, now])?;
+            anyhow::ensure!(changed == 1, "La sala ya no existe.");
+            tx.execute("DELETE FROM bot_room_members WHERE room_id=?1", [room_id])?;
+            for (idx, bot_id) in member_ids.iter().enumerate() {
+                tx.execute(
+                    "INSERT INTO bot_room_members(room_id,bot_id,added_at) VALUES(?1,?2,?3)",
+                    params![room_id, bot_id, now + idx as i64],
+                )?;
+            }
+            tx.commit()?;
+        }
+        self.get_bot_room(room_id)
+    }
+
+    pub fn delete_bot_room(&self, room_id: &str) -> Result<()> {
+        let mut c = self.conn.lock();
+        let tx = c.transaction()?;
+        let conv_ids: Vec<String> = tx
+            .prepare("SELECT conversation_id FROM bot_room_conversations WHERE room_id=?1")?
+            .query_map([room_id], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        tx.execute("DELETE FROM bot_rooms WHERE id=?1", [room_id])?;
+        for cid in conv_ids {
+            tx.execute("DELETE FROM conversations WHERE id=?1", [cid])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_bot_room_message(
+        &self,
+        room_id: &str,
+        sender_kind: &str,
+        bot_id: Option<&str>,
+        task_id: Option<&str>,
+        content: &str,
+        mentions: &[String],
+        artifacts: &[BotRoomArtifact],
+    ) -> Result<BotRoomMessage> {
+        let id = new_id();
+        let now = now_ms();
+        {
+            let mut c = self.conn.lock();
+            let tx = c.transaction()?;
+            tx.execute(
+                "INSERT INTO bot_room_messages(id,room_id,sender_kind,bot_id,task_id,content,mentions_json,artifacts_json,created_at)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+                params![id, room_id, sender_kind, bot_id, task_id, content, json!(mentions).to_string(), json!(artifacts).to_string(), now],
+            )?;
+            tx.execute("UPDATE bot_rooms SET updated_at=?2 WHERE id=?1", params![room_id, now])?;
+            tx.commit()?;
+        }
+        let c = self.conn.lock();
+        Ok(c.query_row("SELECT * FROM bot_room_messages WHERE id=?1", [&id], map_room_message)?)
+    }
+
+    pub fn list_bot_room_messages(&self, room_id: &str, limit: i64) -> Result<Vec<BotRoomMessage>> {
+        let c = self.conn.lock();
+        let mut rows = c
+            .prepare("SELECT * FROM bot_room_messages WHERE room_id=?1 ORDER BY created_at DESC, rowid DESC LIMIT ?2")?
+            .query_map(params![room_id, limit], map_room_message)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        rows.reverse();
+        Ok(rows)
+    }
+
     pub fn record_bot_soul_update(
         &self,
         message_id: &str,
@@ -1103,13 +1606,6 @@ impl Db {
             params![message_id, bot_id, prev_role, prev_instructions, next_role, next_instructions, now_ms()],
         )?;
         Ok(())
-    }
-
-    pub fn list_bot_soul_updates(&self, bot_id: &str) -> Result<Vec<BotSoulUpdate>> {
-        let c = self.conn.lock();
-        let rows = c.prepare("SELECT * FROM bot_soul_updates WHERE bot_id=?1 ORDER BY created_at DESC LIMIT 100")?
-            .query_map([bot_id], map_soul_update)?.collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(rows)
     }
 }
 
@@ -1185,7 +1681,7 @@ pub(crate) mod tests {
         {
             let db = Db::open(&path).unwrap();
             db.create_project("p", "Mío", "C:/mio").unwrap();
-            db.exec_for_tests("DROP TABLE bot_soul_updates; DROP TABLE bot_turn_artifacts; DROP TABLE bot_routine_proposals;
+            db.exec_for_tests("DROP TABLE bot_delegations; DROP TABLE bot_room_messages; DROP TABLE bot_room_conversations; DROP TABLE bot_room_members; DROP TABLE bot_rooms; DROP TABLE bot_delegation_settings; DROP TABLE bot_soul_updates; DROP TABLE bot_turn_artifacts; DROP TABLE bot_routine_proposals;
                 DROP TABLE bot_routines; DROP TABLE bot_capabilities; DROP TABLE bot_profile_deliveries; DROP TABLE bot_runs; DROP TABLE bot_tasks;
                 DROP TABLE bot_folders; DROP TABLE bot_models; DROP TABLE bots;").unwrap();
         }

@@ -125,18 +125,24 @@ pub fn notify_native(app: AppHandle, studio: State<'_, Arc<Studio>>, delivered: 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BotNotice {
-    /// `finished`, `scheduled_finished`, `permission`, `question` o `attention`.
+    /// `finished`, `scheduled_finished`, `permission`, `question`, `attention`, `delegation_confirm`, `delegation_finished` o `room_reply`.
     pub kind: String,
     pub key: String,
+    #[serde(default)]
     pub bot_id: String,
+    #[serde(default)]
     pub bot_name: String,
+    #[serde(default)]
+    pub room_id: Option<String>,
+    #[serde(default)]
+    pub room_name: Option<String>,
     #[serde(default)]
     pub locale: Option<String>,
 }
 
-/// Texto del aviso para un bot: nunca incluye prompts, respuestas ni rutas.
-pub fn compose_bot_in(kind: &str, bot_name: &str, english: bool) -> Option<(String, String)> {
-    let name: String = bot_name.trim().chars().take(40).collect();
+/// Texto del aviso para un bot o una sala: nunca incluye prompts, respuestas ni rutas.
+pub fn compose_bot_in(kind: &str, label_raw: &str, english: bool) -> Option<(String, String)> {
+    let name: String = label_raw.trim().chars().take(40).collect();
     let label = if name.is_empty() { "Bot".to_owned() } else { name };
     if english {
         let (head, body) = match kind {
@@ -145,6 +151,9 @@ pub fn compose_bot_in(kind: &str, bot_name: &str, english: bool) -> Option<(Stri
             "permission" => (format!("{label} needs your permission"), "Open Duovra to approve or decline.".to_string()),
             "question" => (format!("{label} is waiting for your reply"), "Open Duovra to answer.".to_string()),
             "attention" => (format!("{label} needs your attention"), "Open Duovra to review and continue.".to_string()),
+            "delegation_confirm" => (format!("{label} wants to delegate a task"), "Open Duovra to confirm or cancel.".to_string()),
+            "delegation_finished" => (format!("{label} completed a handoff"), "Open Duovra to review the result.".to_string()),
+            "room_reply" => (format!("New reply in {label}"), "Open Duovra to continue the conversation.".to_string()),
             _ => return None,
         };
         return Some((head, body));
@@ -155,20 +164,29 @@ pub fn compose_bot_in(kind: &str, bot_name: &str, english: bool) -> Option<(Stri
         "permission" => (format!("{label} necesita tu permiso"), "Abre Duovra para aprobar o rechazar.".to_string()),
         "question" => (format!("{label} espera tu respuesta"), "Abre Duovra para contestar.".to_string()),
         "attention" => (format!("{label} requiere tu atención"), "Abre Duovra para revisar y continuar.".to_string()),
+        "delegation_confirm" => (format!("{label} propone delegar una tarea"), "Abre Duovra para confirmar o cancelar.".to_string()),
+        "delegation_finished" => (format!("{label} completó un relevo"), "Abre Duovra para revisar el resultado.".to_string()),
+        "room_reply" => (format!("Nueva respuesta en {label}"), "Abre Duovra para ver la sala.".to_string()),
         _ => return None,
     };
     Some((head, body))
 }
 
-/// Muestra un aviso nativo para un bot respetando el toggle global y permisos del SO.
+/// Muestra un aviso nativo para un bot o una sala respetando el toggle global y permisos del SO.
 #[tauri::command]
 pub fn notify_bot_native(app: AppHandle, studio: State<'_, Arc<Studio>>, delivered: State<'_, Delivered>, notice: BotNotice) -> Result<bool, String> {
     if !studio.setting_bool(BOTS_SETTING, true) {
         return Ok(false);
     }
     let english = notice.locale.as_deref() == Some("en");
-    let (title, body) = compose_bot_in(&notice.kind, &notice.bot_name, english).ok_or("Aviso de bot no reconocido.")?;
-    if notice.key.is_empty() || notice.key.chars().count() > 200 || notice.bot_id.is_empty() {
+    let label = if notice.kind == "room_reply" {
+        notice.room_name.as_deref().unwrap_or(&notice.bot_name)
+    } else {
+        &notice.bot_name
+    };
+    let (title, body) = compose_bot_in(&notice.kind, label, english).ok_or("Aviso de bot no reconocido.")?;
+    let has_target = !notice.bot_id.is_empty() || notice.room_id.as_deref().is_some_and(|r| !r.is_empty());
+    if notice.key.is_empty() || notice.key.chars().count() > 200 || !has_target {
         return Err("Aviso de bot no válido.".into());
     }
     if !first_delivery(&mut delivered.0.lock(), &notice.key) {
@@ -180,23 +198,37 @@ pub fn notify_bot_native(app: AppHandle, studio: State<'_, Arc<Studio>>, deliver
             return Ok(false);
         }
     }
-    match app.notification()
-        .builder()
-        .title(title)
-        .body(body)
-        .extra("botId", json!(notice.bot_id))
-        .show()
-    {
+    let mut builder = app.notification().builder().title(title).body(body);
+    if let Some(room_id) = notice.room_id.as_deref().filter(|r| !r.is_empty()) {
+        builder = builder.extra("roomId", json!(room_id));
+    } else {
+        builder = builder.extra("botId", json!(notice.bot_id));
+    }
+    match builder.show() {
         Ok(()) => Ok(true),
         Err(_) => Ok(false),
     }
 }
 
-/// Un tap en el aviso trae la ventana al frente y pide abrir su conversación o su bot.
+/// Un tap en el aviso trae la ventana al frente y pide abrir su conversación, sala o bot.
 pub fn register_tap_handler(app: &AppHandle) {
     let handle = app.clone();
     let _ = app.notification().on_action(move |performed| {
         if performed.action_id() != "tap" {
+            return;
+        }
+        let room_id = performed
+            .notification()
+            .and_then(|notification| notification.extra().get("roomId"))
+            .and_then(|value| value.as_str())
+            .map(str::to_owned);
+        if let Some(room_id) = room_id {
+            if let Some(window) = handle.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+            let _ = handle.emit(OPEN_EVENT, json!({ "roomId": room_id }));
             return;
         }
         let bot_id = performed

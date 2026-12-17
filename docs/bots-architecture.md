@@ -1,6 +1,6 @@
 # Bots · Arquitectura
 
-Estado: **Bloque 1 y Bloque 2 implementados en `feat/bots`** (diseño e implementación 100 % propios bajo licencia MIT, cero código de OpenBot y cero regresiones en el Chat). Opción A activa para «Autónomo» en Claude Code (§6).
+Estado: **Bloque 1, Bloque 2 y Bloque 3 implementados en `feat/bots`** (diseño e implementación 100 % propios bajo licencia MIT, cero código de OpenBot y cero regresiones en el Chat). Opción A activa para «Autónomo» en Claude Code (§6).
 
 Un **bot** es un compañero persistente con nombre, encargo, memoria, carpeta y límites propios. El Chat sirve para dirigir un agente turno a turno; a un bot se le encarga un resultado y se le deja trabajar.
 
@@ -413,7 +413,45 @@ Tablas añadidas en `src-tauri/src/db/bots.rs` con `CREATE TABLE IF NOT EXISTS` 
 - Solo se disparan cuando Duovra está en segundo plano o el usuario no está mirando ese bot, ante tareas largas (≥ 20 s), tareas programadas completadas o esperas de permiso/respuesta/atención.
 - Al pulsar la notificación (`notification-open` con `{ botId }`), la app viene al frente, abre la vista `bots` y selecciona ese bot concreto.
 
-## 12. Decisiones pendientes
+## 12. Bloque 3 · Colaboración Multi-Bot
 
-1. **Regla de coordinación (Bloque 3).** `AGENTS.md` descarta «servicios, servidores ni MCP de coordinación entre Claude y Codex», y Duo Mode se retiró en la 1.0.20. Propuesta: mantenerla y añadir una excepción para la delegación entre bots hecha dentro de la app.
-2. **Términos de los proveedores.** Verificar de forma periódica las condiciones vigentes de cada proveedor para ejecuciones programadas con suscripción antes de ampliar automatizaciones desatendidas.
+Coordinada **exclusivamente en proceso dentro del supervisor Rust y SQLite de Duovra** (sin servidores MCP, sin servicios externos y reutilizando el bloque interno `duovra-bot`, según la excepción acotada en `AGENTS.md`).
+
+### 12.1 Esquema SQLite (sin `ALTER` destructivos)
+
+Nuevas tablas creadas con `CREATE TABLE IF NOT EXISTS` en `src-tauri/src/db/bots.rs`:
+
+- `bot_delegation_settings`: 5.ª capacidad por bot (`can_delegate`, desactivada por defecto / opt-in) y modo de delegación (`delegation_mode`: `'confirm'` por defecto para pedir confirmación en 1 clic, o `'auto'` para delegación directa).
+- `bot_delegations`: registro completo de cada delegación (`from_bot_id`, `to_bot_id`, `parent_task_id`, `child_task_id`, `room_id` opcional, `depth`, `brief`, `attachments_json`, `copied_files_json`, `return_to_me`, `origin_chain_json`, `status`, `result_summary`, `result_artifacts_json`, marcas de tiempo).
+- `bot_rooms`, `bot_room_members` (2–5 bots por sala), `bot_room_messages` (`sender_kind`: `'user' | 'bot' | 'system'`) y `bot_room_conversations` (una conversación oculta bajo `bot.project_id` por par `(room_id, bot_id)` para aislar totalmente el historial de sala del chat privado 1-a-1).
+- Todas las conversaciones de sala cuelgan del `project_id` oculto de cada bot y quedan excluidas en `hidden_bot_ids`, `chat_listing`, `search_conversations`, `stats_overview`, `insights_usage`, `insights_timeline`, `pending_interactions` y `queue_overview` (**cero fugas al Chat**).
+
+### 12.2 Delegación controlada y traspaso seguro de archivos
+
+- **Directorio compacto de equipo (`protocol.rs` + `bots/mod.rs`):** si `can_delegate` está activo, el perfil del bot incluye solo `nombre` y resumen breve del rol/SOUL de los compañeros disponibles (nunca historiales privados ni recuerdos ajenos).
+- **Protocolo `duovra-bot`:** campo opcional `delegate`: `{ target_bot, brief, files?: string[], return_to_me?: boolean }`, validado y saneado contra secretos en `protocol::accept_delegation`.
+- **Guardas estrictas en Rust (`supervisor.rs`):**
+  - Profundidad máxima `depth <= 2` y bloqueo transitivo de ciclos (`A → B → A`, auto-delegación o rebotes vía `return_to_me`) mediante `origin_chain`.
+  - Respeta pausa global (`bots.globalPaused`), estado del bot receptor, límite diario de turnos, concurrencia máxima (`maxConcurrent`), corte del 85 % de cuota y las capacidades/permisos reales del bot receptor (incluida Opción A en Claude Code y sandbox en Codex).
+  - **Paso seguro de archivos (`home::handoff_files`):** cada archivo en `files` se verifica con `home::verify_work` y `symlink_metadata` tramo a tramo (sin symlinks, sin path traversal, tope 10 MB y máximo 10 archivos) y se copia a `bots/<to>/work/recibidos/de-<from_slug>/`. Nunca existe una carpeta compartida global.
+  - Al finalizar `child_task`, emite `delegation_started` / `delegation_finished` por `bot-event` y, si `return_to_me` es true, entrega el resumen y artefactos devueltos al bot origen (en chat 1-a-1) o en la propia sala.
+
+### 12.3 Motor de Salas Multi-Bot (`src-tauri/src/bots/rooms.rs`)
+
+- CRUD completo (`bot_room_create`, `bot_room_update`, `bot_room_delete`, `bot_rooms_list`, `bot_room_thread`, `bot_room_send`).
+- **Enrutado sin quema de cuota (`rooms::resolve_targets`):**
+  - `@NombreBot` (uno o varios, sin distinguir mayúsculas ni tildes): encola en orden secuencial solo los bots mencionados.
+  - `@todos`: encola los miembros activos de la sala en secuencia ordenada (cada bot ve la respuesta del anterior).
+  - Sin mención: responde solo el destinatario elegido en el compositor (`Para: @Bot ▾`), por defecto el último bot que habló o el primero de la sala. Nunca dispara todos los bots a la vez.
+- **Aislamiento de contexto (`rooms::build_room_prompt`):** cada bot en sala recibe únicamente la ventana reciente de la sala (16 mensajes) + su propio `SOUL` y `MEMORIA`, sin mezclar su conversación 1-a-1.
+
+### 12.4 Interfaz conversacional y notificaciones
+
+- **Barra lateral (`BotsView.tsx`):** sección compacta **Salas** (visible solo cuando existen salas) con avatares circulares solapados (`<clipPath>` estricto), botón `+` con menú *Nuevo bot* / *Nueva sala* y modal `BotRoomCreator.tsx` sin scroll.
+- **Menciones y tarjetas inline (`MentionAutocomplete.tsx`, `DelegationCard.tsx`, `BotThread.tsx`, `WorkCard.tsx`):** autocompletado `@` en 1-a-1 y salas, envío limpio por `@OtroBot` en 1-a-1 y tarjeta discreta de delegación (confirmación en 1 clic o estado compacto `A → B` con resumen plegable, artefactos en `ArtifactViewer` y salto rápido a `Bot B`).
+- **Vista de Sala (`BotRoomThread.tsx` y `BotRoomInspector.tsx`):** cabecera flotante centrada con avatares solapados + píldora del nombre que abre la ficha derecha (miembros, relevos y archivos compartidos), mensajes de bots directos sobre el fondo oscuro sin cajas pesadas y selector explícito `Para: @Bot ▾` en el compositor.
+- **Notificaciones (`notify.rs`, `events.ts`, `state/bots.ts`):** avisos nativos para confirmaciones de delegación, delegaciones completadas y respuestas en sala cuando el usuario no mira esa sala o la app está en segundo plano; al pulsar abren directamente la sala o el bot correspondiente.
+
+## 13. Decisiones pendientes
+
+1. **Términos de los proveedores.** Verificar de forma periódica las condiciones vigentes de cada proveedor para ejecuciones programadas con suscripción antes de ampliar automatizaciones desatendidas.
