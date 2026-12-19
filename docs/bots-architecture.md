@@ -444,6 +444,7 @@ Nuevas tablas creadas con `CREATE TABLE IF NOT EXISTS` en `src-tauri/src/db/bots
   - `@todos`: encola los miembros activos de la sala en secuencia ordenada (cada bot ve la respuesta del anterior).
   - Sin mención: responde solo el destinatario elegido en el compositor (`Para: @Bot ▾`), por defecto el último bot que habló o el primero de la sala. Nunca dispara todos los bots a la vez.
 - **Aislamiento de contexto (`rooms::build_room_prompt`):** cada bot en sala recibe únicamente la ventana reciente de la sala (16 mensajes) + su propio `SOUL` y `MEMORIA`, sin mezclar su conversación 1-a-1.
+- **Preguntas en la sala:** si un bot pregunta o se declara `blocked`, la pregunta se publica en la sala y su turno se cierra (también su delegación, si la tenía). La respuesta le llega como otro mensaje, con la ventana de la sala. Solo en 1-a-1 la tarea queda en «Espera tu respuesta».
 
 ### 12.4 Interfaz conversacional y notificaciones
 

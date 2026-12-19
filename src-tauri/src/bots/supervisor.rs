@@ -364,7 +364,7 @@ fn settle_turn(studio: &Arc<Studio>, end: &Finished) -> Result<()> {
         }
         return res;
     }
-    let proposed_delegation = reply.as_ref().and_then(|r| protocol::accept_delegation(r.delegate.as_ref()));
+    let mut proposed_delegation = reply.as_ref().and_then(|r| protocol::accept_delegation(r.delegate.as_ref()));
     let summary = reply.as_ref().and_then(|r| r.summary.as_deref()).map(str::trim).filter(|s| !s.is_empty())
         .map(|s| s.chars().take(200).collect::<String>());
     let summary_ref = summary.as_deref();
@@ -379,11 +379,18 @@ fn settle_turn(studio: &Arc<Studio>, end: &Finished) -> Result<()> {
             task_completed = true;
             set(studio, &task, TaskChange { state: "done", summary: summary_ref, ..Default::default() })
         }
+        // En una sala, preguntar también es contestar: se publica y la respuesta llega como otro mensaje.
+        // Dejar la tarea en espera escondería la pregunta y bloquearía los turnos de la sala.
+        Some(status) if room_id.is_some() && (status == protocol::Status::Blocked || (status == protocol::Status::Continue && asks_user)) => {
+            task_completed = true;
+            proposed_delegation = None; // Aún le falta un dato: no pasa el encargo a medias.
+            set(studio, &task, TaskChange { state: "done", summary: summary_ref, ..Default::default() })
+        }
         Some(protocol::Status::Done) => {
             task_completed = true;
             set(studio, &task, TaskChange { state: "done", summary: summary_ref, ..Default::default() })
         }
-        None if !had_effects && asks_user => set(studio, &task, TaskChange { state: "waiting", wait_reason: Some("question"), summary: summary_ref, ..Default::default() }),
+        None if !had_effects && asks_user && room_id.is_none() => set(studio, &task, TaskChange { state: "waiting", wait_reason: Some("question"), summary: summary_ref, ..Default::default() }),
         None => {
             task_completed = true;
             set(studio, &task, TaskChange { state: "done", summary: summary_ref, ..Default::default() })
