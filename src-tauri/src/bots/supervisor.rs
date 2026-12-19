@@ -384,7 +384,8 @@ fn settle_turn(studio: &Arc<Studio>, end: &Finished) -> Result<()> {
         Some(status) if room_id.is_some() && (status == protocol::Status::Blocked || (status == protocol::Status::Continue && asks_user)) => {
             task_completed = true;
             proposed_delegation = None; // Aún le falta un dato: no pasa el encargo a medias.
-            set(studio, &task, TaskChange { state: "done", summary: summary_ref, ..Default::default() })
+            // El motivo se conserva al cerrar: la tarjeta de la delegación dice que preguntó, no que acabó.
+            set(studio, &task, TaskChange { state: "done", wait_reason: Some("question"), summary: summary_ref, ..Default::default() })
         }
         Some(protocol::Status::Done) => {
             task_completed = true;
@@ -393,7 +394,8 @@ fn settle_turn(studio: &Arc<Studio>, end: &Finished) -> Result<()> {
         None if !had_effects && asks_user && room_id.is_none() => set(studio, &task, TaskChange { state: "waiting", wait_reason: Some("question"), summary: summary_ref, ..Default::default() }),
         None => {
             task_completed = true;
-            set(studio, &task, TaskChange { state: "done", summary: summary_ref, ..Default::default() })
+            let asked = room_id.is_some() && !had_effects && asks_user;
+            set(studio, &task, TaskChange { state: "done", wait_reason: asked.then_some("question"), summary: summary_ref, ..Default::default() })
         }
         Some(protocol::Status::Blocked) => set(studio, &task, TaskChange { state: "waiting", wait_reason: Some("question"), summary: summary_ref, ..Default::default() }),
         Some(protocol::Status::Continue) if asks_user => {
@@ -742,6 +744,7 @@ fn settle_delegation_if_child(
             "roomId": updated.room_id,
             "status": updated.status,
             "resultSummary": updated.result_summary,
+            "askedUser": updated.asked_user,
             "artifacts": updated.result_artifacts,
         }),
     );

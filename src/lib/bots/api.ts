@@ -1,7 +1,7 @@
 // Tipos y comandos de la sección Bots. Todo lo suyo entra y sale por aquí; el Chat no lo importa.
 import { invoke } from '../tauriTransport';
 import type { Memory } from '../context';
-import type { Interaction } from '../interactions';
+import type { Interaction, QuestionInteraction } from '../interactions';
 import type { AgentId, ApprovalInfo, Message, TimelineItem } from '../types';
 import type { Avatar } from './buddy';
 
@@ -170,6 +170,8 @@ export interface BotDelegation {
   status: DelegationStatus;
   resultSummary: string | null;
   resultArtifacts: BotDelegationArtifact[];
+  /** Terminó preguntando al usuario en la sala, no con el encargo hecho. */
+  askedUser?: boolean;
   createdAt: number;
   finishedAt: number | null;
 }
@@ -209,6 +211,8 @@ export interface BotRoomThread {
   messages: BotRoomMessage[];
   delegations: BotDelegation[];
   live: Record<string, BotLive>;
+  /** Preguntas sin responder de cada bot en esta sala. */
+  interactions?: Record<string, QuestionInteraction[]>;
 }
 export interface BotNativeNotice {
   kind: 'finished' | 'scheduled_finished' | 'permission' | 'question' | 'attention' | 'delegation_confirm' | 'delegation_finished' | 'room_reply';

@@ -445,17 +445,18 @@ const DECISION: Record<ApprovalDecision, () => string> = {
   accept: () => tr('Aprobar'), acceptForSession: () => tr('Aprobar en esta sesión'), decline: () => tr('Rechazar'), cancel: () => tr('Cancelar'),
 };
 
-/** Solicitud de permiso. El contenido completo queda a la vista: nunca se aprueba algo plegado. */
-function Approval({ id, info }: { id: string; info: ApprovalInfo }) {
+/** Solicitud de permiso. El contenido completo queda a la vista: nunca se aprueba algo plegado. En una sala la firma el bot. */
+export function Approval({ id, info, botName }: { id: string; info: ApprovalInfo; botName?: string }) {
   const act = useBots((s) => s.act);
   const [busy, setBusy] = useState(false);
+  const who = botName ?? AGENT_NAME[info.agent];
   const title = info.kind === 'command' ? tr('quiere ejecutar un comando')
     : info.kind === 'file_change' ? tr('quiere modificar archivos')
       : info.kind === 'permissions' ? tr('pide permisos adicionales')
         : tr('quiere usar {tool}', { tool: info.tool ?? tr('una herramienta') });
   return (
-    <div className="approval" role="region" aria-label={tr('Solicitud de permiso de {agent}', { agent: AGENT_NAME[info.agent] })}>
-      <div className="approval-head"><ShieldAlert size={15} aria-hidden /><span>{AGENT_NAME[info.agent]} {title}</span></div>
+    <div className="approval" role="region" aria-label={tr('Solicitud de permiso de {agent}', { agent: who })}>
+      <div className="approval-head"><ShieldAlert size={15} aria-hidden /><span>{who} {title}</span></div>
       {info.command && <pre className="approval-cmd selectable">{displayCommand(info.command)}</pre>}
       {info.changes?.map((change, i) => (
         <div key={i}>

@@ -474,6 +474,8 @@ pub struct BotDelegation {
     pub status: String,
     pub result_summary: Option<String>,
     pub result_artifacts: Vec<BotDelegationArtifact>,
+    /// Terminó preguntando al usuario en la sala, no con el encargo hecho.
+    pub asked_user: bool,
     pub created_at: i64,
     pub finished_at: Option<i64>,
 }
@@ -695,6 +697,9 @@ fn map_soul_update(r: &Row) -> rusqlite::Result<BotSoulUpdate> {
     })
 }
 
+/// La tarea hija de una sala que acaba preguntando se cierra conservando el motivo `question`.
+const DELEGATIONS: &str = "SELECT *, EXISTS(SELECT 1 FROM bot_tasks t WHERE t.id=child_task_id AND t.state='done' AND t.wait_reason='question') AS asked_user FROM bot_delegations";
+
 fn map_delegation(r: &Row) -> rusqlite::Result<BotDelegation> {
     Ok(BotDelegation {
         id: r.get("id")?,
@@ -713,6 +718,7 @@ fn map_delegation(r: &Row) -> rusqlite::Result<BotDelegation> {
         status: r.get("status")?,
         result_summary: r.get("result_summary")?,
         result_artifacts: serde_json::from_value(super::json_col(r, "result_artifacts_json")?).unwrap_or_default(),
+        asked_user: r.get("asked_user")?,
         created_at: r.get("created_at")?,
         finished_at: r.get("finished_at")?,
     })
@@ -1423,7 +1429,7 @@ impl Db {
     pub fn get_bot_delegation(&self, id: &str) -> Result<BotDelegation> {
         self.conn
             .lock()
-            .query_row("SELECT * FROM bot_delegations WHERE id=?1", [id], map_delegation)
+            .query_row(&format!("{DELEGATIONS} WHERE id=?1"), [id], map_delegation)
             .optional()?
             .ok_or_else(|| anyhow!("La delegación ya no existe."))
     }
@@ -1432,14 +1438,14 @@ impl Db {
         Ok(self
             .conn
             .lock()
-            .query_row("SELECT * FROM bot_delegations WHERE child_task_id=?1", [child_task_id], map_delegation)
+            .query_row(&format!("{DELEGATIONS} WHERE child_task_id=?1"), [child_task_id], map_delegation)
             .optional()?)
     }
 
     pub fn list_bot_delegations(&self, bot_id: &str) -> Result<Vec<BotDelegation>> {
         let c = self.conn.lock();
         let rows = c
-            .prepare("SELECT * FROM bot_delegations WHERE from_bot_id=?1 OR to_bot_id=?1 ORDER BY created_at DESC LIMIT 100")?
+            .prepare(&format!("{DELEGATIONS} WHERE from_bot_id=?1 OR to_bot_id=?1 ORDER BY created_at DESC LIMIT 100"))?
             .query_map([bot_id], map_delegation)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
@@ -1448,7 +1454,7 @@ impl Db {
     pub fn list_room_delegations(&self, room_id: &str) -> Result<Vec<BotDelegation>> {
         let c = self.conn.lock();
         let rows = c
-            .prepare("SELECT * FROM bot_delegations WHERE room_id=?1 ORDER BY created_at ASC LIMIT 200")?
+            .prepare(&format!("{DELEGATIONS} WHERE room_id=?1 ORDER BY created_at ASC LIMIT 200"))?
             .query_map([room_id], map_delegation)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)

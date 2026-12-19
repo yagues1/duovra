@@ -6,7 +6,7 @@ import { AGENT_NAME, basename, fmtTime } from '../format';
 import { operationKind } from '../turnActivity';
 import type { TimelineItem } from '../types';
 import type { BuddyMood } from '../../components/bots/Buddy';
-import type { Bot, BotAgent, BotLimits, BotLive, BotRoutine, BotRun, BotSummary, BotTask, BotThread, PermissionLevel, RoutineKind } from './api';
+import type { Bot, BotAgent, BotLimits, BotLive, BotRoom, BotRoutine, BotRun, BotSummary, BotTask, BotThread, PermissionLevel, RoutineKind } from './api';
 
 const FENCE = '```duovra-bot';
 
@@ -69,6 +69,31 @@ export function botMoment({ bot, task }: BotSummary, live?: BotLive): BotMoment 
   return task?.state === 'review' ? 'needs' : 'free';
 }
 
+/** ¿La tarea es de una sala? Lo que pida se responde en ella, no en el hilo 1-a-1. */
+export const isRoomTask = (task: Pick<BotTask, 'source'> | null | undefined, roomId?: string): boolean => {
+  const source = task?.source;
+  return roomId ? source === `room:${roomId}` || !!source?.startsWith(`room:${roomId}:`) : !!source?.startsWith('room:');
+};
+
+/**
+ * Miembro de la sala que espera una decisión del usuario en ella. El turno vivo manda; la tarea guardada
+ * cubre el arranque, cuando aún no se sigue ningún turno. Con `error`, la pregunta se atiende en su hilo.
+ */
+export function roomNeeds(room: Pick<BotRoom, 'id' | 'memberIds'>, summaries: readonly BotSummary[], live: Record<string, BotLive>): { botId: string; kind: 'permission' | 'question' } | null {
+  for (const botId of room.memberIds) {
+    const turn = live[botId];
+    if (turn?.roomId === room.id && Object.keys(turn.approvals).length) return { botId, kind: 'permission' };
+    const task = summaries.find((b) => b.bot.id === botId)?.task;
+    if (task?.state !== 'waiting' || !isRoomTask(task, room.id)) continue;
+    if (task.waitReason === 'permission' && !turn) return { botId, kind: 'permission' };
+    if (task.waitReason === 'question' && !task.error) return { botId, kind: 'question' };
+  }
+  return null;
+}
+
+export const roomNeedsLine = (kind: 'permission' | 'question', name: string): string =>
+  (kind === 'permission' ? tr('{name} pide permiso', { name }) : tr('{name} espera tu respuesta', { name }));
+
 /** Estado visual de la mascota derivado del momento real del bot. */
 export function botMood(summary: BotSummary, live?: BotLive): BuddyMood {
   const moment = botMoment(summary, live);
@@ -85,6 +110,9 @@ export function botMood(summary: BotSummary, live?: BotLive): BuddyMood {
 }
 
 const RAW_PATH_RE = /%appdata%|appdata[\\/]|(?:^|\s)cd\s+["']?[a-z]:[\\/]|[a-z]:[\\/][^ \n]{6,}|[\\/]{2}[^\s]+/i;
+
+/** En la ficha de un bot, dice dónde se decide el permiso. */
+const permissionLine = (inRoom: boolean): string => (inRoom ? tr('Pide permiso en una sala') : tr('Pide permiso'));
 
 /** Última operación del turno en pocas palabras naturales, sin exponer rutas crudas ni `cd "C:/..."`. */
 export function liveLine(items: readonly TimelineItem[]): string {
@@ -107,7 +135,7 @@ export function liveLine(items: readonly TimelineItem[]): string {
 /** Estado breve y humano para la cabecera flotante del hilo (nunca muestra rutas crudas). */
 export function headerStatusLine(summary: BotSummary, live?: BotLive): string | null {
   const moment = botMoment(summary, live);
-  if (live && moment === 'needs') return tr('Pide permiso');
+  if (live && moment === 'needs') return permissionLine(!!live.roomId);
   if (moment === 'working') {
     if (!live) return tr('Pensando…');
     const item = live.items.findLast((i) => operationKind(i) !== null || (i.kind === 'text' && i.status === 'running' && !!i.text));
@@ -149,7 +177,7 @@ export function taskLine(task: BotTask, bot: { limits: BotLimits; state: string 
   if (task.state === 'cancelled') return tr('Cerrada sin terminar');
   if (task.state === 'review') return task.error ? tr('Se ha detenido por un error') : tr('Detenida');
   switch (task.waitReason) {
-    case 'permission': return tr('Pide permiso');
+    case 'permission': return permissionLine(isRoomTask(task));
     case 'question': return task.error ? tr('No puede seguir así') : tr('Espera tu respuesta');
     case 'fallback': return tr('Su modelo no está disponible');
     case 'quota': return task.resumeAt ? tr('Sin cuota. Sigue a las {time}', { time: fmtTime(task.resumeAt) }) : tr('Se ha quedado sin cuota');
@@ -162,7 +190,7 @@ export function taskLine(task: BotTask, bot: { limits: BotLimits; state: string 
 
 export function botLine(summary: BotSummary, live?: BotLive): string {
   const moment = botMoment(summary, live);
-  if (live && moment === 'needs') return tr('Pide permiso');
+  if (live && moment === 'needs') return permissionLine(!!live.roomId);
   if (moment === 'working') return live ? liveLine(live.items) : tr('Empieza a trabajar');
   if (moment === 'paused') return tr('En pausa');
   if (summary.task) return taskLine(summary.task, summary.bot);
@@ -172,7 +200,7 @@ export function botLine(summary: BotSummary, live?: BotLive): string {
 /** Única línea secundaria tenue para la lista lateral de bots: estado natural o avance breve. */
 export function teamSubtitle(summary: BotSummary, live?: BotLive): string {
   const moment = botMoment(summary, live);
-  if (live && moment === 'needs') return tr('Pide permiso');
+  if (live && moment === 'needs') return permissionLine(!!live.roomId);
   if (moment === 'working') {
     return live ? liveLine(live.items) : tr('Pensando…');
   }

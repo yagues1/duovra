@@ -150,6 +150,10 @@ impl State {
             if after.is_some() { let _ = studio.db.mark_bot_task_waiting(&launch.bot_id, after); }
             self.changed(studio, &launch.bot_id);
         }
+        // Lo pendiente en una sala se responde en ella, no en el hilo 1-a-1.
+        if let Ok(Some(room)) = studio.db.room_of_conversation(&run.conversation_id) {
+            self.room_changed(studio, &room);
+        }
     }
 
     /// Respuesta automática de Claude Code en «Autónomo» o con comandos desactivados, o `None` si hay que preguntar.

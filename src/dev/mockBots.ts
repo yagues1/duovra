@@ -1,5 +1,5 @@
 // Equipo simulado para revisar la sección Bots en un navegador. No es una prueba de los proveedores.
-// `?bots=vacio` empieza sin ninguno.
+// `?bots=vacio` empieza sin ninguno; `?bots=sala` deja a Uma pidiendo permiso en una sala y `?bots=sala-pregunta`, preguntando.
 import { emitFixture } from '../lib/tauriTransport';
 
 type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -219,8 +219,33 @@ function play(t: Row, reason: string) {
   setTimeout(step, 600);
 }
 
+/** Uma trabaja en la sala, no en su hilo: el permiso o la pregunta se resuelven allí. */
+function roomScene(asks: boolean) {
+  if (lives.uma?.roomId) return;
+  Object.assign(active('uma')!, { state: 'waiting', waitReason: asks ? 'question' : 'permission', source: 'room:room-producto' });
+  Object.assign(lives.uma, {
+    roomId: 'room-producto',
+    approvals: asks ? {} : { 'ap-sala': { agent: 'codex', kind: 'command', command: 'npm run lint -- web/inicio.md', cwd: W + '\\uma\\work', options: ['accept', 'acceptForSession', 'decline'] } },
+    questions: !asks ? [] : [{
+      id: 'q-sala', conversationId: 'conv-uma-sala', messageId: lives.uma.messageId, runId: 'run-uma', agent: 'codex', itemId: null, version: 1, native: true, kind: 'question', status: 'pending', createdAt: now, resolvedAt: null, response: null,
+      payload: { source: 'native', questions: [{ id: 'p1', custom: true, secret: false, question: '¿Reviso también la versión en inglés?', header: 'Alcance', multiSelect: false, options: [{ label: 'Solo español', description: 'La web principal' }, { label: 'Ambas', description: 'Tarda algo más' }] }] },
+    }],
+  });
+  delegations.find((d) => d.id === 'del-demo-room')!.askedUser = true;
+}
+
+/** Decisión sobre el permiso de la sala simulada. */
+export function resolveBotApproval(approvalId: string) {
+  if (approvalId !== 'ap-sala' || !lives.uma?.approvals[approvalId]) return;
+  lives.uma.approvals = {};
+  Object.assign(active('uma')!, { state: 'running', waitReason: null });
+  emitFixture('bot-event', { type: 'approvalResolved', conversationId: 'conv-uma-sala', runId: 'run-uma', approvalId });
+  changed('uma');
+}
+
 export function mockBots(cmd: string, a: Row, query: URLSearchParams): unknown {
   if (query.get('bots') === 'vacio' && bots.length === 6 && bots[0].id === 'lia') { bots.length = 0; tasks.length = 0; }
+  if (query.get('bots')?.startsWith('sala')) roomScene(query.get('bots') === 'sala-pregunta');
   const b = bots.find((x) => x.id === a.botId);
   const t = b && active(b.id);
   switch (cmd) {
@@ -241,7 +266,7 @@ export function mockBots(cmd: string, a: Row, query: URLSearchParams): unknown {
       const mine = tasks.filter((x) => x.botId === b!.id);
       return structuredClone({
         summary: summary(b!), hasMore: false, messages: messages.filter((m) => m.conversationId === b!.conversationId), runs: runs.filter((r) => mine.some((x) => x.id === r.taskId)),
-        tasks: mine, live: lives[b!.id] ?? null, interactions: [], memories: memories.filter((m) => m.conversationId === b!.conversationId),
+        tasks: mine, live: lives[b!.id]?.roomId ? null : lives[b!.id] ?? null, interactions: [], memories: memories.filter((m) => m.conversationId === b!.conversationId),
         routines: routines.filter((r) => r.botId === b!.id),
         proposals: proposals.filter((p) => p.botId === b!.id),
         artifacts: artifacts.filter((x) => x.botId === b!.id),
@@ -327,7 +352,8 @@ export function mockBots(cmd: string, a: Row, query: URLSearchParams): unknown {
         room: r,
         messages: roomMessages[a.roomId] ?? [],
         delegations: delegations.filter((d) => d.roomId === a.roomId),
-        live: {},
+        live: Object.fromEntries(Object.entries(lives).filter(([, l]) => l.roomId === a.roomId)),
+        interactions: Object.fromEntries(Object.entries(lives).filter(([, l]) => l.roomId === a.roomId).map(([id, l]) => [id, l.questions])),
       });
     }
     case 'bot_room_send': {

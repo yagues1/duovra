@@ -1715,6 +1715,8 @@ button.work-file-chip:hover { border-color: var(--border-strong); background: va
   font-weight: 600;
 }
 .room-row { padding-right: 10px; }
+/* Las salas no tienen acción rápida que tape el punto: sigue a la vista al pasar el cursor. */
+.room-item:hover .team-need-dot, .room-item:focus-within .team-need-dot { opacity: 1; }
 .bt-room-identity { gap: 10px; }
 
 /* Modal Nueva sala sin scroll */
@@ -1953,6 +1955,7 @@ button.work-file-chip:hover { border-color: var(--border-strong); background: va
 }
 .del-status[data-status='running'] { color: var(--accent); }
 .del-status[data-status='done'] { color: var(--success); }
+.del-status[data-status='asked'] { color: var(--warning); }
 .del-status[data-status='failed'] { color: var(--danger); }
 .del-jump { margin-left: auto; }
 .del-brief { color: var(--text-secondary); line-height: 1.45; }

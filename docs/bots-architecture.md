@@ -445,13 +445,16 @@ Nuevas tablas creadas con `CREATE TABLE IF NOT EXISTS` en `src-tauri/src/db/bots
   - Sin mención: responde solo el destinatario elegido en el compositor (`Para: @Bot ▾`), por defecto el último bot que habló o el primero de la sala. Nunca dispara todos los bots a la vez.
 - **Aislamiento de contexto (`rooms::build_room_prompt`):** cada bot en sala recibe únicamente la ventana reciente de la sala (16 mensajes) + su propio `SOUL` y `MEMORIA`, sin mezclar su conversación 1-a-1.
 - **Preguntas en la sala:** si un bot pregunta o se declara `blocked`, la pregunta se publica en la sala y su turno se cierra (también su delegación, si la tenía). La respuesta le llega como otro mensaje, con la ventana de la sala. Solo en 1-a-1 la tarea queda en «Espera tu respuesta».
+- **Permisos en la sala:** las aprobaciones y las preguntas nativas del agente durante un turno de sala se muestran y se responden en ella. `bot_room_thread` devuelve `live[bot].approvals` e `interactions[bot]`, y cada cambio emite `roomChanged`. El hilo 1-a-1 solo indica «Pide permiso en una sala». Excepción: tras dos turnos con rechazos automáticos, la tarea queda en espera con `error` y se atiende en el hilo del bot.
+- **Delegación que acaba en pregunta:** la tarea hija se cierra como `done` con `wait_reason = 'question'`; `askedUser` se deriva de ahí, sin cambio de esquema, y la tarjeta muestra «Preguntó en la sala».
 
 ### 12.4 Interfaz conversacional y notificaciones
 
 - **Barra lateral (`BotsView.tsx`):** sección compacta **Salas** (visible solo cuando existen salas) con avatares circulares solapados (`<clipPath>` estricto), botón `+` con menú *Nuevo bot* / *Nueva sala* y modal `BotRoomCreator.tsx` sin scroll.
 - **Menciones y tarjetas inline (`MentionAutocomplete.tsx`, `DelegationCard.tsx`, `BotThread.tsx`, `WorkCard.tsx`):** autocompletado `@` en 1-a-1 y salas, envío limpio por `@OtroBot` en 1-a-1 y tarjeta discreta de delegación (confirmación en 1 clic o estado compacto `A → B` con resumen plegable, artefactos en `ArtifactViewer` y salto rápido a `Bot B`).
-- **Vista de Sala (`BotRoomThread.tsx` y `BotRoomInspector.tsx`):** cabecera flotante centrada con avatares solapados + píldora del nombre que abre la ficha derecha (miembros, relevos y archivos compartidos), mensajes de bots directos sobre el fondo oscuro sin cajas pesadas y selector explícito `Para: @Bot ▾` en el compositor.
-- **Notificaciones (`notify.rs`, `events.ts`, `state/bots.ts`):** avisos nativos para confirmaciones de delegación, delegaciones completadas y respuestas en sala cuando el usuario no mira esa sala o la app está en segundo plano; al pulsar abren directamente la sala o el bot correspondiente.
+- **Vista de Sala (`BotRoomThread.tsx` y `BotRoomInspector.tsx`):** cabecera flotante centrada con avatares solapados + píldora del nombre que abre la ficha derecha (miembros, relevos y archivos compartidos), mensajes de bots directos sobre el fondo oscuro sin cajas pesadas, la misma tarjeta de permiso del 1-a-1 bajo el avatar y el nombre del bot que la pide, y selector explícito `Para: @Bot ▾` en el compositor.
+- **Sala que espera al usuario (`present.ts::roomNeeds`):** punto ámbar y «{bot} pide permiso» o «{bot} espera tu respuesta» en la lista de Salas y en la cabecera.
+- **Notificaciones (`notify.rs`, `events.ts`, `state/bots.ts`):** avisos nativos para permisos y preguntas, confirmaciones de delegación, delegaciones completadas y respuestas en sala cuando el usuario no mira esa sala o la app está en segundo plano; al pulsar abren directamente la sala o el bot correspondiente.
 
 ## 13. Decisiones pendientes
 

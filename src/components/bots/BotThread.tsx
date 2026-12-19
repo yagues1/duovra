@@ -308,7 +308,7 @@ export function BotThread({
         summary={summary}
         hasSoul={hasSoul}
         globalPaused={globalPaused}
-        answering={summary.task?.waitReason === 'question' && !directLive}
+        answering={summary.task?.waitReason === 'question' && !live}
         inputRef={inputRef}
         onSent={() => {
           stuck.current = true;

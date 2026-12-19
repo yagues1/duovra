@@ -98,8 +98,12 @@ export function DelegationCard({
     );
   }
 
+  // Cerrada porque el bot preguntó en la sala: el encargo no está hecho.
+  const asked = delegation.status === 'done' && !!delegation.askedUser;
+  const status = asked ? 'asked' : delegation.status;
   const statusText =
-    delegation.status === 'running' ? tr('Trabajando…')
+    asked ? tr('Preguntó en la sala')
+      : delegation.status === 'running' ? tr('Trabajando…')
       : delegation.status === 'done' ? tr('Completado')
         : delegation.status === 'cancelled' || delegation.status === 'rejected' ? tr('Cancelado')
           : tr('No completado');
@@ -107,7 +111,7 @@ export function DelegationCard({
   const hasBody = Boolean(delegation.brief || delegation.resultSummary || delegation.copiedFiles.length || delegation.resultArtifacts.length);
 
   return (
-    <div className="del-card del-row" data-status={delegation.status} role="region" aria-label={tr('Delegación a {to}', { to: toName })}>
+    <div className="del-card del-row" data-status={status} role="region" aria-label={tr('Delegación a {to}', { to: toName })}>
       <div className="del-row-main">
         <span className="del-pair">
           <MiniAvatar bot={fromBot} />
@@ -119,7 +123,7 @@ export function DelegationCard({
           <span aria-hidden>→</span>
           <strong>{toName}</strong>
         </span>
-        <span className="del-status" data-status={delegation.status}>
+        <span className="del-status" data-status={status}>
           {delegation.status === 'running' && <span className="work-pulse" aria-hidden />}
           {statusText}
         </span>

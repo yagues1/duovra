@@ -3,7 +3,7 @@ import { Bell, BellOff, Bot as BotIcon, Pause, Play, Plus, Square, Users } from 
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { botsApi, type Bot, type BotRoom, type BotSummary } from '../../lib/bots/api';
 import { BUDDY_COLORS } from '../../lib/bots/buddy';
-import { botMoment, botMood, teamSubtitle, type BotMoment } from '../../lib/bots/present';
+import { botMoment, botMood, roomNeeds, roomNeedsLine, teamSubtitle, type BotMoment } from '../../lib/bots/present';
 import { fmtShortRelative } from '../../lib/format';
 import { useLayout } from '../../hooks/useLayout';
 import { useBots } from '../../state/bots';
@@ -359,6 +359,7 @@ function TeamColumn({
                   <RoomRow
                     room={room}
                     botById={botById}
+                    needs={roomNeeds(room, bots, live)}
                     current={room.id === selectedRoom}
                     onPick={onPickRoom}
                   />
@@ -379,14 +380,16 @@ function TeamColumn({
   );
 }
 
-function RoomRow({
+export function RoomRow({
   room,
   botById,
+  needs,
   current,
   onPick,
 }: {
   room: BotRoom;
   botById: Map<string, Bot>;
+  needs: ReturnType<typeof roomNeeds>;
   current: boolean;
   onPick: (id: string) => void;
 }) {
@@ -399,12 +402,14 @@ function RoomRow({
         ? (botById.get(last.botId)?.name ?? tr('Bot'))
         : ''
     : '';
-  const subtitle = last
+  const subtitle = needs
+    ? roomNeedsLine(needs.kind, botById.get(needs.botId)?.name ?? tr('Bot'))
+    : last
     ? `${senderLabel ? `${senderLabel}: ` : ''}${last.content.replace(/\s+/g, ' ').trim()}`
     : tr('{n} bots', { n: members.length });
 
   return (
-    <div className="team-item room-item" data-current={current || undefined}>
+    <div className="team-item room-item" data-moment={needs ? 'needs' : undefined} data-current={current || undefined}>
       <button type="button" className="team-row room-row" aria-current={current || undefined} onClick={() => onPick(room.id)}>
         <AvatarStack bots={members} size={24} max={3} />
         <span className="team-text">
@@ -413,7 +418,9 @@ function RoomRow({
           </span>
           <small>{subtitle}</small>
         </span>
-        {last?.createdAt && <time>{fmtShortRelative(last.createdAt)}</time>}
+        {needs
+          ? <span className="team-need-dot" aria-hidden />
+          : last?.createdAt && <time>{fmtShortRelative(last.createdAt)}</time>}
       </button>
     </div>
   );

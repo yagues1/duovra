@@ -6,7 +6,7 @@ import dailyImages from '../../scripts/qa/daily-images.json';
 import { mockIPC, mockWindows } from '@tauri-apps/api/mocks';
 import { invoke } from '@tauri-apps/api/core';
 import { emitFixture, installFixtureTransport } from '../lib/tauriTransport';
-import { mockBots } from './mockBots';
+import { mockBots, resolveBotApproval } from './mockBots';
 import claudeRaw from '../test/fixtures/claude-catalog-2.1.316.json';
 
 const QS = new URLSearchParams(location.search);
@@ -467,6 +467,7 @@ export function install(native = false) {
           return startRun(a.request as Parameters<typeof startRun>[0]);
         case 'respond_approval':
           approvals.get(String(a.approvalId))?.(String(a.decision));
+          resolveBotApproval(String(a.approvalId));
           return null;
         case 'cancel_run':
           runs.get(String(a.runId))?.();

@@ -638,10 +638,15 @@ pub(super) fn room_thread(studio: &Studio, room_id: &str) -> Result<Value> {
     let messages = db.list_bot_room_messages(room_id, 120)?;
     let delegations = db.list_room_delegations(room_id)?;
     let mut live_by_bot = serde_json::Map::new();
+    let mut questions_by_bot = serde_json::Map::new();
     for bot_id in &room.member_ids {
         if let Ok(convs) = db.bot_room_conversation_ids(bot_id) {
             for cid in convs {
                 if db.room_of_conversation(&cid).ok().flatten().as_deref() == Some(room_id) {
+                    let pending: Vec<_> = db.list_interactions(&cid)?.into_iter().filter(|i| i.status == "pending").collect();
+                    if !pending.is_empty() {
+                        questions_by_bot.insert(bot_id.clone(), json!(pending));
+                    }
                     if let Some(run_id) = studio.run_in(&cid) {
                         if let Some(run) = studio.run(&run_id) {
                             let approvals = studio.bots.live.lock().get(&run.id).map(|l| l.approvals.clone()).unwrap_or_default();
@@ -660,6 +665,7 @@ pub(super) fn room_thread(studio: &Studio, room_id: &str) -> Result<Value> {
         "messages": messages,
         "delegations": delegations,
         "live": live_by_bot,
+        "interactions": questions_by_bot,
     }))
 }
 

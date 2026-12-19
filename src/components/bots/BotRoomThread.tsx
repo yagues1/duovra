@@ -2,17 +2,19 @@ import { ArrowDown, ArrowUp, ChevronDown, ChevronLeft, FileCode2, FileSpreadshee
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { botsApi, type Bot, type BotDelegation, type BotLive, type BotRoom, type BotRoomMessage, type BotRoomThread as RoomThreadData } from '../../lib/bots/api';
 import { BUDDY_COLORS } from '../../lib/bots/buddy';
-import { extractMentionedBots, findMentionQuery, isPreviewableArtifact, liveLine, withoutReply } from '../../lib/bots/present';
+import { extractMentionedBots, findMentionQuery, isPreviewableArtifact, liveLine, roomNeeds, roomNeedsLine, withoutReply } from '../../lib/bots/present';
 import { layoutTurn } from '../../lib/turnActivity';
 import { basename, fmtTime } from '../../lib/format';
 import { api } from '../../lib/ipc';
 import { roomDraftOf, useBots } from '../../state/bots';
 import { tr, useTr } from '../../i18n';
+import { QuestionCard } from '../chat/Interactions';
 import { Markdown } from '../chat/Markdown';
 import { MenuItem, Popover } from '../ui/Popover';
 import { Buddy } from './Buddy';
 import { DelegationCard } from './DelegationCard';
 import { filterMentionOptions, MentionAutocomplete, type MentionOption } from './MentionAutocomplete';
+import { Approval } from './WorkCard';
 
 function artifactIcon(path: string) {
   const ext = path.split('.').pop()?.toLowerCase() ?? '';
@@ -77,6 +79,9 @@ export function BotRoomThread({
   const globalPaused = useBots((s) => s.globalPaused);
   const sending = useBots((s) => s.roomSending[room.id]);
   const act = useBots((s) => s.act);
+  const summaries = useBots((s) => s.bots);
+  const needs = roomNeeds(room, summaries, liveMap);
+  const questions = roomThread?.interactions;
   const botById = useMemo(() => new Map(allBots.map((b) => [b.id, b])), [allBots]);
   const members = useMemo(
     () => room.memberIds.map((id) => botById.get(id)).filter((b): b is Bot => !!b),
@@ -129,7 +134,7 @@ export function BotRoomThread({
     const el = scroller.current;
     if (!el || !stuck.current) return;
     el.scrollTop = el.scrollHeight;
-  }, [messages.length, delegations.length, activeLive, sending]);
+  }, [messages.length, delegations.length, activeLive, questions, sending]);
 
   const scrollToBottom = () => {
     const el = scroller.current;
@@ -142,13 +147,15 @@ export function BotRoomThread({
 
   const statusLine = globalPaused
     ? tr('Autonomía en pausa')
+    : needs
+      ? roomNeedsLine(needs.kind, botById.get(needs.botId)?.name ?? tr('Bot'))
     : activeLive.length > 0
       ? tr('{name} trabajando…', { name: activeLive[0].bot.name })
       : tr('{n} bots', { n: members.length });
 
   return (
     <section className="bt bt-room surface-panel" aria-label={tr('Sala {name}', { name: room.name })}>
-      <header className="bt-head" data-moment={activeLive.length ? 'working' : 'free'}>
+      <header className="bt-head" data-moment={needs ? 'needs' : activeLive.length ? 'working' : 'free'}>
         <div className="bt-head-left">
           <button type="button" className="btn-icon bt-back" aria-label={tr('Volver a bots')} onClick={onBack}>
             <ChevronLeft size={17} aria-hidden />
@@ -248,6 +255,8 @@ export function BotRoomThread({
           {activeLive.map(({ bot, live }) => {
             const answer = live.items.length ? layoutTurn(live.items, true).answer?.text : null;
             const text = withoutReply(answer ?? '', true);
+            const approvals = Object.entries(live.approvals);
+            const asked = questions?.[bot.id] ?? [];
             return (
               <div
                 key={bot.id}
@@ -256,7 +265,7 @@ export function BotRoomThread({
               >
                 <div className="room-sender">
                   <span className="room-sender-avatar">
-                    <Buddy avatar={bot.avatar} variant="avatar" size={20} mood="working" still />
+                    <Buddy avatar={bot.avatar} variant="avatar" size={20} mood={approvals.length || asked.length ? 'waiting' : 'working'} still />
                   </span>
                   <span className="room-sender-name">{bot.name}</span>
                 </div>
@@ -264,12 +273,24 @@ export function BotRoomThread({
                   <article className="bt-msg selectable" data-role="bot">
                     <Markdown text={text} streaming basePath="" />
                   </article>
-                ) : (
+                ) : !approvals.length && !asked.length && (
                   <div className="work-inline" role="status">
                     <span className="work-pulse" aria-hidden />
                     <span className="work-inline-text">{liveLine(live.items)}</span>
                   </div>
                 )}
+                {approvals.map(([id, info]) => <Approval key={id} id={id} info={info} botName={bot.name} />)}
+                {asked.map((q) => (
+                  <QuestionCard
+                    key={q.id}
+                    question={q}
+                    onAnswer={(answers) => act(async () => {
+                      try { await api.answerQuestion(q.id, answers); }
+                      catch (e) { void useBots.getState().loadRoomThread(); throw e; }
+                    })}
+                    onDismiss={() => act(() => api.dismissQuestion(q.id))}
+                  />
+                ))}
               </div>
             );
           })}

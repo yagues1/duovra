@@ -812,7 +812,67 @@ async fn si_un_bot_pregunta_en_la_sala_se_ve_en_ella_y_la_respuesta_le_llega() {
     assert_eq!(said[4].content, "Traducido al inglés.");
     let answered = records(&log)[2]["text"].as_str().unwrap().to_owned();
     assert!(answered.contains("[Nilo]: ¿A qué idioma lo traduzco?") && answered.contains("@Nilo al inglés"), "{answered}");
-    assert_eq!(db.get_bot_delegation(&pending.id).unwrap().status, "done");
+    let closed = db.get_bot_delegation(&pending.id).unwrap();
+    assert_eq!((closed.status.as_str(), closed.asked_user), ("done", true), "acabó preguntando, no con el encargo hecho");
+}
+
+#[tokio::test]
+async fn los_permisos_y_preguntas_de_una_sala_se_responden_en_ella_y_no_en_el_hilo_privado() {
+    let sim = Sim::new("bot-room-ask-perm");
+    let stdin = sim.marker("stdin.ndjson");
+    // Pide permiso dos veces, pregunta una y contesta. Cada paso espera la decisión anterior.
+    sim.agent("claude", &format!(r#"{CLAUDE_PRELUDE}{STDIN_READER}
+const request = (id, tool_name, input) => out({{ type: 'control_request', request_id: id, request: {{ subtype: 'can_use_tool', tool_name, tool_use_id: 't' + id, input }} }});
+const steps = [
+  () => request('r2', 'Bash', {{ command: 'npm publish' }}),
+  () => request('r3', 'AskUserQuestion', {{ questions: [{{ question: '¿Cuál?', header: 'X', multiSelect: false, options: [{{ label: 'Uno', description: '' }}, {{ label: 'Dos', description: '' }}] }}] }}),
+  () => {{ start('m'); block(0); delta(0, {reply}); setTimeout(() => {{ result('s-r'); process.exit(0); }}, 50); }},
+];
+onStdin({stdin}, (m) => {{
+  if (m.type === 'user') {{ init('s-r'); request('r1', 'Bash', {{ command: 'npm test' }}); }}
+  if (m.type === 'control_response') steps.shift()();
+}});
+"#, stdin = json!(stdin), reply = json!(format!("Terminado.{}", close("done")))));
+    let events = Events::new();
+    let lia = bot(&sim, only("claude"));
+    let nilo = bot(&sim, |i| { i.name = "Nilo".into(); i.models.truncate(1); });
+    let db = &sim.studio.db;
+    let room = &db.create_bot_room("Mesa", &[lia.clone(), nilo]).unwrap();
+    let thread = |s: &Sim| commands::room_thread(&s.studio, &room.id).unwrap();
+    let (asks, lia_id) = (|command: &'static str| move |t: &Value, lia: &str| {
+        let pending = t["live"][lia]["approvals"].as_object()?;
+        pending.iter().find(|(_, info)| info["command"] == command).map(|(id, _)| id.clone())
+    }, lia.as_str());
+    // El hilo 1-a-1 y el Chat no ven nada de lo pendiente en la sala.
+    let private = |s: &Sim| {
+        let one = commands::thread(&s.studio, lia_id, None).unwrap();
+        assert!(one["live"].is_null() && one["interactions"] == json!([]), "{one}");
+        assert!(s.studio.db.pending_interactions().unwrap().is_empty() && s.studio.active_runs().is_empty());
+    };
+
+    rooms::send_message(&sim.studio, &room.id, "@Lía publica el paquete", &[], None).unwrap();
+    let first = sim.until("permiso en la sala", WAIT, |s| asks("npm test")(&thread(s), lia_id)).await;
+    let task = db.active_bot_task(&lia).unwrap().unwrap();
+    assert_eq!((task.wait_reason.as_deref(), task.source), (Some("permission"), format!("room:{}", room.id)), "la lista sabe qué sala espera");
+    assert_eq!(thread(&sim)["live"][lia_id]["roomId"], room.id.as_str());
+    private(&sim);
+    sim.studio.respond_approval(&first, "accept").await.unwrap();
+    let second = sim.until("segundo permiso", WAIT, |s| asks("npm publish")(&thread(s), lia_id)).await;
+    sim.studio.respond_approval(&second, "decline").await.unwrap();
+
+    let question = sim.until("pregunta en la sala", WAIT, |s| thread(s)["interactions"][lia_id][0]["id"].as_str().map(str::to_owned)).await;
+    private(&sim);
+    sim.studio.answer_question(&question, vec![crate::agents::interact::Answer { selected: vec!["Dos".into()], custom: None }]).await.unwrap();
+    let said = sim.until("respuesta en la sala", WAIT, |s| s.studio.db.list_bot_room_messages(&room.id, 9).unwrap().into_iter().find(|m| m.sender_kind == "bot")).await;
+    assert_eq!(said.content, "Terminado.");
+    assert!(thread(&sim)["interactions"].as_object().unwrap().is_empty() && db.active_bot_task(&lia).unwrap().is_none());
+
+    // Cada decisión llegó a la CLI y la sala se refrescó con cada cambio: 3 pendientes y 3 resueltos.
+    let behaviors: Vec<_> = records(&stdin).iter().filter(|r| r["type"] == "control_response").map(|r| r["response"]["response"]["behavior"].as_str().unwrap_or_default().to_owned()).collect();
+    assert_eq!(behaviors[..2], ["allow", "deny"]);
+    let seen = events.seen.lock().clone();
+    assert!(seen.iter().filter(|(c, v)| *c == "bot-event" && v["type"] == "roomChanged" && v["roomId"] == room.id.as_str()).count() >= 6);
+    assert!(!seen.iter().any(|(c, v)| *c != "bot-event" && matches!(v["type"].as_str(), Some("approval" | "interaction"))));
 }
 
 #[tokio::test]

@@ -1,19 +1,35 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import type { ReactElement, ReactNode } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
+
+// Captura el manejador de `bot-event` para inyectar los eventos tal como los emite el backend.
+const transport = vi.hoisted(() => ({ handler: null as null | ((e: { payload: unknown }) => void), invoke: vi.fn(async (_command: string): Promise<unknown> => null) }));
+vi.mock('../tauriTransport', () => ({
+  invoke: transport.invoke,
+  listen: vi.fn(async (_name: string, handler: (e: { payload: unknown }) => void) => {
+    transport.handler = handler;
+    return () => undefined;
+  }),
+}));
+
 import { setLocale } from '../../i18n';
 import { ArtifactPreviewBody, parseDelimitedTable } from '../../components/bots/ArtifactViewer';
 import { BotInspector } from '../../components/bots/BotInspector';
 import { BotRoomInspector } from '../../components/bots/BotRoomInspector';
 import { BotRoomThread } from '../../components/bots/BotRoomThread';
-import { welcomeGreeting } from '../../components/bots/BotThread';
+import { RoomRow } from '../../components/bots/BotsView';
+import { BotThread as BotThreadView, welcomeGreeting } from '../../components/bots/BotThread';
 import { Buddy, type BuddyMood } from '../../components/bots/Buddy';
 import { DelegationCard } from '../../components/bots/DelegationCard';
 import { CapabilitiesField, formatModelName, PermissionField } from '../../components/bots/fields';
 import { filterMentionOptions, MentionAutocomplete } from '../../components/bots/MentionAutocomplete';
-import { WorkCard } from '../../components/bots/WorkCard';
-import { botsNeedingYou, useBots } from '../../state/bots';
+import { Approval, WorkCard } from '../../components/bots/WorkCard';
+import { botsNeedingYou, subscribeBotEvents, useBots } from '../../state/bots';
 import { useStore } from '../../state/store';
-import { DEFAULT_CAPABILITIES, type Bot, type BotDelegation, type BotLive, type BotRoom, type BotRoomThread as BotRoomThreadData, type BotRoutine, type BotRoutineProposal, type BotRun, type BotSummary, type BotTask, type BotThread } from './api';
+import type { QuestionInteraction } from '../interactions';
+import { api } from '../ipc';
+import type { ApprovalInfo } from '../types';
+import { DEFAULT_CAPABILITIES, botsApi, type Bot, type BotDelegation, type BotLive, type BotRoom, type BotRoomThread as BotRoomThreadData, type BotRoutine, type BotRoutineProposal, type BotRun, type BotSummary, type BotTask, type BotThread } from './api';
 import { BUDDY_COLORS, BUDDY_DETAILS, BUDDY_SHAPES, buddyShape, randomAvatar, type Avatar } from './buddy';
 import {
   botLine,
@@ -29,6 +45,7 @@ import {
   isolationLines,
   liveLine,
   nextRunLabel,
+  roomNeeds,
   routineScheduleLabel,
   shouldNotifyBot,
   shouldNotifyRoom,
@@ -700,5 +717,184 @@ describe('componentes de Bots', () => {
     expect(shouldNotifyRoom({ notificationsEnabled: true, view: 'bots', selectedRoomId: 'room-1', roomId: 'room-1', documentHidden: false, windowFocused: true })).toBe(false);
     expect(shouldNotifyRoom({ notificationsEnabled: true, view: 'bots', selectedRoomId: null, roomId: 'room-1', documentHidden: false, windowFocused: true })).toBe(true);
     expect(shouldNotifyRoom({ notificationsEnabled: true, view: 'bots', selectedRoomId: 'room-1', roomId: 'room-1', documentHidden: true, windowFocused: false })).toBe(true);
+  });
+});
+
+describe('permisos y preguntas dentro de una sala', () => {
+  const lia = makeBot({ id: 'lia', conversationId: 'conv-lia', name: 'Lía' });
+  const nilo = makeBot({ id: 'nilo', conversationId: 'conv-nilo', name: 'Nilo' });
+  const room: BotRoom = { id: 'room-1', name: 'Equipo', memberIds: ['lia', 'nilo'], createdAt: 1, updatedAt: 1, lastMessage: { senderKind: 'user', botId: null, content: 'Revisad esto', createdAt: 1 } };
+  const other: BotRoom = { ...room, id: 'room-2', name: 'Otra sala' };
+  const info: ApprovalInfo = { agent: 'claude', kind: 'command', command: 'npm audit', reason: null, options: ['accept', 'decline'] };
+  const roomTask = makeTask({ id: 't-nilo', botId: 'nilo', state: 'waiting', waitReason: 'permission', source: 'room:room-1' });
+  const waiting = makeSummary({ bot: nilo, task: roomTask });
+  const notify = () => vi.mocked(botsApi.notifyNative);
+  const emit = (payload: unknown) => transport.handler?.({ payload });
+  const start = (roomId: string | null = room.id) => emit({
+    type: 'started', botId: 'nilo', taskId: 't-nilo', roomId, conversationId: 'conv-oculta', runId: 'run-1', renamedTitle: null,
+    userMessage: { id: 'u1', seq: 1, items: [] }, assistantMessage: { id: 'a1', seq: 2, items: [] },
+  });
+  const ask = () => emit({ type: 'approval', conversationId: 'conv-oculta', runId: 'run-1', approvalId: 'ap-1', approval: info });
+  const roomHtml = (patch: Partial<BotRoomThreadData> = {}, target = room) => renderToStaticMarkup(
+    <BotRoomThread
+      room={target}
+      roomThread={{ room: target, messages: [], delegations: [], live: {}, ...patch }}
+      allBots={[lia, nilo]}
+      liveMap={useBots.getState().live}
+      inspector={false}
+      onInspector={() => undefined}
+      onJumpToBot={() => undefined}
+      onOpenArtifact={() => undefined}
+      onBack={() => undefined}
+    />,
+  );
+  let unsubscribe: (() => void) | null = null;
+
+  beforeEach(async () => {
+    vi.stubGlobal('window', globalThis);
+    vi.stubGlobal('requestAnimationFrame', () => 1);
+    vi.stubGlobal('cancelAnimationFrame', () => undefined);
+    const bots = [makeSummary({ bot: lia }), waiting];
+    transport.invoke.mockImplementation(async (command) => (command === 'bots_list' ? { bots, rooms: [room, other], maxConcurrent: 2 } : null));
+    vi.spyOn(botsApi, 'notifyNative').mockResolvedValue(undefined as never);
+    useStore.setState({ view: 'bots' });
+    unsubscribe = await subscribeBotEvents();
+    await vi.waitFor(() => expect(useBots.getState().rooms).toHaveLength(2));
+  });
+
+  afterEach(() => {
+    unsubscribe?.();
+    transport.invoke.mockReset().mockResolvedValue(null);
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('el permiso aparece en su sala, firmado por el bot, y no en otra sala ni en el hilo 1-a-1', () => {
+    start();
+    expect(roomHtml()).toContain('Pensando…');
+    ask();
+
+    const html = roomHtml();
+    expect(html).toContain('Solicitud de permiso de Nilo');
+    expect(html).toContain('Nilo quiere ejecutar un comando');
+    expect(html).toContain('npm audit');
+    expect(html).toContain('Aprobar');
+    expect(html).toContain('Rechazar');
+    expect(html).toMatch(/room-sender-name">Nilo</);
+    expect(html).toContain('data-moment="needs"');
+    expect(html).toContain('Nilo pide permiso');
+    expect(html).not.toContain('Pensando…');
+    expect(roomHtml({}, other)).not.toContain('npm audit');
+
+    // Su hilo 1-a-1, con un encargo propio abierto. En el render de servidor, Zustand lee el estado inicial.
+    const thread: BotThread = { summary: waiting, messages: [], hasMore: false, runs: [], tasks: [makeTask({ id: 't-propio', botId: 'nilo' })], live: null, interactions: [], memories: [] };
+    const initial = useBots.getInitialState();
+    initial.thread = thread;
+    const nothing = () => undefined;
+    const direct = renderToStaticMarkup(
+      <BotThreadView summary={waiting} live={useBots.getState().live.nilo} inspector={false} onInspector={nothing} onOpenSoul={nothing} onOpenArtifact={nothing} onBack={nothing} onEdit={nothing} onDelete={nothing} />,
+    );
+    initial.thread = null;
+    expect(direct).toContain('Pensando…');
+    expect(direct).not.toContain('npm audit');
+    expect(direct).not.toContain('Solicitud de permiso');
+    expect(direct).toContain('Pide permiso en una sala');
+  });
+
+  it('se aprueba y se rechaza con la decisión elegida, y al resolverse la tarjeta se retira', async () => {
+    start();
+    ask();
+    const respond = vi.spyOn(api, 'respondApproval').mockResolvedValue(undefined as never);
+    // Sin DOM: se ejecuta el componente dentro de un render y se pulsan sus botones.
+    const clicks = new Map<string, () => void>();
+    const visit = (node: ReactNode): void => {
+      if (Array.isArray(node)) { node.forEach(visit); return; }
+      const el = node as ReactElement<{ children?: ReactNode; onClick?: () => void }> | null;
+      if (!el || typeof el !== 'object' || !('props' in el)) return;
+      if (el.type === 'button') clicks.set(String(el.props.children), el.props.onClick!);
+      visit(el.props.children);
+    };
+    const [[id, pending]] = Object.entries(useBots.getState().live.nilo.approvals);
+    const Probe = () => { const tree = Approval({ id, info: pending, botName: 'Nilo' }); visit(tree); return tree; };
+    renderToStaticMarkup(<Probe />);
+    expect([...clicks.keys()]).toEqual(['Aprobar', 'Rechazar']);
+    clicks.get('Aprobar')!();
+    clicks.get('Rechazar')!();
+    await vi.waitFor(() => expect(respond.mock.calls).toEqual([['ap-1', 'accept'], ['ap-1', 'decline']]));
+
+    emit({ type: 'approvalResolved', conversationId: 'conv-oculta', runId: 'run-1', approvalId: 'ap-1' });
+    const html = roomHtml();
+    expect(html).not.toContain('npm audit');
+    expect(html).toContain('Pensando…');
+    expect(html).toContain('data-moment="working"');
+  });
+
+  it('la lista de salas marca en ámbar solo la sala que espera, también al arrancar sin turno vivo', () => {
+    const bots = [makeSummary({ bot: lia }), waiting];
+    const row = (target: BotRoom) => renderToStaticMarkup(
+      <RoomRow room={target} botById={new Map([['lia', lia], ['nilo', nilo]])} needs={roomNeeds(target, bots, useBots.getState().live)} current={false} onPick={() => undefined} />,
+    );
+    for (const step of [() => undefined, () => { start(); ask(); }]) {
+      step();
+      expect(row(room)).toContain('team-need-dot');
+      expect(row(room)).toContain('Nilo pide permiso');
+      expect(row(other)).not.toContain('team-need-dot');
+      expect(row(other)).toContain('Revisad esto');
+    }
+    emit({ type: 'approvalResolved', conversationId: 'conv-oculta', runId: 'run-1', approvalId: 'ap-1' });
+    expect(row(room)).not.toContain('team-need-dot');
+
+    const question = (patch: Partial<BotTask>) => roomNeeds(room, [makeSummary({ bot: nilo, task: { ...roomTask, waitReason: 'question', ...patch } })], {});
+    expect(question({})).toEqual({ botId: 'nilo', kind: 'question' });
+    expect(question({ source: 'room:room-1:delegation:d1' })).toEqual({ botId: 'nilo', kind: 'question' });
+    expect(question({ error: 'Dos turnos con rechazos' })).toBeNull();
+    expect(question({ source: 'room:room-10' })).toBeNull();
+    expect(question({ source: undefined })).toBeNull();
+  });
+
+  it('el aviso nativo lleva a la sala y solo sale si no se está mirando', () => {
+    useBots.setState({ selectedRoom: 'room-1' });
+    start();
+    ask();
+    expect(notify()).not.toHaveBeenCalled();
+
+    useBots.setState({ selectedRoom: 'room-2' });
+    ask();
+    expect(notify()).toHaveBeenCalledTimes(1);
+    expect(notify()).toHaveBeenCalledWith(expect.objectContaining({ kind: 'permission', botId: 'nilo', botName: 'Nilo', roomId: 'room-1', roomName: 'Equipo' }));
+
+    // Mirar el hilo 1-a-1 del bot no es mirar la sala.
+    useBots.setState({ selectedRoom: null, selected: 'nilo' });
+    ask();
+    expect(notify()).toHaveBeenCalledTimes(2);
+  });
+
+  it('una pregunta del agente se contesta en la sala', () => {
+    start();
+    vi.stubGlobal('window', undefined); // La tarjeta usa Motion, que con `window` espera un DOM completo.
+    const question: QuestionInteraction = {
+      id: 'q1', conversationId: 'conv-oculta', messageId: 'a1', runId: 'run-1', agent: 'claude', itemId: null, version: 1, native: true,
+      kind: 'question', status: 'pending', createdAt: 1, resolvedAt: null, response: null,
+      payload: { source: 'native', questions: [{ id: 'p1', question: '¿Qué formato prefieres?', header: 'Formato', multiSelect: false, custom: true, secret: false, options: [{ label: 'Tabla', description: null }, { label: 'Lista', description: null }] }] },
+    };
+    const html = roomHtml({ interactions: { nilo: [question] } });
+    expect(html).toContain('¿Qué formato prefieres?');
+    expect(html).toContain('Tabla');
+    expect(html).not.toContain('Pensando…');
+  });
+
+  it('una delegación que acaba en pregunta no se da por completada', () => {
+    const delegation: BotDelegation = {
+      id: 'd1', fromBotId: 'lia', toBotId: 'nilo', parentTaskId: 't1', childTaskId: 't-nilo', roomId: 'room-1', depth: 1, brief: 'Redacta la guía', attachments: [], copiedFiles: [],
+      returnToMe: true, sourceMessageId: null, originChain: ['lia', 'nilo'], status: 'done', resultSummary: '¿Para quién es?', resultArtifacts: [], createdAt: 1, finishedAt: 2,
+    };
+    const card = (patch: Partial<BotDelegation>) => renderToStaticMarkup(<DelegationCard delegation={{ ...delegation, ...patch }} bots={[lia, nilo]} />);
+    expect(card({ askedUser: true })).toContain('Preguntó en la sala');
+    expect(card({ askedUser: true })).toContain('data-status="asked"');
+    expect(card({ askedUser: true })).not.toContain('Completado');
+    expect(card({ askedUser: false })).toContain('Completado');
+
+    emit({ type: 'delegation_finished', delegationId: 'd1', fromBotId: 'lia', toBotId: 'nilo', parentTaskId: 't1', roomId: 'room-1', status: 'done', askedUser: true });
+    expect(notify()).toHaveBeenCalledWith(expect.objectContaining({ kind: 'question', botName: 'Nilo', roomId: 'room-1' }));
   });
 });
