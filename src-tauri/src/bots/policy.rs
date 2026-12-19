@@ -6,11 +6,11 @@
 //! - `workspace` («Su espacio», predeterminado): fluido y cómodo; permite leer, investigar en web,
 //!   editar en `work/` + carpetas conectadas y ejecutar comandos seguros habituales sin interrumpir,
 //!   preguntando solo al escribir fuera o lanzar comandos de riesgo real.
-//! - `autonomous` («Autónomo»): independencia real (`bypassPermissions` en Claude Code y
+//! - `autonomous` («Autónomo»): independencia real (`manual` con un hook en Claude Code y
 //!   `danger-full-access` + `untrusted` en Codex), manteniendo únicamente la guarda mínima frente a
 //!   comandos catastróficos y rutas críticas (`~/.ssh`, credenciales del sistema, BD de Duovra).
-//!   Con `untrusted`, Codex consulta cada acción y Duovra la acepta en silencio; con `never` no
-//!   consultaría ninguna y la guarda no llegaría a actuar (`scripts/qa/bots-codex-approvals-probe.mjs`).
+//!   Los dos consultan cada acción y Duovra la acepta en silencio. Con `never` o `bypassPermissions` no
+//!   consultarían ninguna y la guarda no llegaría a actuar (`scripts/qa/bots-*-approvals-probe.mjs`).
 
 use anyhow::{bail, Context, Result};
 use serde_json::Value;
@@ -36,7 +36,9 @@ pub fn permissions(agent: &str, level: &str) -> Result<Permissions> {
     Ok(match (agent, level) {
         ("claude", ASK) => claude("manual"),
         ("claude", WORKSPACE) => claude("acceptEdits"),
-        ("claude", AUTONOMOUS) => claude("bypassPermissions"),
+        // `manual` solo no basta: no consulta las lecturas en su carpeta ni lo que permitan las reglas del
+        // usuario. Por eso un turno autónomo registra además un hook (`Launch::reviews_every_tool`).
+        ("claude", AUTONOMOUS) => claude("manual"),
         // `read-only` con `on-request` falla sin llegar a preguntar.
         ("codex", ASK) => codex("workspace-write", "untrusted"),
         ("codex", WORKSPACE) => codex("workspace-write", "on-request"),
@@ -439,16 +441,21 @@ fn is_catastrophic_script(command: &str, protected: &[String]) -> bool {
     false
 }
 
+/// Herramientas de Claude Code que ejecutan comandos. `Monitor` lanza uno y vigila su salida.
+pub const CLAUDE_COMMAND_TOOLS: [&str; 3] = ["Bash", "PowerShell", "Monitor"];
+
 /// Comprueba si una llamada a herramienta de Claude Code dispara la guarda catastrófica.
 pub fn catastrophic_claude_tool(tool: &str, input: &Value, protected: &[String]) -> bool {
-    if matches!(tool, "Bash" | "PowerShell") {
+    if CLAUDE_COMMAND_TOOLS.contains(&tool) {
         if let Some(cmd) = input["command"].as_str() {
             if is_catastrophic_command(cmd, protected) {
                 return true;
             }
         }
     }
-    for key in ["file_path", "path", "notebook_path", "directory"] {
+    // `Glob` y `Grep` también pueden llevar la ruta en su patrón de archivos.
+    let pattern = match tool { "Glob" => "pattern", "Grep" => "glob", _ => "path" };
+    for key in ["file_path", "path", "notebook_path", "directory", pattern] {
         if let Some(p) = input[key].as_str() {
             if is_catastrophic_path(p, protected) {
                 return true;
@@ -678,7 +685,7 @@ mod tests {
         let claude_auto = permissions("claude", AUTONOMOUS).unwrap();
         assert_eq!(claude_ask.mode.as_deref(), Some("manual"));
         assert_eq!(claude_ws.mode.as_deref(), Some("acceptEdits"));
-        assert_eq!(claude_auto.mode.as_deref(), Some("bypassPermissions"));
+        assert_eq!(claude_auto.mode.as_deref(), Some("manual"));
         for p in [&claude_ask, &claude_ws, &claude_auto] { p.validate("claude").unwrap(); }
 
         let codex_ask = permissions("codex", ASK).unwrap();
@@ -723,6 +730,10 @@ mod tests {
         }
         assert!(catastrophic_claude_tool("Read", &json!({ "file_path": "C:\\Users\\Demo\\.ssh\\id_ed25519" }), &protected));
         assert!(catastrophic_claude_tool("Write", &json!({ "file_path": "C:\\Users\\Demo\\AppData\\Roaming\\Duovra\\studio.sqlite3" }), &protected));
+        assert!(catastrophic_claude_tool("Glob", &json!({ "pattern": "C:/Users/Demo/.ssh/*" }), &protected));
+        assert!(catastrophic_claude_tool("Grep", &json!({ "pattern": "KEY", "glob": "**/.ssh/*" }), &protected));
+        assert!(catastrophic_claude_tool("Monitor", &json!({ "command": "bash -c 'rm -rf /'" }), &protected));
+        assert!(!catastrophic_claude_tool("Grep", &json!({ "pattern": "/.ssh/", "glob": "**/*.md" }), &protected), "buscar ese texto no toca la carpeta");
 
         // Comandos cotidianos y trabajo con proyectos nunca se bloquean
         for ok in [

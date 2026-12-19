@@ -523,11 +523,11 @@ pub fn accept_delegation(proposed: Option<&ProposedDelegation>) -> Option<Propos
     })
 }
 
-/// Con Codex, Duovra revisa cada comando antes de aceptarlo: no puede revisar lo que se escribe después en una shell.
-const CODEX_AUTONOMOUS: &str = "Run each shell command directly: interactive shells (a bare powershell, cmd or bash) are rejected.\n";
+/// Duovra revisa cada comando antes de aceptarlo: no puede revisar lo que se escribe después en una shell.
+const NO_INTERACTIVE_SHELLS: &str = "Run each shell command directly: interactive shells (a bare powershell, cmd or bash) are rejected.\n";
 
 /// Identidad, encargo y reglas. Viaja al abrir una sesión, al cambiar el perfil y tras compactar.
-pub fn profile(bot: &Bot, agent: &str, work: &str, teammates: &[TeammateBrief]) -> String {
+pub fn profile(bot: &Bot, _agent: &str, work: &str, teammates: &[TeammateBrief]) -> String {
     let mut out = format!(
         "<duovra_bot_profile revision=\"{}\">\nYou are \"{}\", a persistent teammate inside Duovra. You talk naturally with the user and help them get work done autonomously.\n",
         bot.profile_revision, bot.name);
@@ -565,8 +565,8 @@ pub fn profile(bot: &Bot, agent: &str, work: &str, teammates: &[TeammateBrief]) 
         WORKSPACE => "\nPermissions & initiative (Its space): solve tasks end to end with initiative—you can freely read files, search the web, run safe everyday commands, and create or edit files inside your work folder and connected folders without interrupting the user. Only writing outside your folders or running risky commands asks for user approval. If an action is declined, do not repeat it: find another way or stop and explain.\n",
         _ => "\nPermissions & initiative: take initiative to solve tasks thoroughly; actions that write files, run commands, or leave your folders will ask the user for approval. If one is declined, do not repeat it: find another way or stop and explain.\n",
     });
-    if agent == "codex" && bot.permission_level == AUTONOMOUS && bot.capabilities.commands {
-        out.push_str(CODEX_AUTONOMOUS);
+    if bot.permission_level == AUTONOMOUS && bot.capabilities.commands {
+        out.push_str(NO_INTERACTIVE_SHELLS);
     }
     if bot.capabilities.can_delegate && !teammates.is_empty() {
         out.push_str("\nTeammates available for delegation (names & brief roles only):\n");

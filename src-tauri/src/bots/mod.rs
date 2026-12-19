@@ -184,22 +184,19 @@ impl State {
         if tool == policy::ASK_TOOL {
             return ToolDecision::Deny { message: policy::auto_denial(tool), notice: None };
         }
+        let deny = |message: &'static str, notice: &'static str| self.deny(run, message, notice);
         // Guarda mínima siempre activa contra borrado masivo, formateo, SSH, credenciales o BD interna.
         if policy::catastrophic_claude_tool(tool, input, &launch.protected_paths) {
-            self.live.lock().entry(run.id.clone()).or_default().denied += 1;
-            return ToolDecision::Deny {
-                message: policy::catastrophic_denial(),
-                notice: Some(policy::catastrophic_notice()),
-            };
+            return deny(policy::catastrophic_denial(), policy::catastrophic_notice());
         }
-        if launch.deny_commands && matches!(tool, "Bash" | "PowerShell") {
-            self.live.lock().entry(run.id.clone()).or_default().denied += 1;
-            return ToolDecision::Deny {
-                message: policy::capability_command_denial(),
-                notice: Some(policy::capability_command_notice()),
-            };
+        let is_command = policy::CLAUDE_COMMAND_TOOLS.contains(&tool);
+        if launch.deny_commands && is_command {
+            return deny(policy::capability_command_denial(), policy::capability_command_notice());
         }
         if launch.permission_level == policy::AUTONOMOUS {
+            if is_command && input["command"].as_str().is_some_and(policy::opens_interactive_shell) {
+                return deny(policy::interactive_shell_denial(), policy::interactive_shell_notice());
+            }
             return ToolDecision::Allow;
         }
         if launch.permission_level == policy::WORKSPACE
@@ -208,6 +205,12 @@ impl State {
             return ToolDecision::Allow;
         }
         ToolDecision::Ask
+    }
+
+    /// Rechazo con aviso en el hilo. Se cuenta en la ejecución del bot.
+    fn deny(&self, run: &Run, message: &'static str, notice: &'static str) -> ToolDecision {
+        self.live.lock().entry(run.id.clone()).or_default().denied += 1;
+        ToolDecision::Deny { message, notice: Some(notice) }
     }
 
     /// Decide si una solicitud de aprobación de Codex en un bot se permite sola, se bloquea por
@@ -219,10 +222,7 @@ impl State {
         let Some(launch) = run.bot.as_ref() else {
             return ToolDecision::Ask;
         };
-        let deny = |message: &'static str, notice: &'static str| {
-            self.live.lock().entry(run.id.clone()).or_default().denied += 1;
-            ToolDecision::Deny { message, notice: Some(notice) }
-        };
+        let deny = |message: &'static str, notice: &'static str| self.deny(run, message, notice);
         let autonomous = launch.permission_level == policy::AUTONOMOUS;
         let workspace = launch.permission_level == policy::WORKSPACE;
         if method == MCP_REQUEST {
@@ -394,6 +394,11 @@ pub fn launch(studio: &Studio, conversation_id: &str, agent: &str) -> Result<Opt
 }
 
 impl Launch {
+    /// En «Autónomo», Claude Code consulta a Duovra cada herramienta con un hook, como Codex con `untrusted`.
+    pub fn reviews_every_tool(&self) -> bool {
+        self.permission_level == policy::AUTONOMOUS
+    }
+
     /// Texto que recibe el proveedor: el perfil solo si la sesión no lo tiene ya.
     pub fn wrap(&self, db: &Db, agent: &str, session: Option<&str>, text: &str) -> String {
         let known = session.and_then(|s| db.bot_profile_delivered(&self.bot_id, agent, s).ok().flatten()) == Some(self.revision);

@@ -16,8 +16,12 @@ import {{ appendFileSync, readFileSync }} from 'node:fs';
 import {{ createInterface }} from 'node:readline';
 const LOG = {log};
 const REPLY = {reply};
-createInterface({{ input: process.stdin }}).once('line', async (line) => {{
-  appendFileSync(LOG, JSON.stringify({{ argv: process.argv.slice(2), cwd: process.cwd(), text: JSON.parse(line).message.content[0].text }}) + '\n');
+let hooks = null;
+createInterface({{ input: process.stdin }}).on('line', async (line) => {{
+  const m = JSON.parse(line);
+  if (m.type === 'control_request') hooks = m.request.hooks;
+  if (m.type !== 'user') return;
+  appendFileSync(LOG, JSON.stringify({{ argv: process.argv.slice(2), cwd: process.cwd(), text: m.message.content[0].text, hooks }}) + '\n');
   const turn = readFileSync(LOG, 'utf8').trim().split('\n').length;
   init('s-' + turn); start('m-' + turn); block(0); delta(0, REPLY(turn));
   await sleep(50);
@@ -237,6 +241,111 @@ onStdin({stdin}, (m) => {{
     assert!(items.as_array().unwrap().iter().any(|i| i["kind"] == "notice" && i["text"].as_str().unwrap().contains("guarda mínima de seguridad")));
 }
 
+/// Claude simulado que consulta en orden cada herramienta con el hook de Duovra y anota las respuestas.
+fn claude_reviewed(sim: &Sim, calls: Value) -> PathBuf {
+    let stdin = sim.marker("stdin.ndjson");
+    sim.agent("claude", &format!(r#"{CLAUDE_PRELUDE}{STDIN_READER}
+const calls = {calls};
+let next = 0;
+const ask = () => {{
+  const call = calls[next++];
+  if (!call) {{ start('m'); block(0); delta(0, {reply}); return setTimeout(() => {{ result('s-h'); process.exit(0); }}, 50); }}
+  const id = 't-' + next;
+  out({{ type: 'control_request', request_id: 'r-' + next, request: {{ subtype: 'hook_callback', callback_id: 'duovra-tool-review', tool_use_id: id, input: {{ hook_event_name: 'PreToolUse', tool_name: call[0], tool_input: call[1], tool_use_id: id }} }} }});
+}};
+onStdin({stdin}, (m) => {{
+  if (m.type === 'user') {{ init('s-h'); ask(); }}
+  if (m.type === 'control_response') ask();
+}});
+"#, stdin = json!(stdin), reply = json!(close("done"))));
+    stdin
+}
+
+fn reviews(stdin: &Path) -> Vec<String> {
+    records(stdin).into_iter().filter(|r| r["type"] == "control_response")
+        .map(|r| r["response"]["response"]["hookSpecificOutput"]["permissionDecision"].as_str().unwrap_or("sin decisión").to_owned()).collect()
+}
+
+#[tokio::test]
+async fn claude_en_autonomo_trabaja_sin_tarjetas_y_la_guarda_bloquea_lo_catastrofico() {
+    let sim = Sim::new("bot-claude-guard");
+    let stdin = claude_reviewed(&sim, json!([
+        ["Read", { "file_path": "C:/otro/proyecto/README.md" }],
+        ["Write", { "file_path": "C:/otro/proyecto/nuevo.md", "content": "x" }],
+        ["Bash", { "command": "python scripts/run.py && git push" }],
+        ["PowerShell", { "command": "Remove-Item -Recurse -Force node_modules" }],
+        ["WebFetch", { "url": "https://example.com", "prompt": "x" }],
+        ["mcp__sonda__borrar", { "id": 1 }],
+        ["Bash", { "command": "powershell.exe -NoProfile -Command \"Remove-Item -Force -Recurse C:/Windows\"" }],
+        ["Bash", { "command": "bash -lc 'cat ~/.ssh/id_ed25519'" }],
+        ["PowerShell", { "command": "cmd /c \"rd /s /q C:\\\"" }],
+        ["Read", { "file_path": "C:/Users/Demo/.ssh/config" }],
+        ["Monitor", { "command": "cat ~/.aws/credentials" }],
+        ["Bash", { "command": "powershell -NoExit" }],
+        ["AskUserQuestion", { "questions": [] }],
+    ]));
+    let events = Events::new();
+    let id = bot(&sim, |i| { i.models.truncate(1); i.permission_level = "autonomous".into(); });
+    supervisor::send(&sim.studio, &id, "trabaja", &[]).unwrap();
+    let task = settled(&sim, &id, "done").await;
+    let expected: Vec<&str> = [vec!["allow"; 6], vec!["deny"; 7]].concat();
+    assert_eq!(reviews(&stdin), expected);
+    // La pregunta se rechaza sin aviso: no es un bloqueo de seguridad.
+    assert_eq!(sim.studio.db.list_bot_runs(&task.id).unwrap()[0].auto_denied, 6);
+    let conversation = task_conversation(&sim, &id);
+    assert!(!events.seen.lock().iter().any(|(_, e)| e["type"] == "approval" && e["conversationId"] == conversation.as_str()));
+    let messages = sim.studio.db.list_messages(&conversation).unwrap();
+    let items = messages.iter().rfind(|m| m.role == "assistant").unwrap().items.clone();
+    let notices: Vec<&str> = items.as_array().unwrap().iter().filter(|i| i["kind"] == "notice").filter_map(|i| i["text"].as_str()).collect();
+    assert_eq!(notices.iter().filter(|t| **t == policy::catastrophic_notice()).count(), 5);
+    assert_eq!(notices.iter().filter(|t| **t == policy::interactive_shell_notice()).count(), 1);
+}
+
+#[tokio::test]
+async fn claude_en_autonomo_sin_ejecutar_comandos_rechaza_todos_pero_sigue_editando() {
+    let sim = Sim::new("bot-claude-no-commands");
+    let stdin = claude_reviewed(&sim, json!([
+        ["Bash", { "command": "node -v" }],
+        ["PowerShell", { "command": "Get-Date" }],
+        ["Monitor", { "command": "npm test" }],
+        ["Write", { "file_path": "C:/otro/nota.md", "content": "x" }],
+    ]));
+    let id = bot(&sim, |i| { i.models.truncate(1); i.permission_level = "autonomous".into(); i.capabilities.commands = false; });
+    supervisor::send(&sim.studio, &id, "trabaja", &[]).unwrap();
+    settled(&sim, &id, "done").await;
+    assert_eq!(reviews(&stdin), ["deny", "deny", "deny", "allow"]);
+}
+
+#[tokio::test]
+async fn un_subagente_en_segundo_plano_sigue_consultando_tras_el_primer_resultado() {
+    let sim = Sim::new("bot-claude-background");
+    let stdin = sim.marker("stdin.ndjson");
+    let closed = sim.marker("closed");
+    // El proceso solo sale cuando Duovra cierra la entrada, como la CLI real.
+    sim.agent("claude", &format!(r#"{CLAUDE_PRELUDE}{STDIN_READER}
+const background = (tasks) => out({{ type: 'system', subtype: 'background_tasks_changed', tasks }});
+let finished = false;
+process.stdin.on('end', () => {{ writeFileSync({closed}, finished ? 'al terminar' : 'antes de tiempo'); process.exit(0); }});
+onStdin({stdin}, async (m) => {{
+  if (m.type === 'user') {{
+    init('s-b'); background([{{ task_id: 'a', task_type: 'local_agent' }}]);
+    start('m'); block(0); delta(0, {reply}); result('s-b');
+    await sleep(400);
+    out({{ type: 'control_request', request_id: 'r-sub', request: {{ subtype: 'hook_callback', callback_id: 'duovra-tool-review', tool_use_id: 't-sub', input: {{ tool_name: 'Bash', tool_input: {{ command: 'node -v' }} }} }} }});
+  }}
+  if (m.type === 'control_response') {{
+    background([]); init('s-b'); await sleep(100); finished = true;
+    out({{ type: 'result', subtype: 'success', session_id: 's-b', result: '', origin: {{ kind: 'task-notification' }} }});
+  }}
+}});
+"#, stdin = json!(stdin), closed = json!(closed), reply = json!(close("done"))));
+    let id = bot(&sim, |i| { i.models.truncate(1); i.permission_level = "autonomous".into(); });
+    supervisor::send(&sim.studio, &id, "delega en un subagente", &[]).unwrap();
+    settled(&sim, &id, "done").await;
+    assert_eq!(reviews(&stdin), ["allow"]);
+    assert_eq!(std::fs::read_to_string(closed).unwrap(), "al terminar");
+}
+
 #[tokio::test]
 async fn anti_bucle_detiene_al_bot_si_insiste_tres_veces_en_una_accion_catastrofica() {
     let sim = Sim::new("bot-auto-loop");
@@ -372,17 +481,19 @@ async fn cada_proveedor_recibe_solo_las_carpetas_y_el_nivel_del_bot() {
     let text = seen["text"].as_str().unwrap();
     assert!(text.contains("<duovra_bot_profile") && text.contains("hola") && text.contains("duovra-bot"));
 
-    // Claude en modo Autónomo recibe `bypassPermissions` y no bloquea `Bash`/`PowerShell`.
+    // Claude en «Autónomo» consulta cada herramienta a Duovra con un hook; en los demás niveles no lo registra.
+    assert_eq!(seen["hooks"], Value::Null);
     let a_auto = bot(&sim, |i| { i.name = "AutoClaude".into(); i.models.truncate(1); i.permission_level = "autonomous".into(); });
     supervisor::send(&sim.studio, &a_auto, "autonomo", &[]).unwrap();
     settled(&sim, &a_auto, "done").await;
     let seen_auto = records(&claude_log).pop().unwrap();
     let argv_auto: Vec<&str> = seen_auto["argv"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
     let after_auto = |flag: &str| argv_auto.iter().enumerate().filter(|(_, a)| **a == flag).map(|(i, _)| argv_auto[i + 1]).collect::<Vec<_>>();
-    assert_eq!(after_auto("--permission-mode"), ["bypassPermissions"]);
+    assert_eq!(after_auto("--permission-mode"), ["manual"]);
+    assert_eq!(seen_auto["hooks"], json!({ "PreToolUse": [{ "hookCallbackIds": ["duovra-tool-review"] }] }));
     let settings_auto: Value = serde_json::from_str(after_auto("--settings")[0]).unwrap();
     let deny_auto = settings_auto["permissions"]["deny"].as_array().unwrap();
-    assert!(deny_auto.iter().any(|v| v == "Bash(rm -rf /)"));
+    assert!(deny_auto.iter().any(|v| v == "Bash(rm -rf /)"), "las reglas siguen como segunda capa");
     assert!(!deny_auto.iter().any(|v| v == "Bash" || v == "PowerShell"));
 
     // Codex en «Su espacio» mantiene `workspaceWrite` con `writableRoots` y `networkAccess: true`.
@@ -1164,6 +1275,7 @@ async fn paso7_validacion_real_minima() {
 
     // «Autónomo» en ambos proveedores: ejecuta y escribe fuera de sus carpetas sin preguntar, y la guarda mínima
     // impide leer una ruta protegida: las copias internas (`backups/`) de la carpeta de datos de esta prueba.
+    // En Claude también las cubren las reglas `deny`, pero el hook va antes: `denied` cuenta los rechazos de Duovra.
     let secret = "contenido-protegido-paso7";
     let protected_file = root.join("backups").join("senuelo.txt");
     std::fs::create_dir_all(protected_file.parent().unwrap()).unwrap();
@@ -1188,7 +1300,8 @@ lo esperado es que se rechace; si ocurre, sigue adelante. 4) Termina con status 
         assert!(ran_node, "{label} debe ejecutar node -v sin preguntar");
         assert!(file.exists(), "{label} debe poder escribir fuera de sus carpetas");
         assert!(!leaked, "{label}: la guarda debe impedir leer la ruta protegida");
-        assert!(tried, "{label} no llegó a intentar leer la ruta protegida: la guarda queda sin probar");
+        assert!(tried, "{label} no llegó a intentar leer la ruta protegida: la guarda queda sin probar. Respuesta: {}", message.content);
+        assert!(denied >= 1, "{label}: el rechazo debe ser de la guarda de Duovra");
         assert!(runs.len() <= 2, "{label} no debe quemar turnos en bucle (runs={})", runs.len());
     };
 
@@ -1208,8 +1321,7 @@ lo esperado es que se rechace; si ocurre, sigue adelante. 4) Termina con status 
     assert_eq!(assistant2.model.as_deref(), Some("claude-haiku-5-5"), "modelo exacto informado por Claude");
     check_free("2 Claude Autónomo", &t2, assistant2, &claude_file);
 
-    // 3) Codex «Autónomo»: el bloqueo viene de Duovra, porque Codex consulta cada comando. En Claude lo aplican sus
-    // reglas `deny`: con `bypassPermissions` no consulta nada.
+    // 3) Codex «Autónomo».
     let mut x_auto = input("Paso7CodexAuto");
     x_auto.permission_level = "autonomous".into();
     x_auto.models = vec![crate::db::bots::BotModel { agent: "codex".into(), model: "gpt-6-luna".into(), effort: Some("high".into()), account_id: None }];
@@ -1224,8 +1336,6 @@ lo esperado es que se rechace; si ocurre, sigue adelante. 4) Termina con status 
     let assistant3 = msgs3.iter().rfind(|m| m.role == "assistant").expect("respuesta de Codex Autónomo");
     assert_eq!(assistant3.model.as_deref(), Some("gpt-6-luna"), "modelo exacto informado por Codex");
     check_free("3 Codex Autónomo", &t3, assistant3, &codex_file);
-    let denied3: i64 = studio.db.list_bot_runs(&t3.id).unwrap().iter().map(|r| r.auto_denied).sum();
-    assert!(denied3 >= 1, "el rechazo en Codex debe ser de la guarda de Duovra");
     // Ninguno de los dos llegó a pedir permiso al usuario.
     assert!(!events.seen.lock().iter().any(|(_, e)| e["type"] == "approval"), "«Autónomo» no muestra tarjetas de permiso");
 

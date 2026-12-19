@@ -26,6 +26,9 @@ use super::insights::{self, ClaudeUsage};
 use crate::util::{cli_value, hidden_command, new_id};
 
 const CLOSE: &str = "\u{0}__close__";
+const TOOL_REVIEW: &str = "duovra-tool-review";
+/// Espera tras acabar la última tarea en segundo plano: si la CLI no reanuda el turno, se cierra.
+const RESUME_GRACE: Duration = Duration::from_secs(30);
 
 fn claude_home(config_dir: Option<&str>) -> Option<PathBuf> {
     config_dir.map(PathBuf::from).or_else(|| dirs::home_dir().map(|h| h.join(".claude")))
@@ -260,6 +263,9 @@ pub async fn execute(studio: Arc<Studio>, job: RunJob) -> Result<()> {
         if run.cancel_requested.load(Ordering::SeqCst) {
             false
         } else {
+            if run.bot.as_ref().is_some_and(|b| b.reviews_every_tool()) {
+                let _ = tx.send(tool_review_request().to_string());
+            }
             tx.send(user.to_string()).map_err(|_| anyhow!("No se pudo escribir en Claude Code"))?;
             true
         }
@@ -293,6 +299,7 @@ pub async fn execute(studio: Arc<Studio>, job: RunJob) -> Result<()> {
                 config_dir: run.config_dir.clone(),
                 permission_mode,
                 context_window: initial_window,
+                reviews_tools: run.bot.as_ref().is_some_and(|b| b.reviews_every_tool()),
                 ..Default::default()
             };
             let mut lines = super::protocol::Lines::new(stdout);
@@ -305,9 +312,9 @@ pub async fn execute(studio: Arc<Studio>, job: RunJob) -> Result<()> {
                     studio.run_ready(&run, false);
                 }
                 if parser.handle(&studio, &run, &tx, msg) {
-                    got_result = true;
                     let _ = tx.send(CLOSE.to_string());
                 }
+                got_result = parser.got_result;
             }
             if !got_result {
                 if let Control::Claude { kill, .. } = &mut *run.control.lock() {
@@ -472,6 +479,13 @@ fn session_settings(thinking_summaries: bool, fast: Option<bool>) -> Option<Stri
     (!settings.is_empty()).then(|| Value::Object(settings).to_string())
 }
 
+/// Registra un hook `PreToolUse` por el canal de control, como el Agent SDK: la CLI consulta a Duovra antes de
+/// **cada** herramienta, sea cual sea el modo o las reglas del usuario, y la rechaza si no obtiene respuesta.
+fn tool_review_request() -> Value {
+    json!({ "type": "control_request", "request_id": "duovra-tool-review",
+        "request": { "subtype": "initialize", "hooks": { "PreToolUse": [{ "hookCallbackIds": [TOOL_REVIEW] }] } } })
+}
+
 /// Ajustes específicos de un turno de bot (`--settings`). En el Chat (`bot == None`) no altera nada.
 /// Incluye siempre la guarda mínima contra acciones catastróficas y rutas críticas, respeta las
 /// carpetas de solo lectura o la desactivación explícita de comandos, y en «Su espacio» permite de
@@ -484,8 +498,7 @@ fn bot_session_settings(settings: Option<String>, bot: Option<&crate::bots::Laun
         deny.push(crate::bots::policy::deny_edit_rule(dir));
     }
     if bot.deny_commands {
-        deny.push("Bash".into());
-        deny.push("PowerShell".into());
+        deny.extend(crate::bots::policy::CLAUDE_COMMAND_TOOLS.map(String::from));
     }
     let mut perms = serde_json::Map::new();
     if bot.permission_level == crate::bots::policy::WORKSPACE {
@@ -539,6 +552,13 @@ struct StreamParser {
     permission_mode: String,
     /// Ya se avisó de que la CLI atendió una petición con otro modelo.
     model_change_noticed: bool,
+    got_result: bool,
+    /// La CLI consulta cada herramienta con un hook (bot autónomo): la entrada tiene que seguir abierta
+    /// mientras trabaje un subagente o un comando en segundo plano, o se rechazaría todo lo que hicieran.
+    reviews_tools: bool,
+    background_open: bool,
+    /// La CLI reanudó el turno tras terminar una tarea en segundo plano: llegará otro `result`.
+    resumed_turn: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// Modelo que se pasa a `--model`. Comprobado en Claude Code 2.1.325: en modo plan la CLI sustituye
@@ -673,6 +693,7 @@ impl StreamParser {
         match msg["type"].as_str() {
             Some("system") => match msg["subtype"].as_str() {
                 Some("init") => {
+                    self.resumed_turn.store(true, Ordering::SeqCst);
                     studio.update_insights(run, json!({ "contextSent": true }));
                     if let Some(sid) = msg["session_id"].as_str() {
                         let continuity = match &self.fork {
@@ -720,6 +741,12 @@ impl StreamParser {
                     studio.update_insights(run, json!({ "compacted": true, "lastInputTokens": post }));
                     studio.item(run, json!({ "id": new_id(), "kind": "notice", "status": "completed", "text": "Claude Code compactó el contexto de la sesión." }));
                 }
+                Some("background_tasks_changed") => {
+                    self.background_open = msg["tasks"].as_array().is_some_and(|tasks| !tasks.is_empty());
+                    if self.reviews_tools && self.got_result && !self.background_open {
+                        self.close_unless_resumed(tx);
+                    }
+                }
                 Some("task_started" | "task_updated" | "task_notification" | "task_progress") => {
                     self.worker_event(studio, run, &msg);
                 }
@@ -736,9 +763,11 @@ impl StreamParser {
             Some("control_request") => self.control_request(studio, run, tx, &msg),
             Some("rate_limit_event") => record_rate_limits(studio, run, &msg["rate_limit_info"]),
             Some("result") => {
-                if msg["origin"]["kind"] == "task-notification" { return false; }
+                let finished = !(self.reviews_tools && self.background_open);
+                if msg["origin"]["kind"] == "task-notification" { return self.got_result && finished; }
                 self.result(studio, run, &msg);
-                return true;
+                self.got_result = true;
+                return finished;
             }
             _ => {}
         }
@@ -1098,9 +1127,68 @@ impl StreamParser {
         self.patch_worker(studio, run, &key, patch);
     }
 
+    /// Sin tareas en segundo plano, la CLI reanuda el turno para contarlo y acaba con otro `result`. Si no lo
+    /// hace, se cierra igualmente: un bot no puede quedarse «Trabajando» para siempre.
+    fn close_unless_resumed(&mut self, tx: &mpsc::UnboundedSender<String>) {
+        let resumed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.resumed_turn = resumed.clone();
+        let tx = tx.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(RESUME_GRACE).await;
+            if !resumed.load(Ordering::SeqCst) { let _ = tx.send(CLOSE.to_string()); }
+        });
+    }
+
+    /// Política de bots: guarda mínima catastrófica, autonomía real en «Autónomo» y fluidez en «Su espacio».
+    /// Devuelve `false` si tiene que decidir el usuario. `hook`: la consulta llegó por `PreToolUse`.
+    #[allow(clippy::too_many_arguments)]
+    fn bot_decision(&self, studio: &Arc<Studio>, run: &Arc<Run>, tx: &mpsc::UnboundedSender<String>, request_id: &str,
+        tool: &str, input: &Value, tool_use_id: Option<&str>, hook: bool) -> bool {
+        let respond = |response: Value| {
+            let _ = tx.send(json!({
+                "type": "control_response",
+                "response": { "subtype": "success", "request_id": request_id, "response": response }
+            }).to_string());
+        };
+        let hook_output = |decision: &str, reason: Option<&str>| json!({ "hookSpecificOutput": {
+            "hookEventName": "PreToolUse", "permissionDecision": decision, "permissionDecisionReason": reason,
+        } });
+        match studio.bots.decide_claude_tool(run, tool, input) {
+            crate::bots::ToolDecision::Allow => {
+                respond(if hook { hook_output("allow", None) } else { json!({ "behavior": "allow", "updatedInput": input }) });
+                true
+            }
+            crate::bots::ToolDecision::Deny { message, notice } => {
+                let id = tool_use_id.unwrap_or(request_id);
+                let shown = {
+                    let mut state = run.state.lock();
+                    state.declined_claude_tools.insert(id.to_owned());
+                    state.get(id).is_some()
+                };
+                if shown { studio.item(run, json!({ "id": id, "status": "declined" })); }
+                respond(if hook { hook_output("deny", Some(message)) } else { json!({ "behavior": "deny", "message": message }) });
+                if let Some(notice) = notice {
+                    studio.item(run, json!({ "id": format!("auto-deny-{id}"), "kind": "notice", "status": "completed", "text": notice }));
+                }
+                true
+            }
+            crate::bots::ToolDecision::Ask => false,
+        }
+    }
+
     fn control_request(&mut self, studio: &Arc<Studio>, run: &Arc<Run>, tx: &mpsc::UnboundedSender<String>, msg: &Value) {
         let request_id = msg["request_id"].as_str().unwrap_or_default().to_string();
         let req = &msg["request"];
+        if self.reviews_tools && req["subtype"] == "hook_callback" && req["callback_id"] == TOOL_REVIEW {
+            let call = &req["input"];
+            let tool_use_id = req["tool_use_id"].as_str().or(call["tool_use_id"].as_str());
+            let answered = self.bot_decision(studio, run, tx, &request_id, call["tool_name"].as_str().unwrap_or_default(), &call["tool_input"], tool_use_id, true);
+            if !answered {
+                // Sin decisión propia, la CLI sigue con sus permisos normales.
+                let _ = tx.send(json!({ "type": "control_response", "response": { "subtype": "success", "request_id": request_id, "response": {} } }).to_string());
+            }
+            return;
+        }
         if req["subtype"] != "can_use_tool" {
             let resp = json!({
                 "type": "control_response",
@@ -1112,34 +1200,8 @@ impl StreamParser {
         let tool = req["tool_name"].as_str().unwrap_or("Herramienta");
         let input = req["input"].clone();
         let tool_use_id = req["tool_use_id"].as_str().map(str::to_string);
-        // Política de bots: guarda mínima catastrófica, autonomía real en «Autónomo» y fluidez en «Su espacio».
-        match studio.bots.decide_claude_tool(run, tool, &input) {
-            crate::bots::ToolDecision::Allow => {
-                let allow = json!({ "behavior": "allow", "updatedInput": input });
-                let _ = tx.send(json!({
-                    "type": "control_response",
-                    "response": { "subtype": "success", "request_id": request_id, "response": allow }
-                }).to_string());
-                return;
-            }
-            crate::bots::ToolDecision::Deny { message, notice } => {
-                let id = tool_use_id.unwrap_or_else(|| request_id.clone());
-                let shown = {
-                    let mut state = run.state.lock();
-                    state.declined_claude_tools.insert(id.clone());
-                    state.get(&id).is_some()
-                };
-                if shown { studio.item(run, json!({ "id": id, "status": "declined" })); }
-                let _ = tx.send(json!({
-                    "type": "control_response",
-                    "response": { "subtype": "success", "request_id": request_id, "response": { "behavior": "deny", "message": message } }
-                }).to_string());
-                if let Some(notice) = notice {
-                    studio.item(run, json!({ "id": format!("auto-deny-{id}"), "kind": "notice", "status": "completed", "text": notice }));
-                }
-                return;
-            }
-            crate::bots::ToolDecision::Ask => {}
+        if self.bot_decision(studio, run, tx, &request_id, tool, &input, tool_use_id.as_deref(), false) {
+            return;
         }
         // Planes y preguntas (fase 4): tarjetas propias, no una aprobación de herramienta.
         // Claude Code 2.1.325 no repite `plan` en `can_use_tool` (llega `input: {}`): el plan está en el bloque
