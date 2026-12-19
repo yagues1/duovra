@@ -12,6 +12,7 @@ pub mod policy;
 mod protocol;
 pub mod rooms;
 pub mod scheduler;
+mod shell;
 mod supervisor;
 #[cfg(all(test, not(target_os = "macos")))]
 mod tests;
@@ -62,6 +63,9 @@ pub struct Finished {
     pub quota_signal: bool,
     pub live: Live,
 }
+
+/// Codex pide permiso para una herramienta MCP con una solicitud propia, no con `requestApproval`.
+pub const MCP_REQUEST: &str = "mcpServer/elicitation/request";
 
 /// Decisión del supervisor de bots ante una solicitud de herramienta/permiso de una CLI.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -208,31 +212,48 @@ impl State {
 
     /// Decide si una solicitud de aprobación de Codex en un bot se permite sola, se bloquea por
     /// seguridad/capacidades o se muestra al usuario. En el Chat devuelve siempre `Ask`.
+    ///
+    /// En «Autónomo» Codex consulta cada acción (`untrusted`) y aquí se acepta en silencio todo lo
+    /// que la guarda puede revisar. `params` llega completado con los datos del elemento del turno.
     pub fn decide_codex_request(&self, run: &Run, method: &str, params: &Value) -> ToolDecision {
         let Some(launch) = run.bot.as_ref() else {
             return ToolDecision::Ask;
         };
+        let deny = |message: &'static str, notice: &'static str| {
+            self.live.lock().entry(run.id.clone()).or_default().denied += 1;
+            ToolDecision::Deny { message, notice: Some(notice) }
+        };
+        let autonomous = launch.permission_level == policy::AUTONOMOUS;
+        let workspace = launch.permission_level == policy::WORKSPACE;
+        if method == MCP_REQUEST {
+            let meta = &params["_meta"];
+            if policy::catastrophic_claude_tool("mcp", &meta["tool_params"], &launch.protected_paths) {
+                return deny(policy::catastrophic_denial(), policy::catastrophic_notice());
+            }
+            // «Su espacio» sin comandos también usa `untrusted`: lo de solo lectura sigue sin preguntar.
+            let read_only = workspace && meta["tool_annotations"]["readOnlyHint"] == true;
+            return if autonomous || read_only { ToolDecision::Allow } else { ToolDecision::Ask };
+        }
         if policy::catastrophic_codex_request(method, params, &launch.protected_paths) {
-            self.live.lock().entry(run.id.clone()).or_default().denied += 1;
-            return ToolDecision::Deny {
-                message: policy::catastrophic_denial(),
-                notice: Some(policy::catastrophic_notice()),
-            };
+            return deny(policy::catastrophic_denial(), policy::catastrophic_notice());
         }
-        if launch.deny_commands && method == "item/commandExecution/requestApproval" {
-            self.live.lock().entry(run.id.clone()).or_default().denied += 1;
-            return ToolDecision::Deny {
-                message: policy::capability_command_denial(),
-                notice: Some(policy::capability_command_notice()),
-            };
+        let is_command = method == "item/commandExecution/requestApproval";
+        let is_change = method == "item/fileChange/requestApproval";
+        let command = params["command"].as_str();
+        if launch.deny_commands && is_command {
+            return deny(policy::capability_command_denial(), policy::capability_command_notice());
         }
-        if launch.permission_level == policy::AUTONOMOUS {
-            return ToolDecision::Allow;
+        if autonomous {
+            if is_command && command.is_some_and(policy::opens_interactive_shell) {
+                return deny(policy::interactive_shell_denial(), policy::interactive_shell_notice());
+            }
+            // Sin el comando o los archivos no hay nada que revisar: mejor preguntar que aceptar a ciegas.
+            let unknown = (is_command && command.is_none()) || (is_change && !params["changes"].is_array());
+            return if unknown { ToolDecision::Ask } else { ToolDecision::Allow };
         }
-        if launch.permission_level == policy::WORKSPACE
-            && method == "item/commandExecution/requestApproval"
-            && params["command"].as_str().is_some_and(policy::is_safe_workspace_command)
-        {
+        let safe = (is_command && command.is_some_and(policy::is_safe_workspace_command))
+            || (is_change && policy::codex_changes_stay_inside(params, &launch.work_dir, &launch.write_dirs, &launch.read_dirs));
+        if workspace && safe {
             return ToolDecision::Allow;
         }
         ToolDecision::Ask

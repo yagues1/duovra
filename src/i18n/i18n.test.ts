@@ -16,6 +16,43 @@ function sourceKeys() {
   return keys;
 }
 
+// Código Rust que genera los mensajes de Bots. En los dos archivos compartidos con el Chat solo cuentan los que hablan de un bot.
+const RUST = Object.entries(import.meta.glob<string>(['../../src-tauri/src/bots/*.rs', '!../../src-tauri/src/bots/tests.rs', '../../src-tauri/src/db/bots.rs', '../../src-tauri/src/agents/mod.rs', '../../src-tauri/src/notify.rs'], { query: '?raw', import: 'default', eager: true }));
+
+/** Textos literales de los argumentos de una llamada de Rust que empieza en `from` (justo tras el paréntesis). */
+function rustLiterals(code: string, from: number) {
+  const found: string[] = [];
+  for (let i = from, depth = 1; i < code.length && depth > 0; i++) {
+    if (code[i] === '(') depth++;
+    else if (code[i] === ')') depth--;
+    else if (code[i] === '"') {
+      const start = ++i;
+      while (code[i] !== '"') i += code[i] === '\\' ? 2 : 1;
+      found.push(code.slice(start, i).replace(/\\\r?\n\s*/g, '').replace(/\\(["\\])/g, '$1'));
+    }
+  }
+  return found;
+}
+
+/** Mensajes de error y avisos de Bots tal como llegan a la interfaz, con un valor de ejemplo en cada hueco. */
+function botMessages() {
+  const messages = new Map<string, string>();
+  for (const [file, source] of RUST) {
+    const code = source.replace(/\r\n/g, '\n').split(/#\[cfg\(test\)\]\n(?:pub(?:\(crate\))? )?mod tests/)[0];
+    const add = (text: string, context: boolean) => {
+      if (!/\s/.test(text) || (!file.includes('bots') && !/\bbot\b/.test(text))) return;
+      const sample = text.replace(/\{\{|\}\}|\{\w*\}/g, (m) => (m === '{{' ? '{' : m === '}}' ? '}' : /^\{[A-Z_]+\}$/.test(m) ? '7' : 'ejemplo.txt'));
+      messages.set(context ? `${sample}: Acceso denegado. (os error 5)` : sample, file);
+    };
+    for (const m of code.matchAll(/\b(bail!|anyhow!|ensure!|context|with_context|ok_or)\(/g)) {
+      for (const text of rustLiterals(code, m.index + m[0].length)) add(text, m[1].endsWith('context'));
+    }
+    for (const m of code.matchAll(/\bErr\("((?:\\.|[^"\\])*)"\.into\(\)\)/g)) add(m[1], false);
+    for (const m of code.matchAll(/fn \w+_notice\(\) -> &'static str \{\s*"((?:\\.|[^"\\])*)"/g)) add(m[1], false);
+  }
+  return messages;
+}
+
 const params = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
 
 describe('catálogo inglés', () => {
@@ -92,6 +129,27 @@ describe('trBackend', () => {
     expect(trBackend(message)).toBe(message);
     setLocale('en');
     expect(trBackend(message)).toBe('The conversation no longer exists.');
+  });
+
+  it('traduce todos los errores y avisos que Bots genera en Rust', () => {
+    const messages = botMessages();
+    // Una muestra de cada origen: si la extracción deja de encontrarlos, la prueba no vale.
+    for (const sample of [
+      'La sala ya no existe.', 'Una sala necesita entre 7 y 7 bots.', 'El mensaje está vacío.', 'La carpeta ejemplo.txt apunta ahora a otro sitio. Vuelve a añadirla en el perfil del bot.',
+      'No se encuentra ejemplo.txt: Acceso denegado. (os error 5)', 'No se pudo iniciar el turno del bot.', 'Aviso de bot no reconocido.', 'Aviso de bot no válido.',
+      'Duovra rechazó una shell interactiva porque no puede revisar lo que se escribe en ella. El bot puede ejecutar cada comando directamente.',
+    ]) expect([...messages.keys()]).toContain(sample);
+    setLocale('en');
+    const missing = [...messages].filter(([text]) => trBackend(text) === text).map(([text, file]) => `${file}: ${text}`);
+    expect(missing).toEqual([]);
+  });
+
+  it('conserva el nombre y la causa en los errores de archivos de Bots', () => {
+    setLocale('en');
+    expect(trBackend('No se encuentra la carpeta C:\\datos')).toBe('The folder C:\\datos was not found.');
+    expect(trBackend('No se encuentra el archivo a.md: no existe')).toBe('File not found: a.md: no existe');
+    expect(trBackend('No se pudo copiar a.md al bot receptor: disco lleno')).toBe('a.md could not be copied to the receiving bot: disco lleno');
+    expect(trBackend('No se pudo crear la carpeta del bot: disco lleno')).toBe('The bot’s folder could not be created: disco lleno');
   });
 
   it('traduce el contexto de Duovra sin cambiar el detalle dinámico', () => {

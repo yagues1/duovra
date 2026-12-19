@@ -48,7 +48,7 @@ export function isolationLine(agent: BotAgent, level: PermissionLevel): string {
   }
   return level === 'ask' ? tr('Pide permiso antes de casi todos los comandos. El sandbox bloquea escribir fuera de sus carpetas.')
     : level === 'workspace' ? tr('Trabaja con fluidez en sus carpetas con acceso web y comandos seguros; el sandbox contiene la escritura dentro de sus carpetas.')
-      : tr('Trabaja con autonomía real y sin sandbox restrictivo: ejecuta scripts, edita proyectos y consulta recursos sin preguntar. Solo bloquea acciones catastróficas.');
+      : tr('Trabaja con autonomía real y sin sandbox restrictivo: ejecuta scripts, edita proyectos y consulta recursos sin preguntar. Solo bloquea acciones catastróficas y credenciales críticas.');
 }
 
 /** La línea del modelo principal y, si un respaldo es de otro proveedor, también la suya. */

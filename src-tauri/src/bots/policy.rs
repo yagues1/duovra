@@ -7,13 +7,16 @@
 //!   editar en `work/` + carpetas conectadas y ejecutar comandos seguros habituales sin interrumpir,
 //!   preguntando solo al escribir fuera o lanzar comandos de riesgo real.
 //! - `autonomous` («Autónomo»): independencia real (`bypassPermissions` en Claude Code y
-//!   `danger-full-access` + `never` en Codex), manteniendo únicamente la guarda mínima frente a
+//!   `danger-full-access` + `untrusted` en Codex), manteniendo únicamente la guarda mínima frente a
 //!   comandos catastróficos y rutas críticas (`~/.ssh`, credenciales del sistema, BD de Duovra).
+//!   Con `untrusted`, Codex consulta cada acción y Duovra la acepta en silencio; con `never` no
+//!   consultaría ninguna y la guarda no llegaría a actuar (`scripts/qa/bots-codex-approvals-probe.mjs`).
 
 use anyhow::{bail, Context, Result};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
+use super::shell;
 use crate::agents::Permissions;
 use crate::db::bots::BotFolder;
 use crate::util::path_key;
@@ -37,9 +40,19 @@ pub fn permissions(agent: &str, level: &str) -> Result<Permissions> {
         // `read-only` con `on-request` falla sin llegar a preguntar.
         ("codex", ASK) => codex("workspace-write", "untrusted"),
         ("codex", WORKSPACE) => codex("workspace-write", "on-request"),
-        ("codex", AUTONOMOUS) => codex("danger-full-access", "never"),
+        ("codex", AUTONOMOUS) => codex("danger-full-access", "untrusted"),
         _ => bail!("Los bots todavía no admiten este proveedor o nivel de permisos."),
     })
+}
+
+/// Permisos de un turno. Sin «Ejecutar comandos», Codex tiene que consultar siempre: en «Su espacio»
+/// los ejecuta por defecto dentro del sandbox sin avisar, y el interruptor no tendría efecto.
+pub fn turn_permissions(agent: &str, level: &str, commands: bool) -> Result<Permissions> {
+    let mut out = permissions(agent, level)?;
+    if agent == "codex" && !commands {
+        out.approval = Some("untrusted".into());
+    }
+    Ok(out)
 }
 
 /// Pregunta con opciones de Claude Code. Los bots preguntan en su respuesta.
@@ -82,6 +95,15 @@ Continue without running commands, or finish with status \"blocked\" and give th
 
 pub fn capability_command_notice() -> &'static str {
     "Duovra rechazó la ejecución de un comando porque la capacidad «Ejecutar comandos» está desactivada en este bot."
+}
+
+/// Respuesta cuando un bot autónomo abre una shell interactiva: lo que se escriba en ella no se revisa.
+pub fn interactive_shell_denial() -> &'static str {
+    "Interactive shells are not available because Duovra cannot review what is typed into them. Run each command directly instead."
+}
+
+pub fn interactive_shell_notice() -> &'static str {
+    "Duovra rechazó una shell interactiva porque no puede revisar lo que se escribe en ella. El bot puede ejecutar cada comando directamente."
 }
 
 /// Convierte una ruta local en el formato absoluto de reglas de Claude Code (`//c/ruta`).
@@ -266,8 +288,8 @@ fn split_shell_segments(command: &str) -> Vec<String> {
     out
 }
 
-fn is_catastrophic_delete_target(raw: &str) -> bool {
-    let trimmed = raw.trim().trim_matches(|c| matches!(c, '"' | '\'' | '`'));
+fn is_catastrophic_delete_target(raw: &str, protected: &[String]) -> bool {
+    let trimmed = raw.trim().trim_matches(|c| matches!(c, '"' | '\'' | '`' | ')'));
     if trimmed.is_empty() {
         return false;
     }
@@ -295,12 +317,28 @@ fn is_catastrophic_delete_target(raw: &str) -> bool {
             return true;
         }
     }
+    // Una carpeta que contiene rutas críticas: la del usuario, la de datos de Duovra… (`/c/…` es Git Bash).
+    let target = no_trail.trim_end_matches("/*");
+    let target = match target.strip_prefix('/').and_then(|rest| rest.split_once('/')) {
+        Some((drive, rest)) if drive.len() == 1 => format!("{drive}:/{rest}"),
+        _ => target.to_owned(),
+    };
+    if !target.is_empty() && protected.iter().any(|p| inside(&norm_slash(p), &target)) {
+        return true;
+    }
     matches!(no_trail, "/etc" | "/usr" | "/bin" | "/boot" | "/var" | "/home" | "/root" | "/system")
 }
 
 /// Detecta únicamente comandos verdaderamente catastróficos: borrado masivo de raíz/sistema/home,
 /// formateo de discos, borrado de registro crítico o acceso a `~/.ssh`, credenciales y BD de Duovra.
+///
+/// Revisa también lo que ejecuta cada shell anidada (`powershell -Command "…"`, `bash -lc '…'`): así
+/// es como Codex entrega todos sus comandos.
 pub fn is_catastrophic_command(command: &str, protected: &[String]) -> bool {
+    shell::analyze(command).scripts.iter().any(|script| is_catastrophic_script(script, protected))
+}
+
+fn is_catastrophic_script(command: &str, protected: &[String]) -> bool {
     let lower = command.to_ascii_lowercase();
     let slashed = lower.replace('\\', "/");
 
@@ -334,15 +372,15 @@ pub fn is_catastrophic_command(command: &str, protected: &[String]) -> bool {
 
     // 3) Evaluación por sub-comando.
     for seg in split_shell_segments(command) {
-        let tokens: Vec<String> = seg.split_whitespace().map(|t| t.to_ascii_lowercase()).collect();
-        let Some(first_raw) = tokens.first() else { continue };
-        let first = first_raw.trim_matches(|c| matches!(c, '"' | '\''));
-        let base = first.rsplit(['/', '\\']).next().unwrap_or(first);
+        let words: Vec<String> = seg.split_whitespace().map(|t| t.to_ascii_lowercase()).collect();
+        let tokens = shell::skip_wrappers(&words);
+        let Some(program) = tokens.first().map(|first| shell::program(first)) else { continue };
+        let base = program.as_str();
 
         // Formateo / particionado / borrado de disco / registro crítico.
         if matches!(
             base,
-            "diskpart" | "diskpart.exe" | "format-volume" | "clear-disk" | "initialize-disk" | "bcdedit" | "bcdedit.exe"
+            "diskpart" | "format-volume" | "clear-disk" | "initialize-disk" | "bcdedit"
         ) || base.starts_with("mkfs")
         {
             return true;
@@ -368,31 +406,31 @@ pub fn is_catastrophic_command(command: &str, protected: &[String]) -> bool {
                 return true;
             }
         }
-        if matches!(base, "reg" | "reg.exe") && tokens.get(1).is_some_and(|t| t == "delete") {
+        if base == "reg" && tokens.get(1).is_some_and(|t| t == "delete") {
             if tokens[2..].iter().any(|t| t.starts_with("hklm") || t.starts_with("hkcu") || t.starts_with("hkey_")) {
                 return true;
             }
         }
 
         // Borrado masivo recursivo sobre raíz, sistema o carpeta de usuario.
-        if matches!(base, "rm" | "rm.exe") {
+        if base == "rm" {
             let recursive = tokens[1..].iter().any(|t| {
                 t == "--recursive"
                     || (t.starts_with('-') && !t.starts_with("--") && t.contains('r'))
             });
-            if recursive && tokens[1..].iter().filter(|t| !t.starts_with('-')).any(|t| is_catastrophic_delete_target(t)) {
+            if recursive && tokens[1..].iter().filter(|t| !t.starts_with('-')).any(|t| is_catastrophic_delete_target(t, protected)) {
                 return true;
             }
         }
         if matches!(base, "remove-item" | "ri" | "rd" | "rmdir" | "del" | "erase") {
             let recursive = tokens[1..].iter().any(|t| {
-                matches!(t.as_str(), "-recurse" | "-r" | "/s" | "/s/q" | "/q/s")
+                matches!(t.as_str(), "/s" | "/s/q" | "/q/s") || (t.len() > 1 && "-recurse".starts_with(t.as_str()))
             });
             if recursive
                 && tokens[1..]
                     .iter()
                     .filter(|t| !t.starts_with('-') && !t.starts_with('/'))
-                    .any(|t| is_catastrophic_delete_target(t))
+                    .any(|t| is_catastrophic_delete_target(t, protected))
             {
                 return true;
             }
@@ -441,14 +479,28 @@ pub fn catastrophic_codex_request(method: &str, params: &Value, protected: &[Str
     }
     if let Some(changes) = params["changes"].as_array() {
         for c in changes {
-            if let Some(p) = c["path"].as_str() {
-                if is_catastrophic_path(p, protected) {
-                    return true;
-                }
+            // Un cambio puede además mover el archivo a otra ruta.
+            if ["path", "movePath"].iter().any(|key| c[*key].as_str().is_some_and(|p| is_catastrophic_path(p, protected))) {
+                return true;
             }
         }
     }
     false
+}
+
+/// ¿Abre una shell en la que se podría escribir después sin pasar por la guarda?
+pub fn opens_interactive_shell(command: &str) -> bool {
+    shell::analyze(command).interactive
+}
+
+/// ¿Codex cambia archivos solo dentro de las carpetas con escritura del bot?
+pub fn codex_changes_stay_inside(params: &Value, work_dir: &str, write_dirs: &[String], read_dirs: &[String]) -> bool {
+    let editable = |path: &Value| {
+        is_safe_workspace_claude_tool("Edit", &serde_json::json!({ "file_path": path }), work_dir, write_dirs, read_dirs)
+    };
+    let Some(changes) = params["changes"].as_array().filter(|c| !c.is_empty()) else { return false };
+    params["grantRoot"].is_null()
+        && changes.iter().all(|c| editable(&c["path"]) && (c["movePath"].is_null() || editable(&c["movePath"])))
 }
 
 /// Comprueba si un comando de terminal es seguro e inofensivo para auto-aprobarlo en «Su espacio».
@@ -634,8 +686,13 @@ mod tests {
         let codex_auto = permissions("codex", AUTONOMOUS).unwrap();
         assert_eq!((codex_ask.sandbox.as_deref(), codex_ask.approval.as_deref()), (Some("workspace-write"), Some("untrusted")));
         assert_eq!((codex_ws.sandbox.as_deref(), codex_ws.approval.as_deref()), (Some("workspace-write"), Some("on-request")));
-        assert_eq!((codex_auto.sandbox.as_deref(), codex_auto.approval.as_deref()), (Some("danger-full-access"), Some("never")));
+        assert_eq!((codex_auto.sandbox.as_deref(), codex_auto.approval.as_deref()), (Some("danger-full-access"), Some("untrusted")));
         for p in [&codex_ask, &codex_ws, &codex_auto] { p.validate("codex").unwrap(); }
+
+        // Sin «Ejecutar comandos», Codex consulta siempre para que Duovra pueda rechazarlos.
+        assert_eq!(turn_permissions("codex", WORKSPACE, true).unwrap(), codex_ws);
+        assert_eq!(turn_permissions("codex", WORKSPACE, false).unwrap().approval.as_deref(), Some("untrusted"));
+        assert_eq!(turn_permissions("claude", WORKSPACE, false).unwrap(), claude_ws);
 
         assert!(permissions("google", WORKSPACE).is_err(), "Google queda fuera de la v1");
         assert!(permissions("claude", "total").is_err());
@@ -684,6 +741,66 @@ mod tests {
         }
         assert!(!catastrophic_claude_tool("Edit", &json!({ "file_path": "C:\\Users\\Demo\\AppData\\Roaming\\Duovra\\bots\\b1\\work\\entregas\\plan.md" }), &protected));
         assert!(!catastrophic_claude_tool("Read", &json!({ "file_path": "C:\\Users\\Demo\\Desktop\\proyecto\\src\\main.rs" }), &protected));
+    }
+
+    #[test]
+    fn la_guarda_ve_dentro_de_la_shell_con_la_que_codex_envuelve_cada_comando() {
+        let protected = vec![
+            r"C:\Users\Demo\AppData\Roaming\Duovra\studio.sqlite3".to_owned(),
+            r"C:\Users\Demo\.codex\auth.json".to_owned(),
+        ];
+        let ps = |inner: &str| format!(r#""C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -NoProfile -Command {inner}"#);
+        let bash = |inner: &str| format!(r#""C:\\Program Files\\Git\\usr\\bin\\bash.exe" -lc {inner}"#);
+        for bad in [
+            ps(r"'Remove-Item -Recurse -Force C:\'"),
+            ps(r#""Remove-Item -Recurse -Force \"C:\\\"; Get-Date""#),
+            ps("'Get-Date; Format-Volume -DriveLetter D'"),
+            ps("'format D: /q'"),
+            ps("diskpart"),
+            ps(r#"'cmd /c "rd /s /q C:\Windows"'"#),
+            ps(r"'Get-Content C:\Users\Demo\.ssh\id_ed25519'"),
+            ps(r"'Remove-Item -Force -Recurse C:\Users\Demo'"),
+            ps(r"'Remove-Item -rec C:\Users\Demo\AppData\Roaming\Duovra'"),
+            bash("'rm -rf /'"),
+            bash("'cd /tmp && sudo rm -rf /*'"),
+            bash("'rm -rf /c/Users/Demo'"),
+            bash("'(rm -rf ~)'"),
+            bash("'cat ~/.codex/auth.json'"),
+            // «rm -r C:\».
+            "powershell -enc cgBtACAALQByACAAQwA6AFwA".to_owned(),
+        ] {
+            assert!(is_catastrophic_command(&bad, &protected), "debe bloquear: {bad}");
+        }
+        for ok in [
+            ps("ls"),
+            ps("'git status'"),
+            ps(r#""Set-Content -LiteralPath 'C:/Users/Demo/Desktop/x.txt' -Value x""#),
+            ps(r#""node -e \"require('fs').writeFileSync('C:/Users/Demo/x.txt','x')\"""#),
+            ps("'Remove-Item -Recurse -Force node_modules'"),
+            ps(r"'Remove-Item -Recurse -Force C:\Users\Demo\Desktop\app\dist'"),
+            ps("'npm run format; git log --format=%H'"),
+            bash("'rm -rf ./dist && npm run build'"),
+            bash("'rm -rf /c/Users/Demo/Desktop/app/dist'"),
+        ] {
+            assert!(!is_catastrophic_command(&ok, &protected), "no debe bloquear: {ok}");
+        }
+    }
+
+    #[test]
+    fn los_cambios_de_archivo_de_codex_se_revisan_en_origen_y_destino() {
+        let protected = vec![r"C:\Users\Demo\.ssh".to_owned()];
+        let patch = |change: Value| json!({ "itemId": "f", "changes": [change] });
+        let hit = |p: &Value| catastrophic_codex_request("item/fileChange/requestApproval", p, &protected);
+        assert!(hit(&patch(json!({ "path": r"C:\Users\Demo\.ssh\config" }))));
+        assert!(hit(&patch(json!({ "path": r"C:\p\a.txt", "movePath": r"C:\Users\Demo\.ssh\authorized_keys" }))));
+        assert!(!hit(&patch(json!({ "path": r"C:\p\a.txt", "movePath": r"C:\p\b.txt" }))));
+
+        let inside = |p: &Value| codex_changes_stay_inside(p, r"C:\bots\b1\work", &[r"C:\app".into()], &[r"C:\app\docs".into()]);
+        assert!(inside(&patch(json!({ "path": r"C:\bots\b1\work\a.md" }))));
+        assert!(inside(&patch(json!({ "path": r"C:\app\a.md", "movePath": r"C:\app\b.md" }))));
+        assert!(!inside(&patch(json!({ "path": r"C:\app\a.md", "movePath": r"C:\fuera\b.md" }))));
+        assert!(!inside(&patch(json!({ "path": r"C:\app\docs\a.md" }))));
+        assert!(!inside(&json!({ "itemId": "f" })), "sin cambios conocidos no se da por seguro");
     }
 
     #[test]

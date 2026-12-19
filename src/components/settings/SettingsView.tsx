@@ -1429,6 +1429,7 @@ function BackupCard() {
       <Field label={tr('Restaurar copia')} hint={tr('Valida el archivo y muestra su contenido antes de cambiar nada. Duovra guarda antes el estado actual y se reinicia para aplicar la copia.')}>
         <button className="btn" disabled={busy !== null} onClick={() => void restore()}><RotateCcw size={13} /> {tr('Restaurar copia…')}</button>
       </Field>
+      <p className="mb-0 mt-2 text-[12.5px] faint">{tr('Incluye los bots con su configuración, SOUL y memoria, pero no los archivos de sus carpetas: cópialos aparte si los necesitas.')}</p>
     </Card>
   );
 }

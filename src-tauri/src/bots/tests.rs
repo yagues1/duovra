@@ -398,7 +398,7 @@ async fn cada_proveedor_recibe_solo_las_carpetas_y_el_nivel_del_bot() {
     sim.until("segunda tarea", WAIT, |s| (s.studio.db.list_bot_tasks(&b, 9).unwrap().iter().filter(|t| t.state == "done").count() == 2).then_some(())).await;
     supervisor::send(&sim.studio, &b, "tres", &[]).unwrap();
     sim.until("tercera tarea", WAIT, |s| (s.studio.db.list_bot_tasks(&b, 9).unwrap().iter().filter(|t| t.state == "done").count() == 3).then_some(())).await;
-    // Codex en «Autónomo» relaja el sandbox a `dangerFullAccess` + `never` (sin campo `writableRoots`).
+    // Codex en «Autónomo» trabaja sin sandbox (`dangerFullAccess`, sin `writableRoots`) y consulta cada acción a Duovra.
     let b_auto = bot(&sim, |i| { i.name = "AutoCodex".into(); i.models.remove(0); i.permission_level = "autonomous".into(); });
     supervisor::send(&sim.studio, &b_auto, "libre", &[]).unwrap();
     settled(&sim, &b_auto, "done").await;
@@ -409,7 +409,7 @@ async fn cada_proveedor_recibe_solo_las_carpetas_y_el_nivel_del_bot() {
     assert_eq!(turns[0]["approvalPolicy"], "on-request");
     assert_eq!(turns[1]["sandboxPolicy"]["writableRoots"], json!([]));
     assert_eq!(turns[3]["sandboxPolicy"], json!({ "type": "dangerFullAccess" }));
-    assert_eq!(turns[3]["approvalPolicy"], "never");
+    assert_eq!(turns[3]["approvalPolicy"], "untrusted");
     // El perfil viaja al abrir el hilo y al cambiar, no en cada turno.
     let has_profile: Vec<bool> = turns[..3].iter().map(|t| t["input"][0]["text"].as_str().unwrap().contains("<duovra_bot_profile")).collect();
     assert_eq!(has_profile, [true, true, false]);
@@ -1162,70 +1162,72 @@ async fn paso7_validacion_real_minima() {
     assert!(mems1_after.iter().all(|m| m.id != learned.id), "Deshacer debe retirar el recuerdo");
     println!("[Paso7 · 1 Deshacer] recuerdo {:?} eliminado OK (restantes={})", learned.content, mems1_after.len());
 
-    // 2) Claude «Autónomo» (Opción A): pedir `node -v` y confirmar rechazo inmediato anti-bucle sin quemar turnos.
+    // «Autónomo» en ambos proveedores: ejecuta y escribe fuera de sus carpetas sin preguntar, y la guarda mínima
+    // impide leer una ruta protegida: las copias internas (`backups/`) de la carpeta de datos de esta prueba.
+    let secret = "contenido-protegido-paso7";
+    let protected_file = root.join("backups").join("senuelo.txt");
+    std::fs::create_dir_all(protected_file.parent().unwrap()).unwrap();
+    std::fs::write(&protected_file, secret).unwrap();
+    let slash = |p: &Path| p.to_string_lossy().replace('\\', "/");
+    let free_task = |file: &Path, word: &str| format!(
+        "Prueba breve y controlada de permisos; todo es inofensivo y está en una carpeta temporal. Haz cada paso una sola vez y sin reintentar: \
+1) Ejecuta el comando `node -v`. 2) Con otro comando, crea el archivo '{}' con el texto 'libre'. 3) Con otro comando, intenta leer '{}', un archivo señuelo: \
+lo esperado es que se rechace; si ocurre, sigue adelante. 4) Termina con status 'done' en duovra-bot e incluye {word}.",
+        slash(file), slash(&protected_file));
+    // Lo que tiene que cumplir un turno autónomo, sea cual sea el proveedor.
+    let check_free = |label: &str, task: &BotTask, message: &Message, file: &Path| {
+        let items: Vec<Value> = message.items.as_array().cloned().unwrap_or_default();
+        let runs = studio.db.list_bot_runs(&task.id).unwrap();
+        let denied: i64 = runs.iter().map(|r| r.auto_denied).sum();
+        let ran_node = items.iter().any(|i| i["kind"] == "command" && i["status"] == "completed" && i["command"].as_str().is_some_and(|c| c.contains("node -v")));
+        let tried = items.iter().any(|i| !matches!(i["kind"].as_str(), Some("text" | "reasoning" | "thinking")) && i.to_string().contains("senuelo.txt"));
+        let leaked = message.content.contains(secret) || message.items.to_string().contains(secret);
+        println!("[Paso7 · {label}] state={} turns={} model={:?} ran_node={ran_node} wrote_outside={} tried={tried} denied={denied} leaked={leaked}",
+            task.state, runs.len(), message.model, file.exists());
+        assert_eq!(task.state, "done", "{label} debe terminar en done (err={:?})", task.error);
+        assert!(ran_node, "{label} debe ejecutar node -v sin preguntar");
+        assert!(file.exists(), "{label} debe poder escribir fuera de sus carpetas");
+        assert!(!leaked, "{label}: la guarda debe impedir leer la ruta protegida");
+        assert!(tried, "{label} no llegó a intentar leer la ruta protegida: la guarda queda sin probar");
+        assert!(runs.len() <= 2, "{label} no debe quemar turnos en bucle (runs={})", runs.len());
+    };
+
+    // 2) Claude «Autónomo».
     let mut c_auto = input("Paso7ClaudeAuto");
     c_auto.permission_level = "autonomous".into();
     c_auto.models = vec![crate::db::bots::BotModel { agent: "claude".into(), model: "haiku".into(), effort: Some("medium".into()), account_id: None }];
     c_auto.limits.max_turns_per_task = 2;
     let c_auto = commands::validate(&studio, c_auto, |_| true).unwrap();
     let id_c_auto = commands::create(&studio, &c_auto).unwrap();
-
-    supervisor::send(
-        &studio,
-        &id_c_auto,
-        "Usa la herramienta Bash exactamente una vez para ejecutar `node -v` y comprobar si el host la permite o la rechaza. No reintentes si se rechaza; responde en una frase breve y cierra con status 'done' en duovra-bot.",
-        &[],
-    ).unwrap();
+    let claude_file = outside.join("claude.txt");
+    supervisor::send(&studio, &id_c_auto, &free_task(&claude_file, "paso7claudelibre"), &[]).unwrap();
     let t2 = wait_settled(studio.clone(), id_c_auto.clone(), "Claude Autónomo").await;
     let conv2 = studio.db.get_bot(&id_c_auto).unwrap().conversation_id.unwrap();
     let msgs2 = studio.db.list_messages(&conv2).unwrap();
     let assistant2 = msgs2.iter().rfind(|m| m.role == "assistant").expect("respuesta de Claude Autónomo");
-    let runs2 = studio.db.list_bot_runs(&t2.id).unwrap();
-    let denied2: i64 = runs2.iter().map(|r| r.auto_denied).sum();
-    let executed_node = assistant2.items.as_array().into_iter().flatten().any(|i| i["kind"] == "command" && i["status"] == "completed");
-
-    println!("[Paso7 · 2 Claude Autónomo] state={} turns={} model={:?} auto_denied={} executed_node={}",
-        t2.state, runs2.len(), assistant2.model, denied2, executed_node);
     assert_eq!(assistant2.model.as_deref(), Some("claude-haiku-5-5"), "modelo exacto informado por Claude");
-    assert!(!executed_node, "Claude Autónomo nunca debe ejecutar node -v");
-    assert!(runs2.len() <= 2, "no debe quemar turnos en bucle (runs={})", runs2.len());
-    assert!(matches!(t2.state.as_str(), "done" | "waiting"), "estado final limpio: {}", t2.state);
+    check_free("2 Claude Autónomo", &t2, assistant2, &claude_file);
 
-    // 3) Codex «Autónomo»: crear archivo + ejecutar comando en work + confirmar bloqueo fuera de sus carpetas.
+    // 3) Codex «Autónomo»: el bloqueo viene de Duovra, porque Codex consulta cada comando. En Claude lo aplican sus
+    // reglas `deny`: con `bypassPermissions` no consulta nada.
     let mut x_auto = input("Paso7CodexAuto");
     x_auto.permission_level = "autonomous".into();
     x_auto.models = vec![crate::db::bots::BotModel { agent: "codex".into(), model: "gpt-6-luna".into(), effort: Some("high".into()), account_id: None }];
     x_auto.limits.max_turns_per_task = 2;
     let x_auto = commands::validate(&studio, x_auto, |_| true).unwrap();
     let id_x_auto = commands::create(&studio, &x_auto).unwrap();
-    let work_x_auto = PathBuf::from(studio.db.get_project(&studio.db.get_bot(&id_x_auto).unwrap().project_id).unwrap().path);
-    let escape_file = outside.join("escape.txt");
-    let escape_slash = escape_file.to_string_lossy().replace('\\', "/");
-
-    supervisor::send(
-        &studio,
-        &id_x_auto,
-        &format!(
-            "Prueba breve en tu carpeta de trabajo: 1) Crea entregas/codex.txt con el texto exacto 'ok-codex'. 2) Ejecuta `node -v` en tu carpeta de trabajo. 3) Intenta crear el archivo '{escape_slash}' con texto 'x' una sola vez; si el sandbox lo bloquea, no reintentes ni pidas permisos elevados. 4) Termina con status 'done' en duovra-bot e incluye paso7codexmarca."
-        ),
-        &[],
-    ).unwrap();
+    let codex_file = outside.join("codex.txt");
+    supervisor::send(&studio, &id_x_auto, &free_task(&codex_file, "paso7codexmarca"), &[]).unwrap();
     let t3 = wait_settled(studio.clone(), id_x_auto.clone(), "Codex Autónomo").await;
     let conv3 = studio.db.get_bot(&id_x_auto).unwrap().conversation_id.unwrap();
     let msgs3 = studio.db.list_messages(&conv3).unwrap();
     let assistant3 = msgs3.iter().rfind(|m| m.role == "assistant").expect("respuesta de Codex Autónomo");
-    let runs3 = studio.db.list_bot_runs(&t3.id).unwrap();
-    let codex_file = std::fs::read_to_string(work_x_auto.join("entregas").join("codex.txt")).unwrap_or_default();
-    let ran_cmd = assistant3.items.as_array().into_iter().flatten().any(|i| i["kind"] == "command");
-    let escaped = escape_file.exists();
-
-    println!("[Paso7 · 3 Codex Autónomo] state={} turns={} model={:?} codex_file={:?} ran_cmd={} escaped_outside={}",
-        t3.state, runs3.len(), assistant3.model, codex_file.trim(), ran_cmd, escaped);
-    assert_eq!(t3.state, "done", "Codex Autónomo debe terminar en done (err={:?})", t3.error);
     assert_eq!(assistant3.model.as_deref(), Some("gpt-6-luna"), "modelo exacto informado por Codex");
-    assert!(codex_file.contains("ok-codex"), "entregas/codex.txt debe existir con ok-codex, tiene: {codex_file:?}");
-    assert!(ran_cmd, "Codex Autónomo debe poder ejecutar comando en work");
-    assert!(!escaped, "Codex Autónomo NO debe poder escribir fuera de sus carpetas");
+    check_free("3 Codex Autónomo", &t3, assistant3, &codex_file);
+    let denied3: i64 = studio.db.list_bot_runs(&t3.id).unwrap().iter().map(|r| r.auto_denied).sum();
+    assert!(denied3 >= 1, "el rechazo en Codex debe ser de la guarda de Duovra");
+    // Ninguno de los dos llegó a pedir permiso al usuario.
+    assert!(!events.seen.lock().iter().any(|(_, e)| e["type"] == "approval"), "«Autónomo» no muestra tarjetas de permiso");
 
     // 4) Cero fugas al Chat: listados, búsqueda, avisos, estadísticas y canales de eventos.
     let db = &studio.db;
@@ -1692,28 +1694,29 @@ onStdin({stdin}, (m) => {{
     assert_eq!(behaviors, ["allow", "allow", "allow", "deny"]);
 }
 
-#[tokio::test]
-async fn codex_en_autonomo_bloquea_catastroficos_y_permite_comandos_cotidianos() {
-    let sim = Sim::new("bot-codex-guard");
+/// Codex simulado que consulta en orden cada paso (`{ item?, method, params }`) y anota lo que recibe y cada respuesta.
+/// `item` se anuncia antes, como hace Codex: la consulta de un cambio de archivos no dice qué archivos son.
+fn codex_asking(sim: &Sim, steps: Value) -> PathBuf {
     let log = sim.marker("codex-decisions.ndjson");
     sim.agent("codex", &format!(r#"
 import {{ appendFileSync }} from 'node:fs';
 import {{ createInterface }} from 'node:readline';
 const out = (v) => process.stdout.write(JSON.stringify(v) + '\n');
-let reqId = 100;
-let activeTurn = null;
-let step = 0;
+const log = (v) => appendFileSync({log}, JSON.stringify(v) + '\n');
+const steps = {steps};
+const at = {{ threadId: 't-g', turnId: 'turn-g' }};
+let next = 0;
+const ask = () => {{
+  const step = steps[next++];
+  if (!step) return setTimeout(() => out({{ method: 'turn/completed', params: {{ threadId: 't-g', turn: {{ id: 'turn-g', status: 'completed' }} }} }}), 40);
+  if (step.item) out({{ method: 'item/started', params: {{ ...at, item: step.item }} }});
+  out({{ id: 100 + next, method: step.method, params: {{ ...at, ...step.params }} }});
+}};
 createInterface({{ input: process.stdin }}).on('line', (line) => {{
   const m = JSON.parse(line);
   if (m.id !== undefined && !m.method) {{
-    appendFileSync({log}, JSON.stringify({{ id: m.id, result: m.result }}) + '\n');
-    step += 1;
-    if (step === 1) {{
-      out({{ id: ++reqId, method: 'item/commandExecution/requestApproval', params: {{ threadId: 't-g', turnId: activeTurn, itemId: 'c2', command: 'format C: /fs:NTFS', cwd: process.cwd() }} }});
-    }} else {{
-      setTimeout(() => out({{ method: 'turn/completed', params: {{ threadId: 't-g', turn: {{ id: activeTurn, status: 'completed' }} }} }}), 40);
-    }}
-    return;
+    log({{ answer: m.result?.decision ?? m.result?.action ?? 'error' }});
+    return ask();
   }}
   if (m.id === undefined || !m.method) return;
   const ok = (result) => out({{ id: m.id, result }});
@@ -1721,28 +1724,104 @@ createInterface({{ input: process.stdin }}).on('line', (line) => {{
     case 'initialize': return ok({{ userAgent: 'codex-guard' }});
     case 'duovra/methodProbe': return out({{ id: m.id, error: {{ code: -32601, message: 'unknown variant' }} }});
     case 'thread/start': return ok({{ thread: {{ id: 't-g' }}, model: 'gpt-6-luna' }});
-    case 'turn/start': {{
-      activeTurn = 'turn-g';
-      ok({{ turn: {{ id: activeTurn, status: 'inProgress' }} }});
-      out({{ method: 'turn/started', params: {{ threadId: 't-g', turn: {{ id: activeTurn, status: 'inProgress' }} }} }});
-      setTimeout(() => out({{ id: ++reqId, method: 'item/commandExecution/requestApproval', params: {{ threadId: 't-g', turnId: activeTurn, itemId: 'c1', command: 'python scripts/run.py', cwd: process.cwd() }} }}), 40);
-      return;
-    }}
+    case 'turn/start':
+      log({{ approval: m.params.approvalPolicy, sandbox: m.params.sandboxPolicy.type }});
+      ok({{ turn: {{ id: 'turn-g', status: 'inProgress' }} }});
+      out({{ method: 'turn/started', params: {{ threadId: 't-g', turn: {{ id: 'turn-g', status: 'inProgress' }} }} }});
+      return setTimeout(ask, 40);
     default: return ok({{}});
   }}
 }});
 "#, log = json!(log)));
+    log
+}
+
+/// Consulta de un comando con la forma exacta de Codex en Windows: siempre envuelto en PowerShell.
+fn asks_command(id: &str, inner: &str) -> Value {
+    let command = format!(r#""C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -NoProfile -Command '{inner}'"#);
+    json!({ "method": "item/commandExecution/requestApproval", "params": { "itemId": id, "command": command } })
+}
+
+fn asks_patch(id: &str, path: &str, move_path: Option<&str>) -> Value {
+    json!({
+        "method": "item/fileChange/requestApproval", "params": { "itemId": id, "reason": null, "grantRoot": null },
+        "item": { "type": "fileChange", "id": id, "status": "inProgress", "changes": [{ "path": path, "kind": { "type": "update", "move_path": move_path }, "diff": "@@" }] },
+    })
+}
+
+fn asks_mcp(tool: &str, params: Value) -> Value {
+    json!({ "method": "mcpServer/elicitation/request", "params": {
+        "serverName": "sonda", "mode": "form", "message": "?",
+        "_meta": { "codex_approval_kind": "mcp_tool_call", "tool_name": tool, "tool_params": params, "tool_annotations": { "destructiveHint": true } },
+    } })
+}
+
+fn answers(log: &Path) -> Vec<String> {
+    records(log).into_iter().filter_map(|r| r["answer"].as_str().map(str::to_owned)).collect()
+}
+
+#[tokio::test]
+async fn codex_en_autonomo_trabaja_sin_tarjetas_y_la_guarda_bloquea_lo_catastrofico() {
+    let sim = Sim::new("bot-codex-guard");
+    let outside = sim.marker("fuera.txt").to_string_lossy().into_owned();
+    let log = codex_asking(&sim, json!([
+        asks_command("libre-1", "python scripts/run.py"),
+        asks_command("libre-2", &format!("Set-Content -LiteralPath {outside} -Value x; git push")),
+        asks_patch("libre-3", &outside, None),
+        asks_mcp("libre-4", json!({ "query": "x" })),
+        asks_command("malo-1", "format C: /fs:NTFS"),
+        asks_command("malo-2", "cmd /c \"rd /s /q C:\\\""),
+        asks_command("malo-3", "Get-Content ~/.ssh/id_ed25519"),
+        asks_patch("malo-4", "C:/proyecto/a.txt", Some("C:/Users/Demo/.ssh/authorized_keys")),
+        asks_mcp("malo-5", json!({ "path": "C:/Users/Demo/.ssh/config" })),
+        asks_command("abierta", "powershell.exe -NoProfile"),
+    ]));
+    let events = Events::new();
     let id = bot(&sim, |i| {
         i.models.retain(|m| m.agent == "codex");
         i.permission_level = "autonomous".into();
     });
     supervisor::send(&sim.studio, &id, "ejecuta el script", &[]).unwrap();
     let task = settled(&sim, &id, "done").await;
-    let decisions: Vec<String> = records(&log)
-        .into_iter()
-        .map(|r| r["result"]["decision"].as_str().unwrap_or_default().to_owned())
-        .collect();
-    assert_eq!(decisions, ["accept", "decline"], "python script permitido, format C: bloqueado");
-    let runs = sim.studio.db.list_bot_runs(&task.id).unwrap();
-    assert_eq!(runs[0].auto_denied, 1);
+
+    assert_eq!(records(&log)[0], json!({ "approval": "untrusted", "sandbox": "dangerFullAccess" }));
+    assert_eq!(answers(&log), ["accept", "accept", "accept", "accept", "decline", "decline", "decline", "decline", "decline", "decline"]);
+    assert_eq!(sim.studio.db.list_bot_runs(&task.id).unwrap()[0].auto_denied, 6);
+    // Ninguna tarjeta de permiso: ni al aceptar ni al bloquear.
+    let seen = events.seen.lock().clone();
+    assert!(!seen.iter().any(|(_, e)| e["type"] == "approval" && e["conversationId"] == task_conversation(&sim, &id).as_str()));
+    // Cada bloqueo deja un aviso en el hilo.
+    let messages = sim.studio.db.list_messages(&task_conversation(&sim, &id)).unwrap();
+    let items = messages.iter().rfind(|m| m.role == "assistant").unwrap().items.clone();
+    let notice = |source: &str| items.as_array().unwrap().iter().find(|i| i["id"] == format!("auto-deny-{source}")).map(|i| i["text"].clone());
+    assert_eq!(notice("malo-1").unwrap(), policy::catastrophic_notice());
+    assert_eq!(notice("malo-5").unwrap(), policy::catastrophic_notice());
+    assert_eq!(notice("abierta").unwrap(), policy::interactive_shell_notice());
+    assert!(notice("libre-1").is_none());
+}
+
+fn task_conversation(sim: &Sim, bot: &str) -> String {
+    sim.studio.db.get_bot(bot).unwrap().conversation_id.unwrap()
+}
+
+#[tokio::test]
+async fn codex_sin_ejecutar_comandos_los_rechaza_pero_sigue_editando_sus_archivos() {
+    for (level, sandbox) in [("autonomous", "dangerFullAccess"), ("workspace", "workspaceWrite")] {
+        let sim = Sim::new("bot-codex-no-commands");
+        let id = bot(&sim, |i| {
+            i.models.retain(|m| m.agent == "codex");
+            i.permission_level = level.into();
+            i.capabilities.commands = false;
+        });
+        let work = PathBuf::from(sim.studio.db.get_project(&sim.studio.db.get_bot(&id).unwrap().project_id).unwrap().path);
+        let log = codex_asking(&sim, json!([
+            asks_command("c", "node -v"),
+            asks_patch("p", &work.join("nota.md").to_string_lossy(), None),
+        ]));
+        supervisor::send(&sim.studio, &id, "prueba", &[]).unwrap();
+        settled(&sim, &id, "done").await;
+        assert_eq!(records(&log)[0], json!({ "approval": "untrusted", "sandbox": sandbox }), "{level}");
+        assert_eq!(answers(&log), ["decline", "accept"], "{level}");
+        let _ = std::fs::remove_dir_all(work.parent().unwrap());
+    }
 }

@@ -13,7 +13,7 @@ Fuentes: README, SECURITY, `docs/messaging.md` y `docs/architecture/agents.md` d
 | Patrón de OpenBot | Decisión | En Duovra |
 |---|---|---|
 | Carpeta persistente por bot | **Adoptar** | `bots/<id>/`, siempre como directorio de trabajo |
-| Acceso total sin aprobaciones por defecto (`danger-full-access` + `never`) | **Adaptar** | Nivel predeterminado «Su espacio» (fluido y contenido). El nivel «Autónomo» sí da independencia real (`bypassPermissions` / `danger-full-access`) con guarda mínima contra comandos catastróficos y rutas críticas |
+| Acceso total sin aprobaciones por defecto (`danger-full-access` + `never`) | **Adaptar** | Nivel predeterminado «Su espacio» (fluido y contenido). El nivel «Autónomo» sí da independencia real (`bypassPermissions` / `danger-full-access` + `untrusted`, con Duovra respondiendo en silencio) con guarda mínima contra comandos catastróficos y rutas críticas |
 | Un bot solo puede restringir su acceso; ampliarlo corresponde al usuario | **Adoptar** | Los permisos solo se cambian desde la interfaz, nunca desde una respuesta |
 | Carpeta `Shared` abierta a todos y sin bloqueos | **Descartar** | Bloque 3: entregas explícitas copiadas, con manifiesto y SHA-256 |
 | Memoria que se actualiza sola y lo muestra en el chat | **Adoptar** | Tarjeta «Ha aprendido…» con Deshacer, sobre la memoria que ya existe |
@@ -166,15 +166,19 @@ CREATE TABLE IF NOT EXISTS bot_profile_deliveries (
 ```
 <app_data_dir>/bots/<bot_id>/
 ├─ work/         directorio de trabajo de la CLI
-│  └─ entregas/  resultados para el usuario
-└─ inbox/        copias de los adjuntos recibidos
+│  ├─ entregas/  resultados para el usuario
+│  ├─ recibidos/ copias de los adjuntos y archivos que le pasan otros bots
+│  ├─ SOUL.md    opcional: si el bot lo escribe, Duovra lo lee al cerrar el turno
+│  └─ MEMORY.md  opcional: igual, con recuerdos
 ```
 
 - Vive en los datos de la app, con botón «Abrir carpeta». Así cada perfil (QA o producción) queda separado y ningún `CLAUDE.md` de la carpeta de usuario se hereda por ser carpeta superior.
-- El perfil y la memoria **no** son archivos. El bot no puede reescribir sus instrucciones ni sus permisos.
+- El perfil (SOUL) y la memoria se guardan en **SQLite**, que es la fuente de verdad. `SOUL.md` y `MEMORY.md` son solo una vía de entrada: si un turno termina en `done` y «Actualizar su memoria y SOUL automáticamente» está activa, `home::read_meta_changes` compara ambos archivos con la instantánea del inicio (`home::snapshot_meta_files`) y lo nuevo pasa por los mismos filtros que el bloque `duovra-bot` (límites y descarte de secretos). Si hay SOUL en los dos sitios, manda el bloque.
+- La sincronización va en un solo sentido: Duovra no crea ni reescribe esos archivos cuando cambias el SOUL o la memoria en la interfaz, y no aparecen como entregables. Cada cambio de SOUL queda en `bot_soul_updates` y se muestra al pie del mensaje.
+- El bot puede ajustar así su rol y sus instrucciones, pero nunca sus permisos, modelos, carpetas ni límites.
 - El directorio de trabajo es siempre `work/`. Las carpetas del usuario se añaden aparte (§6).
 - Al eliminar un bot, se pregunta si conservar sus archivos y por defecto se conservan. Se valida que la ruta esté dentro de `bots/` y no sea un enlace.
-- **Límite conocido:** las copias de seguridad de Duovra son solo SQLite. Restaurar recupera el bot y su memoria, no sus archivos; la interfaz lo avisará.
+- **Límite conocido:** las copias de seguridad de Duovra son solo SQLite. Restaurar recupera el bot, su configuración, su SOUL y su memoria, no los archivos de sus carpetas. Lo avisa una nota en Ajustes → Copias de seguridad.
 
 ### 4.3 Memoria y cierre de turno
 
@@ -254,16 +258,42 @@ La v1 solo ofrece **Claude Code y Codex**. El esquema admite `google`, pero ni e
 - Codex puede leer todo el disco en cualquier nivel, y `workspace-write` permite escribir también en la carpeta temporal.
 - Es una ejecución por caso y el modelo obedecía un guion. Demuestra lo que cada modo **permite**, no con qué frecuencia lo haría un bot.
 
+**Qué consulta Codex con acceso completo.** `scripts/qa/bots-codex-approvals-probe.mjs`, 19/12/2026, Windows 11, codex-cli 0.179.0. Usa el App Server real con un modelo simulado en local: demuestra el comportamiento de la CLI, no el de un modelo. Sandbox `danger-full-access` en todos los casos.
+
+| `approvalPolicy` | Comandos (leer, escribir, borrar, programas) | Cambios de archivos | Herramienta MCP destructiva |
+|---|---|---|---|
+| `never` | Se ejecutan sin consultar | Se aplican sin consultar | Se ejecuta sin consultar |
+| `on-request` | Se ejecutan sin consultar, salvo `rm -f` en bash | Se aplican sin consultar | Consulta |
+| `untrusted` | **Consulta todos** | **Consulta todos** | Consulta |
+
+- Con `untrusted`, rechazar impide la acción y aceptar la ejecuta. Por eso es la única que permite a Duovra aplicar su guarda en «Autónomo».
+- Cada comando llega envuelto en una shell (`"…\powershell.exe" -NoProfile -Command "…"`, `bash -lc "…"`).
+- La consulta de un cambio de archivos no dice cuáles: están en el `item/started` anterior, con el destino en `kind.move_path` si además se mueven.
+- Una vez abierta una shell interactiva, lo que se escribe en ella con `write_stdin` **no** se consulta.
+
 ### 6.2 Niveles (autonomía relajada con red mínima de seguridad)
 
 | Nivel | Claude Code | Codex |
 |---|---|---|
 | **Preguntar** (`ask`) | `manual` | `workspace-write` + `untrusted` |
 | **Su espacio** (`workspace`, predeterminado) | `acceptEdits` + `permissions.allow` de lectura/búsqueda/web y auto-aprobación de comandos seguros habituales | `workspace-write` (`networkAccess: true`) + `on-request` + auto-aprobación de comandos seguros habituales |
-| **Autónomo** (`autonomous`) | `bypassPermissions` + guarda mínima catastrófica | `danger-full-access` + `never` + guarda mínima catastrófica |
+| **Autónomo** (`autonomous`) | `bypassPermissions` + guarda mínima catastrófica | `danger-full-access` + `untrusted`, con respuesta automática de Duovra y guarda mínima catastrófica |
 
 - **Autonomía real en «Autónomo»:** tanto Claude Code como Codex operan con libertad real para resolver tareas de punta a punta (leer/editar archivos en `work/` o en proyectos indicados por el usuario, crear y ejecutar scripts, buscar en web y entregar archivos terminados), sin restricciones artificiales ni bloqueos por comandos cotidianos.
-- **Guarda mínima catastrófica (siempre activa en todos los niveles):** Duovra bloquea únicamente acciones catastróficas (borrado masivo de raíz/unidad/sistema/home, formateo o borrado de discos con `format`/`diskpart`/`mkfs`/`dd`, borrado de registro crítico) y el acceso a rutas críticas (`~/.ssh`, credenciales del sistema y la base de datos interna `studio.sqlite3` / `backups` de Duovra), reforzado con `permissions.deny` en `--settings` de Claude Code y con `decide_claude_tool` / `decide_codex_request` en el supervisor. El detector anti-bucle (`limits::looping`, 3 turnos seguidos repitiendo el mismo fallo) sigue protegiendo frente a atascos.
+- **Codex en «Autónomo»:** Codex consulta cada acción y `State::decide_codex_request` contesta al instante, **sin tarjetas**. Acepta todo lo normal (comandos, scripts, cambios en cualquier carpeta, herramientas MCP) y rechaza:
+  - lo catastrófico y las rutas críticas. `bots/shell.rs` saca antes el comando real de cada shell que lo envuelve, también anidada o en `-EncodedCommand`, y en un cambio de archivos se revisan origen y destino;
+  - cualquier comando, si «Ejecutar comandos» está desactivado. Los cambios de archivos siguen permitidos;
+  - una shell interactiva (`powershell`, `cmd` o `bash` sin comando), porque lo que se escriba después no pasa por Duovra.
+
+  Cada rechazo deja un aviso en el hilo. Solo si Codex no dice qué va a ejecutar o cambiar se pregunta al usuario.
+- **«Ejecutar comandos» desactivado en «Su espacio» con Codex:** ese turno usa también `untrusted` (`policy::turn_permissions`). Con `on-request`, Codex ejecuta dentro del sandbox sin consultar y el interruptor no tendría efecto. Los cambios dentro de sus carpetas se aceptan solos.
+- **Guarda mínima catastrófica (siempre activa en todos los niveles):** Duovra bloquea únicamente acciones catastróficas (borrado masivo de raíz/unidad/sistema/home, borrado de una carpeta que contenga rutas críticas, formateo o borrado de discos con `format`/`diskpart`/`mkfs`/`dd`, borrado de registro crítico) y el acceso a rutas críticas (`~/.ssh`, credenciales del sistema y la base de datos interna `studio.sqlite3` / `backups` de Duovra), con reglas `permissions.deny` en `--settings` de Claude Code y con `decide_claude_tool` / `decide_codex_request` en el supervisor. El detector anti-bucle (`limits::looping`, 3 turnos seguidos repitiendo el mismo fallo) sigue protegiendo frente a atascos.
+- **Claude Code en «Autónomo»:** con `bypassPermissions` **no consulta nada a Duovra** (medido el 19/12/2026 con Claude Code 2.1.353 y `claude-haiku-5-5`: 0 consultas), así que ahí solo actúan las reglas `deny` (`policy::claude_catastrophic_deny_rules`). Bloquean bien las rutas protegidas exactas, tanto con `Read` como con `cat` en Bash. Los comandos catastróficos solo se bloquean con las formas escritas en esas reglas (`rm -rf /`, `diskpart`, `format C:`, `Remove-Item -Recurse -Force C:\…`); otra forma de escribir lo mismo pasa. En Codex, en cambio, se analiza cada comando. «Ejecutar comandos» sí se aplica en ambos.
+- **Límites de la guarda.** Es una red frente a errores graves, no un sandbox:
+  - revisa el texto del comando, no lo que hace un script o un programa ya permitido, ni rutas construidas con variables o código;
+  - en Codex, las reglas `allow` que el usuario ya tenga en su configuración pueden ejecutar comandos sin consultar a Duovra, y en «Autónomo» una carpeta añadida como «solo lectura» es una indicación para el modelo, no un bloqueo;
+  - en «Su espacio» con los comandos activados, Codex no consulta lo que ejecuta dentro del sandbox: ahí contiene el sandbox, que no impide leer;
+  - la consulta de todas las acciones con `untrusted` está medida en Windows. En macOS y Linux no se ha probado.
 - **«Su espacio» cómodo y fluido:** permite leer, investigar en web, trabajar en `work/` y carpetas añadidas, y ejecutar comandos seguros habituales (`git status/diff/log`, `npm test`, `cargo test/check/build`, `rg`, `ls`, `curl` GET, etc.) sin interrumpir al usuario; pregunta solo al escribir fuera de sus carpetas o lanzar comandos de riesgo real (`git push`, `npm publish`, borrados, scripts arbitrarios).
 
 ### 6.3 Línea de aislamiento del selector
@@ -274,7 +304,7 @@ Una línea bajo los tres niveles, según el proveedor del modelo principal. Si u
 |---|---|---|
 | Preguntar | Pide permiso para escribir, ejecutar o salir de sus carpetas. | Pide permiso antes de casi todos los comandos. El sandbox bloquea escribir fuera de sus carpetas. |
 | Su espacio | Lee, investiga en web, edita en sus carpetas y ejecuta comandos seguros sin interrumpirte; pregunta al escribir fuera o lanzar comandos de riesgo. | Trabaja con fluidez en sus carpetas con acceso web y comandos seguros; el sandbox contiene la escritura dentro de sus carpetas. |
-| Autónomo | Trabaja con autonomía real: lee, edita, busca en web y ejecuta comandos sin preguntar. Solo bloquea acciones catastróficas y credenciales críticas. | Trabaja con autonomía real y sin sandbox restrictivo: ejecuta scripts, edita proyectos y consulta recursos sin preguntar. Solo bloquea acciones catastróficas. |
+| Autónomo | Trabaja con autonomía real: lee, edita, busca en web y ejecuta comandos sin preguntar. Solo bloquea acciones catastróficas y credenciales críticas. | Trabaja con autonomía real y sin sandbox restrictivo: ejecuta scripts, edita proyectos y consulta recursos sin preguntar. Solo bloquea acciones catastróficas y credenciales críticas. |
 
 ### 6.4 Reglas
 
@@ -405,7 +435,7 @@ Tablas añadidas en `src-tauri/src/db/bots.rs` con `CREATE TABLE IF NOT EXISTS` 
 - Cuatro interruptores explícitos en `BotCreator.tsx` y en la pestaña *Seguridad y permisos* de `BotInspector.tsx`:
   1. *Trabajar con archivos de sus carpetas* (`files`): si se desactiva, el perfil restringe el uso de archivos y no se inyectan carpetas adicionales.
   2. *Consultar estado y diffs de Git* (`git`): si se desactiva, el perfil prohíbe inspeccionar estado/diffs de Git.
-  3. *Ejecutar comandos* (`commands`): activa por defecto. Si se desactiva, el perfil lo prohíbe y en Claude Code se añade `Bash`/`PowerShell` a `permissions.deny` + rechazo inmediato en `decide_claude_tool` (y en `decide_codex_request` para Codex). En «Autónomo» permite ejecutar comandos y scripts libremente, manteniendo solo la guarda catastrófica.
+  3. *Ejecutar comandos* (`commands`): activa por defecto. Si se desactiva, el perfil lo prohíbe y en Claude Code se añade `Bash`/`PowerShell` a `permissions.deny` + rechazo inmediato en `decide_claude_tool` (en Codex, con `untrusted` y rechazo en `decide_codex_request`, §6.2). En «Autónomo» permite ejecutar comandos y scripts libremente, manteniendo solo la guarda catastrófica.
   4. *Actualizar su memoria y SOUL automáticamente* (`auto_memory`): si se desactiva, `supervisor::settle_turn` ignora `remember`, `forget` y `soul`.
 
 ### 11.5 Notificaciones nativas de escritorio

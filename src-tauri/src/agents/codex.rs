@@ -810,9 +810,13 @@ pub fn normalize_item(item: &Value, completed: bool) -> Option<Value> {
         "fileChange" => json!({
             "id": id, "kind": "file_change",
             "status": status_of(item["status"].as_str()),
-            "changes": item["changes"].as_array().map(|a| a.iter().map(|c| json!({
-                "path": c["path"], "kind": c["kind"]["type"], "diff": c["diff"],
-            })).collect::<Vec<_>>()).unwrap_or_default(),
+            "changes": item["changes"].as_array().map(|a| a.iter().map(|c| {
+                let mut change = json!({ "path": c["path"], "kind": c["kind"]["type"], "diff": c["diff"] });
+                if c["kind"]["move_path"].is_string() {
+                    change["movePath"] = c["kind"]["move_path"].clone();
+                }
+                change
+            }).collect::<Vec<_>>()).unwrap_or_default(),
         }),
         "mcpToolCall" => json!({
             "id": id, "kind": "tool",
@@ -1107,6 +1111,9 @@ async fn handle_server_request(studio: &Arc<Studio>, server: &Arc<CodexServer>, 
     if method == "item/tool/requestUserInput" {
         return user_input_request(studio, server, id, params).await;
     }
+    if method == crate::bots::MCP_REQUEST && params["_meta"]["codex_approval_kind"] == "mcp_tool_call" {
+        return bot_mcp_request(studio, server, id, params).await;
+    }
     let supported = matches!(
         method,
         "item/commandExecution/requestApproval" | "item/fileChange/requestApproval" | "item/permissions/requestApproval"
@@ -1127,17 +1134,15 @@ async fn handle_server_request(studio: &Arc<Studio>, server: &Arc<CodexServer>, 
         let _ = server.respond(id, approval_response(method, &params, "decline")).await;
         return;
     }
-    match studio.bots.decide_codex_request(&run, method, &params) {
+    let reviewed = if run.bot.is_some() { with_item_details(&run, &params) } else { params.clone() };
+    match studio.bots.decide_codex_request(&run, method, &reviewed) {
         crate::bots::ToolDecision::Allow => {
             let _ = server.respond(id, approval_response(method, &params, "accept")).await;
             return;
         }
         crate::bots::ToolDecision::Deny { notice, .. } => {
             let _ = server.respond(id, approval_response(method, &params, "decline")).await;
-            if let Some(notice) = notice {
-                let item_id = params["itemId"].as_str().unwrap_or("codex");
-                studio.item(&run, json!({ "id": format!("auto-deny-{item_id}"), "kind": "notice", "status": "completed", "text": notice }));
-            }
+            auto_deny_notice(studio, &run, params["itemId"].as_str(), notice);
             return;
         }
         crate::bots::ToolDecision::Ask => {}
@@ -1175,6 +1180,46 @@ async fn handle_server_request(studio: &Arc<Studio>, server: &Arc<CodexServer>, 
     ) {
         let _ = server.respond(id, approval_response(method, &params, "cancel")).await;
     }
+}
+
+/// Codex consulta un cambio de archivos sin decir cuáles: están en el elemento que anunció antes.
+fn with_item_details(run: &Run, params: &Value) -> Value {
+    let mut out = params.clone();
+    let item = params["itemId"].as_str().and_then(|id| run.state.lock().get(id).map(|v| v.to_owned()));
+    if let Some(item) = item {
+        for key in ["changes", "command"] {
+            if out[key].is_null() && !item[key].is_null() {
+                out[key] = item[key].clone();
+            }
+        }
+    }
+    out
+}
+
+fn auto_deny_notice(studio: &Arc<Studio>, run: &Arc<Run>, source: Option<&str>, notice: Option<&str>) {
+    let Some(notice) = notice else { return };
+    let id = format!("auto-deny-{}", source.unwrap_or("codex"));
+    studio.item(run, json!({ "id": id, "kind": "notice", "status": "completed", "text": notice }));
+}
+
+/// Permiso de Codex para usar una herramienta MCP. Solo lo resuelve la política de un bot: en el Chat,
+/// y cuando el bot tendría que preguntar, se responde como hasta ahora.
+async fn bot_mcp_request(studio: &Arc<Studio>, server: &Arc<CodexServer>, id: Value, params: Value) {
+    if let Some(run) = server.run_for(studio, &params).filter(|run| run.bot.is_some()) {
+        match studio.bots.decide_codex_request(&run, crate::bots::MCP_REQUEST, &params) {
+            crate::bots::ToolDecision::Allow => {
+                let _ = server.respond(id, json!({ "action": "accept", "content": {} })).await;
+                return;
+            }
+            crate::bots::ToolDecision::Deny { notice, .. } => {
+                let _ = server.respond(id, json!({ "action": "decline", "content": null })).await;
+                auto_deny_notice(studio, &run, params["_meta"]["tool_name"].as_str(), notice);
+                return;
+            }
+            crate::bots::ToolDecision::Ask => {}
+        }
+    }
+    server.respond_error(id, "Duovra no admite esta petición").await;
 }
 
 /// Preguntas de Codex (`item/tool/requestUserInput`, fase 4). Se vinculan al turno activo del hilo

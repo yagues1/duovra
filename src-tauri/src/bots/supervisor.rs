@@ -204,7 +204,7 @@ fn turn(studio: &Arc<Studio>, bot_id: &str, task_id: &str, reason: &str) -> Resu
             let (prompt, attachments) = prompt(&task, reason);
             let request = SendRequest {
                 conversation_id: conversation, agent: model.agent.clone(), model: model.model.clone(), effort: model.effort.clone(),
-                text: prompt, attachments, speed: None, permissions: Some(policy::permissions(&model.agent, &bot.permission_level)?),
+                text: prompt, attachments, speed: None, permissions: Some(policy::turn_permissions(&model.agent, &bot.permission_level, bot.capabilities.commands)?),
                 purpose: None, work_mode: None, approved_plan: None, review: None, provider_command: false, ahead_of_queue: false,
             };
             let mut started = studio.start_bot_turn(request, target)?;
