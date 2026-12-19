@@ -2,6 +2,28 @@
 
 All notable changes to Duovra are documented here. Older entries keep their original language.
 
+## 1.0.34
+
+**Bots, Rooms & Routines**
+
+### Español
+
+- **Bots: compañeros con encargo propio.** Duovra estrena una sección aparte del Chat para crear bots que trabajan con Claude Code o Codex. Eliges su mascota, su nombre y su modelo en un lienzo, y al hablar con él aprende su papel y tu forma de trabajar: los guarda en su SOUL y en su memoria, y puedes revisarlos, corregirlos o desactivar que lo haga solo. Cada bot tiene su carpeta, sus modelos de respaldo y su conversación permanente, y cuenta lo que hace en lenguaje normal («Leyó 3 archivos del proyecto») en vez de mostrar comandos. Nada de los bots aparece en el historial, las búsquedas ni las estadísticas del Chat.
+- **Tres niveles de autonomía y una guarda silenciosa.** «Preguntar» pide permiso para casi todo lo que escribe o ejecuta, «Su espacio» trabaja con fluidez dentro de sus carpetas y «Autónomo» actúa con libertad, sin tarjetas de permiso. En «Autónomo», Claude Code y Codex consultan a Duovra antes de actuar: acepta al instante el trabajo normal y bloquea, con un aviso en el hilo, el borrado masivo, el formateo de discos, el acceso a claves y credenciales y las shells interactivas. Si desactivas «Ejecutar comandos», se rechazan todos. La guarda revisa el texto de cada comando, no lo que hace por dentro un script: es una red frente a errores graves, no un entorno aislado.
+- **Rutinas y archivos a la vista.** Pide a un bot una rutina diaria, de lunes a viernes, cada cierto tiempo o al cambiar una carpeta: la propone en el chat y solo se activa si la confirmas. Duovra comprueba en tu equipo si hay algo que hacer antes de llamar al modelo, y las rutinas funcionan mientras la aplicación está abierta. Los archivos que entrega el bot aparecen como tarjetas en la conversación y se previsualizan sin salir de ella: Markdown, tablas CSV, código y HTML aislado.
+- **Salas y delegación entre bots.** Reúne de 2 a 5 bots en una sala y dirígete a uno con @nombre o a todos con @todos. Un bot puede proponer pasar una parte del trabajo a otro compañero, con copias de los archivos que necesita, y tú lo confirmas con un clic o dejas que sea automático. Los permisos y las preguntas se responden dentro de la sala, y cada bot conserva sus propios permisos.
+- **Tablas más legibles.** Las tablas Markdown, también en el Chat, usan una superficie grafito neutra, con más aire entre celdas y columnas que ya no parten las palabras. Si una tabla no cabe, se desplaza en horizontal.
+- **Copias de seguridad y traducción.** Ajustes → Copias de seguridad aclara que la copia incluye los bots con su configuración, su SOUL y su memoria, pero no los archivos de sus carpetas: cópialos aparte si los necesitas. Toda la sección de Bots, incluidos sus errores y avisos, está en español e inglés.
+
+### English
+
+- **Bots: teammates with their own job.** Duovra introduces a section separate from Chat for creating bots that work with Claude Code or Codex. You choose the mascot, name and model on a canvas, and as you talk the bot learns its role and how you like to work: it keeps them in its SOUL and memory, and you can review them, correct them or turn off automatic updates. Each bot has its own folder, fallback models and permanent conversation, and tells you what it does in plain language (“Read 3 project files”) instead of showing commands. Nothing from bots appears in Chat history, search or statistics.
+- **Three autonomy levels and a silent guard.** “Ask” requests permission for almost everything it writes or runs, “Its space” works fluidly inside its folders, and “Autonomous” acts freely, with no permission cards. In “Autonomous”, Claude Code and Codex check with Duovra before acting: it instantly accepts normal work and blocks mass deletion, disk formatting, access to keys and credentials, and interactive shells, with a notice in the thread. If you turn off “Run commands”, all of them are rejected. The guard reviews the text of each command, not what a script does internally: it is a safety net against serious mistakes, not an isolated environment.
+- **Routines and files at hand.** Ask a bot for a routine that runs daily, Monday to Friday, at intervals or when a folder changes: it proposes it in the chat and it only starts if you confirm. Duovra checks on your computer whether there is anything to do before calling the model, and routines run while the app is open. Files the bot delivers appear as cards in the conversation and can be previewed right there: Markdown, CSV tables, code and isolated HTML.
+- **Rooms and delegation between bots.** Bring 2 to 5 bots together in a room and address one with @name or all of them with @todos. A bot can propose handing part of the work to a teammate, with copies of the files it needs, and you confirm with one click or let it happen automatically. Permissions and questions are answered inside the room, and each bot keeps its own permissions.
+- **More readable tables.** Markdown tables, in Chat as well, use a neutral graphite surface with more room between cells and columns that no longer split words. If a table does not fit, it scrolls horizontally.
+- **Backups and translation.** Settings → Backups now explains that a backup includes your bots with their settings, SOUL and memory, but not the files in their folders: copy those separately if you need them. The whole Bots section, including its errors and notices, is available in Spanish and English.
+
 ## 1.0.33
 
 **Privacy & Telemetry**
