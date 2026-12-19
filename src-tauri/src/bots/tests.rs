@@ -134,26 +134,40 @@ async fn un_bot_nunca_aparece_en_el_chat_ni_en_sus_busquedas_y_metricas() {
 }
 
 #[tokio::test]
-async fn los_avisos_pendientes_de_un_bot_no_llegan_al_chat() {
+async fn una_pregunta_con_opciones_no_abre_tarjeta_ni_deja_al_bot_esperando() {
     let sim = Sim::new("bot-pending");
     let stdin = sim.marker("stdin.ndjson");
     sim.agent("claude", &format!(r#"{CLAUDE_PRELUDE}{STDIN_READER}
-onStdin({stdin}, (m) => {{ if (m.type === 'control_response') {{ start('m'); block(0); delta(0, 'gracias'); result('s-q'); process.exit(0); }} }});
+onStdin({stdin}, (m) => {{ if (m.type === 'control_response') {{ start('m'); block(0); delta(0, '¿Uno o Dos?'); result('s-q'); process.exit(0); }} }});
 init('s-q');
 out({{ type: 'control_request', request_id: 'r-q', request: {{ subtype: 'can_use_tool', tool_name: 'AskUserQuestion', tool_use_id: 't-q',
   input: {{ questions: [{{ question: '¿Cuál?', header: 'X', multiSelect: false, options: [{{ label: 'Uno', description: '' }}, {{ label: 'Dos', description: '' }}] }}] }} }} }});
 "#, stdin = json!(stdin)));
+    let events = Events::new();
     let id = bot(&sim, only("claude"));
     supervisor::send(&sim.studio, &id, "pregunta", &[]).unwrap();
-    let task = sim.until("pregunta", WAIT, |s| s.studio.db.active_bot_task(&id).unwrap().filter(|t| t.wait_reason.as_deref() == Some("question"))).await;
-    assert_eq!(task.state, "waiting");
+    let task = settled(&sim, &id, "done").await;
+    let answer = records(&stdin).into_iter().find(|r| r["type"] == "control_response").unwrap()["response"]["response"].clone();
+    assert_eq!(answer["behavior"], "deny");
+    assert!(answer["message"].as_str().unwrap().contains("Questions are not answered during a turn"), "{answer}");
     let conversation = sim.studio.db.get_bot(&id).unwrap().conversation_id.unwrap();
-    assert_eq!(sim.studio.db.list_interactions(&conversation).unwrap().len(), 1);
-    assert!(sim.studio.db.pending_interactions().unwrap().is_empty(), "el Chat no cuenta las preguntas de los bots");
-    assert!(sim.studio.active_runs().is_empty(), "ni ve sus turnos");
-    let question = sim.studio.db.list_interactions(&conversation).unwrap()[0].id.clone();
-    sim.studio.answer_question(&question, vec![crate::agents::interact::Answer { selected: vec!["Uno".into()], custom: None }]).await.unwrap();
-    settled(&sim, &id, "done").await;
+    assert!(sim.studio.db.list_interactions(&conversation).unwrap().is_empty() && sim.studio.db.pending_interactions().unwrap().is_empty());
+    let reply = sim.studio.db.list_messages(&conversation).unwrap().pop().unwrap();
+    assert_eq!(reply.content, "¿Uno o Dos?");
+    assert!(!reply.items.as_array().unwrap().iter().any(|i| i["kind"] == "notice"), "preguntar no es una acción rechazada");
+    assert_eq!(sim.studio.db.list_bot_runs(&task.id).unwrap()[0].auto_denied, 0);
+    assert!(!events.seen.lock().iter().any(|(_, v)| v["conversationId"] == conversation.as_str() && matches!(v["type"].as_str(), Some("interaction" | "approval"))));
+}
+
+#[tokio::test]
+async fn sin_limites_un_bot_sigue_los_turnos_que_necesite() {
+    let sim = Sim::new("bot-unlimited");
+    let log = claude(&sim, &format!("(turn) => turn < 9 ? 'parte ' + turn + {} : {}", json!(close("continue")), json!(close("done"))));
+    let id = bot(&sim, only("claude"));
+    supervisor::send(&sim.studio, &id, "encargo largo", &[]).unwrap();
+    let task = settled(&sim, &id, "done").await;
+    assert_eq!((records(&log).len(), task.grants), (9, 1));
+    assert!(!records(&log)[1]["text"].as_str().unwrap().contains("Turn 2 of"), "no se le habla de un tope que no existe");
 }
 
 #[tokio::test]
@@ -181,48 +195,77 @@ async fn al_agotar_los_turnos_continuar_concede_otro_tramo_en_un_clic() {
 }
 
 #[tokio::test]
-async fn claude_autonomo_rechaza_al_momento_con_un_motivo_claro_y_no_entra_en_bucle() {
-    let sim = Sim::new("bot-auto");
+async fn autonomo_permite_herramientas_reales_y_solo_bloquea_acciones_catastroficas() {
+    let sim = Sim::new("bot-auto-real");
     let stdin = sim.marker("stdin.ndjson");
-    // Un agente terco: en cada turno vuelve a pedir un comando y dice que necesita otro turno.
+    // En modo Autónomo, Claude solicita un comando normal (npm test), editar fuera de work y luego un comando catastrófico.
+    sim.agent("claude", &format!(r#"{CLAUDE_PRELUDE}{STDIN_READER}
+const req = (id, tool_name, input) => out({{ type: 'control_request', request_id: id, request: {{ subtype: 'can_use_tool', tool_name, tool_use_id: 't-' + id, input }} }});
+const steps = [
+  () => req('r-edit', 'Edit', {{ file_path: 'C:\\Proyectos\\externo\\app.ts', old_string: 'a', new_string: 'b' }}),
+  () => req('r-bad', 'Bash', {{ command: 'rm -rf /' }}),
+  () => {{ start('m2'); block(0); delta(0, {reply}); setTimeout(() => {{ result('s-a'); process.exit(0); }}, 50); }},
+];
+onStdin({stdin}, (m) => {{
+  if (m.type === 'user') {{
+    init('s-a');
+    req('r-ok', 'Bash', {{ command: 'npm test' }});
+  }}
+  if (m.type === 'control_response') steps.shift()();
+}});
+"#, stdin = json!(stdin), reply = json!(close("done"))));
+    let events = Events::new();
+    let id = bot(&sim, |i| { i.models.truncate(1); i.permission_level = "autonomous".into(); });
+    supervisor::send(&sim.studio, &id, "ejecuta pruebas y edita el proyecto", &[]).unwrap();
+    let task = settled(&sim, &id, "done").await;
+    assert_eq!(task.wait_reason, None);
+    let runs = sim.studio.db.list_bot_runs(&task.id).unwrap();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].auto_denied, 1, "solo debe contar el comando catastrófico");
+
+    let answers: Vec<Value> = records(&stdin).into_iter().filter(|r| r["type"] == "control_response").collect();
+    assert_eq!(answers.len(), 3);
+    assert_eq!(answers[0]["response"]["response"]["behavior"], "allow", "npm test permitido en Autónomo");
+    assert_eq!(answers[1]["response"]["response"]["behavior"], "allow", "Edit fuera de work permitido en Autónomo");
+    assert_eq!(answers[2]["response"]["response"]["behavior"], "deny", "rm -rf / bloqueado siempre");
+    assert!(answers[2]["response"]["response"]["message"].as_str().unwrap().contains("minimum safety guard"));
+
+    // Nunca se pidió permiso al usuario, y el aviso de bloqueo catastrófico queda visible.
+    let conversation = sim.studio.db.get_bot(&id).unwrap().conversation_id.unwrap();
+    assert!(!events.seen.lock().iter().any(|(_, v)| v["type"] == "approval" && v["conversationId"] == conversation.as_str()));
+    let items = sim.studio.db.list_messages(&conversation).unwrap()[1].items.clone();
+    assert!(items.as_array().unwrap().iter().any(|i| i["kind"] == "notice" && i["text"].as_str().unwrap().contains("guarda mínima de seguridad")));
+}
+
+#[tokio::test]
+async fn anti_bucle_detiene_al_bot_si_insiste_tres_veces_en_una_accion_catastrofica() {
+    let sim = Sim::new("bot-auto-loop");
+    let stdin = sim.marker("stdin.ndjson");
     sim.agent("claude", &format!(r#"{CLAUDE_PRELUDE}{STDIN_READER}
 onStdin({stdin}, (m) => {{
   if (m.type === 'user') {{
     init('s-a'); start('m1');
-    out({{ type: 'assistant', session_id: 's-a', message: {{ id: 'm1', content: [{{ type: 'tool_use', id: 't-bash', name: 'Bash', input: {{ command: 'npm test' }} }}] }} }});
-    out({{ type: 'control_request', request_id: 'r-bash', request: {{ subtype: 'can_use_tool', tool_name: 'Bash', tool_use_id: 't-bash', input: {{ command: 'npm test' }} }} }});
+    out({{ type: 'assistant', session_id: 's-a', message: {{ id: 'm1', content: [{{ type: 'tool_use', id: 't-bad', name: 'Bash', input: {{ command: 'rm -rf /' }} }}] }} }});
+    out({{ type: 'control_request', request_id: 'r-bad', request: {{ subtype: 'can_use_tool', tool_name: 'Bash', tool_use_id: 't-bad', input: {{ command: 'rm -rf /' }} }} }});
   }}
   if (m.type === 'control_response') {{ start('m2'); block(0); delta(0, {reply}); setTimeout(() => {{ result('s-a'); process.exit(0); }}, 50); }}
 }});
 "#, stdin = json!(stdin), reply = json!(close("continue"))));
-    let events = Events::new();
     let id = bot(&sim, |i| { i.models.truncate(1); i.permission_level = "autonomous".into(); });
-    supervisor::send(&sim.studio, &id, "prueba el proyecto", &[]).unwrap();
-    let task = settled(&sim, &id, "waiting").await;
-    // Dos turnos con rechazos bastan: no gasta los seis y pregunta al usuario.
-    assert_eq!(task.wait_reason.as_deref(), Some("question"));
-    assert!(task.error.unwrap().contains("dos turnos seguidos"));
+    supervisor::send(&sim.studio, &id, "intenta algo prohibido", &[]).unwrap();
+    let task = settled(&sim, &id, "review").await;
+    assert!(task.error.unwrap().contains("repetido tres veces lo mismo"));
     let runs = sim.studio.db.list_bot_runs(&task.id).unwrap();
-    assert_eq!(runs.iter().map(|r| r.auto_denied).collect::<Vec<_>>(), [1, 1]);
-    assert!(runs.iter().all(|r| !r.had_effects), "lo rechazado no es un efecto");
-    let answers: Vec<Value> = records(&stdin).into_iter().filter(|r| r["type"] == "control_response").collect();
-    let answer = &answers[0]["response"]["response"];
-    assert_eq!(answer["behavior"], "deny");
-    assert!(answer["message"].as_str().unwrap().contains("Command execution is disabled"), "{answer}");
-    // Nunca se pidió permiso al usuario, pero el rechazo queda a la vista.
-    assert!(!events.seen.lock().iter().any(|(_, v)| v["type"] == "approval"));
-    let conversation = sim.studio.db.get_bot(&id).unwrap().conversation_id.unwrap();
-    let items = sim.studio.db.list_messages(&conversation).unwrap()[1].items.clone();
-    assert!(items.as_array().unwrap().iter().any(|i| i["kind"] == "notice" && i["text"].as_str().unwrap().contains("solo edita archivos")));
+    assert_eq!(runs.iter().map(|r| r.auto_denied).collect::<Vec<_>>(), [1, 1, 1]);
 }
 
 #[tokio::test]
-async fn un_permiso_deja_la_tarea_esperando_y_detener_la_deja_en_revision() {
+async fn un_permiso_deja_la_tarea_esperando_y_detener_la_cancela_sin_pausar_al_bot() {
     let sim = Sim::new("bot-ask");
     let stdin = sim.marker("stdin.ndjson");
     sim.agent("claude", &format!(r#"{CLAUDE_PRELUDE}{STDIN_READER}
 let asked = 0;
-const ask = () => out({{ type: 'control_request', request_id: 'r' + (++asked), request: {{ subtype: 'can_use_tool', tool_name: 'Bash', tool_use_id: 't' + asked, input: {{ command: 'echo ' + asked }} }} }});
+const ask = () => out({{ type: 'control_request', request_id: 'r' + (++asked), request: {{ subtype: 'can_use_tool', tool_name: 'Bash', tool_use_id: 't' + asked, input: {{ command: 'npm publish --tag test' + asked }} }} }});
 onStdin({stdin}, (m) => {{ if (m.type === 'user') {{ init('s-p'); ask(); }} if (m.type === 'control_response') setTimeout(ask, 300); }});
 "#, stdin = json!(stdin)));
     let id = bot(&sim, only("claude"));
@@ -240,16 +283,23 @@ onStdin({stdin}, (m) => {{ if (m.type === 'user') {{ init('s-p'); ask(); }} if (
     sim.studio.respond_approval(&first, "accept").await.unwrap();
     assert_eq!(sim.studio.db.active_bot_task(&id).unwrap().unwrap().state, "running");
     sim.until("segundo permiso", WAIT, |s| approval(s).filter(|a| *a != first)).await;
+    // Detener cancela solo lo que está haciendo: lo siguiente de la cola empieza sin pulsar nada más.
+    for text in ["otra cosa", "y otra"] { supervisor::send(&sim.studio, &id, text, &[]).unwrap(); }
     supervisor::stop(&sim.studio, &id).await.unwrap();
-    settled(&sim, &id, "review").await;
-    assert_eq!(sim.studio.db.get_bot(&id).unwrap().state, "paused");
+    assert_eq!(sim.studio.db.get_bot_task(&task.id).unwrap().state, "cancelled");
+    sim.until("permiso de la siguiente", WAIT, |s| {
+        let next = s.studio.db.active_bot_task(&id).unwrap().filter(|t| t.prompt == "otra cosa");
+        next.and(approval(s))
+    }).await;
     let run = sim.studio.db.list_bot_runs(&task.id).unwrap().pop().unwrap();
     assert!(run.waited_ms > 0 && run.outcome.as_deref() == Some("cancelled"));
-    // En pausa, lo nuevo espera en la cola; al cerrar la tarea tampoco empieza nada.
-    supervisor::send(&sim.studio, &id, "otra cosa", &[]).unwrap();
-    supervisor::close(&sim.studio, &task.id).unwrap();
-    assert!(sim.studio.db.active_bot_task(&id).unwrap().is_none());
-    assert_eq!(sim.studio.db.next_bot_task(&id).unwrap().unwrap().prompt, "otra cosa");
+    // «Detener todos» vacía también la cola: nada empieza después.
+    supervisor::stop_all(&sim.studio).await.unwrap();
+    settled(&sim, &id, "cancelled").await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    let tasks = sim.studio.db.list_bot_tasks(&id, 9).unwrap();
+    assert_eq!(tasks.iter().map(|t| t.state.as_str()).collect::<Vec<_>>(), ["cancelled"; 3]);
+    assert!(!sim.studio.bots.busy(&sim.studio, &sim.studio.db.get_bot(&id).unwrap()));
 }
 
 /// Codex simulado. Los turnos cuyo texto contiene `[cuota]` fallan con la señal estructurada del App Server.
@@ -311,31 +361,57 @@ async fn cada_proveedor_recibe_solo_las_carpetas_y_el_nivel_del_bot() {
     assert_eq!(after("--permission-mode"), ["acceptEdits"]);
     assert_eq!(after("--add-dir"), [code.as_str(), notes.as_str()]);
     let settings: Value = serde_json::from_str(after("--settings")[0]).unwrap();
-    assert_eq!(settings, json!({ "showThinkingSummaries": true, "permissions": { "deny": [policy::deny_edit_rule(&notes)] } }));
+    assert_eq!(settings["showThinkingSummaries"], true);
+    assert_eq!(settings["permissions"]["allow"], json!(policy::WORKSPACE_ALLOW_TOOLS));
+    let deny = settings["permissions"]["deny"].as_array().unwrap();
+    assert!(deny.iter().any(|v| v == &policy::deny_edit_rule(&notes)), "respeta carpeta de solo lectura");
+    assert!(deny.iter().any(|v| v == "Bash(rm -rf /)"), "incluye guarda mínima catastrófica");
+    assert!(!deny.iter().any(|v| v == "Bash" || v == "PowerShell"), "no bloquea comandos cotidianos");
     let work = sim.studio.db.get_project(&sim.studio.db.get_bot(&a).unwrap().project_id).unwrap().path;
     assert_eq!(std::fs::canonicalize(seen["cwd"].as_str().unwrap()).unwrap(), std::fs::canonicalize(&work).unwrap());
     let text = seen["text"].as_str().unwrap();
     assert!(text.contains("<duovra_bot_profile") && text.contains("hola") && text.contains("duovra-bot"));
 
-    let b = bot(&sim, |i| { i.models.remove(0); i.folders = folders.clone(); i.permission_level = "autonomous".into(); });
+    // Claude en modo Autónomo recibe `bypassPermissions` y no bloquea `Bash`/`PowerShell`.
+    let a_auto = bot(&sim, |i| { i.name = "AutoClaude".into(); i.models.truncate(1); i.permission_level = "autonomous".into(); });
+    supervisor::send(&sim.studio, &a_auto, "autonomo", &[]).unwrap();
+    settled(&sim, &a_auto, "done").await;
+    let seen_auto = records(&claude_log).pop().unwrap();
+    let argv_auto: Vec<&str> = seen_auto["argv"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
+    let after_auto = |flag: &str| argv_auto.iter().enumerate().filter(|(_, a)| **a == flag).map(|(i, _)| argv_auto[i + 1]).collect::<Vec<_>>();
+    assert_eq!(after_auto("--permission-mode"), ["bypassPermissions"]);
+    let settings_auto: Value = serde_json::from_str(after_auto("--settings")[0]).unwrap();
+    let deny_auto = settings_auto["permissions"]["deny"].as_array().unwrap();
+    assert!(deny_auto.iter().any(|v| v == "Bash(rm -rf /)"));
+    assert!(!deny_auto.iter().any(|v| v == "Bash" || v == "PowerShell"));
+
+    // Codex en «Su espacio» mantiene `workspaceWrite` con `writableRoots` y `networkAccess: true`.
+    let b = bot(&sim, |i| { i.models.remove(0); i.folders = folders.clone(); i.permission_level = "workspace".into(); });
     supervisor::send(&sim.studio, &b, "uno", &[]).unwrap();
     settled(&sim, &b, "done").await;
     // Retirar la carpeta afecta al turno siguiente del mismo hilo, también a lo ya encolado.
     let mut next = input("Lía");
     next.models.remove(0);
-    next.permission_level = "autonomous".into();
+    next.permission_level = "workspace".into();
     sim.studio.db.update_bot(&b, &next).unwrap();
     supervisor::send(&sim.studio, &b, "dos", &[]).unwrap();
     sim.until("segunda tarea", WAIT, |s| (s.studio.db.list_bot_tasks(&b, 9).unwrap().iter().filter(|t| t.state == "done").count() == 2).then_some(())).await;
     supervisor::send(&sim.studio, &b, "tres", &[]).unwrap();
     sim.until("tercera tarea", WAIT, |s| (s.studio.db.list_bot_tasks(&b, 9).unwrap().iter().filter(|t| t.state == "done").count() == 3).then_some(())).await;
+    // Codex en «Autónomo» relaja el sandbox a `dangerFullAccess` + `never` (sin campo `writableRoots`).
+    let b_auto = bot(&sim, |i| { i.name = "AutoCodex".into(); i.models.remove(0); i.permission_level = "autonomous".into(); });
+    supervisor::send(&sim.studio, &b_auto, "libre", &[]).unwrap();
+    settled(&sim, &b_auto, "done").await;
+
     let seen = records(&codex_log);
     let turns: Vec<&Value> = seen.iter().filter(|r| r["method"] == "turn/start").map(|r| &r["params"]).collect();
-    assert_eq!(turns[0]["sandboxPolicy"], json!({ "type": "workspaceWrite", "writableRoots": [code], "networkAccess": false, "excludeTmpdirEnvVar": false, "excludeSlashTmp": false }));
-    assert_eq!(turns[0]["approvalPolicy"], "never");
+    assert_eq!(turns[0]["sandboxPolicy"], json!({ "type": "workspaceWrite", "writableRoots": [code], "networkAccess": true, "excludeTmpdirEnvVar": false, "excludeSlashTmp": false }));
+    assert_eq!(turns[0]["approvalPolicy"], "on-request");
     assert_eq!(turns[1]["sandboxPolicy"]["writableRoots"], json!([]));
+    assert_eq!(turns[3]["sandboxPolicy"], json!({ "type": "dangerFullAccess" }));
+    assert_eq!(turns[3]["approvalPolicy"], "never");
     // El perfil viaja al abrir el hilo y al cambiar, no en cada turno.
-    let has_profile: Vec<bool> = turns.iter().map(|t| t["input"][0]["text"].as_str().unwrap().contains("<duovra_bot_profile")).collect();
+    let has_profile: Vec<bool> = turns[..3].iter().map(|t| t["input"][0]["text"].as_str().unwrap().contains("<duovra_bot_profile")).collect();
     assert_eq!(has_profile, [true, true, false]);
     for dir in stored { let _ = std::fs::remove_dir_all(Path::new(&dir.path).parent().unwrap()); }
 }
@@ -374,21 +450,21 @@ async fn el_bot_pregunta_recuerda_y_sigue_con_la_respuesta() {
         json!("¿Formato?\n```duovra-bot\n{\"status\":\"blocked\",\"remember\":[{\"category\":\"decision\",\"content\":\"Informes en PDF\"}]}\n```"), json!(close("done"))));
     let id = bot(&sim, only("claude"));
     supervisor::send(&sim.studio, &id, "haz el informe", &[]).unwrap();
-    let task = settled(&sim, &id, "waiting").await;
-    assert_eq!(task.wait_reason.as_deref(), Some("question"));
+    let task = settled(&sim, &id, "done").await;
+    assert!(sim.studio.db.active_bot_task(&id).unwrap().is_none(), "preguntar no deja al bot esperando");
     let conversation = sim.studio.db.get_bot(&id).unwrap().conversation_id.unwrap();
     let memories = sim.studio.db.list_memories(&conversation, false).unwrap();
     assert_eq!((memories.len(), memories[0].content.as_str(), memories[0].author.as_str()), (1, "Informes en PDF", "agent"));
     supervisor::send(&sim.studio, &id, "PDF", &[]).unwrap();
     let after = settled(&sim, &id, "done").await;
-    assert_eq!(after.id, task.id, "la respuesta no abre otra tarea");
+    assert_ne!(after.id, task.id, "la respuesta es otro mensaje del mismo hilo");
     assert!(records(&log)[1]["text"].as_str().unwrap().contains("Informes en PDF"), "la memoria viaja con el turno");
     assert!(sim.studio.db.delete_bot_memory(&sim.conversation, &memories[0].id, false).is_err(), "solo desde su propio bot");
     sim.studio.db.delete_bot_memory(&conversation, &memories[0].id, false).unwrap();
 }
 
 #[tokio::test]
-async fn si_pide_requisitos_con_status_continue_pausa_tras_el_turno_1_sin_doble_turno() {
+async fn si_pide_requisitos_con_status_continue_termina_tras_el_turno_1_sin_doble_turno() {
     let sim = Sim::new("bot-no-double-turn");
     let log = claude(&sim, &format!("(turn) => turn === 1 ? {} : {}",
         json!("Para empezar necesito que me indiques qué módulo quieres revisar y qué requisitos priorizar.\n```duovra-bot\n{\"status\":\"continue\",\"summary\":\"faltan requisitos\"}\n```"),
@@ -396,17 +472,82 @@ async fn si_pide_requisitos_con_status_continue_pausa_tras_el_turno_1_sin_doble_
     ));
     let id = bot(&sim, only("claude"));
     supervisor::send(&sim.studio, &id, "revisa el módulo", &[]).unwrap();
-    let task = settled(&sim, &id, "waiting").await;
-    assert_eq!(task.wait_reason.as_deref(), Some("question"));
+    let task = settled(&sim, &id, "done").await;
     assert_eq!(records(&log).len(), 1, "no debe disparar un segundo turno automático tras pedir datos al usuario");
     let runs = sim.studio.db.list_bot_runs(&task.id).unwrap();
     assert_eq!(runs.len(), 1);
 
-    // Al responder el usuario, retoma la misma tarea en el turno 2 y la completa.
+    // La respuesta del usuario es un mensaje normal que sigue la conversación.
     supervisor::send(&sim.studio, &id, "Revisa auth.rs priorizando seguridad.", &[]).unwrap();
     let finished = settled(&sim, &id, "done").await;
-    assert_eq!(finished.id, task.id);
+    assert_ne!(finished.id, task.id);
     assert_eq!(records(&log).len(), 2);
+}
+
+#[tokio::test]
+async fn si_el_bot_delegado_pregunta_la_respuesta_retoma_el_encargo_y_el_resultado_vuelve() {
+    let sim = Sim::new("bot-del-ask");
+    let log = claude(&sim, &format!("(turn) => ({{ 1: {}, 2: {}, 3: {} }})[turn] || {}",
+        hand_over("Se lo paso a Nilo.", "Nilo", "Traduce el plan"),
+        json!(format!("¿A qué idioma?{}", close("blocked"))),
+        json!(format!("Traducido.{}", close("done"))),
+        json!(format!("Aquí lo tienes.{}", close("done")))));
+    let lia = bot(&sim, |i| { i.models.truncate(1); i.capabilities.can_delegate = true; i.capabilities.delegation_mode = "auto".into(); });
+    let nilo = bot(&sim, |i| { i.name = "Nilo".into(); i.models.truncate(1); });
+    let db = &sim.studio.db;
+    std::fs::write(PathBuf::from(db.get_project(&db.get_bot(&lia).unwrap().project_id).unwrap().path).join("entregas/plan.md"), "# Plan").unwrap();
+    supervisor::send(&sim.studio, &lia, "que Nilo lo traduzca", &[]).unwrap();
+    settled(&sim, &nilo, "done").await;
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    let asked = db.list_bot_delegations(&lia).unwrap().pop().unwrap();
+    assert_eq!((asked.status.as_str(), asked.asked_user, records(&log).len()), ("done", true, 2), "una pregunta no es un resultado que devolver");
+    supervisor::send(&sim.studio, &nilo, "Al inglés", &[]).unwrap();
+    assert_eq!(db.get_bot_delegation(&asked.id).unwrap().status, "running");
+    sim.until("resultado de vuelta", WAIT, |s| {
+        let back = s.studio.db.list_bot_tasks(&lia, 9).unwrap().pop()?;
+        (back.source.starts_with("delegation_return:") && back.state == "done").then_some(())
+    }).await;
+    let done = db.get_bot_delegation(&asked.id).unwrap();
+    assert_eq!((done.status.as_str(), done.asked_user, records(&log).len()), ("done", false, 4));
+}
+
+#[tokio::test]
+async fn detener_o_fallar_en_una_sala_deja_paso_al_siguiente() {
+    let sim = Sim::new("bot-room-stop");
+    let (asked, failed) = (sim.marker("permiso"), sim.marker("fallo"));
+    // Primero pide permiso y se queda ahí; el segundo proceso falla; los demás contestan.
+    sim.agent("claude", &format!(r#"{CLAUDE_PRELUDE}
+init('s');
+if (!existsSync({asked})) {{
+  writeFileSync({asked}, '');
+  out({{ type: 'control_request', request_id: 'r', request: {{ subtype: 'can_use_tool', tool_name: 'Bash', tool_use_id: 't', input: {{ command: 'npm publish' }} }} }});
+  await sleep(60000);
+}} else if (!existsSync({failed})) {{
+  writeFileSync({failed}, '');
+  out({{ type: 'result', subtype: 'error', is_error: true, session_id: 's', result: 'algo raro' }});
+}} else {{ start('m'); block(0); delta(0, {reply}); result('s'); }}
+"#, asked = json!(asked), failed = json!(failed), reply = json!(format!("Aquí estoy.{}", close("done")))));
+    let make = |name: &str| bot(&sim, |i| { i.name = name.into(); i.models.truncate(1); });
+    let (lia, nilo, uma) = (make("Lía"), make("Nilo"), make("Uma"));
+    let db = &sim.studio.db;
+    let room = &db.create_bot_room("Mesa", &[lia.clone(), nilo.clone(), uma.clone()]).unwrap();
+    rooms::send_message(&sim.studio, &room.id, "@todos decid algo", &[], None).unwrap();
+    sim.until("permiso", WAIT, |s| s.studio.db.active_bot_task(&lia).unwrap().filter(|t| t.wait_reason.as_deref() == Some("permission"))).await;
+    supervisor::stop(&sim.studio, &lia).await.unwrap();
+    let spoken = |who: &str, n: usize| {
+        let who = who.to_owned();
+        sim.until("respuesta en la sala", WAIT, move |s| {
+            let said = s.studio.db.list_bot_room_messages(&room.id, 50).unwrap();
+            (said.iter().filter(|m| m.bot_id.as_deref() == Some(who.as_str())).count() == n).then_some(())
+        })
+    };
+    spoken(&uma, 1).await;
+    assert_eq!(settled(&sim, &lia, "cancelled").await.error, None);
+    assert!(settled(&sim, &nilo, "review").await.error.unwrap().contains("algo raro"));
+    // Escribirle otra vez deja atrás el error.
+    rooms::send_message(&sim.studio, &room.id, "@Nilo ¿y tú?", &[], None).unwrap();
+    spoken(&nilo, 1).await;
+    settled(&sim, &nilo, "done").await;
 }
 
 #[tokio::test]
@@ -817,10 +958,10 @@ async fn si_un_bot_pregunta_en_la_sala_se_ve_en_ella_y_la_respuesta_le_llega() {
 }
 
 #[tokio::test]
-async fn los_permisos_y_preguntas_de_una_sala_se_responden_en_ella_y_no_en_el_hilo_privado() {
+async fn los_permisos_de_una_sala_se_responden_en_ella_y_no_en_el_hilo_privado() {
     let sim = Sim::new("bot-room-ask-perm");
     let stdin = sim.marker("stdin.ndjson");
-    // Pide permiso dos veces, pregunta una y contesta. Cada paso espera la decisión anterior.
+    // Pide permiso dos veces, intenta preguntar con opciones y contesta. Cada paso espera la respuesta anterior.
     sim.agent("claude", &format!(r#"{CLAUDE_PRELUDE}{STDIN_READER}
 const request = (id, tool_name, input) => out({{ type: 'control_request', request_id: id, request: {{ subtype: 'can_use_tool', tool_name, tool_use_id: 't' + id, input }} }});
 const steps = [
@@ -829,7 +970,7 @@ const steps = [
   () => {{ start('m'); block(0); delta(0, {reply}); setTimeout(() => {{ result('s-r'); process.exit(0); }}, 50); }},
 ];
 onStdin({stdin}, (m) => {{
-  if (m.type === 'user') {{ init('s-r'); request('r1', 'Bash', {{ command: 'npm test' }}); }}
+  if (m.type === 'user') {{ init('s-r'); request('r1', 'Bash', {{ command: 'git push origin main' }}); }}
   if (m.type === 'control_response') steps.shift()();
 }});
 "#, stdin = json!(stdin), reply = json!(format!("Terminado.{}", close("done")))));
@@ -851,7 +992,7 @@ onStdin({stdin}, (m) => {{
     };
 
     rooms::send_message(&sim.studio, &room.id, "@Lía publica el paquete", &[], None).unwrap();
-    let first = sim.until("permiso en la sala", WAIT, |s| asks("npm test")(&thread(s), lia_id)).await;
+    let first = sim.until("permiso en la sala", WAIT, |s| asks("git push origin main")(&thread(s), lia_id)).await;
     let task = db.active_bot_task(&lia).unwrap().unwrap();
     assert_eq!((task.wait_reason.as_deref(), task.source), (Some("permission"), format!("room:{}", room.id)), "la lista sabe qué sala espera");
     assert_eq!(thread(&sim)["live"][lia_id]["roomId"], room.id.as_str());
@@ -859,19 +1000,16 @@ onStdin({stdin}, (m) => {{
     sim.studio.respond_approval(&first, "accept").await.unwrap();
     let second = sim.until("segundo permiso", WAIT, |s| asks("npm publish")(&thread(s), lia_id)).await;
     sim.studio.respond_approval(&second, "decline").await.unwrap();
-
-    let question = sim.until("pregunta en la sala", WAIT, |s| thread(s)["interactions"][lia_id][0]["id"].as_str().map(str::to_owned)).await;
-    private(&sim);
-    sim.studio.answer_question(&question, vec![crate::agents::interact::Answer { selected: vec!["Dos".into()], custom: None }]).await.unwrap();
     let said = sim.until("respuesta en la sala", WAIT, |s| s.studio.db.list_bot_room_messages(&room.id, 9).unwrap().into_iter().find(|m| m.sender_kind == "bot")).await;
     assert_eq!(said.content, "Terminado.");
-    assert!(thread(&sim)["interactions"].as_object().unwrap().is_empty() && db.active_bot_task(&lia).unwrap().is_none());
+    settled(&sim, &lia, "done").await;
+    private(&sim);
 
-    // Cada decisión llegó a la CLI y la sala se refrescó con cada cambio: 3 pendientes y 3 resueltos.
+    // Cada decisión llegó a la CLI y la sala se refrescó con cada cambio: 2 pendientes y 2 resueltos.
     let behaviors: Vec<_> = records(&stdin).iter().filter(|r| r["type"] == "control_response").map(|r| r["response"]["response"]["behavior"].as_str().unwrap_or_default().to_owned()).collect();
-    assert_eq!(behaviors[..2], ["allow", "deny"]);
+    assert_eq!(behaviors, ["allow", "deny", "deny"], "la pregunta con opciones se rechaza sola");
     let seen = events.seen.lock().clone();
-    assert!(seen.iter().filter(|(c, v)| *c == "bot-event" && v["type"] == "roomChanged" && v["roomId"] == room.id.as_str()).count() >= 6);
+    assert!(seen.iter().filter(|(c, v)| *c == "bot-event" && v["type"] == "roomChanged" && v["roomId"] == room.id.as_str()).count() >= 4);
     assert!(!seen.iter().any(|(c, v)| *c != "bot-event" && matches!(v["type"].as_str(), Some("approval" | "interaction"))));
 }
 
@@ -1378,4 +1516,233 @@ async fn bloque3_validacion_real_delegacion_en_sala() {
     let leaks: Vec<_> = seen.iter().filter(|(c, v)| *c != "bot-event" && !matches!(v["type"].as_str(), Some("rateLimits" | "capabilitiesChanged"))).collect();
     println!("[B3 sala · Chat] fugas={}", leaks.len());
     assert!(leaks.is_empty(), "{leaks:?}");
+}
+
+#[tokio::test]
+async fn soul_y_memoria_se_actualizan_por_protocolo_con_alias_y_emiten_bot_changed() {
+    let sim = Sim::new("bot-soul-mem-protocol");
+    claude(&sim, &always(
+        "Entendido, me ocuparé de tus informes de producto.\n```duovra-bot\n{\"status\":\"done\",\"soul_update\":{\"role\":\"Informes de producto\",\"instructions\":\"Resume avances semanales en viñetas breves.\"},\"memory_add\":[\"Prefiere informes los viernes\",{\"category\":\"decision\",\"content\":\"Formato Markdown conciso\"}]}\n```"
+    ));
+    let events = Events::new();
+    let id = bot(&sim, |i| {
+        i.models.retain(|m| m.agent == "claude");
+        i.role.clear();
+        i.instructions.clear();
+    });
+
+    supervisor::send(&sim.studio, &id, "Ayúdame cada viernes con informes breves en Markdown", &[]).unwrap();
+    let task = settled(&sim, &id, "done").await;
+    assert_eq!(task.state, "done");
+    assert!(task.summary.as_deref().is_some_and(|s| s.contains("informes de producto")), "resumen fallback: {:?}", task.summary);
+
+    let updated = sim.studio.db.get_bot(&id).unwrap();
+    assert_eq!(updated.role, "Informes de producto");
+    assert_eq!(updated.instructions, "Resume avances semanales en viñetas breves.");
+
+    let conv = updated.conversation_id.unwrap();
+    let memories = sim.studio.db.list_memories(&conv, false).unwrap();
+    let contents: Vec<&str> = memories.iter().map(|m| m.content.as_str()).collect();
+    assert!(contents.contains(&"Prefiere informes los viernes"), "{contents:?}");
+    assert!(contents.contains(&"Formato Markdown conciso"), "{contents:?}");
+
+    let soul_updates = sim.studio.db.list_bot_soul_updates(&id).unwrap();
+    assert_eq!(soul_updates.len(), 1);
+    assert_eq!(soul_updates[0].next_role, "Informes de producto");
+
+    let changed_events = events.seen.lock().iter()
+        .filter(|(c, v)| *c == "bot-event" && v["type"] == "botChanged" && v["botId"] == id.as_str())
+        .count();
+    assert!(changed_events >= 1, "debe emitir botChanged al actualizar SOUL y MEMORIA");
+}
+
+#[tokio::test]
+async fn soul_y_memoria_se_sincronizan_desde_soul_md_y_memory_md_en_carpeta_del_bot() {
+    let sim = Sim::new("bot-soul-mem-files");
+    // El modelo escribe SOUL.md y MEMORY.md directamente en su carpeta `work/` y olvida el bloque duovra-bot.
+    let log = sim.marker("claude-files.ndjson");
+    sim.agent("claude", &format!(r#"{CLAUDE_PRELUDE}
+import {{ appendFileSync }} from 'node:fs';
+import {{ join }} from 'node:path';
+import {{ createInterface }} from 'node:readline';
+const LOG = {log};
+createInterface({{ input: process.stdin }}).once('line', async (line) => {{
+  appendFileSync(LOG, JSON.stringify({{ cwd: process.cwd(), text: JSON.parse(line).message.content[0].text }}) + '\n');
+  writeFileSync(join(process.cwd(), 'SOUL.md'), '# SOUL\nRol: Revisión editorial\n\nRevisa textos técnicos con tono claro y cercano.\n', 'utf8');
+  writeFileSync(join(process.cwd(), 'MEMORY.md'), '# Memoria\n- [decision] Usa terminología de Duovra en español\n- Evita párrafos largos\n', 'utf8');
+  init('s-files'); start('m-files'); block(0); delta(0, 'He guardado tu estilo de revisión y preferencias.');
+  await sleep(40);
+  result('s-files');
+  process.exit(0);
+}});
+"#, log = json!(log)));
+
+    let events = Events::new();
+    let id = bot(&sim, |i| {
+        i.models.retain(|m| m.agent == "claude");
+        i.role.clear();
+        i.instructions.clear();
+    });
+
+    supervisor::send(&sim.studio, &id, "Quiero que revises mis textos técnicos con tono cercano", &[]).unwrap();
+    let task = settled(&sim, &id, "done").await;
+    assert_eq!(task.state, "done");
+
+    let updated = sim.studio.db.get_bot(&id).unwrap();
+    assert_eq!(updated.role, "Revisión editorial");
+    assert_eq!(updated.instructions, "Revisa textos técnicos con tono claro y cercano.");
+
+    let conv = updated.conversation_id.unwrap();
+    let memories = sim.studio.db.list_memories(&conv, false).unwrap();
+    let contents: Vec<&str> = memories.iter().map(|m| m.content.as_str()).collect();
+    assert!(contents.contains(&"Usa terminología de Duovra en español"), "{contents:?}");
+    assert!(contents.contains(&"Evita párrafos largos"), "{contents:?}");
+
+    let soul_updates = sim.studio.db.list_bot_soul_updates(&id).unwrap();
+    assert_eq!(soul_updates.len(), 1);
+    assert_eq!(soul_updates[0].next_role, "Revisión editorial");
+
+    // SOUL.md y MEMORY.md no se duplican como entregables en la lista de artefactos del turno.
+    let artifacts = sim.studio.db.list_bot_turn_artifacts(&id).unwrap();
+    assert!(artifacts.is_empty(), "SOUL.md y MEMORY.md no deben aparecer como artefactos entregables: {artifacts:?}");
+
+    let changed_events = events.seen.lock().iter()
+        .filter(|(c, v)| *c == "bot-event" && v["type"] == "botChanged" && v["botId"] == id.as_str())
+        .count();
+    assert!(changed_events >= 1, "debe emitir botChanged al sincronizar SOUL.md y MEMORY.md");
+
+    // Si auto_memory está desactivado, escribir SOUL.md/MEMORY.md NO modifica SQLite.
+    let disabled_id = bot(&sim, |i| {
+        i.models.retain(|m| m.agent == "claude");
+        i.role.clear();
+        i.instructions.clear();
+        i.capabilities.auto_memory = false;
+    });
+    supervisor::send(&sim.studio, &disabled_id, "Hola", &[]).unwrap();
+    settled(&sim, &disabled_id, "done").await;
+    let disabled = sim.studio.db.get_bot(&disabled_id).unwrap();
+    assert!(disabled.role.is_empty() && disabled.instructions.is_empty());
+    assert!(sim.studio.db.list_memories(&disabled.conversation_id.unwrap(), false).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn tras_dos_mensajes_sin_soul_envia_refuerzo_explicito_para_consolidarlo() {
+    let sim = Sim::new("bot-soul-nudge");
+    let log = claude(&sim, &always("Perfecto, seguimos."));
+    let id = bot(&sim, |i| {
+        i.models.retain(|m| m.agent == "claude");
+        i.role.clear();
+        i.instructions.clear();
+    });
+
+    supervisor::send(&sim.studio, &id, "Hola, quiero ayuda con marketing", &[]).unwrap();
+    settled(&sim, &id, "done").await;
+    supervisor::send(&sim.studio, &id, "Suelo escribir hilos cortos y directos", &[]).unwrap();
+    sim.until("2 tareas hechas", WAIT, |s| (s.studio.db.list_bot_tasks(&id, 9).unwrap().iter().filter(|t| t.state == "done").count() == 2).then_some(())).await;
+    supervisor::send(&sim.studio, &id, "Prepara un borrador para el lanzamiento", &[]).unwrap();
+    sim.until("3 tareas hechas", WAIT, |s| (s.studio.db.list_bot_tasks(&id, 9).unwrap().iter().filter(|t| t.state == "done").count() == 3).then_some(())).await;
+
+    let turns = records(&log);
+    assert_eq!(turns.len(), 3);
+    assert!(!turns[0]["text"].as_str().unwrap().contains("Your SOUL is still empty"));
+    assert!(!turns[1]["text"].as_str().unwrap().contains("Your SOUL is still empty"));
+    assert!(turns[2]["text"].as_str().unwrap().contains("Your SOUL is still empty"), "el tercer turno debe reforzar el guardado de SOUL");
+}
+
+#[tokio::test]
+async fn su_espacio_autoaprueba_lectura_web_y_comandos_seguros_y_pregunta_en_riesgo_real() {
+    let sim = Sim::new("bot-ws-fluid");
+    let stdin = sim.marker("stdin.ndjson");
+    sim.agent("claude", &format!(r#"{CLAUDE_PRELUDE}{STDIN_READER}
+const req = (id, tool_name, input) => out({{ type: 'control_request', request_id: id, request: {{ subtype: 'can_use_tool', tool_name, tool_use_id: 't-' + id, input }} }});
+const steps = [
+  () => req('r-web', 'WebSearch', {{ query: 'duovra tauri' }}),
+  () => req('r-cmd', 'Bash', {{ command: 'npm test' }}),
+  () => req('r-risk', 'Bash', {{ command: 'npm publish' }}),
+  () => {{ start('m'); block(0); delta(0, {reply}); setTimeout(() => {{ result('s-ws'); process.exit(0); }}, 50); }},
+];
+onStdin({stdin}, (m) => {{
+  if (m.type === 'user') {{
+    init('s-ws');
+    req('r-read', 'Read', {{ file_path: 'C:\\Proyectos\\demo\\README.md' }});
+  }}
+  if (m.type === 'control_response') steps.shift()();
+}});
+"#, stdin = json!(stdin), reply = json!(close("done"))));
+    let id = bot(&sim, only("claude"));
+    let created = sim.studio.db.get_bot(&id).unwrap();
+    assert!(created.capabilities.can_delegate, "un bot nuevo debe habilitar can_delegate por defecto");
+    assert_eq!(created.capabilities.delegation_mode, "confirm");
+
+    supervisor::send(&sim.studio, &id, "investiga, prueba y publica", &[]).unwrap();
+    // Los tres primeros (Read, WebSearch, npm test) se auto-aprueban sin pausa; solo `npm publish` pide permiso.
+    let approval_id = sim.until("permiso para npm publish", WAIT, |s| {
+        let thread = commands::thread(&s.studio, &id, None).unwrap();
+        let map = thread["live"]["approvals"].as_object()?;
+        map.iter().find(|(_, info)| info["command"] == "npm publish").map(|(k, _)| k.clone())
+    }).await;
+    sim.studio.respond_approval(&approval_id, "decline").await.unwrap();
+    settled(&sim, &id, "done").await;
+
+    let behaviors: Vec<String> = records(&stdin)
+        .into_iter()
+        .filter(|r| r["type"] == "control_response")
+        .map(|r| r["response"]["response"]["behavior"].as_str().unwrap_or_default().to_owned())
+        .collect();
+    assert_eq!(behaviors, ["allow", "allow", "allow", "deny"]);
+}
+
+#[tokio::test]
+async fn codex_en_autonomo_bloquea_catastroficos_y_permite_comandos_cotidianos() {
+    let sim = Sim::new("bot-codex-guard");
+    let log = sim.marker("codex-decisions.ndjson");
+    sim.agent("codex", &format!(r#"
+import {{ appendFileSync }} from 'node:fs';
+import {{ createInterface }} from 'node:readline';
+const out = (v) => process.stdout.write(JSON.stringify(v) + '\n');
+let reqId = 100;
+let activeTurn = null;
+let step = 0;
+createInterface({{ input: process.stdin }}).on('line', (line) => {{
+  const m = JSON.parse(line);
+  if (m.id !== undefined && !m.method) {{
+    appendFileSync({log}, JSON.stringify({{ id: m.id, result: m.result }}) + '\n');
+    step += 1;
+    if (step === 1) {{
+      out({{ id: ++reqId, method: 'item/commandExecution/requestApproval', params: {{ threadId: 't-g', turnId: activeTurn, itemId: 'c2', command: 'format C: /fs:NTFS', cwd: process.cwd() }} }});
+    }} else {{
+      setTimeout(() => out({{ method: 'turn/completed', params: {{ threadId: 't-g', turn: {{ id: activeTurn, status: 'completed' }} }} }}), 40);
+    }}
+    return;
+  }}
+  if (m.id === undefined || !m.method) return;
+  const ok = (result) => out({{ id: m.id, result }});
+  switch (m.method) {{
+    case 'initialize': return ok({{ userAgent: 'codex-guard' }});
+    case 'duovra/methodProbe': return out({{ id: m.id, error: {{ code: -32601, message: 'unknown variant' }} }});
+    case 'thread/start': return ok({{ thread: {{ id: 't-g' }}, model: 'gpt-6-luna' }});
+    case 'turn/start': {{
+      activeTurn = 'turn-g';
+      ok({{ turn: {{ id: activeTurn, status: 'inProgress' }} }});
+      out({{ method: 'turn/started', params: {{ threadId: 't-g', turn: {{ id: activeTurn, status: 'inProgress' }} }} }});
+      setTimeout(() => out({{ id: ++reqId, method: 'item/commandExecution/requestApproval', params: {{ threadId: 't-g', turnId: activeTurn, itemId: 'c1', command: 'python scripts/run.py', cwd: process.cwd() }} }}), 40);
+      return;
+    }}
+    default: return ok({{}});
+  }}
+}});
+"#, log = json!(log)));
+    let id = bot(&sim, |i| {
+        i.models.retain(|m| m.agent == "codex");
+        i.permission_level = "autonomous".into();
+    });
+    supervisor::send(&sim.studio, &id, "ejecuta el script", &[]).unwrap();
+    let task = settled(&sim, &id, "done").await;
+    let decisions: Vec<String> = records(&log)
+        .into_iter()
+        .map(|r| r["result"]["decision"].as_str().unwrap_or_default().to_owned())
+        .collect();
+    assert_eq!(decisions, ["accept", "decline"], "python script permitido, format C: bloqueado");
+    let runs = sim.studio.db.list_bot_runs(&task.id).unwrap();
+    assert_eq!(runs[0].auto_denied, 1);
 }

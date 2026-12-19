@@ -80,13 +80,7 @@ pub fn resolve_targets(
         for keyword in ["todos", "all"] {
             if let Some(rest) = after.strip_prefix(keyword) {
                 if is_word_boundary(rest.chars().next()) {
-                    let active: Vec<String> = members.iter().filter(|b| b.state == "active").map(|b| b.id.clone()).collect();
-                    let chosen = if active.is_empty() {
-                        members.iter().map(|b| b.id.clone()).collect()
-                    } else {
-                        active
-                    };
-                    return (chosen, vec!["todos".to_owned()]);
+                    return (members.iter().map(|b| b.id.clone()).collect(), vec!["todos".to_owned()]);
                 }
             }
         }
@@ -256,6 +250,10 @@ pub fn send_message(
         .db
         .add_bot_room_message(room_id, "user", None, None, &content, &mentions, &[])?;
 
+    // Escribirle a un bot es pasar página de su último error.
+    for bot_id in &targets {
+        supervisor::close_failed(studio, bot_id)?;
+    }
     {
         let mut queues = studio.bots.room_queues.lock();
         let queue = queues.entry(room_id.to_owned()).or_insert_with(VecDeque::new);
@@ -273,12 +271,13 @@ pub fn send_message(
 }
 
 /// Comprueba si algún bot tiene ya una tarea pendiente o en curso para esta sala.
+/// Una que acabó en error no cuenta: se reintenta desde el hilo del bot y los demás siguen.
 fn room_has_pending_task(studio: &Studio, room_id: &str) -> Result<bool> {
     let room = studio.db.get_bot_room(room_id)?;
     let prefix = format!("room:{room_id}");
     for bot_id in &room.member_ids {
         for task in studio.db.list_bot_tasks(bot_id, 1)? {
-            if matches!(task.state.as_str(), "queued" | "running" | "waiting" | "review")
+            if matches!(task.state.as_str(), "queued" | "running" | "waiting")
                 && (task.source == prefix || task.source.starts_with(&format!("{prefix}:")))
             {
                 return Ok(true);
@@ -313,9 +312,6 @@ pub(super) fn advance_room_queue_locked(studio: &Arc<Studio>, room_id: &str) -> 
     let Ok(target) = studio.db.get_bot(&ticket.bot_id) else {
         return advance_room_queue_locked(studio, room_id);
     };
-    if target.state != "active" {
-        return advance_room_queue_locked(studio, room_id);
-    }
 
     let mut members = Vec::new();
     for id in &room.member_ids {
@@ -375,21 +371,16 @@ mod tests {
     use crate::db::bots::tests::input;
     use crate::db::Db;
 
-    fn make_bot(db: &Db, id: &str, name: &str, state: &str) -> Bot {
-        let b = db.create_bot(id, &format!("C:/bots/{id}/work"), &input(name)).unwrap();
-        if state != "active" {
-            db.set_bot_state(id, state).unwrap();
-            return db.get_bot(id).unwrap();
-        }
-        b
+    fn make_bot(db: &Db, id: &str, name: &str) -> Bot {
+        db.create_bot(id, &format!("C:/bots/{id}/work"), &input(name)).unwrap()
     }
 
     #[test]
     fn enrutado_de_salas_respeta_menciones_orden_todos_y_destinatario_por_defecto() {
         let db = Db::open_memory().unwrap();
-        let lia = make_bot(&db, "b1", "Lía", "active");
-        let nilo = make_bot(&db, "b2", "Nilo", "active");
-        let uma = make_bot(&db, "b3", "Uma", "paused");
+        let lia = make_bot(&db, "b1", "Lía");
+        let nilo = make_bot(&db, "b2", "Nilo");
+        let uma = make_bot(&db, "b3", "Uma");
         let members = vec![lia, nilo, uma];
 
         // 1) Mención simple (incluso sin tilde).
@@ -401,9 +392,9 @@ mod tests {
         let (targets, _) = resolve_targets("@Nilo prepara el índice y luego @Lía @Nilo revísalo", &members, None, None);
         assert_eq!(targets, vec!["b2", "b1"]);
 
-        // 3) @todos encola solo miembros activos en secuencia ordenada (excluye pausados).
+        // 3) @todos encola a todos los miembros en secuencia ordenada.
         let (targets, mentions) = resolve_targets("@todos dadme vuestro punto de vista", &members, None, None);
-        assert_eq!(targets, vec!["b1", "b2"]);
+        assert_eq!(targets, vec!["b1", "b2", "b3"]);
         assert_eq!(mentions, vec!["todos"]);
 
         // 4) Sin mención: usa destinatario seleccionado, luego último en hablar, luego primero.

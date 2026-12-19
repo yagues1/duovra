@@ -41,6 +41,8 @@ pub struct Live {
     pub denied: i64,
     /// Instantánea de `work/` al arrancar el turno, para detectar entregables al cerrar.
     pub work_before: HashMap<String, (u64, i64)>,
+    /// Instantánea de `SOUL.md` y `MEMORY.md` al arrancar el turno, para sincronizar escritura directa.
+    pub meta_before: HashMap<String, String>,
 }
 
 #[derive(Default)]
@@ -61,13 +63,25 @@ pub struct Finished {
     pub live: Live,
 }
 
+/// Decisión del supervisor de bots ante una solicitud de herramienta/permiso de una CLI.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ToolDecision {
+    Allow,
+    Deny { message: &'static str, notice: Option<&'static str> },
+    Ask,
+}
+
 /// Lo que un turno de bot añade al arranque normal.
 #[derive(Debug, Clone)]
 pub struct Launch {
     pub bot_id: String,
     pub revision: i64,
-    /// Duovra rechaza lo que la CLI preguntaría (Claude Code en «Autónomo»).
-    pub auto_deny: bool,
+    /// Nivel de permisos del bot (`ask`, `workspace`, `autonomous`).
+    pub permission_level: String,
+    /// Carpeta de trabajo del bot (`bots/<id>/work`).
+    pub work_dir: String,
+    /// Rutas críticas protegidas frente a lectura/escritura/borrado (SSH, credenciales, BD interna).
+    pub protected_paths: Vec<String>,
     /// La capacidad «Ejecutar comandos» está desactivada explícitamente para este bot.
     pub deny_commands: bool,
     pub write_dirs: Vec<String>,
@@ -156,33 +170,84 @@ impl State {
         }
     }
 
-    /// Respuesta automática de Claude Code en «Autónomo» o con comandos desactivados, o `None` si hay que preguntar.
-    pub fn deny(&self, run: &Run, tool: &str) -> Option<&'static str> {
-        let launch = run.bot.as_ref()?;
-        if launch.auto_deny {
+    /// Decide si una solicitud `can_use_tool` de Claude Code en un bot se permite sola, se bloquea por
+    /// seguridad/capacidades o se muestra al usuario. En el Chat devuelve siempre `Ask`.
+    pub fn decide_claude_tool(&self, run: &Run, tool: &str, input: &Value) -> ToolDecision {
+        let Some(launch) = run.bot.as_ref() else {
+            return ToolDecision::Ask;
+        };
+        // Un bot pregunta en su respuesta, como cualquier mensaje: no abre una tarjeta ni se queda esperando.
+        if tool == policy::ASK_TOOL {
+            return ToolDecision::Deny { message: policy::auto_denial(tool), notice: None };
+        }
+        // Guarda mínima siempre activa contra borrado masivo, formateo, SSH, credenciales o BD interna.
+        if policy::catastrophic_claude_tool(tool, input, &launch.protected_paths) {
             self.live.lock().entry(run.id.clone()).or_default().denied += 1;
-            return Some(policy::auto_denial(tool));
+            return ToolDecision::Deny {
+                message: policy::catastrophic_denial(),
+                notice: Some(policy::catastrophic_notice()),
+            };
         }
         if launch.deny_commands && matches!(tool, "Bash" | "PowerShell") {
             self.live.lock().entry(run.id.clone()).or_default().denied += 1;
-            return Some(policy::capability_command_denial());
+            return ToolDecision::Deny {
+                message: policy::capability_command_denial(),
+                notice: Some(policy::capability_command_notice()),
+            };
         }
-        None
+        if launch.permission_level == policy::AUTONOMOUS {
+            return ToolDecision::Allow;
+        }
+        if launch.permission_level == policy::WORKSPACE
+            && policy::is_safe_workspace_claude_tool(tool, input, &launch.work_dir, &launch.write_dirs, &launch.read_dirs)
+        {
+            return ToolDecision::Allow;
+        }
+        ToolDecision::Ask
     }
 
-    pub fn deny_notice(&self, run: &Run, tool: &str) -> &'static str {
+    /// Decide si una solicitud de aprobación de Codex en un bot se permite sola, se bloquea por
+    /// seguridad/capacidades o se muestra al usuario. En el Chat devuelve siempre `Ask`.
+    pub fn decide_codex_request(&self, run: &Run, method: &str, params: &Value) -> ToolDecision {
         let Some(launch) = run.bot.as_ref() else {
-            return policy::auto_denial_notice(tool);
+            return ToolDecision::Ask;
         };
-        if !launch.auto_deny && launch.deny_commands && matches!(tool, "Bash" | "PowerShell") {
-            policy::capability_command_notice()
-        } else {
-            policy::auto_denial_notice(tool)
+        if policy::catastrophic_codex_request(method, params, &launch.protected_paths) {
+            self.live.lock().entry(run.id.clone()).or_default().denied += 1;
+            return ToolDecision::Deny {
+                message: policy::catastrophic_denial(),
+                notice: Some(policy::catastrophic_notice()),
+            };
         }
+        if launch.deny_commands && method == "item/commandExecution/requestApproval" {
+            self.live.lock().entry(run.id.clone()).or_default().denied += 1;
+            return ToolDecision::Deny {
+                message: policy::capability_command_denial(),
+                notice: Some(policy::capability_command_notice()),
+            };
+        }
+        if launch.permission_level == policy::AUTONOMOUS {
+            return ToolDecision::Allow;
+        }
+        if launch.permission_level == policy::WORKSPACE
+            && method == "item/commandExecution/requestApproval"
+            && params["command"].as_str().is_some_and(policy::is_safe_workspace_command)
+        {
+            return ToolDecision::Allow;
+        }
+        ToolDecision::Ask
     }
 
-    pub(crate) fn record_work_before(&self, run_id: &str, snapshot: HashMap<String, (u64, i64)>) {
-        self.live.lock().entry(run_id.to_owned()).or_default().work_before = snapshot;
+    pub(crate) fn record_turn_snapshots(
+        &self,
+        run_id: &str,
+        work_before: HashMap<String, (u64, i64)>,
+        meta_before: HashMap<String, String>,
+    ) {
+        let mut all = self.live.lock();
+        let entry = all.entry(run_id.to_owned()).or_default();
+        entry.work_before = work_before;
+        entry.meta_before = meta_before;
     }
 
     /// La interfaz vuelve a pedir el estado del bot: el evento no lleva datos que puedan llegar tarde.
@@ -237,7 +302,7 @@ fn teammates_for(studio: &Studio, bot: &Bot, room_id: Option<&str>) -> Vec<proto
         .and_then(|rid| studio.db.get_bot_room(rid).ok())
         .map(|room| room.member_ids.into_iter().collect());
     all.into_iter()
-        .filter(|other| other.id != bot.id && other.state == "active")
+        .filter(|other| other.id != bot.id)
         .filter(|other| allowed_ids.as_ref().is_none_or(|ids| ids.contains(&other.id)))
         .take(12)
         .map(|other| protocol::TeammateBrief {
@@ -284,14 +349,24 @@ pub fn launch(studio: &Studio, conversation_id: &str, agent: &str) -> Result<Opt
     }
     let teammates = teammates_for(studio, &bot, room_id.as_deref());
     let revision = effective_revision(&bot, &teammates);
+    let has_soul = !bot.instructions.trim().is_empty();
+    let prior_user_msgs = if !has_soul && bot.capabilities.auto_memory && room_id.is_none() {
+        studio.db.bot_user_message_count(&bot).unwrap_or(0)
+    } else {
+        0
+    };
+    let nudge_soul = !has_soul && bot.capabilities.auto_memory && prior_user_msgs >= 2;
+    let protected_paths = policy::protected_paths(studio.db.data_dir().as_deref(), dirs::home_dir().as_deref());
     Ok(Some(Launch {
         revision,
-        auto_deny: agent == "claude" && bot.permission_level == policy::AUTONOMOUS,
+        permission_level: bot.permission_level.clone(),
+        work_dir: work.clone(),
+        protected_paths,
         deny_commands: !bot.capabilities.commands,
         write_dirs,
         read_dirs,
         profile: protocol::profile(&bot, agent, &work, &teammates),
-        reminder: protocol::reminder(turn, bot.limits.max_turns_per_task),
+        reminder: protocol::reminder(turn, bot.limits.max_turns_per_task, bot.capabilities.auto_memory, has_soul, nudge_soul),
         context_from_seq: if room_id.is_some() { 0 } else { bot.context_from_seq },
         bot_id: bot.id,
     }))

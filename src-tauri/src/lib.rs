@@ -196,7 +196,6 @@ pub fn run() {
             bots::commands::bot_send,
             bots::commands::bot_stop,
             bots::commands::bots_stop_all,
-            bots::commands::bot_resume,
             bots::commands::bot_task_continue,
             bots::commands::bot_task_switch,
             bots::commands::bot_task_close,

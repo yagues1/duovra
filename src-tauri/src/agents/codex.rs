@@ -484,11 +484,17 @@ pub async fn execute(studio: Arc<Studio>, job: RunJob) -> Result<()> {
     // Si los ajustes cambiaron desde que se cargó el hilo, se aplican a este turno y siguientes.
     let wanted = (approval_policy.clone(), sandbox.clone());
     let policy_update = prepare_turn_policy(&mut server.applied.lock(), &thread_id, wanted, run.review.is_some(), &mut params)?;
-    // Las carpetas de un bot van en la política de cada turno: retirar una surte efecto en el siguiente.
+    // Política del turno de un bot: en «Autónomo» usa `dangerFullAccess` sin campos extra; en «Su espacio»
+    // conserva `workspaceWrite` con sus carpetas de escritura y acceso web para investigar con fluidez.
     if let Some(bot) = &run.bot {
         params["approvalPolicy"] = json!(approval_policy);
         params["sandboxPolicy"] = sandbox_policy(&sandbox);
-        params["sandboxPolicy"]["writableRoots"] = json!(bot.write_dirs);
+        if sandbox == "workspace-write" {
+            params["sandboxPolicy"]["writableRoots"] = json!(bot.write_dirs);
+            if bot.permission_level == crate::bots::policy::WORKSPACE {
+                params["sandboxPolicy"]["networkAccess"] = json!(true);
+            }
+        }
     }
     server.thread_runs.lock().insert(thread_id.clone(), run.id.clone());
     studio.context_sent(&run);
@@ -1121,6 +1127,21 @@ async fn handle_server_request(studio: &Arc<Studio>, server: &Arc<CodexServer>, 
         let _ = server.respond(id, approval_response(method, &params, "decline")).await;
         return;
     }
+    match studio.bots.decide_codex_request(&run, method, &params) {
+        crate::bots::ToolDecision::Allow => {
+            let _ = server.respond(id, approval_response(method, &params, "accept")).await;
+            return;
+        }
+        crate::bots::ToolDecision::Deny { notice, .. } => {
+            let _ = server.respond(id, approval_response(method, &params, "decline")).await;
+            if let Some(notice) = notice {
+                let item_id = params["itemId"].as_str().unwrap_or("codex");
+                studio.item(&run, json!({ "id": format!("auto-deny-{item_id}"), "kind": "notice", "status": "completed", "text": notice }));
+            }
+            return;
+        }
+        crate::bots::ToolDecision::Ask => {}
+    }
     let options = approval_options(&params);
     let info = match method {
         "item/commandExecution/requestApproval" => json!({
@@ -1164,6 +1185,11 @@ async fn user_input_request(studio: &Arc<Studio>, server: &Arc<CodexServer>, id:
         let _ = server.respond(id, empty).await;
         return;
     };
+    // Un bot pregunta en su respuesta, no con una tarjeta.
+    if run.bot.is_some() {
+        server.respond_error(id, crate::bots::policy::auto_denial(crate::bots::policy::ASK_TOOL)).await;
+        return;
+    }
     let active_turn = match &*run.control.lock() {
         Control::Codex { turn_id, .. } => turn_id.clone(),
         _ => None,

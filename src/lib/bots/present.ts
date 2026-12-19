@@ -35,18 +35,20 @@ export function levelName(level: PermissionLevel): string {
 }
 
 /**
- * Qué protege de verdad cada proveedor en cada nivel. Claude Code no trae sandbox en Windows: manda el
- * permiso. Codex sí limita la escritura, pero no la lectura. Medido en `docs/bots-architecture.md` §6.
+ * Alcance real de cada proveedor en cada nivel (`docs/bots-architecture.md` §6):
+ * - «Preguntar»: pide permiso para escribir, ejecutar comandos o salir de sus carpetas.
+ * - «Su espacio»: fluido para leer, investigar en web, editar en sus carpetas y lanzar comandos seguros.
+ * - «Autónomo»: independencia real con guarda mínima contra comandos catastróficos y rutas críticas.
  */
 export function isolationLine(agent: BotAgent, level: PermissionLevel): string {
   if (agent === 'claude') {
-    return level === 'ask' ? tr('Pide permiso para escribir, ejecutar o salir de sus carpetas. Sin sandbox del sistema.')
-      : level === 'workspace' ? tr('Edita en sus carpetas y pregunta por lo demás. Sin sandbox del sistema.')
-        : tr('Edita solo en sus carpetas y no ejecuta programas. Para ejecutar comandos, usa «Su espacio» o un bot con Codex.');
+    return level === 'ask' ? tr('Pide permiso para escribir, ejecutar o salir de sus carpetas.')
+      : level === 'workspace' ? tr('Lee, investiga en web, edita en sus carpetas y ejecuta comandos seguros sin interrumpirte; pregunta al escribir fuera o lanzar comandos de riesgo.')
+        : tr('Trabaja con autonomía real: lee, edita, busca en web y ejecuta comandos sin preguntar. Solo bloquea acciones catastróficas y credenciales críticas.');
   }
-  return level === 'ask' ? tr('Pide permiso antes de casi todos los comandos. El sandbox bloquea escribir fuera de sus carpetas, pero puede leer el resto del equipo.')
-    : level === 'workspace' ? tr('Ejecuta y edita en sus carpetas, y pregunta para salir. El sandbox bloquea escribir fuera, pero puede leer el resto del equipo.')
-      : tr('Trabaja sin preguntar. El sandbox bloquea escribir fuera de sus carpetas, pero puede leer el resto del equipo.');
+  return level === 'ask' ? tr('Pide permiso antes de casi todos los comandos. El sandbox bloquea escribir fuera de sus carpetas.')
+    : level === 'workspace' ? tr('Trabaja con fluidez en sus carpetas con acceso web y comandos seguros; el sandbox contiene la escritura dentro de sus carpetas.')
+      : tr('Trabaja con autonomía real y sin sandbox restrictivo: ejecuta scripts, edita proyectos y consulta recursos sin preguntar. Solo bloquea acciones catastróficas.');
 }
 
 /** La línea del modelo principal y, si un respaldo es de otro proveedor, también la suya. */
@@ -57,17 +59,20 @@ export function isolationLines(agents: readonly BotAgent[], level: PermissionLev
 }
 
 /** `needs`: espera al usuario. `waiting`: seguirá solo. */
-export type BotMoment = 'needs' | 'working' | 'waiting' | 'paused' | 'free';
+export type BotMoment = 'needs' | 'working' | 'waiting' | 'free';
 
-export function botMoment({ bot, task }: BotSummary, live?: BotLive): BotMoment {
+export function botMoment({ task }: Pick<BotSummary, 'task'>, live?: BotLive): BotMoment {
   if (live && Object.keys(live.approvals).length) return 'needs';
   if (live || task?.state === 'running') return 'working';
-  if (bot.state === 'paused') return 'paused';
   if (task?.state === 'waiting') {
     return task.waitReason === 'retry' || (task.waitReason === 'quota' && task.resumeAt != null) || task.waitReason === 'day' ? 'waiting' : 'needs';
   }
   return task?.state === 'review' ? 'needs' : 'free';
 }
+
+/** Tiene un turno en marcha, aunque espere un permiso: hay algo que detener. */
+export const isBusy = ({ task }: Pick<BotSummary, 'task'>, live?: BotLive): boolean =>
+  !!live || task?.state === 'running' || (task?.state === 'waiting' && (task.waitReason === 'permission' || task.waitReason === 'retry'));
 
 /** ¿La tarea es de una sala? Lo que pida se responde en ella, no en el hilo 1-a-1. */
 export const isRoomTask = (task: Pick<BotTask, 'source'> | null | undefined, roomId?: string): boolean => {
@@ -76,60 +81,282 @@ export const isRoomTask = (task: Pick<BotTask, 'source'> | null | undefined, roo
 };
 
 /**
- * Miembro de la sala que espera una decisión del usuario en ella. El turno vivo manda; la tarea guardada
- * cubre el arranque, cuando aún no se sigue ningún turno. Con `error`, la pregunta se atiende en su hilo.
+ * Miembro de la sala que pide permiso en ella. El turno vivo manda; la tarea guardada cubre el arranque,
+ * cuando aún no se sigue ningún turno.
  */
-export function roomNeeds(room: Pick<BotRoom, 'id' | 'memberIds'>, summaries: readonly BotSummary[], live: Record<string, BotLive>): { botId: string; kind: 'permission' | 'question' } | null {
-  for (const botId of room.memberIds) {
+export function roomNeeds(room: Pick<BotRoom, 'id' | 'memberIds'>, summaries: readonly BotSummary[], live: Record<string, BotLive>): string | null {
+  return room.memberIds.find((botId) => {
     const turn = live[botId];
-    if (turn?.roomId === room.id && Object.keys(turn.approvals).length) return { botId, kind: 'permission' };
+    if (turn) return turn.roomId === room.id && Object.keys(turn.approvals).length > 0;
     const task = summaries.find((b) => b.bot.id === botId)?.task;
-    if (task?.state !== 'waiting' || !isRoomTask(task, room.id)) continue;
-    if (task.waitReason === 'permission' && !turn) return { botId, kind: 'permission' };
-    if (task.waitReason === 'question' && !task.error) return { botId, kind: 'question' };
-  }
-  return null;
+    return task?.state === 'waiting' && task.waitReason === 'permission' && isRoomTask(task, room.id);
+  }) ?? null;
 }
-
-export const roomNeedsLine = (kind: 'permission' | 'question', name: string): string =>
-  (kind === 'permission' ? tr('{name} pide permiso', { name }) : tr('{name} espera tu respuesta', { name }));
 
 /** Estado visual de la mascota derivado del momento real del bot. */
 export function botMood(summary: BotSummary, live?: BotLive): BuddyMood {
   const moment = botMoment(summary, live);
   if (moment === 'working') return 'working';
-  if (moment === 'paused') return 'paused';
-  if (moment === 'needs') {
-    if (summary.task?.state === 'review' && summary.task.error) return 'error';
-    if (summary.task?.waitReason === 'question' && summary.task.error) return 'error';
-    return 'waiting';
-  }
+  if (moment === 'needs') return summary.task?.state === 'review' && summary.task.error ? 'error' : 'waiting';
   if (moment === 'waiting') return 'waiting';
   if (summary.task?.state === 'failed') return 'error';
   return 'idle';
 }
 
 const RAW_PATH_RE = /%appdata%|appdata[\\/]|(?:^|\s)cd\s+["']?[a-z]:[\\/]|[a-z]:[\\/][^ \n]{6,}|[\\/]{2}[^\s]+/i;
+const NOISY_TARGET_RE = /(?:\$[a-z_]\w*|\bget-childitem\b|\bforeach(?:-object)?\b|\bselect-string\b|\bget-content\b|^select:[a-z0-9_:-]+|\*\*\/|[|;<>`{}])/i;
 
 /** En la ficha de un bot, dice dónde se decide el permiso. */
 const permissionLine = (inRoom: boolean): string => (inRoom ? tr('Pide permiso en una sala') : tr('Pide permiso'));
 
-/** Última operación del turno en pocas palabras naturales, sin exponer rutas crudas ni `cd "C:/..."`. */
+function cleanDisplayFile(raw?: string): string {
+  if (!raw) return '';
+  const trimmed = raw.trim().replace(/^["']|["']$/g, '');
+  if (!trimmed || trimmed.includes('*') || trimmed.includes('?') || NOISY_TARGET_RE.test(trimmed)) return '';
+  const name = basename(trimmed);
+  if (!name || name === '.' || name === '..' || name.length > 72) return '';
+  return name;
+}
+
+function itemCommandText(item: TimelineItem): string {
+  if (item.kind === 'command' && typeof item.command === 'string') return item.command;
+  const input = item.input as Record<string, unknown> | undefined;
+  const raw = input?.command ?? input?.CommandLine ?? input?.command_line ?? input?.cmd ?? input?.Command ?? input?.script;
+  return typeof raw === 'string' ? raw : '';
+}
+
+function itemFiles(item: TimelineItem): string[] {
+  const out: string[] = [];
+  const add = (raw?: string) => {
+    const clean = cleanDisplayFile(raw);
+    if (clean && !out.includes(clean)) out.push(clean);
+  };
+  if (item.changes?.length) {
+    for (const change of item.changes) add(change.path);
+  }
+  const actions = (item as { actions?: Array<{ path?: string; name?: string }> }).actions;
+  if (Array.isArray(actions)) {
+    for (const action of actions) add(action.path ?? action.name);
+  }
+  const input = item.input as Record<string, unknown> | undefined;
+  if (input) {
+    for (const key of ['file_path', 'path', 'TargetFile', 'AbsolutePath', 'FilePath', 'notebook_path']) {
+      if (typeof input[key] === 'string') add(input[key] as string);
+    }
+  }
+  return out;
+}
+
+function isWebToolPrep(item: TimelineItem): boolean {
+  if (item.kind !== 'tool') return false;
+  const tool = (item.tool ?? '').toLowerCase();
+  if (tool !== 'toolsearch') return false;
+  const target = operationTarget(item).toLowerCase();
+  return /web|fetch|search|internet|url/.test(target);
+}
+
+/** Última operación del turno en pocas palabras naturales, sin exponer rutas crudas ni scripts. */
 export function liveLine(items: readonly TimelineItem[]): string {
   const item = items.findLast((i) => operationKind(i) !== null || (i.kind === 'text' && i.status === 'running' && !!i.text));
   if (!item) return tr('Pensando…');
   if (item.kind === 'text') return tr('Escribiendo…');
+  if (isWebToolPrep(item)) return tr('Consultando la web…');
   const target = operationTarget(item).split('\n')[0].trim();
-  const safeTarget = !target || RAW_PATH_RE.test(target) ? '' : target;
+  const safeTarget = !target || RAW_PATH_RE.test(target) || NOISY_TARGET_RE.test(target) ? '' : target;
   switch (operationKind(item)) {
     case 'command': return safeTarget ? tr('Ejecutando {target}', { target: safeTarget }) : tr('Trabajando…');
     case 'read': return safeTarget ? tr('Leyendo {target}', { target: safeTarget }) : tr('Leyendo archivos…');
-    case 'search': return safeTarget ? tr('Buscando {target}', { target: safeTarget }) : tr('Buscando archivos…');
+    case 'search': return safeTarget ? tr('Buscando {target}', { target: safeTarget }) : tr('Explorando archivos…');
     case 'edit': return safeTarget ? tr('Editando {target}', { target: safeTarget }) : tr('Editando archivos…');
     case 'web': return tr('Consultando la web…');
     case 'plan': return tr('Organizando ideas…');
     default: return safeTarget ? tr('Usando {target}', { target: safeTarget }) : tr('Trabajando…');
   }
+}
+
+export type HumanStepKind = 'web' | 'explore' | 'read' | 'edit' | 'command' | 'plan' | 'tool';
+
+export interface HumanStep {
+  key: string;
+  kind: HumanStepKind;
+  label: string;
+  count: number;
+  failed: boolean;
+  declined: boolean;
+  durationMs: number | null;
+}
+
+type StepBucket = 'web' | 'explore' | 'search' | 'read' | 'edit' | 'test' | 'build' | 'git' | 'command' | 'plan' | 'tool';
+
+interface RawStep {
+  id: string;
+  bucket: StepBucket;
+  kind: HumanStepKind;
+  files: string[];
+  internalPrep: boolean;
+  failed: boolean;
+  declined: boolean;
+  durationMs: number | null;
+}
+
+function classifyOperation(item: TimelineItem): RawStep | null {
+  const op = operationKind(item);
+  if (!op) return null;
+  const failed = item.status !== 'running' && (
+    item.status === 'failed' || (item.kind === 'command' && item.exitCode != null && item.exitCode !== 0)
+  );
+  const declined = item.status === 'declined';
+  const durationMs = typeof item.durationMs === 'number' && item.durationMs >= 0 ? item.durationMs : null;
+  const files = itemFiles(item);
+
+  if (isWebToolPrep(item)) {
+    return { id: item.id, bucket: 'web', kind: 'web', files: [], internalPrep: true, failed, declined, durationMs };
+  }
+  if (op === 'web') {
+    return { id: item.id, bucket: 'web', kind: 'web', files: [], internalPrep: false, failed, declined, durationMs };
+  }
+  if (op === 'read') {
+    return { id: item.id, bucket: 'read', kind: 'read', files, internalPrep: false, failed, declined, durationMs };
+  }
+  if (op === 'edit') {
+    return { id: item.id, bucket: 'edit', kind: 'edit', files, internalPrep: false, failed, declined, durationMs };
+  }
+  if (op === 'plan') {
+    return { id: item.id, bucket: 'plan', kind: 'plan', files: [], internalPrep: false, failed, declined, durationMs };
+  }
+  if (op === 'search') {
+    const tool = (item.tool ?? '').toLowerCase();
+    const isTextSearch = tool === 'grep' || tool === 'grep_search' || tool === 'search_file_content' || tool === 'codebase_search';
+    if (tool === 'toolsearch') {
+      return { id: item.id, bucket: 'tool', kind: 'tool', files: [], internalPrep: true, failed, declined, durationMs };
+    }
+    return { id: item.id, bucket: isTextSearch ? 'search' : 'explore', kind: 'explore', files, internalPrep: false, failed, declined, durationMs };
+  }
+  if (op === 'command') {
+    const cmd = itemCommandText(item).toLowerCase();
+    if (/\b(curl|invoke-webrequest|invoke-restmethod|wget|iwr)\b/.test(cmd)) {
+      return { id: item.id, bucket: 'web', kind: 'web', files: [], internalPrep: false, failed, declined, durationMs };
+    }
+    if (/\b(npm\s+test|pnpm\s+test|vitest|jest|pytest|cargo\s+test|playwright)\b/.test(cmd)) {
+      return { id: item.id, bucket: 'test', kind: 'command', files: [], internalPrep: false, failed, declined, durationMs };
+    }
+    if (/\b(npm\s+run\s+(?:build|typecheck|lint)|tsc\b|cargo\s+(?:build|check|clippy)|vite\s+build)\b/.test(cmd)) {
+      return { id: item.id, bucket: 'build', kind: 'command', files: [], internalPrep: false, failed, declined, durationMs };
+    }
+    if (/(?:^|[;&|]\s*)git\s+/.test(cmd)) {
+      return { id: item.id, bucket: 'git', kind: 'explore', files: [], internalPrep: false, failed, declined, durationMs };
+    }
+    if (/\b(select-string|rg|grep|findstr)\b/.test(cmd)) {
+      return { id: item.id, bucket: 'search', kind: 'explore', files, internalPrep: false, failed, declined, durationMs };
+    }
+    if (/\b(get-content|cat|type|head|tail)\b/.test(cmd) && !/\b(get-childitem|gci|dir|ls|foreach)\b/.test(cmd)) {
+      return { id: item.id, bucket: 'read', kind: 'read', files, internalPrep: false, failed, declined, durationMs };
+    }
+    if (/\b(get-childitem|gci|dir|ls|tree|find|fd|test-path|foreach(?:-object)?)\b|\$roots\b/.test(cmd)) {
+      return { id: item.id, bucket: 'explore', kind: 'explore', files, internalPrep: false, failed, declined, durationMs };
+    }
+    return { id: item.id, bucket: 'command', kind: 'command', files: [], internalPrep: false, failed, declined, durationMs };
+  }
+  return { id: item.id, bucket: 'tool', kind: 'tool', files: [], internalPrep: false, failed, declined, durationMs };
+}
+
+function formatGroupLabel(bucket: StepBucket, count: number, files: readonly string[]): string {
+  switch (bucket) {
+    case 'web':
+      return count <= 1
+        ? tr('Buscó información en internet')
+        : tr('Buscó información en internet ({n} consultas)', { n: count });
+    case 'read':
+      if (files.length === 1) return tr('Leyó {file}', { file: files[0] });
+      if (files.length === 2) return tr('Leyó {a} y {b}', { a: files[0], b: files[1] });
+      if (files.length > 2) return tr('Leyó {n} archivos', { n: files.length });
+      return count <= 1 ? tr('Leyó un archivo del proyecto') : tr('Leyó {n} archivos del proyecto', { n: count });
+    case 'edit':
+      if (files.length === 1) return tr('Editó {file}', { file: files[0] });
+      if (files.length === 2) return tr('Editó {a} y {b}', { a: files[0], b: files[1] });
+      if (files.length > 2) return tr('Editó {n} archivos', { n: files.length });
+      return count <= 1 ? tr('Editó un archivo') : tr('Editó {n} archivos', { n: count });
+    case 'explore':
+      if (files.length >= 2) return tr('Exploró {n} archivos del proyecto', { n: files.length });
+      if (files.length === 1) return tr('Exploró {file}', { file: files[0] });
+      return count <= 1 ? tr('Exploró archivos del proyecto') : tr('Exploró el proyecto ({n} pasos)', { n: count });
+    case 'search':
+      return count <= 1 ? tr('Buscó en los archivos del proyecto') : tr('Buscó en el proyecto ({n} consultas)', { n: count });
+    case 'test':
+      return count <= 1 ? tr('Ejecutó pruebas') : tr('Ejecutó pruebas ({n} veces)', { n: count });
+    case 'build':
+      return count <= 1 ? tr('Verificó la compilación del proyecto') : tr('Verificó el proyecto ({n} pasos)', { n: count });
+    case 'git':
+      return count <= 1 ? tr('Consultó el estado del repositorio') : tr('Consultó el repositorio ({n} veces)', { n: count });
+    case 'command':
+      return count <= 1 ? tr('Ejecutó una tarea en la terminal') : tr('Ejecutó {n} tareas en la terminal', { n: count });
+    case 'plan':
+      return tr('Organizó el plan de trabajo');
+    case 'tool':
+      return count <= 1 ? tr('Usó una herramienta auxiliar') : tr('Usó herramientas auxiliares ({n})', { n: count });
+  }
+}
+
+/**
+ * Traduce y agrupa las operaciones técnicas consecutivas de un turno en pasos 100 % humanos,
+ * sin comandos crudos, scripts de PowerShell, `select:WebSearch` ni patrones glob.
+ */
+export function humanizeSteps(operations: readonly TimelineItem[]): HumanStep[] {
+  const raw = operations.map(classifyOperation).filter((s): s is RawStep => s !== null);
+  const groups: Array<{
+    key: string;
+    bucket: StepBucket;
+    kind: HumanStepKind;
+    files: string[];
+    realCount: number;
+    totalCount: number;
+    failed: boolean;
+    declined: boolean;
+    durationMs: number | null;
+  }> = [];
+
+  for (const step of raw) {
+    const prev = groups.at(-1);
+    const compatible = prev
+      && prev.bucket === step.bucket
+      && prev.failed === step.failed
+      && prev.declined === step.declined;
+    if (compatible) {
+      prev.totalCount += 1;
+      if (!step.internalPrep) prev.realCount += 1;
+      for (const f of step.files) {
+        if (!prev.files.includes(f)) prev.files.push(f);
+      }
+      if (step.durationMs != null) {
+        prev.durationMs = (prev.durationMs ?? 0) + step.durationMs;
+      }
+      continue;
+    }
+    groups.push({
+      key: step.id,
+      bucket: step.bucket,
+      kind: step.kind,
+      files: [...step.files],
+      realCount: step.internalPrep ? 0 : 1,
+      totalCount: 1,
+      failed: step.failed,
+      declined: step.declined,
+      durationMs: step.durationMs,
+    });
+  }
+
+  return groups.map((g) => {
+    const count = Math.max(1, g.realCount || g.totalCount);
+    return {
+      key: g.key,
+      kind: g.kind,
+      label: formatGroupLabel(g.bucket, count, g.files),
+      count,
+      failed: g.failed,
+      declined: g.declined,
+      durationMs: g.durationMs,
+    };
+  });
 }
 
 /** Estado breve y humano para la cabecera flotante del hilo (nunca muestra rutas crudas). */
@@ -149,36 +376,33 @@ export function headerStatusLine(summary: BotSummary, live?: BotLive): string | 
       default: return tr('Trabajando…');
     }
   }
-  if (moment === 'paused') return tr('En pausa');
   if (summary.task) return taskLine(summary.task, summary.bot);
   return null;
 }
 
 /** Estado limpio de una palabra para la ficha derecha del bot. */
 export function inspectorStatus(summary: BotSummary, live?: BotLive): {
-  tone: 'online' | 'working' | 'waiting' | 'paused' | 'error';
+  tone: 'online' | 'working' | 'waiting' | 'error';
   label: string;
 } {
   const mood = botMood(summary, live);
   const moment = botMoment(summary, live);
   if (mood === 'error') return { tone: 'error', label: tr('Requiere atención') };
   if (moment === 'working') return { tone: 'working', label: tr('Trabajando') };
-  if (moment === 'paused') return { tone: 'paused', label: tr('En pausa') };
   if (moment === 'needs' || moment === 'waiting') return { tone: 'waiting', label: tr('Esperando') };
   return { tone: 'online', label: tr('Online') };
 }
 
 /** Por qué está parada una tarea y qué pasa después. */
-export function taskLine(task: BotTask, bot: { limits: BotLimits; state: string }): string {
+export function taskLine(task: BotTask, bot: { limits: BotLimits }): string {
   if (task.state === 'queued') return tr('En cola');
   if (task.state === 'running') return tr('Trabajando');
   if (task.state === 'done') return tr('Hecho');
   if (task.state === 'failed') return tr('No se pudo completar');
-  if (task.state === 'cancelled') return tr('Cerrada sin terminar');
-  if (task.state === 'review') return task.error ? tr('Se ha detenido por un error') : tr('Detenida');
+  if (task.state === 'cancelled') return task.startedAt ? tr('Detenida') : tr('Cerrada sin terminar');
+  if (task.state === 'review') return tr('Se ha detenido por un error');
   switch (task.waitReason) {
     case 'permission': return permissionLine(isRoomTask(task));
-    case 'question': return task.error ? tr('No puede seguir así') : tr('Espera tu respuesta');
     case 'fallback': return tr('Su modelo no está disponible');
     case 'quota': return task.resumeAt ? tr('Sin cuota. Sigue a las {time}', { time: fmtTime(task.resumeAt) }) : tr('Se ha quedado sin cuota');
     case 'limit': return tr('Ha llegado al límite de la tarea');
@@ -192,7 +416,6 @@ export function botLine(summary: BotSummary, live?: BotLive): string {
   const moment = botMoment(summary, live);
   if (live && moment === 'needs') return permissionLine(!!live.roomId);
   if (moment === 'working') return live ? liveLine(live.items) : tr('Empieza a trabajar');
-  if (moment === 'paused') return tr('En pausa');
   if (summary.task) return taskLine(summary.task, summary.bot);
   return summary.bot.role || (summary.last?.summary ?? tr('Libre'));
 }
@@ -204,17 +427,19 @@ export function teamSubtitle(summary: BotSummary, live?: BotLive): string {
   if (moment === 'working') {
     return live ? liveLine(live.items) : tr('Pensando…');
   }
-  if (moment === 'paused') {
-    return summary.queued > 0
-      ? `${tr('En pausa')} · ${queueCountLabel(summary.queued)}`
-      : tr('En pausa');
-  }
   if (summary.task) {
     return taskLine(summary.task, summary.bot);
   }
   if (summary.queued > 0) return queueCountLabel(summary.queued);
   if (summary.bot.role) return summary.bot.role;
   if (summary.last?.summary) return summary.last.summary;
+  if (summary.last) {
+    if (summary.last.state === 'failed' || summary.last.state === 'cancelled') {
+      return taskLine(summary.last, summary.bot);
+    }
+    const prompt = summary.last.prompt.replace(/\s+/g, ' ').trim();
+    return prompt || tr('Libre');
+  }
   return summary.bot.instructions.trim() ? tr('Libre') : tr('Nuevo · listo para charlar');
 }
 
@@ -350,7 +575,7 @@ export function findMentionQuery(text: string, cursor: number): { start: number;
 export function extractMentionedBots(text: string, bots: readonly Bot[]): { all: boolean; bots: Bot[] } {
   const folded = foldText(text);
   const all = /(^|[^a-z0-9_-])@(todos|all)(?=$|[^a-z0-9_-])/.test(folded);
-  if (all) return { all: true, bots: bots.filter((b) => b.state === 'active') };
+  if (all) return { all: true, bots: bots.slice() };
 
   const ordered = bots
     .map((bot) => ({ bot, name: foldText(bot.name.trim()) }))
@@ -408,7 +633,7 @@ export function replyRequestsContinue(content: string): boolean {
 export const turnsIn = (task: BotTask, runs: readonly BotRun[]): number =>
   Math.max(0, ...runs.filter((r) => r.taskId === task.id).map((r) => r.turn)) - task.grantTurn;
 
-/** Se puede pulsar «Continuar»: parada, sin turno vivo y sin nada que vaya a seguir por su cuenta enseguida. */
+/** Se puede pulsar «Reintentar» o «Continuar»: parada, sin turno vivo y sin nada que vaya a seguir por su cuenta enseguida. */
 export const canContinue = (task: BotTask, live?: BotLive): boolean =>
   !live && (task.state === 'review' || (task.state === 'waiting' && task.waitReason !== 'permission' && task.waitReason !== 'retry'));
 
@@ -452,6 +677,7 @@ export type ThreadEntry =
 /**
  * Hilo de mensajería: lo que escribió el usuario, lo que respondió el bot y, tras lo último de cada
  * tarea, su tarjeta. Los avisos internos que abren los turnos siguientes no los escribió nadie.
+ * De las tareas de sala solo sale la que está parada: es aquí donde se reintenta o se cierra.
  */
 export function threadEntries(thread: BotThread): ThreadEntry[] {
   const byMessage = new Map(thread.runs.flatMap((r) => (r.messageId ? [[r.messageId, r] as const] : [])));
@@ -465,7 +691,7 @@ export function threadEntries(thread: BotThread): ThreadEntry[] {
     if (run) end.set(run.taskId, out.length);
   });
   const cards = thread.tasks
-    .filter((task) => task.state !== 'queued' && !task.source?.startsWith('room:') && (end.has(task.id) || ['running', 'waiting', 'review'].includes(task.state)))
+    .filter((task) => task.state !== 'queued' && (!isRoomTask(task) || canContinue(task)) && (end.has(task.id) || ['running', 'waiting', 'review'].includes(task.state)))
     .map((task) => ({ at: end.get(task.id) ?? out.length, entry: { kind: 'task' as const, key: 'task:' + task.id, task, runs: thread.runs.filter((r) => r.taskId === task.id) } }))
     .sort((a, b) => b.at - a.at);
   for (const { at, entry } of cards) out.splice(at, 0, entry);

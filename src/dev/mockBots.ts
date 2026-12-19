@@ -1,17 +1,17 @@
 // Equipo simulado para revisar la sección Bots en un navegador. No es una prueba de los proveedores.
-// `?bots=vacio` empieza sin ninguno; `?bots=sala` deja a Uma pidiendo permiso en una sala y `?bots=sala-pregunta`, preguntando.
+// `?bots=vacio` empieza sin ninguno; `?bots=sala` deja a Uma pidiendo permiso en una sala .
 import { emitFixture } from '../lib/tauriTransport';
 
 type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 const now = Date.now();
 const W = 'C:\\Users\\Demo\\AppData\\Duovra\\bots';
-const LIMITS = { maxTurnsPerTask: 6, maxTurnsPerDay: 40, maxTaskMinutes: 30, quotaStopPercent: 85 };
-const CAPS = { files: true, git: true, commands: true, autoMemory: true, canDelegate: false, delegationMode: 'confirm' };
+const LIMITS = { maxTurnsPerTask: 0, maxTurnsPerDay: 0, maxTaskMinutes: 0, quotaStopPercent: 85 };
+const CAPS = { files: true, git: true, commands: true, autoMemory: true, canDelegate: true, delegationMode: 'confirm' };
 let seq = 0;
 const uid = (p: string) => `${p}-${++seq}`;
 
 const bot = (id: string, name: string, role: string, shape: string, color: string, detail: string, extra: Row = {}): Row => ({
-  id, conversationId: 'conv-' + id, name, role, instructions: '', avatar: { v: 1, shape, color, detail }, permissionLevel: 'workspace', state: 'active',
+  id, conversationId: 'conv-' + id, name, role, instructions: '', avatar: { v: 1, shape, color, detail }, permissionLevel: 'workspace',
   models: [{ agent: 'claude', model: 'haiku', effort: 'medium' }, { agent: 'codex', model: 'gpt-6-luna', effort: 'high' }], folders: [], limits: LIMITS, fallbackMode: 'ask', capabilities: { ...CAPS }, createdAt: now, ...extra,
 });
 const bots: Row[] = [
@@ -22,7 +22,7 @@ const bots: Row[] = [
   bot('nilo', 'Nilo', 'Documentación', 'arch', 'coral', 'antenna'),
   bot('tobi', 'Tobi', 'QA y pruebas', 'triangle', 'mustard', 'ears', { permissionLevel: 'autonomous', models: [{ agent: 'claude', model: 'haiku', effort: 'medium' }] }),
   bot('uma', 'Uma', 'Revisión de código', 'clover', 'plum', 'cheeks', { models: [{ agent: 'codex', model: 'gpt-6-luna', effort: 'high' }] }),
-  bot('otto', 'Otto', 'Resumen semanal', 'egg', 'jade', 'tuft', { state: 'paused' }),
+  bot('otto', 'Otto', 'Resumen semanal', 'egg', 'jade', 'tuft'),
   bot('sara', 'Sara', 'Arquitectura', 'wave', 'indigo', 'none'),
 ];
 const tasks: Row[] = [];
@@ -147,7 +147,7 @@ const memory = (botId: string, content: string, author: string, source: string[]
   lives.lia = { runId: 'run-lia', messageId: id, items: [read('package.json'), read('package-lock.json')], approvals: { ap1: { agent: 'claude', kind: 'command', tool: 'Bash', command: 'npm audit --omit=dev', cwd: W + '\\lia\\work', options: ['accept', 'acceptForSession', 'decline'] } } };
   task('lia', 'Prepara un resumen de una página para el equipo.', { state: 'queued', startedAt: null });
 
-  const c = task('nilo', 'Documenta los comandos del proyecto, uno por uno.', { state: 'waiting', waitReason: 'limit' });
+  const c = task('nilo', 'Documenta los comandos del proyecto, uno por uno.', { state: 'waiting', waitReason: 'fallback' });
   turn(c, 1, 'start', 'Empiezo por los comandos de desarrollo.' + block('continue', ''), [read('package.json')]);
   turn(c, 6, 'continue', 'Llevo 14 de 22 comandos. Me quedan los de publicación.' + block('continue', ''), [read('scripts/tauri.mjs'), edit('entregas/comandos.md'), cmd('npm run lint', 'error', 1)]);
 
@@ -159,7 +159,9 @@ const memory = (botId: string, content: string, author: string, source: string[]
   Object.assign(messages.at(-1)!, { status: 'running', items: [], content: '' });
   lives.uma = { runId: 'run-uma', messageId: messages.at(-1)!.id, items: [{ ...read('web/inicio.md'), status: 'running' }], approvals: {} };
 
-  task('otto', 'Recopila los hitos de la semana y deja un resumen.', { state: 'queued', startedAt: null });
+  // Una pregunta cierra el turno como cualquier respuesta: se contesta escribiendo.
+  const g = task('otto', 'Recopila los hitos de la semana y deja un resumen.', { waitReason: 'question', finishedAt: now - 3e5, summary: 'Falta saber el formato' });
+  turn(g, 1, 'start', 'Tengo los hitos de la semana. ¿Los quieres en una tabla o en una lista breve?' + block('blocked', 'Falta saber el formato'), [read('recibidos/hitos.md')]);
 
   const f = task('sara', 'Comprueba el contrato de eventos entre frontend y backend.', { state: 'review', error: 'No se pudo conectar con el proveedor tras dos intentos.' });
   turn(f, 1, 'start', '', []);
@@ -219,17 +221,13 @@ function play(t: Row, reason: string) {
   setTimeout(step, 600);
 }
 
-/** Uma trabaja en la sala, no en su hilo: el permiso o la pregunta se resuelven allí. */
-function roomScene(asks: boolean) {
-  if (lives.uma?.roomId) return;
-  Object.assign(active('uma')!, { state: 'waiting', waitReason: asks ? 'question' : 'permission', source: 'room:room-producto' });
+/** Uma trabaja en la sala, no en su hilo: el permiso se resuelve allí. */
+function roomScene() {
+  if (!lives.uma || lives.uma.roomId) return;
+  Object.assign(active('uma')!, { state: 'waiting', waitReason: 'permission', source: 'room:room-producto' });
   Object.assign(lives.uma, {
     roomId: 'room-producto',
-    approvals: asks ? {} : { 'ap-sala': { agent: 'codex', kind: 'command', command: 'npm run lint -- web/inicio.md', cwd: W + '\\uma\\work', options: ['accept', 'acceptForSession', 'decline'] } },
-    questions: !asks ? [] : [{
-      id: 'q-sala', conversationId: 'conv-uma-sala', messageId: lives.uma.messageId, runId: 'run-uma', agent: 'codex', itemId: null, version: 1, native: true, kind: 'question', status: 'pending', createdAt: now, resolvedAt: null, response: null,
-      payload: { source: 'native', questions: [{ id: 'p1', custom: true, secret: false, question: '¿Reviso también la versión en inglés?', header: 'Alcance', multiSelect: false, options: [{ label: 'Solo español', description: 'La web principal' }, { label: 'Ambas', description: 'Tarda algo más' }] }] },
-    }],
+    approvals: { 'ap-sala': { agent: 'codex', kind: 'command', command: 'npm run lint -- web/inicio.md', cwd: W + '\\uma\\work', options: ['accept', 'acceptForSession', 'decline'] } },
   });
   delegations.find((d) => d.id === 'del-demo-room')!.askedUser = true;
 }
@@ -245,7 +243,7 @@ export function resolveBotApproval(approvalId: string) {
 
 export function mockBots(cmd: string, a: Row, query: URLSearchParams): unknown {
   if (query.get('bots') === 'vacio' && bots.length === 6 && bots[0].id === 'lia') { bots.length = 0; tasks.length = 0; }
-  if (query.get('bots')?.startsWith('sala')) roomScene(query.get('bots') === 'sala-pregunta');
+  if (query.get('bots') === 'sala') roomScene();
   const b = bots.find((x) => x.id === a.botId);
   const t = b && active(b.id);
   switch (cmd) {
@@ -353,7 +351,6 @@ export function mockBots(cmd: string, a: Row, query: URLSearchParams): unknown {
         messages: roomMessages[a.roomId] ?? [],
         delegations: delegations.filter((d) => d.roomId === a.roomId),
         live: Object.fromEntries(Object.entries(lives).filter(([, l]) => l.roomId === a.roomId)),
-        interactions: Object.fromEntries(Object.entries(lives).filter(([, l]) => l.roomId === a.roomId).map(([id, l]) => [id, l.questions])),
       });
     }
     case 'bot_room_send': {
@@ -432,22 +429,28 @@ export function mockBots(cmd: string, a: Row, query: URLSearchParams): unknown {
     }
     case 'notify_bot_native': return true;
     case 'bot_send': {
-      const answer = t?.waitReason === 'question';
-      const next = answer ? t : task(b!.id, String(a.text), { state: 'queued', startedAt: null, attachments: a.attachments });
-      if (answer || (!t && b!.state === 'active')) play(next!, answer ? 'answer' : 'start'); else changed(b!.id);
+      if (t?.state === 'review') Object.assign(t, { state: 'cancelled', finishedAt: Date.now() });
+      const next = task(b!.id, String(a.text), { state: 'queued', startedAt: null, attachments: a.attachments });
+      if (active(b!.id)) changed(b!.id); else play(next, 'start');
       return null;
     }
     case 'bot_stop': case 'bots_stop_all':
-      for (const x of b ? [b] : bots.filter((y) => lives[y.id])) {
-        delete lives[x.id];
-        x.state = 'paused';
-        const current = active(x.id);
-        if (current) Object.assign(current, { state: 'review', waitReason: null });
+      for (const x of b ? [b] : bots) {
+        const queued = tasks.filter((y) => y.botId === x.id && y.state === 'queued');
+        if (!b) for (const y of queued) Object.assign(y, { state: 'cancelled', finishedAt: Date.now() });
+        const live = lives[x.id];
+        if (live) {
+          delete lives[x.id];
+          const message = messages.find((y) => y.id === live.messageId)!;
+          Object.assign(message, { status: 'cancelled', completedAt: Date.now() });
+          emitFixture('bot-event', { type: 'finished', runId: live.runId, conversationId: x.conversationId, status: 'cancelled', message });
+          Object.assign(active(x.id)!, { state: 'cancelled', waitReason: null, finishedAt: Date.now() });
+          if (b && queued[0]) play(queued[0], 'start');
+        }
         changed(x.id);
       }
       return null;
-    case 'bot_resume': case 'bot_task_continue': case 'bot_task_switch':
-      b!.state = 'active';
+    case 'bot_task_continue': case 'bot_task_switch':
       if (t) { t.grantTurn = runs.filter((r) => r.taskId === t.id).length; play(t, 'continue'); } else changed(b!.id);
       return null;
     case 'bot_task_close': { const x = tasks.find((y) => y.id === a.taskId)!; Object.assign(x, { state: 'cancelled', waitReason: null, finishedAt: Date.now() }); changed(x.botId); return null; }

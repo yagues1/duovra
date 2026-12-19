@@ -236,12 +236,12 @@ fn build_routine_prompt(routine: &BotRoutine, changed_files: &[String]) -> Strin
 /// Comprueba si el bot puede aceptar una ejecución programada según límite diario y cuota.
 fn can_run_within_budget(studio: &Studio, bot: &crate::db::bots::Bot) -> Result<Result<(), &'static str>> {
     let today = studio.db.bot_turns_today(&bot.id)?;
-    if today >= bot.limits.max_turns_per_day {
+    if bot.limits.day_spent(today) {
         return Ok(Err("skipped_day"));
     }
     if let Some(model) = bot.models.first() {
         if let Ok(Some(quota)) = supervisor::quota_of(studio, model) {
-            if quota.used_percent >= bot.limits.quota_stop_percent as f64 {
+            if bot.limits.quota_spent(&quota) {
                 return Ok(Err("skipped_quota"));
             }
         }
@@ -266,9 +266,6 @@ pub fn tick(studio: &Arc<Studio>, now: i64, local_offset_ms: i64) -> usize {
             break;
         }
         let Ok(bot) = studio.db.get_bot(&routine.bot_id) else { continue };
-        if bot.state != "active" {
-            continue;
-        }
         let source = format!("schedule:{}", routine.id);
         if studio.db.has_pending_bot_task_source(&bot.id, &source).unwrap_or(true) {
             continue;

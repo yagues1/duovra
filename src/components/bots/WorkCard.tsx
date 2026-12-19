@@ -3,15 +3,21 @@ import {
   Check,
   ChevronRight,
   FileCode2,
+  FilePenLine,
   FileSpreadsheet,
   FileText,
+  FolderSearch,
+  Globe,
+  ListChecks,
   Pencil,
   Play,
   Repeat,
   RotateCw,
   ShieldAlert,
   Sparkles,
+  Terminal,
   Undo2,
+  Wrench,
   X,
 } from 'lucide-react';
 import { useState } from 'react';
@@ -29,10 +35,12 @@ import {
   canContinue,
   changedFiles,
   humanError,
+  humanizeSteps,
   isPreviewableArtifact,
   liveLine,
   routineScheduleLabel,
   taskLine,
+  type HumanStepKind,
 } from '../../lib/bots/present';
 import type { Memory } from '../../lib/context';
 import { activityOperations, operationFailed } from '../../lib/turnActivity';
@@ -43,7 +51,6 @@ import type { ApprovalDecision, ApprovalInfo, TimelineItem } from '../../lib/typ
 import { useBots } from '../../state/bots';
 import { trBackend } from '../../i18n/backend';
 import { fmt, tr } from '../../i18n';
-import { QuestionCard } from '../chat/Interactions';
 import { DelegationCard } from './DelegationCard';
 
 /** Salida que se enseña de cada operación: basta para entenderla sin cargar el hilo. */
@@ -79,8 +86,21 @@ function artifactIcon(path: string) {
  * - Artefactos creados en `work/`: tarjetas compactas que abren el visor integrado.
  * - Actualizaciones de SOUL y MEMORIA: chips mínimos al pie (con «Ver SOUL» y «Deshacer»).
  * - Propuestas de rutina: tarjeta de confirmación en 1 clic (nunca activas solas).
- * - Permisos, preguntas, errores y pausas por límite: notas humanas claras y accionables.
+ * - Permisos, errores y esperas por cuota o respaldo: notas humanas claras y accionables.
+ * Las preguntas del bot son texto normal: no llevan tarjeta.
  */
+function stepIcon(kind: HumanStepKind) {
+  switch (kind) {
+    case 'web': return <Globe size={12} aria-hidden />;
+    case 'explore': return <FolderSearch size={12} aria-hidden />;
+    case 'read': return <FileText size={12} aria-hidden />;
+    case 'edit': return <FilePenLine size={12} aria-hidden />;
+    case 'command': return <Terminal size={12} aria-hidden />;
+    case 'plan': return <ListChecks size={12} aria-hidden />;
+    default: return <Wrench size={12} aria-hidden />;
+  }
+}
+
 export function WorkCard({
   task,
   runs,
@@ -105,19 +125,20 @@ export function WorkCard({
   const act = useBots((s) => s.act);
   const allBots = useBots((s) => s.bots);
   const [busy, setBusy] = useState(false);
+  const [showTech, setShowTech] = useState(false);
   const { bot } = summary;
   const mine = new Set(runs.map((r) => r.messageId).filter((id): id is string => !!id));
   const turn = live && mine.has(live.messageId) ? live : undefined;
   const taskMessages = thread.messages.filter((m) => mine.has(m.id));
   const items = taskMessages.flatMap((m) => (turn?.messageId === m.id ? turn.items : m.items ?? []));
   const { operations } = activityOperations(items);
+  const humanSteps = humanizeSteps(operations);
   const touched = changedFiles(items, summary.workDir);
   const learned = thread.memories.filter((m) => m.author === 'agent' && !m.archived && m.sourceMessages.some((id) => mine.has(id)));
   const soulUpdated = (thread.soulUpdates ?? []).some((u) => mine.has(u.messageId));
   const proposals = (thread.proposals ?? []).filter((p) => mine.has(p.messageId) && p.status === 'pending');
   const delegations = (thread.delegations ?? []).filter((d) => d.parentTaskId === task.id && d.fromBotId === bot.id && !d.roomId);
   const artifacts = (thread.artifacts ?? []).filter((a) => a.taskId === task.id);
-  const questions = thread.interactions.flatMap((i) => (i.kind === 'question' && mine.has(i.messageId) ? [i] : []));
   const denied = runs.reduce((n, r) => n + r.autoDenied, 0);
   const error = humanError(task);
   // Si el último mensaje del turno ya llegó como `done` y no hay `turn` en vivo, ocultamos `Pensando…` de inmediato.
@@ -131,7 +152,8 @@ export function WorkCard({
   const isRetryableError = task.state === 'review' && !!error;
   const finished = task.state === 'done' || task.state === 'cancelled' || task.state === 'failed';
   const offer = task.waitReason === 'fallback' && next;
-  const waitingNotice = !running && !approvals.length && !questions.length && !finished && task.waitReason !== 'question' && task.waitReason !== null;
+  const stopped = task.state === 'cancelled' && !error && runs.length > 0;
+  const waitingNotice = stopped || (!running && !approvals.length && !finished && task.waitReason !== null);
   const hasDetails = operations.length > 0 || touched.length > 0;
 
   const runAction = (action: () => Promise<void>) => {
@@ -142,7 +164,6 @@ export function WorkCard({
   if (
     !running
     && !approvals.length
-    && !questions.length
     && !error
     && !denied
     && !hasDetails
@@ -167,18 +188,6 @@ export function WorkCard({
       )}
 
       {approvals.map(([id, info]) => <Approval key={id} id={id} info={info} />)}
-
-      {questions.map((q) => (
-        <QuestionCard
-          key={q.id}
-          question={q}
-          onAnswer={(answers) => act(async () => {
-            try { await api.answerQuestion(q.id, answers); }
-            catch (e) { void useBots.getState().loadThread(); throw e; }
-          })}
-          onDismiss={() => act(() => api.dismissQuestion(q.id))}
-        />
-      ))}
 
       {artifacts.length > 0 && (
         <div className="work-artifacts" aria-label={tr('Archivos generados')}>
@@ -229,7 +238,7 @@ export function WorkCard({
           {hasDetails && (
             <details className="work-steps">
               <summary className="work-steps-pill">
-                <span>{stepsLabel(operations.length, touched.length)}</span>
+                <span>{stepsLabel(humanSteps.length, touched.length)}</span>
                 <ChevronRight size={12} aria-hidden />
               </summary>
               <div className="work-steps-body">
@@ -262,8 +271,35 @@ export function WorkCard({
                     )}
                   </div>
                 )}
+                {humanSteps.length > 0 && (
+                  <ul className="work-human-steps">
+                    {humanSteps.map((step) => (
+                      <li key={step.key} className="work-human-step">
+                        <span className="work-human-ico">{stepIcon(step.kind)}</span>
+                        <span className="work-human-label">{step.label}</span>
+                        {step.declined
+                          ? <em className="work-human-flag">{tr('Rechazado')}</em>
+                          : step.failed
+                            ? <em className="work-human-flag" data-error>{tr('Falló')}</em>
+                            : null}
+                      </li>
+                    ))}
+                  </ul>
+                )}
                 {operations.length > 0 && (
-                  <ul className="work-ops">{operations.map((item) => <Operation key={item.id} item={item} />)}</ul>
+                  <div className="work-tech-foot">
+                    <button
+                      type="button"
+                      className="btn-link work-tech-toggle"
+                      aria-expanded={showTech}
+                      onClick={() => setShowTech((v) => !v)}
+                    >
+                      {showTech ? tr('Ocultar detalle técnico') : tr('Ver detalle técnico')}
+                    </button>
+                    {showTech && (
+                      <ul className="work-ops">{operations.map((item) => <Operation key={item.id} item={item} />)}</ul>
+                    )}
+                  </div>
                 )}
               </div>
             </details>

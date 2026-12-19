@@ -195,11 +195,7 @@ pub async fn execute(studio: Arc<Studio>, job: RunJob) -> Result<()> {
     }
     // Ajustes de esta sesión (`--settings`): no modifican ~/.claude/settings.json.
     let session_settings = session_settings(studio.setting_bool("claude.thinkingSummaries", true), run.speed.as_deref().map(|speed| speed != "default"));
-    let session_settings = read_only_settings(
-        session_settings,
-        run.bot.as_ref().map_or(&[], |b| &b.read_dirs),
-        run.bot.as_ref().is_some_and(|b| b.deny_commands),
-    );
+    let session_settings = bot_session_settings(session_settings, run.bot.as_ref());
     if let Some(settings) = &session_settings {
         cmd.args(["--settings", settings]);
     }
@@ -476,17 +472,31 @@ fn session_settings(thinking_summaries: bool, fast: Option<bool>) -> Option<Stri
     (!settings.is_empty()).then(|| Value::Object(settings).to_string())
 }
 
-/// Añade la regla que impide editar en las carpetas de solo lectura de un bot y bloquea comandos si la
-/// capacidad está desactivada. Sin carpetas ni restricciones extra, los ajustes quedan idénticos.
-fn read_only_settings(settings: Option<String>, dirs: &[String], deny_commands: bool) -> Option<String> {
-    if dirs.is_empty() && !deny_commands { return settings; }
+/// Ajustes específicos de un turno de bot (`--settings`). En el Chat (`bot == None`) no altera nada.
+/// Incluye siempre la guarda mínima contra acciones catastróficas y rutas críticas, respeta las
+/// carpetas de solo lectura o la desactivación explícita de comandos, y en «Su espacio» permite de
+/// entrada herramientas de lectura/búsqueda/web para trabajar con fluidez.
+fn bot_session_settings(settings: Option<String>, bot: Option<&crate::bots::Launch>) -> Option<String> {
+    let Some(bot) = bot else { return settings; };
     let mut value: Value = settings.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_else(|| json!({}));
-    let mut deny: Vec<String> = dirs.iter().map(|d| crate::bots::policy::deny_edit_rule(d)).collect();
-    if deny_commands {
+    let mut deny = crate::bots::policy::claude_catastrophic_deny_rules(&bot.protected_paths);
+    for dir in &bot.read_dirs {
+        deny.push(crate::bots::policy::deny_edit_rule(dir));
+    }
+    if bot.deny_commands {
         deny.push("Bash".into());
         deny.push("PowerShell".into());
     }
-    value["permissions"] = json!({ "deny": deny });
+    let mut perms = serde_json::Map::new();
+    if bot.permission_level == crate::bots::policy::WORKSPACE {
+        perms.insert("allow".into(), json!(crate::bots::policy::WORKSPACE_ALLOW_TOOLS));
+    }
+    if !deny.is_empty() {
+        perms.insert("deny".into(), json!(deny));
+    }
+    if !perms.is_empty() {
+        value["permissions"] = Value::Object(perms);
+    }
     Some(value.to_string())
 }
 
@@ -1102,21 +1112,34 @@ impl StreamParser {
         let tool = req["tool_name"].as_str().unwrap_or("Herramienta");
         let input = req["input"].clone();
         let tool_use_id = req["tool_use_id"].as_str().map(str::to_string);
-        // Bot en «Autónomo»: nadie va a responder. Se rechaza al momento, explicando al agente qué hacer.
-        if let Some(message) = studio.bots.deny(run, tool) {
-            let id = tool_use_id.unwrap_or_else(|| request_id.clone());
-            let shown = {
-                let mut state = run.state.lock();
-                state.declined_claude_tools.insert(id.clone());
-                state.get(&id).is_some()
-            };
-            if shown { studio.item(run, json!({ "id": id, "status": "declined" })); }
-            let _ = tx.send(json!({
-                "type": "control_response",
-                "response": { "subtype": "success", "request_id": request_id, "response": { "behavior": "deny", "message": message } }
-            }).to_string());
-            studio.item(run, json!({ "id": format!("auto-deny-{id}"), "kind": "notice", "status": "completed", "text": studio.bots.deny_notice(run, tool) }));
-            return;
+        // Política de bots: guarda mínima catastrófica, autonomía real en «Autónomo» y fluidez en «Su espacio».
+        match studio.bots.decide_claude_tool(run, tool, &input) {
+            crate::bots::ToolDecision::Allow => {
+                let allow = json!({ "behavior": "allow", "updatedInput": input });
+                let _ = tx.send(json!({
+                    "type": "control_response",
+                    "response": { "subtype": "success", "request_id": request_id, "response": allow }
+                }).to_string());
+                return;
+            }
+            crate::bots::ToolDecision::Deny { message, notice } => {
+                let id = tool_use_id.unwrap_or_else(|| request_id.clone());
+                let shown = {
+                    let mut state = run.state.lock();
+                    state.declined_claude_tools.insert(id.clone());
+                    state.get(&id).is_some()
+                };
+                if shown { studio.item(run, json!({ "id": id, "status": "declined" })); }
+                let _ = tx.send(json!({
+                    "type": "control_response",
+                    "response": { "subtype": "success", "request_id": request_id, "response": { "behavior": "deny", "message": message } }
+                }).to_string());
+                if let Some(notice) = notice {
+                    studio.item(run, json!({ "id": format!("auto-deny-{id}"), "kind": "notice", "status": "completed", "text": notice }));
+                }
+                return;
+            }
+            crate::bots::ToolDecision::Ask => {}
         }
         // Planes y preguntas (fase 4): tarjetas propias, no una aprobación de herramienta.
         // Claude Code 2.1.325 no repite `plan` en `can_use_tool` (llega `input: {}`): el plan está en el bloque

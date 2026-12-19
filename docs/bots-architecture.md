@@ -1,6 +1,6 @@
 # Bots · Arquitectura
 
-Estado: **Bloque 1, Bloque 2 y Bloque 3 implementados en `feat/bots`** (diseño e implementación 100 % propios bajo licencia MIT, cero código de OpenBot y cero regresiones en el Chat). Opción A activa para «Autónomo» en Claude Code (§6).
+Estado: **Bloque 1, Bloque 2 y Bloque 3 implementados en `feat/bots`** (diseño e implementación 100 % propios bajo licencia MIT, cero código de OpenBot y cero regresiones en el Chat). Modelo de autonomía real con guarda mínima de seguridad activo (§6).
 
 Un **bot** es un compañero persistente con nombre, encargo, memoria, carpeta y límites propios. El Chat sirve para dirigir un agente turno a turno; a un bot se le encarga un resultado y se le deja trabajar.
 
@@ -13,7 +13,7 @@ Fuentes: README, SECURITY, `docs/messaging.md` y `docs/architecture/agents.md` d
 | Patrón de OpenBot | Decisión | En Duovra |
 |---|---|---|
 | Carpeta persistente por bot | **Adoptar** | `bots/<id>/`, siempre como directorio de trabajo |
-| Acceso total sin aprobaciones por defecto (`danger-full-access` + `never`) | **Descartar** | Nivel predeterminado «Su espacio». Los bots no pueden elegir `danger-full-access` ni `bypassPermissions` |
+| Acceso total sin aprobaciones por defecto (`danger-full-access` + `never`) | **Adaptar** | Nivel predeterminado «Su espacio» (fluido y contenido). El nivel «Autónomo» sí da independencia real (`bypassPermissions` / `danger-full-access`) con guarda mínima contra comandos catastróficos y rutas críticas |
 | Un bot solo puede restringir su acceso; ampliarlo corresponde al usuario | **Adoptar** | Los permisos solo se cambian desde la interfaz, nunca desde una respuesta |
 | Carpeta `Shared` abierta a todos y sin bloqueos | **Descartar** | Bloque 3: entregas explícitas copiadas, con manifiesto y SHA-256 |
 | Memoria que se actualiza sola y lo muestra en el chat | **Adoptar** | Tarjeta «Ha aprendido…» con Deshacer, sobre la memoria que ya existe |
@@ -70,13 +70,13 @@ CREATE TABLE IF NOT EXISTS bots (
   avatar TEXT NOT NULL,                       -- {"v":1,"shape":"arch","color":"jade","detail":"antenna"}
   permission_level TEXT NOT NULL DEFAULT 'workspace'
     CHECK(permission_level IN ('ask','workspace','autonomous')),
-  state TEXT NOT NULL DEFAULT 'active' CHECK(state IN ('active','paused','archived')),
+  state TEXT NOT NULL DEFAULT 'active' CHECK(state IN ('active','paused','archived')), -- sin uso: siempre 'active'
   pause_reason TEXT CHECK(pause_reason IN ('user','limit','quota','auth','error','restart')),
   resume_at INTEGER,                          -- renovación conocida de la cuota
-  max_turns_per_task INTEGER NOT NULL DEFAULT 6  CHECK(max_turns_per_task BETWEEN 1 AND 30),
-  max_turns_per_day  INTEGER NOT NULL DEFAULT 40 CHECK(max_turns_per_day BETWEEN 1 AND 500),
-  max_task_minutes   INTEGER NOT NULL DEFAULT 30 CHECK(max_task_minutes BETWEEN 1 AND 240),
-  quota_stop_percent INTEGER NOT NULL DEFAULT 85 CHECK(quota_stop_percent BETWEEN 10 AND 100),
+  max_turns_per_task INTEGER NOT NULL DEFAULT 0 CHECK(max_turns_per_task BETWEEN 0 AND 30),   -- 0: sin límite
+  max_turns_per_day  INTEGER NOT NULL DEFAULT 0 CHECK(max_turns_per_day BETWEEN 0 AND 500),
+  max_task_minutes   INTEGER NOT NULL DEFAULT 0 CHECK(max_task_minutes BETWEEN 0 AND 240),
+  quota_stop_percent INTEGER NOT NULL DEFAULT 85 CHECK(quota_stop_percent = 0 OR quota_stop_percent BETWEEN 10 AND 100),
   fallback_mode TEXT NOT NULL DEFAULT 'ask' CHECK(fallback_mode IN ('off','ask','auto')),
   context_from_seq INTEGER NOT NULL DEFAULT 0, -- «Empezar de cero»: corte del historial reenviado
   position INTEGER NOT NULL DEFAULT 0,
@@ -159,7 +159,7 @@ CREATE TABLE IF NOT EXISTS bot_profile_deliveries (
 
 **No hay tabla de memoria nueva.** Cada bot tiene una única conversación permanente, así que sirve `memories`, con sus revisiones, entregas por sesión y retirada de recuerdos borrados. «Empezar de cero» descarta las sesiones nativas y mueve `context_from_seq`: se conservan el historial visible y la memoria.
 
-**Estado en vivo.** Se deriva, no se guarda: *Trabajando*, *Te necesita*, *En cola*, *En pausa*, *Error* o *Libre*, a partir de la tarea activa, la ejecución y `bots.state`.
+**Estado en vivo.** Se deriva, no se guarda: *Trabajando*, *Te necesita*, *En cola*, *Error* o *Libre*, a partir de la tarea activa y la ejecución. Un bot no se pausa: se detiene lo que está haciendo.
 
 ### 4.2 Carpeta de cada bot
 
@@ -187,7 +187,7 @@ El bot termina cada respuesta con un bloque que Duovra valida y oculta:
 ```
 ````
 
-- `status`: `done`, `continue` (necesita otro turno) o `blocked` (pregunta al usuario). Sin bloque, o con uno inválido, la tarea termina como `done` y no continúa sola.
+- `status`: `done`, `continue` (necesita otro turno) o `blocked` (pregunta al usuario). Preguntar cierra el turno como cualquier respuesta y lo que escriba el usuario es otro mensaje del hilo. Sin bloque, o con uno inválido, la tarea termina como `done` y no continúa sola.
 - Límites propuestos: 5 recuerdos por turno, 300 caracteres cada uno y 80 activos por bot. Si `redact_secrets` alteraría un recuerdo, se descarta.
 - Lo leído en webs o archivos puede intentar colar recuerdos. Por eso cada alta se muestra con Deshacer, se entrega como dato y nunca cambia permisos, modelos ni límites.
 
@@ -254,17 +254,17 @@ La v1 solo ofrece **Claude Code y Codex**. El esquema admite `google`, pero ni e
 - Codex puede leer todo el disco en cualquier nivel, y `workspace-write` permite escribir también en la carpeta temporal.
 - Es una ejecución por caso y el modelo obedecía un guion. Demuestra lo que cada modo **permite**, no con qué frecuencia lo haría un bot.
 
-### 6.2 Niveles
+### 6.2 Niveles (autonomía relajada con red mínima de seguridad)
 
 | Nivel | Claude Code | Codex |
 |---|---|---|
-| **Preguntar** | `manual` | `workspace-write` + `untrusted` |
-| **Su espacio** (predeterminado) | `acceptEdits` | `workspace-write` + `on-request` |
-| **Autónomo** | `acceptEdits` + rechazo automático (Opción A) | `workspace-write` + `never` |
+| **Preguntar** (`ask`) | `manual` | `workspace-write` + `untrusted` |
+| **Su espacio** (`workspace`, predeterminado) | `acceptEdits` + `permissions.allow` de lectura/búsqueda/web y auto-aprobación de comandos seguros habituales | `workspace-write` (`networkAccess: true`) + `on-request` + auto-aprobación de comandos seguros habituales |
+| **Autónomo** (`autonomous`) | `bypassPermissions` + guarda mínima catastrófica | `danger-full-access` + `never` + guarda mínima catastrófica |
 
-Cambio respecto a la propuesta: «Preguntar» en Codex pasa de `read-only` + `on-request`, que no pregunta, a `untrusted`.
-
-**«Autónomo» en Claude Code (Opción A aprobada):** `acceptEdits`, y Duovra rechaza al momento lo que la CLI preguntaría devolviendo una explicación clara de que la ejecución de comandos está deshabilitada en este nivel (para evitar reintentos en bucle). Si choca dos turnos seguidos con rechazos automáticos, la tarea pasa a `waiting` (`question`) para que el usuario indique cómo seguir.
+- **Autonomía real en «Autónomo»:** tanto Claude Code como Codex operan con libertad real para resolver tareas de punta a punta (leer/editar archivos en `work/` o en proyectos indicados por el usuario, crear y ejecutar scripts, buscar en web y entregar archivos terminados), sin restricciones artificiales ni bloqueos por comandos cotidianos.
+- **Guarda mínima catastrófica (siempre activa en todos los niveles):** Duovra bloquea únicamente acciones catastróficas (borrado masivo de raíz/unidad/sistema/home, formateo o borrado de discos con `format`/`diskpart`/`mkfs`/`dd`, borrado de registro crítico) y el acceso a rutas críticas (`~/.ssh`, credenciales del sistema y la base de datos interna `studio.sqlite3` / `backups` de Duovra), reforzado con `permissions.deny` en `--settings` de Claude Code y con `decide_claude_tool` / `decide_codex_request` en el supervisor. El detector anti-bucle (`limits::looping`, 3 turnos seguidos repitiendo el mismo fallo) sigue protegiendo frente a atascos.
+- **«Su espacio» cómodo y fluido:** permite leer, investigar en web, trabajar en `work/` y carpetas añadidas, y ejecutar comandos seguros habituales (`git status/diff/log`, `npm test`, `cargo test/check/build`, `rg`, `ls`, `curl` GET, etc.) sin interrumpir al usuario; pregunta solo al escribir fuera de sus carpetas o lanzar comandos de riesgo real (`git push`, `npm publish`, borrados, scripts arbitrarios).
 
 ### 6.3 Línea de aislamiento del selector
 
@@ -272,9 +272,9 @@ Una línea bajo los tres niveles, según el proveedor del modelo principal. Si u
 
 | Nivel | Claude Code | Codex |
 |---|---|---|
-| Preguntar | Pide permiso para escribir, ejecutar o salir de sus carpetas. Sin sandbox del sistema. | Pide permiso antes de casi todos los comandos. El sandbox bloquea escribir fuera de sus carpetas, pero puede leer el resto del equipo. |
-| Su espacio | Edita en sus carpetas y pregunta por lo demás. Sin sandbox del sistema. | Ejecuta y edita en sus carpetas, y pregunta para salir. El sandbox bloquea escribir fuera, pero puede leer el resto del equipo. |
-| Autónomo | Edita solo en sus carpetas y no ejecuta programas. Para ejecutar comandos, usa «Su espacio» o un bot con Codex. | Trabaja sin preguntar. El sandbox bloquea escribir fuera de sus carpetas, pero puede leer el resto del equipo. |
+| Preguntar | Pide permiso para escribir, ejecutar o salir de sus carpetas. | Pide permiso antes de casi todos los comandos. El sandbox bloquea escribir fuera de sus carpetas. |
+| Su espacio | Lee, investiga en web, edita en sus carpetas y ejecuta comandos seguros sin interrumpirte; pregunta al escribir fuera o lanzar comandos de riesgo. | Trabaja con fluidez en sus carpetas con acceso web y comandos seguros; el sandbox contiene la escritura dentro de sus carpetas. |
+| Autónomo | Trabaja con autonomía real: lee, edita, busca en web y ejecuta comandos sin preguntar. Solo bloquea acciones catastróficas y credenciales críticas. | Trabaja con autonomía real y sin sandbox restrictivo: ejecuta scripts, edita proyectos y consulta recursos sin preguntar. Solo bloquea acciones catastróficas. |
 
 ### 6.4 Reglas
 
@@ -286,13 +286,15 @@ Una línea bajo los tres niveles, según el proveedor del modelo principal. Si u
 
 **Supervisor.** Un despachador dentro del proceso, activado por eventos y sin sondeo. Un turno por bot y **2 bots a la vez** en total (ajustable de 1 a 4). Los turnos del Chat no cuentan ni esperan.
 
-**Antes de cada turno** comprueba, en orden: bot activo, turnos de la tarea, turnos del día, minutos y cuota del proveedor. Si algo falla, pausa con el motivo y el botón que lo resuelve.
+**Sin límite de turnos.** `max_turns_per_task`, `max_turns_per_day` y `max_task_minutes` valen `0` (sin límite) por defecto y no aparecen en la interfaz; el supervisor los respeta si tienen otro valor. Las bases anteriores se actualizan al abrir (`db::bots::lift_turn_limits`), con todos los bots a `0`. El corte de cuota (`quota_stop_percent`, 85 % por defecto, `0` apagado) se cambia en «Ajustes avanzados».
 
-**Continuar.** Al agotar turnos o minutos, la tarea queda en `waiting` con `wait_reason='limit'` y su tarjeta ofrece «Continuar» en un clic, que concede **otro tramo igual** (6 turnos y 30 minutos por defecto). Cada tramo se guarda en `bot_tasks` (`grants`, `grant_started_at`, `grant_turn`), así que sobrevive a un reinicio y no altera los límites del bot. El límite diario y la cuota siguen mandando. Los límites se cambian en el inspector y valen desde el turno siguiente.
+**Detector de bucles (`limits::looping`).** Si tres turnos seguidos de la misma tarea tropiezan con la misma acción fallida o rechazada y el mismo resultado, o dan la misma respuesta sin hacer nada, la tarea se detiene con un error y «Reintentar». Las duraciones y las horas no cuentan, y un resultado distinto (de tres pruebas rotas a dos) es avanzar.
+
+**Continuar.** Si un bot tiene límites y los agota, la tarea queda en `waiting` con `wait_reason='limit'` y su tarjeta ofrece «Continuar» en un clic, que concede **otro tramo igual**. Cada tramo se guarda en `bot_tasks` (`grants`, `grant_started_at`, `grant_turn`), así que sobrevive a un reinicio y no altera los límites del bot. El límite diario y la cuota siguen mandando.
 
 Los minutos cuentan tiempo de trabajo, no la espera de un permiso. Si se agotan a mitad de un turno, el turno termina y la tarea se pausa después, para no dejar archivos a medias. Si la CLI no informa de cuota, lo dice y aplica solo los límites propios.
 
-**Detener.** «Detener» cancela el turno con el mecanismo actual y pausa el bot. «Detener todos» siempre está en la columna de equipo. Al reabrir Duovra no se reanuda nada solo: la tarea a medias queda en `review`.
+**Detener.** «Detener» cancela la tarea en curso (`cancelled`) y el bot sigue disponible: si tenía algo en cola, empieza después. Solo aparece con un turno activo. «Detener todos» solo aparece si alguno trabaja, y vacía también las colas. Escribir a un bot cuya tarea acabó en error la cierra y empieza con el mensaje nuevo. Al reabrir Duovra no se reanuda nada solo: la tarea a medias queda en `review`.
 
 **Respaldo:**
 
@@ -329,10 +331,10 @@ El creador muestra la mascota en grande, tres filas de muestras y «Sorpréndeme
 │ o  │ TE NECESITAN     ├──────────────────────────────────┤ Memoria      12  │
 │ c  │ (▢) Nilo         │            Compara estas 3 libs ▐│ Tareas        2  │
 │ k  │   Pide permiso   │                                  │ Archivos         │
-│    │ TRABAJANDO       │ (◠) Me pongo. Empiezo por las    │ Límites          │
+│    │ TRABAJANDO       │ (◠) Me pongo. Empiezo por las    │                  │
 │    │ (◠) Lía          │     licencias.                   │                  │
-│    │   Lee 4 archivos │  ┌ Trabajando · turno 2 de 6 ──┐ │ Hoy              │
-│    │ LIBRES           │  │ Lee docs/licencias.md     ▾ │ │ 9 de 40 turnos   │
+│    │   Lee 4 archivos │  ┌ Trabajando ─────────────────┐ │ Hoy              │
+│    │ LIBRES           │  │ Lee docs/licencias.md     ▾ │ │ Otras 2 tareas   │
 │    │ (△) Tobi         │  └─────────────────────────────┘ │ Claude 62 %      │
 │    │   Ayer           │  ┌ Ha aprendido ───────────────┐ │                  │
 │    │                  │  │ Prefieres MIT     Deshacer  │ │ Modelo           │
@@ -353,7 +355,7 @@ El creador muestra la mascota en grande, tres filas de muestras y «Sorpréndeme
 - Permisos, preguntas y errores nunca quedan plegados.
 - Inspector plegable: cajón por debajo de 1180 px. Por debajo de 860 px, equipo y conversación se alternan.
 - El hilo carga los últimos 50 mensajes y el resto bajo demanda.
-- **Creador:** una hoja en un paso, con nombre, mascota, «¿De qué se encarga?» y modelo. Permisos, carpetas, límites y respaldos van plegados con valores predeterminados.
+- **Creador:** una hoja en un paso, con nombre, mascota, «¿De qué se encarga?» y modelo. Permisos, carpetas, corte de cuota y respaldos van plegados con valores predeterminados.
 - Todos los textos en español e inglés, navegación por teclado y lectores de pantalla desde el inicio.
 
 ## 10. Orden del Bloque 1
@@ -403,7 +405,7 @@ Tablas añadidas en `src-tauri/src/db/bots.rs` con `CREATE TABLE IF NOT EXISTS` 
 - Cuatro interruptores explícitos en `BotCreator.tsx` y en la pestaña *Seguridad y permisos* de `BotInspector.tsx`:
   1. *Trabajar con archivos de sus carpetas* (`files`): si se desactiva, el perfil restringe el uso de archivos y no se inyectan carpetas adicionales.
   2. *Consultar estado y diffs de Git* (`git`): si se desactiva, el perfil prohíbe inspeccionar estado/diffs de Git.
-  3. *Ejecutar comandos* (`commands`): si se desactiva, el perfil lo prohíbe y en Claude Code se añade `Bash`/`PowerShell` a `permissions.deny` + rechazo inmediato en `State::deny`. La interfaz avisa automáticamente si el nivel «Autónomo» en Claude Code (Opción A) o el sandbox de Codex ya restringen su alcance.
+  3. *Ejecutar comandos* (`commands`): activa por defecto. Si se desactiva, el perfil lo prohíbe y en Claude Code se añade `Bash`/`PowerShell` a `permissions.deny` + rechazo inmediato en `decide_claude_tool` (y en `decide_codex_request` para Codex). En «Autónomo» permite ejecutar comandos y scripts libremente, manteniendo solo la guarda catastrófica.
   4. *Actualizar su memoria y SOUL automáticamente* (`auto_memory`): si se desactiva, `supervisor::settle_turn` ignora `remember`, `forget` y `soul`.
 
 ### 11.5 Notificaciones nativas de escritorio
@@ -421,7 +423,7 @@ Coordinada **exclusivamente en proceso dentro del supervisor Rust y SQLite de Du
 
 Nuevas tablas creadas con `CREATE TABLE IF NOT EXISTS` en `src-tauri/src/db/bots.rs`:
 
-- `bot_delegation_settings`: 5.ª capacidad por bot (`can_delegate`, desactivada por defecto / opt-in) y modo de delegación (`delegation_mode`: `'confirm'` por defecto para pedir confirmación en 1 clic, o `'auto'` para delegación directa).
+- `bot_delegation_settings`: 5.ª capacidad por bot (`can_delegate`, activa por defecto al crear un bot nuevo) y modo de delegación (`delegation_mode`: `'confirm'` por defecto para pedir confirmación en 1 clic, o `'auto'` para delegación directa, ambos visibles en la ficha del bot).
 - `bot_delegations`: registro completo de cada delegación (`from_bot_id`, `to_bot_id`, `parent_task_id`, `child_task_id`, `room_id` opcional, `depth`, `brief`, `attachments_json`, `copied_files_json`, `return_to_me`, `origin_chain_json`, `status`, `result_summary`, `result_artifacts_json`, marcas de tiempo).
 - `bot_rooms`, `bot_room_members` (2–5 bots por sala), `bot_room_messages` (`sender_kind`: `'user' | 'bot' | 'system'`) y `bot_room_conversations` (una conversación oculta bajo `bot.project_id` por par `(room_id, bot_id)` para aislar totalmente el historial de sala del chat privado 1-a-1).
 - Todas las conversaciones de sala cuelgan del `project_id` oculto de cada bot y quedan excluidas en `hidden_bot_ids`, `chat_listing`, `search_conversations`, `stats_overview`, `insights_usage`, `insights_timeline`, `pending_interactions` y `queue_overview` (**cero fugas al Chat**).
@@ -432,7 +434,7 @@ Nuevas tablas creadas con `CREATE TABLE IF NOT EXISTS` en `src-tauri/src/db/bots
 - **Protocolo `duovra-bot`:** campo opcional `delegate`: `{ target_bot, brief, files?: string[], return_to_me?: boolean }`, validado y saneado contra secretos en `protocol::accept_delegation`. Delegar cierra el turno aunque el modelo marque `continue` o `blocked`: el resultado vuelve como un encargo nuevo. Si las guardas la rechazan o el bot está preguntando al usuario, el `status` conserva su significado.
 - **Guardas estrictas en Rust (`supervisor.rs`):**
   - Profundidad máxima `depth <= 2` y bloqueo transitivo de ciclos (`A → B → A`, auto-delegación o rebotes vía `return_to_me`) mediante `origin_chain`.
-  - Respeta pausa global (`bots.globalPaused`), estado del bot receptor, límite diario de turnos, concurrencia máxima (`maxConcurrent`), corte del 85 % de cuota y las capacidades/permisos reales del bot receptor (incluida Opción A en Claude Code y sandbox en Codex).
+  - Respeta pausa global (`bots.globalPaused`), límite diario de turnos si lo tiene, concurrencia máxima (`maxConcurrent`), corte del 85 % de cuota y las capacidades/permisos reales del bot receptor (incluyendo la guarda mínima catastrófica).
   - **Paso seguro de archivos (`home::handoff_files`):** cada archivo en `files` se verifica con `home::verify_work` y `symlink_metadata` tramo a tramo (sin symlinks, sin path traversal, tope 10 MB y máximo 10 archivos) y se copia a `bots/<to>/work/recibidos/de-<from_slug>/`. Nunca existe una carpeta compartida global.
   - Al finalizar `child_task`, emite `delegation_started` / `delegation_finished` por `bot-event` y, si `return_to_me` es true, entrega el resumen y artefactos devueltos al bot origen (en chat 1-a-1) o en la propia sala.
 
@@ -441,19 +443,20 @@ Nuevas tablas creadas con `CREATE TABLE IF NOT EXISTS` en `src-tauri/src/db/bots
 - CRUD completo (`bot_room_create`, `bot_room_update`, `bot_room_delete`, `bot_rooms_list`, `bot_room_thread`, `bot_room_send`).
 - **Enrutado sin quema de cuota (`rooms::resolve_targets`):**
   - `@NombreBot` (uno o varios, sin distinguir mayúsculas ni tildes): encola en orden secuencial solo los bots mencionados.
-  - `@todos`: encola los miembros activos de la sala en secuencia ordenada (cada bot ve la respuesta del anterior).
+  - `@todos`: encola a los miembros de la sala en secuencia ordenada (cada bot ve la respuesta del anterior).
   - Sin mención: responde solo el destinatario elegido en el compositor (`Para: @Bot ▾`), por defecto el último bot que habló o el primero de la sala. Nunca dispara todos los bots a la vez.
 - **Aislamiento de contexto (`rooms::build_room_prompt`):** cada bot en sala recibe únicamente la ventana reciente de la sala (16 mensajes) + su propio `SOUL` y `MEMORIA`, sin mezclar su conversación 1-a-1.
-- **Preguntas en la sala:** si un bot pregunta o se declara `blocked`, la pregunta se publica en la sala y su turno se cierra (también su delegación, si la tenía). La respuesta le llega como otro mensaje, con la ventana de la sala. Solo en 1-a-1 la tarea queda en «Espera tu respuesta».
-- **Permisos en la sala:** las aprobaciones y las preguntas nativas del agente durante un turno de sala se muestran y se responden en ella. `bot_room_thread` devuelve `live[bot].approvals` e `interactions[bot]`, y cada cambio emite `roomChanged`. El hilo 1-a-1 solo indica «Pide permiso en una sala». Excepción: tras dos turnos con rechazos automáticos, la tarea queda en espera con `error` y se atiende en el hilo del bot.
-- **Delegación que acaba en pregunta:** la tarea hija se cierra como `done` con `wait_reason = 'question'`; `askedUser` se deriva de ahí, sin cambio de esquema, y la tarjeta muestra «Preguntó en la sala».
+- **Preguntas en la sala:** si un bot pregunta o se declara `blocked`, la pregunta se publica en la sala y su turno se cierra (también su delegación, si la tenía). La respuesta le llega como otro mensaje, con la ventana de la sala. En 1-a-1 funciona igual: no hay tarjeta ni estado de espera.
+- **Permisos en la sala:** las aprobaciones de un turno de sala se muestran y se responden en ella. `bot_room_thread` devuelve `live[bot].approvals`, y cada cambio emite `roomChanged`. El hilo 1-a-1 solo indica «Pide permiso en una sala». Si la tarea acaba en error, la sala sigue con el siguiente bot y «Reintentar» está en el hilo 1-a-1.
+- **Preguntas con opciones (`AskUserQuestion`, `requestUserInput`):** en un bot se rechazan con el motivo, para que pregunte en su respuesta.
+- **Delegación que acaba en pregunta:** la tarea hija se cierra como `done` con `wait_reason = 'question'`; `askedUser` se deriva de ahí, sin cambio de esquema, y la tarjeta muestra «Preguntó en la sala» o «Hizo una pregunta». En 1-a-1, la siguiente respuesta del usuario retoma el encargo y el resultado vuelve al bot que lo pidió.
 
 ### 12.4 Interfaz conversacional y notificaciones
 
 - **Barra lateral (`BotsView.tsx`):** sección compacta **Salas** (visible solo cuando existen salas) con avatares circulares solapados (`<clipPath>` estricto), botón `+` con menú *Nuevo bot* / *Nueva sala* y modal `BotRoomCreator.tsx` sin scroll.
 - **Menciones y tarjetas inline (`MentionAutocomplete.tsx`, `DelegationCard.tsx`, `BotThread.tsx`, `WorkCard.tsx`):** autocompletado `@` en 1-a-1 y salas, envío limpio por `@OtroBot` en 1-a-1 y tarjeta discreta de delegación (confirmación en 1 clic o estado compacto `A → B` con resumen plegable, artefactos en `ArtifactViewer` y salto rápido a `Bot B`).
 - **Vista de Sala (`BotRoomThread.tsx` y `BotRoomInspector.tsx`):** cabecera flotante centrada con avatares solapados + píldora del nombre que abre la ficha derecha (miembros, relevos y archivos compartidos), mensajes de bots directos sobre el fondo oscuro sin cajas pesadas, la misma tarjeta de permiso del 1-a-1 bajo el avatar y el nombre del bot que la pide, y selector explícito `Para: @Bot ▾` en el compositor.
-- **Sala que espera al usuario (`present.ts::roomNeeds`):** punto ámbar y «{bot} pide permiso» o «{bot} espera tu respuesta» en la lista de Salas y en la cabecera.
+- **Sala que espera al usuario (`present.ts::roomNeeds`):** punto ámbar y «{bot} pide permiso» en la lista de Salas y en la cabecera.
 - **Notificaciones (`notify.rs`, `events.ts`, `state/bots.ts`):** avisos nativos para permisos y preguntas, confirmaciones de delegación, delegaciones completadas y respuestas en sala cuando el usuario no mira esa sala o la app está en segundo plano; al pulsar abren directamente la sala o el bot correspondiente.
 
 ## 13. Decisiones pendientes

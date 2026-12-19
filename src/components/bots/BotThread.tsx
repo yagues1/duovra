@@ -1,8 +1,8 @@
-import { ArrowDown, ArrowUp, ChevronLeft, Clock, Ellipsis, Paperclip, Pause, Pencil, Play, RotateCcw, Square, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronLeft, Clock, Ellipsis, Paperclip, Pencil, RotateCcw, Square, Trash2, X } from 'lucide-react';
 import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import { botsApi, type BotLive, type BotSummary } from '../../lib/bots/api';
 import { BUDDY_COLORS } from '../../lib/bots/buddy';
-import { botMoment, botMood, extractMentionedBots, findMentionQuery, headerStatusLine, queueCountLabel, threadEntries, withoutReply } from '../../lib/bots/present';
+import { botMoment, botMood, extractMentionedBots, findMentionQuery, headerStatusLine, isBusy, queueCountLabel, threadEntries, withoutReply } from '../../lib/bots/present';
 import { layoutTurn } from '../../lib/turnActivity';
 import { basename, fmtTime } from '../../lib/format';
 import { api } from '../../lib/ipc';
@@ -75,7 +75,7 @@ export function BotThread({
       .slice()
       .reverse();
   }, [thread?.delegations, entries, bot.id]);
-  const working = !!directLive || (summary.task?.state === 'running' && !summary.task?.source?.startsWith('room:')) || summary.task?.waitReason === 'retry';
+  const working = isBusy(summary, live);
   const moment = botMoment(summary, directLive);
   const mood = moodOf(summary, directLive);
   const statusLine = globalPaused && !working ? tr('Autonomía en pausa') : headerStatusLine(summary, directLive);
@@ -141,7 +141,7 @@ export function BotThread({
     if (ok) void act(() => botsApi.resetContext(bot.id));
   };
 
-  const hasQueue = (thread?.tasks.some((t) => t.state === 'queued') ?? false);
+  const hasQueue = (thread?.tasks.some((t) => t.state === 'queued' && !t.source?.startsWith('room:')) ?? false);
   // Evita duplicar la burbuja optimista si el mensaje ya llegó en `thread.messages`.
   const showSendingBubble = !!sending && !live && !(
     thread?.messages.at(-1)?.role === 'user'
@@ -181,22 +181,9 @@ export function BotThread({
         </button>
 
         <div className="bt-head-right">
-          {working ? (
+          {working && (
             <button type="button" className="btn bt-stop-btn" onClick={() => void act(() => botsApi.stop(bot.id))}>
               <Square size={11} aria-hidden /> {tr('Detener')}
-            </button>
-          ) : bot.state === 'paused' ? (
-            <button type="button" className="btn btn-primary bt-resume-btn" onClick={() => void act(() => botsApi.resume(bot.id))}>
-              <Play size={12} aria-hidden /> {tr('Reanudar')}
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="btn-icon bt-quiet-btn"
-              aria-label={tr('Pausar a {name}', { name: bot.name })}
-              onClick={() => void act(() => botsApi.stop(bot.id))}
-            >
-              <Pause size={14} aria-hidden />
             </button>
           )}
           <Menu busy={working} onEdit={onEdit} onDelete={onDelete} onReset={() => void reset()} />
@@ -292,24 +279,13 @@ export function BotThread({
         </div>
       </div>
 
-      {!atBottom && (
-        <button
-          type="button"
-          className="bt-jump-bottom"
-          aria-label={tr('Ir al último mensaje')}
-          onClick={scrollToBottom}
-        >
-          <ArrowDown size={14} aria-hidden />
-          <span>{tr('Último mensaje')}</span>
-        </button>
-      )}
-
       <BotComposer
         summary={summary}
         hasSoul={hasSoul}
         globalPaused={globalPaused}
-        answering={summary.task?.waitReason === 'question' && !live}
         inputRef={inputRef}
+        showJumpBottom={!atBottom}
+        onJumpBottom={scrollToBottom}
         onSent={() => {
           stuck.current = true;
           setAtBottom(true);
@@ -387,15 +363,17 @@ function BotComposer({
   summary,
   hasSoul,
   globalPaused,
-  answering,
   inputRef,
+  showJumpBottom,
+  onJumpBottom,
   onSent,
 }: {
   summary: BotSummary;
   hasSoul: boolean;
   globalPaused: boolean;
-  answering: boolean;
   inputRef: RefObject<HTMLTextAreaElement | null>;
+  showJumpBottom: boolean;
+  onJumpBottom: () => void;
   onSent: () => void;
 }) {
   const { bot, task } = summary;
@@ -446,13 +424,14 @@ function BotComposer({
   };
 
   const ready = !busy && (!!text.trim() || files.length > 0);
-  const parked = !!task && !answering && (task.state === 'review' || (task.state === 'waiting' && task.waitReason !== 'permission' && task.waitReason !== 'retry'));
+  // Tras un error, escribir cierra esa tarea y empieza con el mensaje; por cuota o respaldo, espera su turno.
+  const parked = task?.state === 'waiting' && task.waitReason !== 'permission' && task.waitReason !== 'retry';
   const send = async () => {
     if (!ready) return;
     const trimmed = text.trim();
     const attached = files.slice();
     setBusy(true);
-    if (mentionedOther && routeToMention && !answering) {
+    if (mentionedOther && routeToMention) {
       onSent();
       const ok = await act(async () => {
         await botsApi.sendMention(bot.id, mentionedOther.id, trimmed, attached);
@@ -465,7 +444,7 @@ function BotComposer({
       setBusy(false);
       return;
     }
-    if (!globalPaused && bot.state === 'active' && !parked) {
+    if (!globalPaused && !parked) {
       setSending(bot.id, { text: trimmed, files: attached, at: Date.now() });
     }
     onSent();
@@ -482,14 +461,23 @@ function BotComposer({
     const picked = await api.pickAttachments(tr('Adjuntar archivos'));
     if (picked.length) setDraft(bot.id, { files: [...new Set([...files, ...picked])] });
   });
-  const placeholder = answering
-    ? tr('Responde a {name}…', { name: bot.name })
-    : !hasSoul
-      ? tr('Cuéntale a {name} en qué te puede ayudar…', { name: bot.name })
-      : tr('Escribe a {name}…', { name: bot.name });
+  const placeholder = !hasSoul
+    ? tr('Cuéntale a {name} en qué te puede ayudar…', { name: bot.name })
+    : tr('Escribe a {name}…', { name: bot.name });
   return (
     <footer className="bt-foot">
       <div className="bt-foot-inner">
+        {showJumpBottom && (
+          <button
+            type="button"
+            className="bt-jump-bottom"
+            aria-label={tr('Ir al último mensaje')}
+            onClick={onJumpBottom}
+          >
+            <ArrowDown size={14} aria-hidden />
+            <span>{tr('Último mensaje')}</span>
+          </button>
+        )}
         {queued.length > 0 && (
           <section className="bt-queue-box" aria-label={tr('Cola pendiente')}>
             <header className="bt-queue-head">
@@ -516,10 +504,8 @@ function BotComposer({
         )}
         {globalPaused
           ? <p className="bt-note">{tr('Pausa global activa. Lo que encargues quedará en cola hasta que la reanudes.')}</p>
-          : bot.state === 'paused'
-            ? <p className="bt-note">{tr('En pausa. Lo que le encargues esperará a que lo reanudes.')}</p>
-            : parked && <p className="bt-note">{tr('Lo siguiente empezará cuando continúes o cierres la tarea actual.')}</p>}
-        {mentionedOther && !answering && (
+          : parked && <p className="bt-note">{tr('Lo siguiente empezará cuando continúes o cierres la tarea actual.')}</p>}
+        {mentionedOther && (
           <div className="bt-mention-route" role="status">
             <span>
               {routeToMention
@@ -537,7 +523,7 @@ function BotComposer({
             </button>
           </div>
         )}
-        <div className="composer bt-composer bt-composer-wrap">
+        <div className="bt-composer-wrap">
           {mentionOptions.length > 0 && (
             <MentionAutocomplete
               options={mentionOptions}
@@ -546,66 +532,68 @@ function BotComposer({
               onSelect={insertMention}
             />
           )}
-          {files.length > 0 && (
-            <ul className="bubble-files">
-              {files.map((path) => (
-                <li key={path}>
-                  <Paperclip size={11} aria-hidden /> {basename(path)}
-                  <button type="button" aria-label={tr('Quitar {path}', { path: basename(path) })} onClick={() => setDraft(bot.id, { files: files.filter((f) => f !== path) })}>
-                    <X size={11} aria-hidden />
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-          <textarea
-            ref={inputRef}
-            className="composer-input"
-            rows={1}
-            value={text}
-            aria-label={tr('Mensaje para {name}', { name: bot.name })}
-            placeholder={placeholder}
-            onChange={(event) => {
-              setDraft(bot.id, { text: event.target.value });
-              setCursor(event.target.selectionStart ?? event.target.value.length);
-            }}
-            onClick={(event) => setCursor(event.currentTarget.selectionStart ?? 0)}
-            onKeyUp={(event) => setCursor(event.currentTarget.selectionStart ?? 0)}
-            onKeyDown={(event) => {
-              if (mentionOptions.length > 0) {
-                if (event.key === 'ArrowDown') {
-                  event.preventDefault();
-                  setMentionIdx((i) => (i + 1) % mentionOptions.length);
-                  return;
+          <div className="composer bt-composer">
+            {files.length > 0 && (
+              <ul className="bubble-files">
+                {files.map((path) => (
+                  <li key={path}>
+                    <Paperclip size={11} aria-hidden /> {basename(path)}
+                    <button type="button" aria-label={tr('Quitar {path}', { path: basename(path) })} onClick={() => setDraft(bot.id, { files: files.filter((f) => f !== path) })}>
+                      <X size={11} aria-hidden />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <textarea
+              ref={inputRef}
+              className="composer-input"
+              rows={1}
+              value={text}
+              aria-label={tr('Mensaje para {name}', { name: bot.name })}
+              placeholder={placeholder}
+              onChange={(event) => {
+                setDraft(bot.id, { text: event.target.value });
+                setCursor(event.target.selectionStart ?? event.target.value.length);
+              }}
+              onClick={(event) => setCursor(event.currentTarget.selectionStart ?? 0)}
+              onKeyUp={(event) => setCursor(event.currentTarget.selectionStart ?? 0)}
+              onKeyDown={(event) => {
+                if (mentionOptions.length > 0) {
+                  if (event.key === 'ArrowDown') {
+                    event.preventDefault();
+                    setMentionIdx((i) => (i + 1) % mentionOptions.length);
+                    return;
+                  }
+                  if (event.key === 'ArrowUp') {
+                    event.preventDefault();
+                    setMentionIdx((i) => (i - 1 + mentionOptions.length) % mentionOptions.length);
+                    return;
+                  }
+                  if (event.key === 'Enter' || event.key === 'Tab') {
+                    event.preventDefault();
+                    insertMention(mentionOptions[Math.min(mentionIdx, mentionOptions.length - 1)]);
+                    return;
+                  }
+                  if (event.key === 'Escape') {
+                    event.preventDefault();
+                    setCursor(-1);
+                    return;
+                  }
                 }
-                if (event.key === 'ArrowUp') {
-                  event.preventDefault();
-                  setMentionIdx((i) => (i - 1 + mentionOptions.length) % mentionOptions.length);
-                  return;
-                }
-                if (event.key === 'Enter' || event.key === 'Tab') {
-                  event.preventDefault();
-                  insertMention(mentionOptions[Math.min(mentionIdx, mentionOptions.length - 1)]);
-                  return;
-                }
-                if (event.key === 'Escape') {
-                  event.preventDefault();
-                  setCursor(-1);
-                  return;
-                }
-              }
-              if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
-              event.preventDefault();
-              void send();
-            }}
-          />
-          <div className="bt-bar">
-            <button type="button" className="btn-icon" aria-label={tr('Adjuntar archivos')} onClick={attach}>
-              <Paperclip size={16} aria-hidden />
-            </button>
-            <button type="button" className="bt-send" disabled={!ready} aria-label={tr('Enviar')} onClick={() => void send()}>
-              <ArrowUp size={17} aria-hidden />
-            </button>
+                if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
+                event.preventDefault();
+                void send();
+              }}
+            />
+            <div className="composer-bar bt-bar">
+              <button type="button" className="btn-icon composer-attach" aria-label={tr('Adjuntar archivos')} onClick={attach}>
+                <Paperclip size={16} aria-hidden />
+              </button>
+              <button type="button" className="send-btn bt-send" disabled={!ready} aria-label={tr('Enviar')} onClick={() => void send()}>
+                <ArrowUp size={17} aria-hidden />
+              </button>
+            </div>
           </div>
         </div>
       </div>

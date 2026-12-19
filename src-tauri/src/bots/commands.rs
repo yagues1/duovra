@@ -72,7 +72,8 @@ pub(super) fn validate(studio: &Studio, mut input: BotInput, allowed: impl Fn(&s
     }
     let l = &input.limits;
     let ranges = [(l.max_turns_per_task, 1, 30), (l.max_turns_per_day, 1, 500), (l.max_task_minutes, 1, 240), (l.quota_stop_percent, 10, 100)];
-    if ranges.iter().any(|(value, min, max)| value < min || value > max) || !matches!(input.fallback_mode.as_str(), "off" | "ask" | "auto") {
+    // `0` es «sin límite».
+    if ranges.iter().any(|(value, min, max)| *value != 0 && (value < min || value > max)) || !matches!(input.fallback_mode.as_str(), "off" | "ask" | "auto") {
         bail!("Alguno de los límites no es válido.");
     }
     if !matches!(input.capabilities.delegation_mode.as_str(), "confirm" | "auto") {
@@ -240,20 +241,7 @@ pub async fn bot_stop(studio: S<'_>, bot_id: String) -> Res<()> {
 
 #[tauri::command]
 pub async fn bots_stop_all(studio: S<'_>) -> Res<()> {
-    let mut failed = None;
-    for bot in studio.db.list_bots().map_err(e)? {
-        // Solo los que tienen algo entre manos; los libres siguen disponibles.
-        let task = studio.db.active_bot_task(&bot.id).map_err(e)?;
-        let working = studio.bots.busy(&studio, &bot) || task.is_some_and(|t| t.state == "running" || t.wait_reason.as_deref() == Some("retry"))
-            || studio.db.next_bot_task(&bot.id).map_err(e)?.is_some();
-        if working { if let Err(err) = supervisor::stop(&studio, &bot.id).await { failed = Some(err); } }
-    }
-    failed.map_or(Ok(()), |err| Err(e(err)))
-}
-
-#[tauri::command]
-pub fn bot_resume(studio: S<'_>, bot_id: String) -> Res<()> {
-    supervisor::resume(&studio, &bot_id).map_err(e)
+    supervisor::stop_all(&studio).await.map_err(e)
 }
 
 #[tauri::command]
@@ -472,9 +460,6 @@ pub fn bot_routine_run_now(studio: S<'_>, routine_id: String) -> Res<()> {
         }
         let routine = studio.db.get_bot_routine(&routine_id)?;
         let bot = studio.db.get_bot(&routine.bot_id)?;
-        if bot.state != "active" {
-            bail!("El bot está en pausa. Reanúdalo para ejecutar esta rutina.");
-        }
         let ok = supervisor::enqueue_scheduled(&studio, &bot.id, &routine.id, &routine.prompt)?;
         if !ok {
             bail!("Esta rutina ya tiene una ejecución pendiente en la cola.");
@@ -638,15 +623,10 @@ pub(super) fn room_thread(studio: &Studio, room_id: &str) -> Result<Value> {
     let messages = db.list_bot_room_messages(room_id, 120)?;
     let delegations = db.list_room_delegations(room_id)?;
     let mut live_by_bot = serde_json::Map::new();
-    let mut questions_by_bot = serde_json::Map::new();
     for bot_id in &room.member_ids {
         if let Ok(convs) = db.bot_room_conversation_ids(bot_id) {
             for cid in convs {
                 if db.room_of_conversation(&cid).ok().flatten().as_deref() == Some(room_id) {
-                    let pending: Vec<_> = db.list_interactions(&cid)?.into_iter().filter(|i| i.status == "pending").collect();
-                    if !pending.is_empty() {
-                        questions_by_bot.insert(bot_id.clone(), json!(pending));
-                    }
                     if let Some(run_id) = studio.run_in(&cid) {
                         if let Some(run) = studio.run(&run_id) {
                             let approvals = studio.bots.live.lock().get(&run.id).map(|l| l.approvals.clone()).unwrap_or_default();
@@ -665,7 +645,6 @@ pub(super) fn room_thread(studio: &Studio, room_id: &str) -> Result<Value> {
         "messages": messages,
         "delegations": delegations,
         "live": live_by_bot,
-        "interactions": questions_by_bot,
     }))
 }
 

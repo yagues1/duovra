@@ -3,7 +3,7 @@ import { Bell, BellOff, Bot as BotIcon, Pause, Play, Plus, Square, Users } from 
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { botsApi, type Bot, type BotRoom, type BotSummary } from '../../lib/bots/api';
 import { BUDDY_COLORS } from '../../lib/bots/buddy';
-import { botMoment, botMood, roomNeeds, roomNeedsLine, teamSubtitle, type BotMoment } from '../../lib/bots/present';
+import { botMoment, botMood, isBusy, roomNeeds, teamSubtitle, type BotMoment } from '../../lib/bots/present';
 import { fmtShortRelative } from '../../lib/format';
 import { useLayout } from '../../hooks/useLayout';
 import { useBots } from '../../state/bots';
@@ -26,7 +26,6 @@ const MOMENT_ORDER: Record<BotMoment, number> = {
   working: 1,
   waiting: 2,
   free: 3,
-  paused: 4,
 };
 
 export function BotsView() {
@@ -84,19 +83,32 @@ export function BotsView() {
     setArtifact({ botId, path, workDir: found?.workDir ?? '' });
   };
   const jumpToBot = (botId: string) => {
+    setCreating(false);
     select(botId);
     setPane('thread');
   };
-  const creator = (creating || editing) && (
+  const startCreatingBot = () => {
+    setInspector(false);
+    setCreating(true);
+    setPane('thread');
+  };
+  const editor = editing && (
     <BotCreator
-      key={editing ? `${editing.bot.id}-${editing.tab}` : 'new'}
-      bot={editing?.bot}
-      initialTab={editing?.tab ?? 'identity'}
-      onClose={() => { setCreating(false); setEditing(null); }}
+      key={`${editing.bot.id}-${editing.tab}`}
+      bot={editing.bot}
+      initialTab={editing.tab}
+      onClose={() => setEditing(null)}
     />
   );
 
   if (!bots.length) {
+    if (creating) {
+      return (
+        <div className="bots" data-pane="thread">
+          <BotCreator key="new" onClose={() => setCreating(false)} />
+        </div>
+      );
+    }
     return (
       <div className="bots-none surface-panel">
         {loaded && error && <div className="bt-empty">
@@ -112,52 +124,63 @@ export function BotsView() {
           </div>
           <h1>{tr('Crea tu primer bot')}</h1>
           <p>{tr('Cada bot tiene su memoria, su estilo y su carpeta de trabajo. Charla con él y déjalo avanzar a su ritmo.')}</p>
-          <button type="button" className="btn btn-primary" onClick={() => setCreating(true)}><Plus size={14} aria-hidden /> {tr('Crear bot')}</button>
+          <button type="button" className="btn btn-primary" onClick={startCreatingBot}><Plus size={14} aria-hidden /> {tr('Crear bot')}</button>
         </div>}
-        {creator}
+        {editor}
       </div>
     );
   }
 
-  const hasActiveView = Boolean(current || currentRoom);
+  const hasActiveView = !creating && Boolean(current || currentRoom);
 
   return (
     <div className="bots" data-pane={pane}>
       <TeamColumn
-        onCreateBot={() => setCreating(true)}
+        creating={creating}
+        onCreateBot={startCreatingBot}
         onCreateRoom={() => setCreatingRoom(true)}
-        onPickBot={(id) => { select(id); setPane('thread'); }}
-        onPickRoom={(id) => { selectRoom(id); setPane('thread'); }}
+        onPickBot={(id) => { setCreating(false); select(id); setPane('thread'); }}
+        onPickRoom={(id) => { setCreating(false); selectRoom(id); setPane('thread'); }}
       />
-      {current && (
-        <BotThread
-          key={current.bot.id}
-          summary={current}
-          live={live[current.bot.id]}
-          inspector={inspector}
-          onInspector={() => setInspector((open) => !open)}
-          onOpenSoul={openSoul}
-          onOpenArtifact={(path) => openBotArtifact(current.bot.id, path)}
-          onOpenBotArtifact={openBotArtifact}
-          onJumpToBot={jumpToBot}
-          onBack={() => setPane('team')}
-          onEdit={() => openEdit(current.bot, 'identity')}
-          onDelete={() => setDeleting(current.bot)}
+      {creating ? (
+        <BotCreator
+          key="new"
+          onBack={() => { setCreating(false); setPane('team'); }}
+          onClose={() => setCreating(false)}
         />
-      )}
-      {currentRoom && (
-        <BotRoomThread
-          key={currentRoom.id}
-          room={currentRoom}
-          roomThread={roomThread?.room.id === currentRoom.id ? roomThread : null}
-          allBots={allBots}
-          liveMap={live}
-          inspector={inspector}
-          onInspector={() => setInspector((open) => !open)}
-          onJumpToBot={jumpToBot}
-          onOpenArtifact={openBotArtifact}
-          onBack={() => setPane('team')}
-        />
+      ) : (
+        <>
+          {current && (
+            <BotThread
+              key={current.bot.id}
+              summary={current}
+              live={live[current.bot.id]}
+              inspector={inspector}
+              onInspector={() => setInspector((open) => !open)}
+              onOpenSoul={openSoul}
+              onOpenArtifact={(path) => openBotArtifact(current.bot.id, path)}
+              onOpenBotArtifact={openBotArtifact}
+              onJumpToBot={jumpToBot}
+              onBack={() => setPane('team')}
+              onEdit={() => openEdit(current.bot, 'identity')}
+              onDelete={() => setDeleting(current.bot)}
+            />
+          )}
+          {currentRoom && (
+            <BotRoomThread
+              key={currentRoom.id}
+              room={currentRoom}
+              roomThread={roomThread?.room.id === currentRoom.id ? roomThread : null}
+              allBots={allBots}
+              liveMap={live}
+              inspector={inspector}
+              onInspector={() => setInspector((open) => !open)}
+              onJumpToBot={jumpToBot}
+              onOpenArtifact={openBotArtifact}
+              onBack={() => setPane('team')}
+            />
+          )}
+        </>
       )}
       <AnimatePresence initial={false}>
         {hasActiveView && inspector && !inline && (
@@ -219,11 +242,11 @@ export function BotsView() {
           onClose={() => setArtifact(null)}
         />
       )}
-      {creator}
+      {editor}
       {creatingRoom && (
         <BotRoomCreator
           bots={allBots}
-          onCreated={(roomId) => { selectRoom(roomId); setPane('thread'); }}
+          onCreated={(roomId) => { setCreating(false); selectRoom(roomId); setPane('thread'); }}
           onClose={() => setCreatingRoom(false)}
         />
       )}
@@ -233,11 +256,13 @@ export function BotsView() {
 }
 
 function TeamColumn({
+  creating,
   onCreateBot,
   onCreateRoom,
   onPickBot,
   onPickRoom,
 }: {
+  creating: boolean;
   onCreateBot: () => void;
   onCreateRoom: () => void;
   onPickBot: (id: string) => void;
@@ -257,7 +282,7 @@ function TeamColumn({
   const addMenuId = useId();
   const [addOpen, setAddOpen] = useState(false);
   const [pausing, setPausing] = useState(false);
-  const busy = bots.some((b) => live[b.bot.id] || b.task?.state === 'running' || (b.queued > 0 && b.bot.state === 'active'));
+  const busy = bots.some((b) => isBusy(b, live[b.bot.id]));
   const ordered = useMemo(
     () => bots.slice().sort((a, b) => MOMENT_ORDER[botMoment(a, live[a.bot.id])] - MOMENT_ORDER[botMoment(b, live[b.bot.id])]),
     [bots, live],
@@ -345,7 +370,7 @@ function TeamColumn({
         <ul>
           {ordered.map((b) => (
             <li key={b.bot.id}>
-              <TeamRow summary={b} current={b.bot.id === selected && !selectedRoom} onPick={onPickBot} />
+              <TeamRow summary={b} current={!creating && b.bot.id === selected && !selectedRoom} onPick={onPickBot} />
             </li>
           ))}
         </ul>
@@ -360,7 +385,7 @@ function TeamColumn({
                     room={room}
                     botById={botById}
                     needs={roomNeeds(room, bots, live)}
-                    current={room.id === selectedRoom}
+                    current={!creating && room.id === selectedRoom}
                     onPick={onPickRoom}
                   />
                 </li>
@@ -403,7 +428,7 @@ export function RoomRow({
         : ''
     : '';
   const subtitle = needs
-    ? roomNeedsLine(needs.kind, botById.get(needs.botId)?.name ?? tr('Bot'))
+    ? tr('{name} pide permiso', { name: botById.get(needs)?.name ?? tr('Bot') })
     : last
     ? `${senderLabel ? `${senderLabel}: ` : ''}${last.content.replace(/\s+/g, ' ').trim()}`
     : tr('{n} bots', { n: members.length });
@@ -429,17 +454,17 @@ export function RoomRow({
 function TeamRow({ summary, current, onPick }: { summary: BotSummary; current: boolean; onPick: (id: string) => void }) {
   const live = useBots((s) => s.live[summary.bot.id]);
   const act = useBots((s) => s.act);
-  const [toggling, setToggling] = useState(false);
+  const [stopping, setStopping] = useState(false);
   const { bot, last } = summary;
   const moment = botMoment(summary, live);
   const mood = botMood(summary, live);
-  const paused = bot.state === 'paused';
+  const busy = isBusy(summary, live);
   const subtitle = teamSubtitle(summary, live);
 
-  const toggle = () => {
-    if (toggling) return;
-    setToggling(true);
-    void act(() => (paused ? botsApi.resume(bot.id) : botsApi.stop(bot.id))).finally(() => setToggling(false));
+  const stop = () => {
+    if (stopping) return;
+    setStopping(true);
+    void act(() => botsApi.stop(bot.id)).finally(() => setStopping(false));
   };
 
   return (
@@ -447,6 +472,7 @@ function TeamRow({ summary, current, onPick }: { summary: BotSummary; current: b
       className="team-item"
       data-moment={moment}
       data-mood={mood}
+      data-busy={busy || undefined}
       data-current={current || undefined}
       style={{ '--bot': BUDDY_COLORS[bot.avatar.color] } as CSSProperties}
     >
@@ -468,15 +494,11 @@ function TeamRow({ summary, current, onPick }: { summary: BotSummary; current: b
           ? <span className="team-need-dot" aria-hidden />
           : moment === 'free' && last?.finishedAt && <time>{fmtShortRelative(last.finishedAt)}</time>}
       </button>
-      <button
-        type="button"
-        className="btn-icon team-quick"
-        disabled={toggling}
-        aria-label={paused ? tr('Reanudar a {name}', { name: bot.name }) : tr('Pausar a {name}', { name: bot.name })}
-        onClick={toggle}
-      >
-        {paused ? <Play size={12} aria-hidden /> : <Pause size={12} aria-hidden />}
-      </button>
+      {busy && (
+        <button type="button" className="btn-icon team-quick" disabled={stopping} aria-label={tr('Detener a {name}', { name: bot.name })} onClick={stop}>
+          <Square size={11} aria-hidden />
+        </button>
+      )}
     </div>
   );
 }

@@ -14,6 +14,7 @@ vi.mock('../tauriTransport', () => ({
 
 import { setLocale } from '../../i18n';
 import { ArtifactPreviewBody, parseDelimitedTable } from '../../components/bots/ArtifactViewer';
+import { BotCreator } from '../../components/bots/BotCreator';
 import { BotInspector } from '../../components/bots/BotInspector';
 import { BotRoomInspector } from '../../components/bots/BotRoomInspector';
 import { BotRoomThread } from '../../components/bots/BotRoomThread';
@@ -26,11 +27,10 @@ import { filterMentionOptions, MentionAutocomplete } from '../../components/bots
 import { Approval, WorkCard } from '../../components/bots/WorkCard';
 import { botsNeedingYou, subscribeBotEvents, useBots } from '../../state/bots';
 import { useStore } from '../../state/store';
-import type { QuestionInteraction } from '../interactions';
 import { api } from '../ipc';
 import type { ApprovalInfo } from '../types';
 import { DEFAULT_CAPABILITIES, botsApi, type Bot, type BotDelegation, type BotLive, type BotRoom, type BotRoomThread as BotRoomThreadData, type BotRoutine, type BotRoutineProposal, type BotRun, type BotSummary, type BotTask, type BotThread } from './api';
-import { BUDDY_COLORS, BUDDY_DETAILS, BUDDY_SHAPES, buddyShape, randomAvatar, type Avatar } from './buddy';
+import { BUDDY_COLORS, BUDDY_DETAILS, BUDDY_FEET, BUDDY_SHAPES, BUDDY_TONES, buddyScarfPalette, buddyShape, randomAvatar, type Avatar } from './buddy';
 import {
   botLine,
   botMoment,
@@ -40,6 +40,8 @@ import {
   extractMentionedBots,
   findMentionQuery,
   headerStatusLine,
+  humanizeSteps,
+  isBusy,
   humanError,
   inspectorStatus,
   isolationLines,
@@ -55,7 +57,7 @@ import {
   withoutReply,
 } from './present';
 
-const LIMITS = { maxTurnsPerTask: 6, maxTurnsPerDay: 40, maxTaskMinutes: 30, quotaStopPercent: 85 };
+const LIMITS = { maxTurnsPerTask: 0, maxTurnsPerDay: 0, maxTaskMinutes: 0, quotaStopPercent: 85 };
 
 function makeBot(patch: Partial<Bot> = {}): Bot {
   return {
@@ -66,7 +68,6 @@ function makeBot(patch: Partial<Bot> = {}): Bot {
     instructions: '',
     avatar: { v: 1, shape: 'arch', color: 'jade', detail: 'antenna' },
     permissionLevel: 'workspace',
-    state: 'active',
     models: [{ agent: 'claude', model: 'haiku', effort: 'medium' }],
     folders: [],
     limits: LIMITS,
@@ -126,21 +127,28 @@ afterEach(() => {
   });
 });
 
-describe('mascotas SVG minimalistas mate', () => {
-  it('ofrece 8 formas claramente distintas, 10 colores sin lima y 6 detalles (480 combinaciones)', () => {
+describe('mascotas SVG de Duovra', () => {
+  it('ofrece 8 formas claramente distintas, 10 colores vivos sin lima y 6 detalles (480 combinaciones)', () => {
     expect(BUDDY_SHAPES).toHaveLength(8);
     expect(Object.keys(BUDDY_COLORS)).toHaveLength(10);
     expect(BUDDY_DETAILS).toHaveLength(6);
     expect(BUDDY_SHAPES.length * Object.keys(BUDDY_COLORS).length * BUDDY_DETAILS.length).toBe(480);
     expect(Object.values(BUDDY_COLORS).map((c) => c.toLowerCase())).not.toContain('#c4f82a');
+    expect(Object.values(BUDDY_COLORS).map((c) => c.toLowerCase())).not.toContain('#c4f25a');
+    for (const tone of Object.values(BUDDY_TONES)) {
+      expect(tone.light).toMatch(/^#[0-9A-Fa-f]{6}$/);
+      expect(tone.base).toMatch(/^#[0-9A-Fa-f]{6}$/);
+      expect(tone.shadow).toMatch(/^#[0-9A-Fa-f]{6}$/);
+      expect(tone.deep).toMatch(/^#[0-9A-Fa-f]{6}$/);
+      expect(tone.rim).toMatch(/^#[0-9A-Fa-f]{6}$/);
+    }
+    expect(BUDDY_FEET).toHaveLength(2);
     const heads = new Set<string>();
     for (const shape of BUDDY_SHAPES) {
       const geo = buddyShape(shape);
       expect(geo.head).toMatch(/^M/);
       expect(geo.body).toMatch(/^M/);
-      expect(geo.feet).toHaveLength(2);
-      expect(geo.feet[0]).toMatch(/^M/);
-      expect(geo.feet[1]).toMatch(/^M/);
+      expect(geo.rim).toMatch(/^M/);
       heads.add(geo.head);
     }
     expect(heads.size).toBe(8);
@@ -154,20 +162,23 @@ describe('mascotas SVG minimalistas mate', () => {
     expect(next.color).not.toBe('bone');
   });
 
-  it('Buddy renderiza grupos semánticos, encuadre circular en avatar y los 5 estados con data-still < 32 px', () => {
+  it('Buddy renderiza grupos semánticos, encuadre circular en avatar y los 6 estados con data-still < 32 px', () => {
     const avatar: Avatar = { shape: 'clover', color: 'lagoon', detail: 'ears' };
     const full = renderToStaticMarkup(<Buddy avatar={avatar} variant="full" size={64} state="working" />);
     expect(full).toContain('viewBox="0 0 64 64"');
     expect(full).toContain('data-variant="full"');
+    expect(full).toContain('data-shape="clover"');
     expect(full).toContain('data-mood="working"');
     expect(full).toContain('data-state="working"');
     expect(full).toContain('aria-hidden="true"');
     for (const part of ['shadow', 'feet', 'body', 'head', 'eyes', 'detail']) {
       expect(full).toContain(`data-part="${part}"`);
     }
+    expect(full).toContain('data-foot="left"');
+    expect(full).toContain('data-foot="right"');
 
     const smallAvatar = renderToStaticMarkup(<Buddy avatar={avatar} variant="avatar" size={28} mood="working" />);
-    expect(smallAvatar).toContain('viewBox="7 3 50 50"');
+    expect(smallAvatar).toContain('viewBox="8 4 48 48"');
     expect(smallAvatar).toContain('data-variant="avatar"');
     expect(smallAvatar).toContain('data-still="true"');
     expect(smallAvatar).toContain('<clipPath');
@@ -180,7 +191,7 @@ describe('mascotas SVG minimalistas mate', () => {
     const idleNormal = renderToStaticMarkup(<Buddy avatar={avatar} variant="full" size={48} mood="idle" />);
     expect(idleNormal).toContain('buddy-eyes-idle');
 
-    const moods: BuddyMood[] = ['idle', 'working', 'waiting', 'paused', 'error'];
+    const moods: BuddyMood[] = ['idle', 'working', 'waiting', 'paused', 'error', 'walking'];
     for (const m of moods) {
       const html = renderToStaticMarkup(<Buddy avatar={avatar} size={44} mood={m} />);
       expect(html).toContain(`data-mood="${m}"`);
@@ -192,6 +203,43 @@ describe('mascotas SVG minimalistas mate', () => {
 
     const err = renderToStaticMarkup(<Buddy avatar={avatar} size={40} state="error" />);
     expect(err).toContain('buddy-eyes-error');
+  });
+
+  it('dos <Buddy> distintos renderizados a la vez no colisionan en IDs de <defs>', () => {
+    const html = renderToStaticMarkup(
+      <div>
+        <Buddy avatar={{ shape: 'circle', color: 'olive', detail: 'antenna' }} variant="full" size={64} />
+        <Buddy avatar={{ shape: 'wave', color: 'coral', detail: 'cheeks' }} variant="avatar" size={44} />
+        <Buddy avatar={{ shape: 'egg', color: 'indigo', detail: 'freckles' }} variant="avatar" size={36} />
+      </div>,
+    );
+    const ids = [...html.matchAll(/<(?:radialGradient|linearGradient|filter|clipPath)\b[^>]*\bid="([^"]+)"/g)].map((m) => m[1]);
+    // full: body + face + blur (3); avatar 1 con bufanda: body + face + scarf + scarf-tail + clip (5); avatar 2: body + face + clip (3) = 11 IDs únicos.
+    expect(ids).toHaveLength(11);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it('la bufanda usa crema cálido con acento del bot e invierte a pizarra suave sobre bone sin colisionar IDs', () => {
+    const coralScarf = buddyScarfPalette('coral');
+    expect(coralScarf.top).toBe('#F4EFE6');
+    expect(coralScarf.accent).toBe(BUDDY_TONES.coral.base);
+
+    const boneScarf = buddyScarfPalette('bone');
+    expect(boneScarf.top).toBe('#4E5869');
+    expect(boneScarf.bottom).toBe('#373F4D');
+    expect(boneScarf.accent).not.toBe(BUDDY_TONES.bone.base);
+
+    const html = renderToStaticMarkup(
+      <div>
+        <Buddy avatar={{ shape: 'circle', color: 'coral', detail: 'cheeks' }} variant="full" size={64} />
+        <Buddy avatar={{ shape: 'triangle', color: 'bone', detail: 'cheeks' }} variant="avatar" size={44} />
+      </div>,
+    );
+    const scarfIds = [...html.matchAll(/<linearGradient\b[^>]*\bid="([^"]*-scarf(?:-tail)?)"/g)].map((m) => m[1]);
+    expect(scarfIds).toHaveLength(4);
+    expect(new Set(scarfIds).size).toBe(4);
+    expect(html).toContain(coralScarf.top);
+    expect(html).toContain(boneScarf.top);
   });
 });
 
@@ -221,16 +269,19 @@ describe('presentación de Bots', () => {
     expect(withoutReply(`${code}\n\n\`\`\`duov`, true)).toBe(code);
   });
 
-  it('isolationLines describe el aislamiento real de Claude «Autónomo», Codex y respaldos', () => {
+  it('isolationLines describe el alcance real de Claude «Autónomo», «Su espacio», Codex y respaldos', () => {
     const claudeAuto = isolationLines(['claude'], 'autonomous');
     expect(claudeAuto).toHaveLength(1);
-    expect(claudeAuto[0]).toContain('no ejecuta programas');
-    expect(claudeAuto[0]).toContain('Su espacio');
-    expect(claudeAuto[0]).toContain('Codex');
+    expect(claudeAuto[0]).toContain('autonomía real');
+    expect(claudeAuto[0]).toContain('ejecuta comandos sin preguntar');
+    expect(claudeAuto[0]).not.toContain('no ejecuta programas');
 
     const codexWorkspace = isolationLines(['codex'], 'workspace');
-    expect(codexWorkspace[0]).toContain('sandbox bloquea escribir fuera');
-    expect(codexWorkspace[0]).toContain('leer el resto del equipo');
+    expect(codexWorkspace[0]).toContain('acceso web y comandos seguros');
+    expect(codexWorkspace[0]).toContain('sandbox contiene la escritura');
+
+    const codexAuto = isolationLines(['codex'], 'autonomous');
+    expect(codexAuto[0]).toContain('sin sandbox restrictivo');
 
     const mixed = isolationLines(['claude', 'codex'], 'autonomous');
     expect(mixed).toHaveLength(2);
@@ -274,10 +325,18 @@ describe('presentación de Bots', () => {
     expect(teamSubtitle(runningSummary, liveWithApproval)).toBe('Pide permiso');
     expect(canContinue(makeTask({ state: 'waiting', waitReason: 'limit' }), liveWithApproval)).toBe(false);
 
-    const pausedBot = makeBot({ state: 'paused' });
-    expect(botMoment(makeSummary({ bot: pausedBot }))).toBe('paused');
-    expect(botMood(makeSummary({ bot: pausedBot }))).toBe('paused');
-    expect(teamSubtitle(makeSummary({ bot: pausedBot, queued: 2 }))).toBe('En pausa · 2 tareas en cola');
+    // Detener, la cola y los avisos: solo cuenta tener un turno en marcha, no lo que espera.
+    expect(isBusy(runningSummary)).toBe(true);
+    expect(isBusy(makeSummary({ bot, task: makeTask({ state: 'waiting', waitReason: 'permission' }) }))).toBe(true);
+    expect(isBusy(makeSummary({ bot, task: limitTask }))).toBe(false);
+    expect(isBusy(makeSummary({ bot, task: errTask, queued: 2 }))).toBe(false);
+    expect(teamSubtitle(makeSummary({ bot, queued: 2 }))).toBe('2 tareas en cola');
+    expect(taskLine(makeTask({ state: 'cancelled' }), bot)).toBe('Detenida');
+
+    // Una pregunta cierra el turno: el bot queda libre, sin ámbar.
+    const asked = makeSummary({ bot, last: makeTask({ state: 'done', waitReason: 'question', finishedAt: 2 }) });
+    expect(botMoment(asked)).toBe('free');
+    expect(inspectorStatus(asked)).toEqual({ tone: 'online', label: 'Online' });
     expect(liveLine([])).toBe('Pensando…');
     expect(liveLine([{ id: 'c1', kind: 'command', status: 'running', command: 'cd "C:/Users/Demo/AppData/Roaming/Duovra/bots/1/work" && dir' }])).toBe('Trabajando…');
     expect(headerStatusLine(workingSummary, {
@@ -327,6 +386,11 @@ describe('presentación de Bots', () => {
     };
     const entries = threadEntries(thread);
     expect(entries.map((e) => e.key)).toEqual(['m1', 'm2', 'm4', 'task:task-1']);
+
+    // De una sala solo aparece aquí lo que está parado y necesita «Reintentar» o «Cerrar tarea».
+    const room = (state: BotTask['state'], patch: Partial<BotTask> = {}) => threadEntries({ ...thread, messages: [], runs: [], tasks: [makeTask({ source: 'room:r1', state, ...patch })] }).length;
+    expect([room('review', { error: 'Falló' }), room('waiting', { waitReason: 'fallback' })]).toEqual([1, 1]);
+    expect([room('running'), room('waiting', { waitReason: 'permission' }), room('done')]).toEqual([0, 0, 0]);
   });
 });
 
@@ -437,10 +501,9 @@ describe('componentes de Bots', () => {
     const security = renderToStaticMarkup(<BotInspector summary={summary} initialTab="security" onEdit={() => undefined} onClose={() => undefined} />);
     expect(security).toContain('data-variant="avatar"');
     expect(security).toContain('Online');
-    expect(security).toContain('Consumo de hoy');
-    expect(security).toContain('7 de 40 turnos');
+    expect(security).not.toMatch(/Consumo de hoy|turnos|min\/tarea|Tope/);
     expect(security).toContain('Proveedor y respaldo');
-    expect(security).toContain('Ajustar permisos y límites');
+    expect(security).toContain('Ajustar permisos');
 
     const identity = renderToStaticMarkup(<BotInspector summary={summary} initialTab="identity" onEdit={() => undefined} onClose={() => undefined} />);
     expect(identity).toContain('bi-tile-grid');
@@ -452,10 +515,11 @@ describe('componentes de Bots', () => {
     expect(identity.match(/>Lía</g)).toHaveLength(1);
   });
 
-  it('PermissionField muestra las frases claras sin atributo title', () => {
+  it('PermissionField muestra las frases honestas de autonomía sin atributo title', () => {
     const html = renderToStaticMarkup(<PermissionField id="p" level="autonomous" agents={['claude', 'codex']} onChange={() => undefined} />);
-    expect(html).toContain('Edita solo en sus carpetas y no ejecuta programas');
+    expect(html).toContain('Trabaja con autonomía real');
     expect(html).toContain('Con el respaldo de Codex');
+    expect(html).not.toContain('no ejecuta programas');
     expect(html).not.toMatch(/\stitle=/);
   });
 
@@ -573,7 +637,16 @@ describe('componentes de Bots', () => {
     expect(jsonCode).toContain('&quot;ok&quot;: true');
   });
 
-  it('BotInspector muestra rutinas en Actividad y CapabilitiesField informa de la restricción en Claude Autónomo', () => {
+  it('BotInspector muestra rutinas en Actividad, delegación activa por defecto y sin bloqueos artificiales en Claude Autónomo', () => {
+    expect(DEFAULT_CAPABILITIES).toEqual({
+      files: true,
+      git: true,
+      commands: true,
+      autoMemory: true,
+      canDelegate: true,
+      delegationMode: 'confirm',
+    });
+
     const bot = makeBot({ permissionLevel: 'autonomous' });
     const summary = makeSummary({ bot });
     const routine: BotRoutine = {
@@ -592,6 +665,11 @@ describe('componentes de Bots', () => {
     expect(actHtml).toContain('Lunes a viernes · 09:00');
     expect(actHtml).toContain('Ejecutar ahora');
 
+    const secHtml = renderToStaticMarkup(<BotInspector summary={summary} initialTab="security" onEdit={() => undefined} onClose={() => undefined} />);
+    expect(secHtml).toContain('Confirmar (1 clic)');
+    expect(secHtml).toContain('Automática');
+    expect(secHtml).not.toContain('Restringido en Claude Autónomo');
+
     const capsHtml = renderToStaticMarkup(
       <CapabilitiesField value={DEFAULT_CAPABILITIES} level="autonomous" agents={['claude']} onChange={() => undefined} />,
     );
@@ -599,7 +677,8 @@ describe('componentes de Bots', () => {
     expect(capsHtml).toContain('Consultar estado y diffs de Git');
     expect(capsHtml).toContain('Ejecutar comandos');
     expect(capsHtml).toContain('Actualizar su memoria y SOUL automáticamente');
-    expect(capsHtml).toContain('Restringido por el nivel «Autónomo» de Claude Code');
+    expect(capsHtml).toContain('En modo Autónomo ejecuta comandos y scripts libremente');
+    expect(capsHtml).not.toContain('Restringido por el nivel «Autónomo»');
 
     expect(routineScheduleLabel({ kind: 'interval', intervalMinutes: 120 })).toBe('Cada 2 h');
     expect(nextRunLabel({ ...routine, enabled: false })).toBe('En pausa');
@@ -844,12 +923,12 @@ describe('permisos y preguntas dentro de una sala', () => {
     emit({ type: 'approvalResolved', conversationId: 'conv-oculta', runId: 'run-1', approvalId: 'ap-1' });
     expect(row(room)).not.toContain('team-need-dot');
 
-    const question = (patch: Partial<BotTask>) => roomNeeds(room, [makeSummary({ bot: nilo, task: { ...roomTask, waitReason: 'question', ...patch } })], {});
-    expect(question({})).toEqual({ botId: 'nilo', kind: 'question' });
-    expect(question({ source: 'room:room-1:delegation:d1' })).toEqual({ botId: 'nilo', kind: 'question' });
-    expect(question({ error: 'Dos turnos con rechazos' })).toBeNull();
-    expect(question({ source: 'room:room-10' })).toBeNull();
-    expect(question({ source: undefined })).toBeNull();
+    const needs = (patch: Partial<BotTask>) => roomNeeds(room, [makeSummary({ bot: nilo, task: { ...roomTask, ...patch } })], {});
+    expect(needs({})).toBe('nilo');
+    expect(needs({ source: 'room:room-1:delegation:d1' })).toBe('nilo');
+    expect(needs({ state: 'review', waitReason: null, error: 'Falló' })).toBeNull();
+    expect(needs({ source: 'room:room-10' })).toBeNull();
+    expect(needs({ source: undefined })).toBeNull();
   });
 
   it('el aviso nativo lleva a la sala y solo sale si no se está mirando', () => {
@@ -869,20 +948,6 @@ describe('permisos y preguntas dentro de una sala', () => {
     expect(notify()).toHaveBeenCalledTimes(2);
   });
 
-  it('una pregunta del agente se contesta en la sala', () => {
-    start();
-    vi.stubGlobal('window', undefined); // La tarjeta usa Motion, que con `window` espera un DOM completo.
-    const question: QuestionInteraction = {
-      id: 'q1', conversationId: 'conv-oculta', messageId: 'a1', runId: 'run-1', agent: 'claude', itemId: null, version: 1, native: true,
-      kind: 'question', status: 'pending', createdAt: 1, resolvedAt: null, response: null,
-      payload: { source: 'native', questions: [{ id: 'p1', question: '¿Qué formato prefieres?', header: 'Formato', multiSelect: false, custom: true, secret: false, options: [{ label: 'Tabla', description: null }, { label: 'Lista', description: null }] }] },
-    };
-    const html = roomHtml({ interactions: { nilo: [question] } });
-    expect(html).toContain('¿Qué formato prefieres?');
-    expect(html).toContain('Tabla');
-    expect(html).not.toContain('Pensando…');
-  });
-
   it('una delegación que acaba en pregunta no se da por completada', () => {
     const delegation: BotDelegation = {
       id: 'd1', fromBotId: 'lia', toBotId: 'nilo', parentTaskId: 't1', childTaskId: 't-nilo', roomId: 'room-1', depth: 1, brief: 'Redacta la guía', attachments: [], copiedFiles: [],
@@ -891,10 +956,99 @@ describe('permisos y preguntas dentro de una sala', () => {
     const card = (patch: Partial<BotDelegation>) => renderToStaticMarkup(<DelegationCard delegation={{ ...delegation, ...patch }} bots={[lia, nilo]} />);
     expect(card({ askedUser: true })).toContain('Preguntó en la sala');
     expect(card({ askedUser: true })).toContain('data-status="asked"');
+    expect(card({ askedUser: true, roomId: null })).toContain('Hizo una pregunta');
     expect(card({ askedUser: true })).not.toContain('Completado');
     expect(card({ askedUser: false })).toContain('Completado');
 
     emit({ type: 'delegation_finished', delegationId: 'd1', fromBotId: 'lia', toBotId: 'nilo', parentTaskId: 't1', roomId: 'room-1', status: 'done', askedUser: true });
     expect(notify()).toHaveBeenCalledWith(expect.objectContaining({ kind: 'question', botName: 'Nilo', roomId: 'room-1' }));
+  });
+});
+
+describe('mejoras visuales y de UX en Bots (pasos humanos, subtítulo y creador integrado)', () => {
+  it('humanizeSteps traduce y agrupa acciones sin exponer scripts de PowerShell, select:WebSearch ni globs', () => {
+    const steps = humanizeSteps([
+      { id: '1', kind: 'tool', tool: 'ToolSearch', status: 'completed', input: { query: 'select:WebSearch' } },
+      { id: '2', kind: 'web_search', status: 'completed', query: 'openbot ux' },
+      { id: '3', kind: 'command', status: 'completed', command: '$roots = @("src"); foreach ($r in $roots) { Get-ChildItem $r -Recurse }' },
+      { id: '4', kind: 'tool', tool: 'Glob', status: 'completed', input: { pattern: '**/*.md' } },
+      { id: '5', kind: 'tool', tool: 'Read', status: 'completed', input: { file_path: 'C:/repo/docs/bots-architecture.md' } },
+      { id: '6', kind: 'file_change', status: 'completed', changes: [{ path: 'work/notas.md', kind: 'update' }] },
+    ]);
+
+    expect(steps.map((s) => s.label)).toEqual([
+      'Buscó información en internet',
+      'Exploró el proyecto (2 pasos)',
+      'Leyó bots-architecture.md',
+      'Editó notas.md',
+    ]);
+    const joined = steps.map((s) => s.label).join(' ');
+    expect(joined).not.toMatch(/\$roots|Get-ChildItem|foreach|select:WebSearch|\*\*\/\*\.md/i);
+  });
+
+  it('WorkCard muestra pasos entendibles por defecto y esconde los comandos técnicos tras «Ver detalle técnico»', () => {
+    const bot = makeBot();
+    const task = makeTask({ state: 'done', summary: 'Completado' });
+    const run: BotRun = {
+      id: 'r-human', taskId: task.id, messageId: 'm-human', turn: 1, reason: 'start', agent: 'claude', model: 'haiku',
+      outcome: 'done', autoDenied: 0, startedAt: 1000, finishedAt: 2000,
+    };
+    const thread: BotThread = {
+      summary: makeSummary({ bot }),
+      hasMore: false,
+      messages: [{
+        id: 'm-human', conversationId: 'conv-bot-1', seq: 1, role: 'assistant', agent: 'claude', model: 'haiku',
+        effort: 'medium', content: 'Listo.', status: 'done', error: null, usage: null, contextNote: null, attachments: null,
+        createdAt: 1000, completedAt: 2000,
+        items: [
+          { id: 'op1', kind: 'command', status: 'completed', command: '$roots = @("."); Get-ChildItem -Recurse' },
+          { id: 'op2', kind: 'tool', tool: 'Read', status: 'completed', input: { file_path: 'docs/bots-architecture.md' } },
+        ],
+      }],
+      runs: [run],
+      tasks: [task],
+      live: null,
+      interactions: [],
+      memories: [],
+    };
+    const html = renderToStaticMarkup(<WorkCard task={task} runs={[run]} summary={makeSummary({ bot })} thread={thread} />);
+    expect(html).toContain('2 pasos');
+    expect(html).toContain('Exploró archivos del proyecto');
+    expect(html).toContain('Leyó bots-architecture.md');
+    expect(html).toContain('Ver detalle técnico');
+    expect(html).not.toContain('$roots');
+    expect(html).not.toContain('Get-ChildItem');
+  });
+
+  it('teamSubtitle deja de mostrar «Nuevo · listo para charlar» en cuanto existe conversación real', () => {
+    const freshBot = makeBot({ role: '', instructions: '' });
+    expect(teamSubtitle(makeSummary({ bot: freshBot, last: null }))).toBe('Nuevo · listo para charlar');
+
+    const chattedWithSummary = makeSummary({
+      bot: freshBot,
+      last: makeTask({ state: 'done', summary: 'Resumen semanal listo', finishedAt: 2000 }),
+    });
+    expect(teamSubtitle(chattedWithSummary)).toBe('Resumen semanal listo');
+
+    const chattedWithoutSummary = makeSummary({
+      bot: freshBot,
+      last: makeTask({ state: 'done', summary: null, prompt: 'Ayúdame a organizar notas', finishedAt: 2000 }),
+    });
+    expect(teamSubtitle(chattedWithoutSummary)).toBe('Ayúdame a organizar notas');
+    expect(teamSubtitle(chattedWithoutSummary)).not.toContain('Nuevo · listo para charlar');
+  });
+
+  it('BotCreator se renderiza integrado en el lienzo con selectores grandes y encuadrados sin modal ni compositor', () => {
+    const createHtml = renderToStaticMarkup(<BotCreator onClose={() => undefined} />);
+    expect(createHtml).toContain('bot-create-canvas');
+    expect(createHtml).toContain('bot-swatches-shapes-lg');
+    expect(createHtml).toContain('bot-swatches-colors-lg');
+    expect(createHtml).toContain('bot-swatches-details-lg');
+    expect(createHtml).toContain('width="168"');
+    expect(createHtml).toContain('width="46"');
+    expect(createHtml).toContain('width="40"');
+    expect(createHtml).toContain('Crear bot');
+    expect(createHtml).not.toContain('bot-dialog');
+    expect(createHtml).not.toContain('bt-composer');
   });
 });

@@ -10,7 +10,65 @@ const MAX_HANDOFF_BYTES: u64 = 10 * 1024 * 1024;
 const MAX_HANDOFF_FILES: usize = 10;
 const MAX_LISTED: usize = 200;
 const MAX_ARTIFACT_BYTES: usize = 512 * 1024;
+const MAX_META_BYTES: usize = 64 * 1024;
 const MAX_TURN_ARTIFACTS: usize = 12;
+
+/// `SOUL.md` y `MEMORY.md` en la raíz de `work/` son archivos de identidad/memoria sincronizados con SQLite.
+pub fn is_meta_file(relative: &str) -> bool {
+    let clean = relative.trim().replace('\\', "/");
+    let clean = clean.trim_start_matches("./");
+    !clean.contains('/') && (clean.eq_ignore_ascii_case("soul.md") || clean.eq_ignore_ascii_case("memory.md"))
+}
+
+fn read_meta_content(work: &Path, target_lower: &str) -> Option<String> {
+    let entries = std::fs::read_dir(work).ok()?;
+    for entry in entries.flatten() {
+        let Ok(kind) = entry.file_type() else { continue };
+        if !kind.is_file() || kind.is_symlink() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.eq_ignore_ascii_case(target_lower) {
+            let bytes = std::fs::read(entry.path()).ok()?;
+            let slice = if bytes.len() > MAX_META_BYTES { &bytes[..MAX_META_BYTES] } else { &bytes[..] };
+            return Some(String::from_utf8_lossy(slice).into_owned());
+        }
+    }
+    None
+}
+
+/// Instantánea del contenido exacto de `SOUL.md` y `MEMORY.md` en `work/` antes de lanzar un turno.
+pub fn snapshot_meta_files(work: &Path) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    if let Some(soul) = read_meta_content(work, "soul.md") {
+        out.insert("soul".to_owned(), soul);
+    }
+    if let Some(memory) = read_meta_content(work, "memory.md") {
+        out.insert("memory".to_owned(), memory);
+    }
+    out
+}
+
+/// Detecta cambios directos escritos por el bot en `SOUL.md` o `MEMORY.md` durante el turno.
+pub fn read_meta_changes(work: &Path, before: &HashMap<String, String>) -> (Option<String>, Option<(Option<String>, String)>) {
+    let soul_changed = read_meta_content(work, "soul.md").and_then(|after| {
+        let prev = before.get("soul").map(String::as_str);
+        if prev != Some(after.as_str()) && !after.trim().is_empty() {
+            Some(after)
+        } else {
+            None
+        }
+    });
+    let memory_changed = read_meta_content(work, "memory.md").and_then(|after| {
+        let prev = before.get("memory").cloned();
+        if prev.as_deref() != Some(after.as_str()) && !after.trim().is_empty() {
+            Some((prev, after))
+        } else {
+            None
+        }
+    });
+    (soul_changed, memory_changed)
+}
 
 pub fn root(data: &Path) -> PathBuf {
     data.join("bots")
@@ -170,7 +228,7 @@ pub fn detect_artifacts(work: &Path, before: &HashMap<String, (u64, i64)>, items
     let mut found: Vec<(String, u64, i64)> = vec![];
 
     for (rel, &(size, modified)) in &after {
-        if artifact_kind(rel).is_none() {
+        if artifact_kind(rel).is_none() || is_meta_file(rel) {
             continue;
         }
         let changed = match before.get(rel) {
@@ -206,7 +264,7 @@ pub fn detect_artifacts(work: &Path, before: &HashMap<String, (u64, i64)>, items
                 } else {
                     continue;
                 };
-                if artifact_kind(&rel).is_some() && !seen.contains(&rel) {
+                if artifact_kind(&rel).is_some() && !is_meta_file(&rel) && !seen.contains(&rel) {
                     if let Some(&(size, modified)) = after.get(&rel) {
                         seen.insert(rel.clone());
                         found.push((rel, size, modified));

@@ -98,11 +98,11 @@ export function DelegationCard({
     );
   }
 
-  // Cerrada porque el bot preguntó en la sala: el encargo no está hecho.
+  // Cerrada porque el bot preguntó: el encargo no está hecho.
   const asked = delegation.status === 'done' && !!delegation.askedUser;
   const status = asked ? 'asked' : delegation.status;
   const statusText =
-    asked ? tr('Preguntó en la sala')
+    asked ? (delegation.roomId ? tr('Preguntó en la sala') : tr('Hizo una pregunta'))
       : delegation.status === 'running' ? tr('Trabajando…')
       : delegation.status === 'done' ? tr('Completado')
         : delegation.status === 'cancelled' || delegation.status === 'rejected' ? tr('Cancelado')

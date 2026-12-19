@@ -80,16 +80,15 @@ function DockLink({ label, current, onClick, children }: { label: string; curren
   );
 }
 
-/** Icono amable de Bots coherente con el trazo 1.6 del resto del Dock. */
+/** Icono geométrico minimalista de Bots coherente con el trazo 1.6 del resto del Dock. */
 function BuddyDockIcon() {
   return (
     <svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M12 3.2v2.1" />
-      <circle cx="12" cy="2.6" r="0.8" fill="currentColor" stroke="none" />
-      <path d="M5 13.4C5 8.8 8 5.5 12 5.5s7 3.3 7 7.9c0 3.7-2.6 6.1-7 6.1s-7-2.4-7-6.1Z" />
-      <circle cx="9.6" cy="12.4" r="1" fill="currentColor" stroke="none" />
-      <circle cx="14.4" cy="12.4" r="1" fill="currentColor" stroke="none" />
-      <path d="M10.2 15.2q1.8 1.3 3.6 0" />
+      <rect x="4.6" y="5.8" width="14.8" height="12.4" rx="5.5" />
+      <path d="M2.2 11v2" />
+      <path d="M21.8 11v2" />
+      <path d="M9.6 11.1v1.8" />
+      <path d="M14.4 11.1v1.8" />
     </svg>
   );
 }

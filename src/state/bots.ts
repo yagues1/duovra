@@ -5,7 +5,7 @@
 import { create } from 'zustand';
 import { listen } from '../lib/tauriTransport';
 import { botsApi, type BotLive, type BotRoom, type BotRoomThread, type BotSummary, type BotThread } from '../lib/bots/api';
-import { botMoment, isRoomTask, replyRequestsContinue, shouldNotifyBot, shouldNotifyRoom } from '../lib/bots/present';
+import { botMoment, replyRequestsContinue, shouldNotifyBot, shouldNotifyRoom } from '../lib/bots/present';
 import { errorText } from '../lib/ipc';
 import { capLiveOutput } from '../lib/liveOutput';
 import { mergeTimelineItem, sanitizeMessage, sanitizeTimelineItem } from '../lib/sanitizeItems';
@@ -492,11 +492,7 @@ export async function subscribeBotEvents(): Promise<() => void> {
       const task = next.task;
       if (task && task.state === 'waiting') {
         const prevWait = prev.task?.id === task.id ? prev.task.waitReason : null;
-        if (task.waitReason === 'question' && prevWait !== 'question') {
-          // Una pregunta hecha en una sala se responde en ella. Con `error` la atiende el hilo del bot.
-          const room = task.error ? undefined : useBots.getState().rooms.find((r) => isRoomTask(task, r.id));
-          maybeNotifyBot(next.bot.id, next.bot.name, 'question', `bot:question:${task.id}:${task.waitReason}`, room && { id: room.id, name: room.name });
-        } else if (task.waitReason && ['limit', 'quota', 'fallback'].includes(task.waitReason) && prevWait !== task.waitReason) {
+        if (task.waitReason && ['limit', 'quota', 'fallback'].includes(task.waitReason) && prevWait !== task.waitReason) {
           maybeNotifyBot(next.bot.id, next.bot.name, 'attention', `bot:wait:${task.id}:${task.waitReason}`);
         }
       } else if (task && task.state === 'review' && task.error && prev.task?.state !== 'review') {

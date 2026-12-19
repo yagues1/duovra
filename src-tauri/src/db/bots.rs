@@ -25,10 +25,10 @@ CREATE TABLE IF NOT EXISTS bots (
   avatar TEXT NOT NULL,
   permission_level TEXT NOT NULL DEFAULT 'workspace' CHECK(permission_level IN ('ask','workspace','autonomous')),
   state TEXT NOT NULL DEFAULT 'active' CHECK(state IN ('active','paused')),
-  max_turns_per_task INTEGER NOT NULL DEFAULT 6 CHECK(max_turns_per_task BETWEEN 1 AND 30),
-  max_turns_per_day INTEGER NOT NULL DEFAULT 40 CHECK(max_turns_per_day BETWEEN 1 AND 500),
-  max_task_minutes INTEGER NOT NULL DEFAULT 30 CHECK(max_task_minutes BETWEEN 1 AND 240),
-  quota_stop_percent INTEGER NOT NULL DEFAULT 85 CHECK(quota_stop_percent BETWEEN 10 AND 100),
+  max_turns_per_task INTEGER NOT NULL DEFAULT 0 CHECK(max_turns_per_task BETWEEN 0 AND 30),
+  max_turns_per_day INTEGER NOT NULL DEFAULT 0 CHECK(max_turns_per_day BETWEEN 0 AND 500),
+  max_task_minutes INTEGER NOT NULL DEFAULT 0 CHECK(max_task_minutes BETWEEN 0 AND 240),
+  quota_stop_percent INTEGER NOT NULL DEFAULT 85 CHECK(quota_stop_percent = 0 OR quota_stop_percent BETWEEN 10 AND 100),
   fallback_mode TEXT NOT NULL DEFAULT 'ask' CHECK(fallback_mode IN ('off','ask','auto')),
   context_from_seq INTEGER NOT NULL DEFAULT 0,
   position INTEGER NOT NULL DEFAULT 0,
@@ -166,7 +166,7 @@ CREATE TABLE IF NOT EXISTS bot_soul_updates (
 );
 CREATE TABLE IF NOT EXISTS bot_delegation_settings (
   bot_id TEXT PRIMARY KEY REFERENCES bots(id) ON DELETE CASCADE,
-  can_delegate INTEGER NOT NULL DEFAULT 0,
+  can_delegate INTEGER NOT NULL DEFAULT 1,
   delegation_mode TEXT NOT NULL DEFAULT 'confirm' CHECK(delegation_mode IN ('confirm','auto')),
   updated_at INTEGER NOT NULL
 );
@@ -228,6 +228,28 @@ CREATE INDEX IF NOT EXISTS idx_bot_delegations_parent ON bot_delegations(parent_
 CREATE INDEX IF NOT EXISTS idx_bot_delegations_child ON bot_delegations(child_task_id);
 "#;
 
+/// Las primeras versiones exigían al menos un turno y un minuto. `0` es «sin límite», así que la tabla se
+/// rehace con los datos que tenga y todos los bots pasan a no tener límite de turnos ni de minutos.
+/// Se llama antes de activar las claves foráneas: si no, borrar la tabla antigua vaciaría las que dependen de ella.
+pub(super) fn lift_turn_limits(conn: &mut Connection) -> Result<()> {
+    let old: Option<String> = conn.query_row("SELECT sql FROM sqlite_master WHERE type='table' AND name='bots'", [], |r| r.get(0)).optional()?;
+    if !old.is_some_and(|sql| sql.contains("max_turns_per_task BETWEEN 1 AND")) {
+        return Ok(());
+    }
+    let table = SCHEMA.split(';').next().unwrap_or_default().replacen("IF NOT EXISTS bots (", "bots_next (", 1);
+    conn.pragma_update(None, "foreign_keys", false)?;
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    tx.execute_batch(&format!(
+        "{table};
+         INSERT INTO bots_next SELECT * FROM bots;
+         UPDATE bots_next SET max_turns_per_task=0,max_turns_per_day=0,max_task_minutes=0;
+         DROP TABLE bots;
+         ALTER TABLE bots_next RENAME TO bots;"
+    ))?;
+    tx.commit()?;
+    Ok(())
+}
+
 const ACTIVE: &str = "('running','waiting','review')";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -250,6 +272,7 @@ pub struct BotFolder {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+/// `0` significa sin límite en cualquiera de ellos.
 pub struct BotLimits {
     pub max_turns_per_task: i64,
     pub max_turns_per_day: i64,
@@ -259,7 +282,7 @@ pub struct BotLimits {
 
 impl Default for BotLimits {
     fn default() -> Self {
-        BotLimits { max_turns_per_task: 6, max_turns_per_day: 40, max_task_minutes: 30, quota_stop_percent: 85 }
+        BotLimits { max_turns_per_task: 0, max_turns_per_day: 0, max_task_minutes: 0, quota_stop_percent: 85 }
     }
 }
 
@@ -282,7 +305,7 @@ pub struct BotCapabilities {
     pub commands: bool,
     #[serde(default = "default_true")]
     pub auto_memory: bool,
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub can_delegate: bool,
     #[serde(default = "default_delegation_mode")]
     pub delegation_mode: String,
@@ -295,7 +318,7 @@ impl Default for BotCapabilities {
             git: true,
             commands: true,
             auto_memory: true,
-            can_delegate: false,
+            can_delegate: true,
             delegation_mode: "confirm".to_owned(),
         }
     }
@@ -334,7 +357,6 @@ pub struct Bot {
     pub profile_revision: i64,
     pub avatar: Value,
     pub permission_level: String,
-    pub state: String,
     pub limits: BotLimits,
     pub fallback_mode: String,
     pub capabilities: BotCapabilities,
@@ -575,7 +597,6 @@ fn map_bot(r: &Row) -> rusqlite::Result<Bot> {
         profile_revision: r.get("profile_revision")?,
         avatar: super::json_col(r, "avatar")?,
         permission_level: r.get("permission_level")?,
-        state: r.get("state")?,
         limits: BotLimits {
             max_turns_per_task: r.get("max_turns_per_task")?,
             max_turns_per_day: r.get("max_turns_per_day")?,
@@ -770,7 +791,7 @@ fn complete(c: &Connection, mut bot: Bot) -> rusqlite::Result<Bot> {
         .prepare_cached("SELECT can_delegate,delegation_mode FROM bot_delegation_settings WHERE bot_id=?1")?
         .query_row([&bot.id], |r| Ok((r.get::<_, i64>(0)? != 0, r.get::<_, String>(1)?)))
         .optional()?
-        .unwrap_or_else(|| (false, "confirm".to_owned()));
+        .unwrap_or_else(|| (true, "confirm".to_owned()));
     bot.capabilities = c
         .prepare_cached("SELECT files,git,commands,auto_memory FROM bot_capabilities WHERE bot_id=?1")?
         .query_row([&bot.id], |r| {
@@ -969,11 +990,6 @@ impl Db {
             .optional()?)
     }
 
-    pub fn set_bot_state(&self, id: &str, state: &str) -> Result<()> {
-        self.conn.lock().execute("UPDATE bots SET state=?2,updated_at=?3 WHERE id=?1", params![id, state, now_ms()])?;
-        Ok(())
-    }
-
     /// Actualiza el SOUL (especialidad e instrucciones) tras el onboarding o un ajuste conversacional.
     /// No toca permisos, modelos, carpetas ni límites.
     pub fn update_bot_soul(&self, id: &str, role: Option<&str>, instructions: Option<&str>) -> Result<bool> {
@@ -1169,6 +1185,13 @@ impl Db {
                SELECT 1 FROM bot_runs r WHERE r.task_id=bot_tasks.id AND r.finished_at IS NULL)))", [],
         )?;
         c.execute("UPDATE bot_runs SET outcome='interrupted',had_effects=1,finished_at=?1 WHERE finished_at IS NULL", [now_ms()])?;
+        // Restos de cuando un bot se pausaba y una pregunta dejaba la tarea en espera: ya no hay botón que los saque de ahí.
+        c.execute("UPDATE bots SET state='active' WHERE state<>'active'", [])?;
+        c.execute(
+            "UPDATE bot_tasks SET state=CASE WHEN state='review' THEN 'cancelled' ELSE 'done' END,finished_at=?1,revision=revision+1
+             WHERE error IS NULL AND (state='review' OR (state='waiting' AND wait_reason='question'))", [now_ms()],
+        )?;
+        c.execute("UPDATE bot_tasks SET state='review',wait_reason=NULL,revision=revision+1 WHERE state='waiting' AND wait_reason='question'", [])?;
         Ok(())
     }
 
@@ -1205,6 +1228,19 @@ impl Db {
         )?.query_map(params![conversation_id, before, limit], super::map_message)?.collect::<rusqlite::Result<Vec<_>>>()?;
         rows.reverse();
         Ok(rows)
+    }
+
+    /// Mensajes reales del usuario en el contexto activo del bot (para reforzar el SOUL si sigue vacío).
+    pub fn bot_user_message_count(&self, bot: &Bot) -> Result<i64> {
+        let Some(conv) = bot.conversation_id.as_deref() else {
+            return Ok(0);
+        };
+        let count: i64 = self.conn.lock().query_row(
+            "SELECT COUNT(*) FROM messages WHERE conversation_id=?1 AND role='user' AND seq>?2",
+            params![conv, bot.context_from_seq],
+            |r| r.get(0),
+        )?;
+        Ok(count)
     }
 
     /// Retira un recuerdo de este bot, nunca de otra conversación.
@@ -1462,7 +1498,7 @@ impl Db {
 
     pub fn mark_bot_delegation_running(&self, id: &str, child_task_id: &str, copied_files: &[String]) -> Result<BotDelegation> {
         self.conn.lock().execute(
-            "UPDATE bot_delegations SET status='running',child_task_id=?2,copied_files_json=?3 WHERE id=?1",
+            "UPDATE bot_delegations SET status='running',child_task_id=?2,copied_files_json=?3,result_summary=NULL,finished_at=NULL WHERE id=?1",
             params![id, child_task_id, json!(copied_files).to_string()],
         )?;
         self.get_bot_delegation(id)
@@ -1675,6 +1711,48 @@ pub(crate) mod tests {
         // La espera por límite conserva su botón «Continuar» tras reiniciar.
         assert_eq!(db.active_bot_task("b").unwrap().unwrap().wait_reason.as_deref(), Some("limit"));
         drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn una_base_con_limites_de_turnos_pasa_a_ilimitados_sin_perder_nada_de_los_bots() {
+        let dir = std::env::temp_dir().join(format!("duovra-limits-{}", new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("studio.sqlite3");
+        {
+            let db = Db::open(&path).unwrap();
+            let mut quota = input("a");
+            quota.limits.quota_stop_percent = 70;
+            for id in ["a", "b", "c"] {
+                db.create_bot(id, &format!("C:/bots/{id}/work"), &quota).unwrap();
+                let task = db.add_bot_task(id, "uno", &[]).unwrap();
+                db.begin_bot_task(&task).unwrap();
+            }
+            // Como las dejaba la versión anterior: una pregunta en espera, una tarea detenida y otra con error.
+            let wait = |id: &str, change: TaskChange| db.change_bot_task(&db.active_bot_task(id).unwrap().unwrap(), &change).unwrap();
+            wait("a", TaskChange { state: "waiting", wait_reason: Some("question"), ..Default::default() });
+            wait("b", TaskChange { state: "review", ..Default::default() });
+            wait("c", TaskChange { state: "waiting", wait_reason: Some("question"), error: Some("Falló"), ..Default::default() });
+            let old = SCHEMA.split(';').next().unwrap()
+                .replace("DEFAULT 0 CHECK(max_turns_per_task BETWEEN 0", "DEFAULT 6 CHECK(max_turns_per_task BETWEEN 1")
+                .replace("BETWEEN 0 AND 500", "BETWEEN 1 AND 500").replace("BETWEEN 0 AND 240", "BETWEEN 1 AND 240")
+                .replace("IF NOT EXISTS bots (", "bots_old (");
+            db.exec_for_tests(&format!("PRAGMA foreign_keys=OFF;
+                UPDATE bots SET max_turns_per_task=6,max_turns_per_day=40,max_task_minutes=30,state='paused';
+                {old}; INSERT INTO bots_old SELECT * FROM bots; DROP TABLE bots; ALTER TABLE bots_old RENAME TO bots;")).unwrap();
+        }
+        for pass in 0..2 {
+            let db = Db::open(&path).unwrap();
+            let bot = db.get_bot("a").unwrap();
+            assert_eq!(bot.limits, BotLimits { quota_stop_percent: 70, ..Default::default() }, "pasada {pass}");
+            assert_eq!((bot.models.len(), db.list_bots().unwrap().len()), (2, 3));
+            let paused: i64 = db.conn.lock().query_row("SELECT COUNT(*) FROM bots WHERE state<>'active'", [], |r| r.get(0)).unwrap();
+            assert_eq!(paused, 0);
+            let state = |id: &str| db.list_bot_tasks(id, 5).unwrap().pop().unwrap().state;
+            assert_eq!((state("a"), state("b"), state("c")), ("done".into(), "cancelled".into(), "review".into()));
+            let broken = db.conn.lock().prepare("PRAGMA foreign_key_check").unwrap().exists([]).unwrap();
+            assert!(!broken && db.add_bot_task("nadie", "x", &[]).is_err(), "las claves foráneas siguen activas");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

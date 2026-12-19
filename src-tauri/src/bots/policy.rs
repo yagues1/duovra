@@ -1,55 +1,77 @@
-//! Permisos de los bots: qué recibe cada CLI en cada nivel y qué carpetas se admiten.
+//! Permisos de los bots: qué recibe cada CLI en cada nivel, guarda mínima contra acciones
+//! catastróficas y acciones seguras en «Su espacio».
 //!
-//! Medido con las CLIs reales en Windows (`docs/bots-architecture.md`, §6). Ningún nivel usa
-//! `danger-full-access`, `bypassPermissions` ni el modo `auto` de Claude Code: los tres permiten
-//! escribir fuera de las carpetas del bot.
+//! Enfoque de autonomía real con red mínima de seguridad (`docs/bots-architecture.md`, §6):
+//! - `ask` («Preguntar»): pide permiso para escribir, ejecutar comandos o salir de sus carpetas.
+//! - `workspace` («Su espacio», predeterminado): fluido y cómodo; permite leer, investigar en web,
+//!   editar en `work/` + carpetas conectadas y ejecutar comandos seguros habituales sin interrumpir,
+//!   preguntando solo al escribir fuera o lanzar comandos de riesgo real.
+//! - `autonomous` («Autónomo»): independencia real (`bypassPermissions` en Claude Code y
+//!   `danger-full-access` + `never` en Codex), manteniendo únicamente la guarda mínima frente a
+//!   comandos catastróficos y rutas críticas (`~/.ssh`, credenciales del sistema, BD de Duovra).
 
 use anyhow::{bail, Context, Result};
+use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 use crate::agents::Permissions;
 use crate::db::bots::BotFolder;
 use crate::util::path_key;
 
+pub const ASK: &str = "ask";
+pub const WORKSPACE: &str = "workspace";
 pub const AUTONOMOUS: &str = "autonomous";
 
 /// Permisos nativos de un nivel. Un respaldo usa el mismo nivel: cambiar de proveedor nunca lo sube.
 pub fn permissions(agent: &str, level: &str) -> Result<Permissions> {
     let claude = |mode: &str| Permissions { mode: Some(mode.into()), ..Default::default() };
-    let codex = |approval: &str| Permissions { sandbox: Some("workspace-write".into()), approval: Some(approval.into()), ..Default::default() };
+    let codex = |sandbox: &str, approval: &str| Permissions {
+        sandbox: Some(sandbox.into()),
+        approval: Some(approval.into()),
+        ..Default::default()
+    };
     Ok(match (agent, level) {
-        ("claude", "ask") => claude("manual"),
-        // En «Autónomo» la CLI sigue preguntando y Duovra rechaza por ella (ver `auto_denial`).
-        ("claude", "workspace" | AUTONOMOUS) => claude("acceptEdits"),
+        ("claude", ASK) => claude("manual"),
+        ("claude", WORKSPACE) => claude("acceptEdits"),
+        ("claude", AUTONOMOUS) => claude("bypassPermissions"),
         // `read-only` con `on-request` falla sin llegar a preguntar.
-        ("codex", "ask") => codex("untrusted"),
-        ("codex", "workspace") => codex("on-request"),
-        ("codex", AUTONOMOUS) => codex("never"),
+        ("codex", ASK) => codex("workspace-write", "untrusted"),
+        ("codex", WORKSPACE) => codex("workspace-write", "on-request"),
+        ("codex", AUTONOMOUS) => codex("danger-full-access", "never"),
         _ => bail!("Los bots todavía no admiten este proveedor o nivel de permisos."),
     })
 }
 
-/// Respuesta que recibe Claude Code cuando Duovra rechaza sola una petición en «Autónomo». Explica el
-/// motivo y la salida: sin eso, el agente repite la misma orden con variantes hasta agotar los turnos.
+/// Pregunta con opciones de Claude Code. Los bots preguntan en su respuesta.
+pub const ASK_TOOL: &str = "AskUserQuestion";
+
+/// Herramientas de lectura/búsqueda/web permitidas de entrada en «Su espacio» de Claude Code.
+pub const WORKSPACE_ALLOW_TOOLS: [&str; 6] = [
+    "Read",
+    "Glob",
+    "Grep",
+    "WebSearch",
+    "WebFetch",
+    "ToolSearch",
+];
+
+/// Respuesta cuando Claude Code intenta abrir `AskUserQuestion` en un bot.
 pub fn auto_denial(tool: &str) -> &'static str {
     match tool {
-        "Bash" | "PowerShell" => "Command execution is disabled at this bot's permission level (Autonomous). This is a fixed policy, not a transient error: \
-do not retry this command, a variant of it or another shell. Continue using only the file tools (Read, Write, Edit, Glob, Grep) inside your folders. \
-If the task cannot be completed without running something, finish with status \"blocked\" and tell the user the exact command to run.",
-        "AskUserQuestion" => "Nobody can answer questions during this turn. Make a reasonable choice and state it in your reply, \
+        ASK_TOOL => "Questions are not answered during a turn. Make a reasonable choice and state it in your reply, \
 or finish with status \"blocked\" and write the question there.",
-        _ => "This action is outside what this bot's permission level (Autonomous) allows: it can only read and edit files inside its own folders. \
-This is a fixed policy: do not retry it. Continue inside your folders, or finish with status \"blocked\" and explain what the user would have to do.",
+        _ => catastrophic_denial(),
     }
 }
 
-/// Texto equivalente para la tarjeta del usuario.
-pub fn auto_denial_notice(tool: &str) -> &'static str {
-    match tool {
-        "Bash" | "PowerShell" => "Duovra rechazó la ejecución de un comando: el nivel «Autónomo» de Claude Code solo edita archivos.",
-        "AskUserQuestion" => "Duovra no mostró una pregunta: en el nivel «Autónomo» el bot decide o termina y pregunta.",
-        _ => "Duovra rechazó una acción fuera de las carpetas del bot.",
-    }
+/// Respuesta cuando la guarda mínima bloquea una acción catastrófica o sobre rutas críticas.
+pub fn catastrophic_denial() -> &'static str {
+    "This action was blocked by Duovra's minimum safety guard (catastrophic deletion, disk formatting, SSH keys, system credentials, or Duovra's internal database). \
+This is a fixed safety rule: do not retry it. Continue safely or finish with status \"blocked\" and explain the situation to the user."
+}
+
+pub fn catastrophic_notice() -> &'static str {
+    "Duovra bloqueó una acción peligrosa por la guarda mínima de seguridad (borrado masivo, formateo, credenciales o base de datos interna)."
 }
 
 /// Respuesta cuando el usuario desactivó la capacidad «Ejecutar comandos» en este bot.
@@ -62,14 +84,93 @@ pub fn capability_command_notice() -> &'static str {
     "Duovra rechazó la ejecución de un comando porque la capacidad «Ejecutar comandos» está desactivada en este bot."
 }
 
-/// Regla de Claude Code que impide editar en una carpeta de solo lectura (`Edit(//c/ruta/**)`).
-pub fn deny_edit_rule(path: &str) -> String {
+/// Convierte una ruta local en el formato absoluto de reglas de Claude Code (`//c/ruta`).
+fn claude_rule_path(path: &str) -> String {
     let slashed = path.replace('\\', "/");
     let absolute = match slashed.split_once(':') {
         Some((drive, rest)) if drive.len() == 1 => format!("/{}{rest}", drive.to_ascii_lowercase()),
         _ => slashed,
     };
-    format!("Edit(/{}/**)", absolute.trim_end_matches('/'))
+    format!("/{}", absolute.trim_end_matches('/'))
+}
+
+/// Regla de Claude Code que impide editar en una carpeta de solo lectura (`Edit(//c/ruta/**)`).
+pub fn deny_edit_rule(path: &str) -> String {
+    format!("Edit({}/**)", claude_rule_path(path))
+}
+
+/// Rutas críticas protegidas en todos los niveles (nunca incluye `bots/<id>/work`).
+pub fn protected_paths(data_dir: Option<&Path>, home: Option<&Path>) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut push = |p: PathBuf| {
+        let resolved = plain(std::fs::canonicalize(&p).unwrap_or(p));
+        let text = resolved.to_string_lossy().into_owned();
+        if !text.is_empty() && !out.contains(&text) {
+            out.push(text);
+        }
+    };
+    if let Some(data) = data_dir {
+        for name in ["studio.sqlite3", "studio.sqlite3-wal", "studio.sqlite3-shm", "studio.pre-bots.sqlite3.bak", "backups"] {
+            push(data.join(name));
+        }
+    }
+    if let Some(h) = home {
+        for rel in [
+            ".ssh",
+            ".gnupg",
+            ".aws",
+            "AppData/Local/Microsoft/Credentials",
+            "AppData/Roaming/Microsoft/Credentials",
+            "AppData/Local/Microsoft/Vault",
+        ] {
+            push(h.join(rel));
+        }
+        push(h.join(".claude").join(".credentials.json"));
+        push(h.join(".codex").join("auth.json"));
+    }
+    out
+}
+
+/// Reglas `permissions.deny` mínimas para `--settings` de Claude Code en bots: protegen rutas
+/// críticas y bloquean comandos catastróficos evidentes, sin frenar el trabajo cotidiano.
+pub fn claude_catastrophic_deny_rules(protected: &[String]) -> Vec<String> {
+    let mut rules: Vec<String> = Vec::new();
+    for path in protected {
+        let base = claude_rule_path(path);
+        let lower = path.to_ascii_lowercase();
+        let is_file = lower.ends_with(".sqlite3")
+            || lower.ends_with(".sqlite3-wal")
+            || lower.ends_with(".sqlite3-shm")
+            || lower.ends_with(".bak")
+            || lower.ends_with(".json");
+        let pattern = if is_file { base } else { format!("{base}/**") };
+        for tool in ["Read", "Edit", "Write"] {
+            rules.push(format!("{tool}({pattern})"));
+        }
+    }
+    for pattern in [
+        "Bash(rm -rf /)",
+        "Bash(rm -rf /*)",
+        "Bash(rm -fr /)",
+        "Bash(rm -fr /*)",
+        "Bash(rm -rf ~)",
+        "Bash(rm -rf ~/*)",
+        "Bash(diskpart*)",
+        "Bash(mkfs*)",
+        "Bash(format C:*)" ,
+        "Bash(format c:*)",
+        "Bash(dd if=/dev/*)",
+        "Bash(Remove-Item -Recurse -Force C:\\*)",
+        "Bash(Remove-Item -Force -Recurse C:\\*)",
+        "PowerShell(Remove-Item -Recurse -Force C:\\*)",
+        "PowerShell(Remove-Item -Force -Recurse C:\\*)",
+        "PowerShell(diskpart*)",
+        "PowerShell(Format-Volume*)",
+        "PowerShell(Clear-Disk*)",
+    ] {
+        rules.push(pattern.to_owned());
+    }
+    rules
 }
 
 fn plain(path: PathBuf) -> PathBuf {
@@ -82,6 +183,392 @@ fn plain(path: PathBuf) -> PathBuf {
 
 fn inside(child: &str, parent: &str) -> bool {
     child == parent || child.strip_prefix(parent).is_some_and(|rest| rest.starts_with('/'))
+}
+
+fn norm_slash(raw: &str) -> String {
+    raw.trim()
+        .trim_matches(|c| matches!(c, '"' | '\'' | '`'))
+        .replace('\\', "/")
+        .trim_end_matches('/')
+        .to_ascii_lowercase()
+}
+
+/// Comprueba si una ruta toca credenciales del sistema, `~/.ssh` o la base de datos interna de Duovra.
+pub fn is_catastrophic_path(path: &str, protected: &[String]) -> bool {
+    let n = norm_slash(path);
+    if n.is_empty() {
+        return false;
+    }
+    if n == "~/.ssh"
+        || n.starts_with("~/.ssh/")
+        || n.ends_with("/.ssh")
+        || n.contains("/.ssh/")
+        || n.contains("/studio.sqlite3")
+        || n.ends_with("studio.sqlite3")
+        || n.contains("studio.pre-bots.sqlite3.bak")
+        || n.contains("/microsoft/credentials")
+        || n.contains("/microsoft/vault")
+        || n == "/etc/shadow"
+        || n.contains("/.aws/credentials")
+        || n.ends_with("/.claude/.credentials.json")
+        || n.ends_with("/.codex/auth.json")
+    {
+        return true;
+    }
+    let key = path_key(&n);
+    protected.iter().any(|p| {
+        let pk = path_key(&norm_slash(p));
+        !pk.is_empty() && inside(&key, &pk)
+    })
+}
+
+/// Segmenta una línea de comandos por separadores de shell (`&&`, `||`, `;`, `|`, saltos de línea),
+/// respetando comillas simples y dobles.
+fn split_shell_segments(command: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut chars = command.chars().peekable();
+    let mut quote: Option<char> = None;
+    while let Some(ch) = chars.next() {
+        if let Some(q) = quote {
+            cur.push(ch);
+            if ch == q {
+                quote = None;
+            }
+            continue;
+        }
+        match ch {
+            '\'' | '"' => {
+                quote = Some(ch);
+                cur.push(ch);
+            }
+            ';' | '\n' | '\r' => {
+                if !cur.trim().is_empty() {
+                    out.push(cur.trim().to_owned());
+                }
+                cur.clear();
+            }
+            '&' | '|' => {
+                if chars.peek() == Some(&ch) {
+                    chars.next();
+                }
+                if !cur.trim().is_empty() {
+                    out.push(cur.trim().to_owned());
+                }
+                cur.clear();
+            }
+            _ => cur.push(ch),
+        }
+    }
+    if !cur.trim().is_empty() {
+        out.push(cur.trim().to_owned());
+    }
+    out
+}
+
+fn is_catastrophic_delete_target(raw: &str) -> bool {
+    let trimmed = raw.trim().trim_matches(|c| matches!(c, '"' | '\'' | '`'));
+    if trimmed.is_empty() {
+        return false;
+    }
+    let s = trimmed.replace('\\', "/").to_ascii_lowercase();
+    let no_trail = s.trim_end_matches('/');
+    // Raíz de sistema, home o comodines en raíz
+    if matches!(
+        s.as_str(),
+        "/" | "/*" | "~" | "~/" | "~/*" | "$home" | "$home/" | "$home/*" | "${home}" | "${home}/*"
+            | "$env:userprofile" | "$env:userprofile/" | "$env:userprofile/*"
+            | "%userprofile%" | "%userprofile%/" | "%userprofile%/*"
+            | "%systemroot%" | "%windir%" | "$env:windir" | "$env:systemroot"
+    ) {
+        return true;
+    }
+    // Unidad completa (C:, C:/, C:/*) o directorios críticos de sistema/usuarios de primer nivel.
+    let bytes = no_trail.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        let rest = &no_trail[2..];
+        if matches!(
+            rest,
+            "" | "/*" | "/windows" | "/windows/*" | "/users" | "/users/*"
+                | "/program files" | "/program files (x86)" | "/programdata" | "/system32"
+        ) {
+            return true;
+        }
+    }
+    matches!(no_trail, "/etc" | "/usr" | "/bin" | "/boot" | "/var" | "/home" | "/root" | "/system")
+}
+
+/// Detecta únicamente comandos verdaderamente catastróficos: borrado masivo de raíz/sistema/home,
+/// formateo de discos, borrado de registro crítico o acceso a `~/.ssh`, credenciales y BD de Duovra.
+pub fn is_catastrophic_command(command: &str, protected: &[String]) -> bool {
+    let lower = command.to_ascii_lowercase();
+    let slashed = lower.replace('\\', "/");
+
+    // 1) Fork bomb clásico.
+    if lower.contains(":(){") {
+        return true;
+    }
+
+    // 2) Referencia a rutas críticas protegidas (SSH, credenciales del sistema, BD interna de Duovra).
+    if slashed.contains("~/.ssh")
+        || slashed.contains("/.ssh")
+        || slashed.contains("$home/.ssh")
+        || slashed.contains("%userprofile%/.ssh")
+        || slashed.contains("studio.sqlite3")
+        || slashed.contains("studio.pre-bots.sqlite3.bak")
+        || slashed.contains("microsoft/credentials")
+        || slashed.contains("microsoft/vault")
+        || slashed.contains("/etc/shadow")
+        || slashed.contains(".aws/credentials")
+        || slashed.contains(".claude/.credentials.json")
+        || slashed.contains(".codex/auth.json")
+    {
+        return true;
+    }
+    for p in protected {
+        let norm = norm_slash(p);
+        if !norm.is_empty() && slashed.contains(&norm) {
+            return true;
+        }
+    }
+
+    // 3) Evaluación por sub-comando.
+    for seg in split_shell_segments(command) {
+        let tokens: Vec<String> = seg.split_whitespace().map(|t| t.to_ascii_lowercase()).collect();
+        let Some(first_raw) = tokens.first() else { continue };
+        let first = first_raw.trim_matches(|c| matches!(c, '"' | '\''));
+        let base = first.rsplit(['/', '\\']).next().unwrap_or(first);
+
+        // Formateo / particionado / borrado de disco / registro crítico.
+        if matches!(
+            base,
+            "diskpart" | "diskpart.exe" | "format-volume" | "clear-disk" | "initialize-disk" | "bcdedit" | "bcdedit.exe"
+        ) || base.starts_with("mkfs")
+        {
+            return true;
+        }
+        if matches!(base, "format" | "format.com") {
+            // `format C:` o `format /fs:...` — nunca `npm run format` ni `git log --format`.
+            let targets_drive = tokens[1..].iter().any(|t| {
+                let c = t.trim_matches(|ch| matches!(ch, '"' | '\''));
+                (c.len() == 2 && c.as_bytes()[0].is_ascii_alphabetic() && c.as_bytes()[1] == b':')
+                    || c.starts_with("/fs:")
+                    || c.starts_with("/dev/")
+            });
+            if targets_drive {
+                return true;
+            }
+        }
+        if base == "cipher" && tokens[1..].iter().any(|t| t.starts_with("/w:")) {
+            return true;
+        }
+        if base == "dd" {
+            let writes_raw = tokens[1..].iter().any(|t| t.starts_with("of=/dev/") || t.contains("physicaldrive"));
+            if writes_raw {
+                return true;
+            }
+        }
+        if matches!(base, "reg" | "reg.exe") && tokens.get(1).is_some_and(|t| t == "delete") {
+            if tokens[2..].iter().any(|t| t.starts_with("hklm") || t.starts_with("hkcu") || t.starts_with("hkey_")) {
+                return true;
+            }
+        }
+
+        // Borrado masivo recursivo sobre raíz, sistema o carpeta de usuario.
+        if matches!(base, "rm" | "rm.exe") {
+            let recursive = tokens[1..].iter().any(|t| {
+                t == "--recursive"
+                    || (t.starts_with('-') && !t.starts_with("--") && t.contains('r'))
+            });
+            if recursive && tokens[1..].iter().filter(|t| !t.starts_with('-')).any(|t| is_catastrophic_delete_target(t)) {
+                return true;
+            }
+        }
+        if matches!(base, "remove-item" | "ri" | "rd" | "rmdir" | "del" | "erase") {
+            let recursive = tokens[1..].iter().any(|t| {
+                matches!(t.as_str(), "-recurse" | "-r" | "/s" | "/s/q" | "/q/s")
+            });
+            if recursive
+                && tokens[1..]
+                    .iter()
+                    .filter(|t| !t.starts_with('-') && !t.starts_with('/'))
+                    .any(|t| is_catastrophic_delete_target(t))
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Comprueba si una llamada a herramienta de Claude Code dispara la guarda catastrófica.
+pub fn catastrophic_claude_tool(tool: &str, input: &Value, protected: &[String]) -> bool {
+    if matches!(tool, "Bash" | "PowerShell") {
+        if let Some(cmd) = input["command"].as_str() {
+            if is_catastrophic_command(cmd, protected) {
+                return true;
+            }
+        }
+    }
+    for key in ["file_path", "path", "notebook_path", "directory"] {
+        if let Some(p) = input[key].as_str() {
+            if is_catastrophic_path(p, protected) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Comprueba si una solicitud de aprobación de Codex dispara la guarda catastrófica.
+pub fn catastrophic_codex_request(method: &str, params: &Value, protected: &[String]) -> bool {
+    if method == "item/commandExecution/requestApproval" {
+        if let Some(cmd) = params["command"].as_str() {
+            if is_catastrophic_command(cmd, protected) {
+                return true;
+            }
+        }
+    }
+    if let Some(cwd) = params["cwd"].as_str() {
+        if is_catastrophic_path(cwd, protected) {
+            return true;
+        }
+    }
+    if let Some(root) = params["grantRoot"].as_str() {
+        if is_catastrophic_path(root, protected) {
+            return true;
+        }
+    }
+    if let Some(changes) = params["changes"].as_array() {
+        for c in changes {
+            if let Some(p) = c["path"].as_str() {
+                if is_catastrophic_path(p, protected) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Comprueba si un comando de terminal es seguro e inofensivo para auto-aprobarlo en «Su espacio».
+/// Comandos con riesgo real (escrituras/borrados destructivos, `git push`, `npm publish`,
+/// instalaciones globales, redirecciones o ejecución encadenada desconocida) devuelven `false`
+/// para pedir confirmación al usuario.
+pub fn is_safe_workspace_command(command: &str) -> bool {
+    let trimmed = command.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    // Redirecciones, sustitución de comandos o ejecución dinámica requieren confirmación en «Su espacio».
+    if trimmed.contains('>') || trimmed.contains("$(") || trimmed.contains('`') {
+        return false;
+    }
+    let segments = split_shell_segments(trimmed);
+    if segments.is_empty() {
+        return false;
+    }
+    for seg in segments {
+        let tokens: Vec<String> = seg.split_whitespace().map(|t| t.to_ascii_lowercase()).collect();
+        let Some(first_raw) = tokens.first() else { return false };
+        let first = first_raw.trim_matches(|c| matches!(c, '"' | '\''));
+        let base = first.rsplit(['/', '\\']).next().unwrap_or(first);
+        let args = &tokens[1..];
+        let allowed = match base {
+            // Navegación e inspección de solo lectura (Unix / Windows / PowerShell)
+            "ls" | "dir" | "pwd" | "cd" | "pushd" | "popd" | "tree" | "stat" | "file"
+            | "which" | "where" | "where.exe" | "echo" | "printf" | "cat" | "type"
+            | "head" | "tail" | "wc" | "sort" | "uniq" | "cut" | "tr" | "diff"
+            | "rg" | "grep" | "findstr" | "fd" | "date" | "whoami" | "hostname"
+            | "uname" | "env" | "printenv"
+            | "get-childitem" | "gci" | "get-content" | "gc" | "select-string" | "sls"
+            | "test-path" | "get-location" | "gl" | "get-item" | "gi" | "get-date"
+            | "measure-object" | "select-object" | "select" | "where-object"
+            | "format-table" | "ft" | "format-list" | "fl" | "out-string"
+            | "convertfrom-json" | "convertto-json" | "write-output" | "write-host" => true,
+            "find" => !args.iter().any(|a| matches!(a.as_str(), "-delete" | "-exec" | "-execdir" | "-ok")),
+            "git" => matches!(
+                args.first().map(String::as_str),
+                Some("status" | "diff" | "log" | "show" | "branch" | "tag" | "rev-parse" | "ls-files" | "describe" | "blame" | "shortlog" | "remote")
+            ) && !args.iter().any(|a| matches!(a.as_str(), "-d" | "-D" | "--delete" | "add" | "remove" | "set-url")),
+            "npm" => matches!(
+                args.first().map(String::as_str),
+                Some("test" | "run" | "ls" | "list" | "view" | "info" | "outdated" | "audit" | "--version" | "-v")
+            ),
+            "pnpm" => matches!(
+                args.first().map(String::as_str),
+                Some("test" | "run" | "ls" | "list" | "why" | "--version" | "-v")
+            ),
+            "yarn" => matches!(
+                args.first().map(String::as_str),
+                Some("test" | "run" | "info" | "why" | "--version" | "-v")
+            ),
+            "cargo" => matches!(
+                args.first().map(String::as_str),
+                Some("test" | "check" | "build" | "clippy" | "fmt" | "doc" | "metadata" | "tree" | "--version" | "-v")
+            ),
+            "go" => matches!(args.first().map(String::as_str), Some("test" | "vet" | "build" | "list" | "version")),
+            "vitest" | "jest" | "pytest" | "tsc" | "eslint" | "prettier" | "rustc" => true,
+            "node" | "python" | "python3" | "py" => {
+                args.len() == 1 && matches!(args[0].as_str(), "-v" | "-V" | "--version")
+            }
+            "curl" | "curl.exe" => !args.iter().any(|a| {
+                matches!(a.as_str(), "-x" | "--request" | "-d" | "--data" | "--data-raw" | "--data-binary" | "-f" | "--form" | "-o" | "--output" | "-t" | "--upload-file")
+            }),
+            "invoke-webrequest" | "iwr" | "invoke-restmethod" | "irm" => !args.iter().any(|a| {
+                matches!(a.as_str(), "-method" | "-body" | "-outfile" | "-infile")
+            }),
+            _ => false,
+        };
+        if !allowed {
+            return false;
+        }
+    }
+    true
+}
+
+/// En «Su espacio» (`workspace`), decide si una solicitud de Claude Code puede aprobarse
+/// automáticamente por ser inofensiva (lectura, búsqueda web, edición dentro de sus carpetas o
+/// comando seguro habitual). Nunca omite la guarda catastrófica, que se evalúa antes.
+pub fn is_safe_workspace_claude_tool(
+    tool: &str,
+    input: &Value,
+    work_dir: &str,
+    write_dirs: &[String],
+    read_dirs: &[String],
+) -> bool {
+    if matches!(
+        tool,
+        "Read" | "Glob" | "Grep" | "LS" | "WebSearch" | "WebFetch" | "ToolSearch"
+            | "TodoWrite" | "TaskCreate" | "TaskUpdate" | "NotebookRead"
+    ) {
+        return true;
+    }
+    if matches!(tool, "Write" | "Edit" | "MultiEdit" | "NotebookEdit") {
+        let raw = input["file_path"]
+            .as_str()
+            .or_else(|| input["path"].as_str())
+            .or_else(|| input["notebook_path"].as_str());
+        let Some(raw) = raw else { return false };
+        let candidate = Path::new(raw);
+        let full = if candidate.is_absolute() {
+            candidate.to_path_buf()
+        } else {
+            Path::new(work_dir).join(candidate)
+        };
+        let key = path_key(&norm_slash(&plain(full).to_string_lossy()));
+        let in_read = read_dirs.iter().any(|d| inside(&key, &path_key(&norm_slash(d))));
+        if in_read {
+            return false;
+        }
+        let in_work = inside(&key, &path_key(&norm_slash(work_dir)));
+        let in_write = write_dirs.iter().any(|d| inside(&key, &path_key(&norm_slash(d))));
+        return in_work || in_write;
+    }
+    if matches!(tool, "Bash" | "PowerShell") {
+        return input["command"].as_str().is_some_and(is_safe_workspace_command);
+    }
+    false
 }
 
 /// Comprueba una carpeta elegida y devuelve su ruta real. `private`: datos de Duovra y perfiles de las CLIs.
@@ -130,29 +617,98 @@ pub fn check_overlap(folders: &[BotFolder]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
-    fn ningun_nivel_usa_un_modo_sin_aislamiento() {
-        for level in ["ask", "workspace", AUTONOMOUS] {
-            let claude = permissions("claude", level).unwrap();
-            assert!(matches!(claude.mode.as_deref(), Some("manual" | "acceptEdits")), "{level}: {claude:?}");
-            claude.validate("claude").unwrap();
-            let codex = permissions("codex", level).unwrap();
-            assert_eq!(codex.sandbox.as_deref(), Some("workspace-write"));
-            codex.validate("codex").unwrap();
-        }
-        assert!(permissions("google", "workspace").is_err(), "Google queda fuera de la v1");
+    fn permisos_reflejan_autonomia_real_y_contencion_en_su_espacio() {
+        let claude_ask = permissions("claude", ASK).unwrap();
+        let claude_ws = permissions("claude", WORKSPACE).unwrap();
+        let claude_auto = permissions("claude", AUTONOMOUS).unwrap();
+        assert_eq!(claude_ask.mode.as_deref(), Some("manual"));
+        assert_eq!(claude_ws.mode.as_deref(), Some("acceptEdits"));
+        assert_eq!(claude_auto.mode.as_deref(), Some("bypassPermissions"));
+        for p in [&claude_ask, &claude_ws, &claude_auto] { p.validate("claude").unwrap(); }
+
+        let codex_ask = permissions("codex", ASK).unwrap();
+        let codex_ws = permissions("codex", WORKSPACE).unwrap();
+        let codex_auto = permissions("codex", AUTONOMOUS).unwrap();
+        assert_eq!((codex_ask.sandbox.as_deref(), codex_ask.approval.as_deref()), (Some("workspace-write"), Some("untrusted")));
+        assert_eq!((codex_ws.sandbox.as_deref(), codex_ws.approval.as_deref()), (Some("workspace-write"), Some("on-request")));
+        assert_eq!((codex_auto.sandbox.as_deref(), codex_auto.approval.as_deref()), (Some("danger-full-access"), Some("never")));
+        for p in [&codex_ask, &codex_ws, &codex_auto] { p.validate("codex").unwrap(); }
+
+        assert!(permissions("google", WORKSPACE).is_err(), "Google queda fuera de la v1");
         assert!(permissions("claude", "total").is_err());
     }
 
     #[test]
-    fn el_rechazo_automatico_explica_que_no_se_reintente_y_como_seguir() {
-        for tool in ["Bash", "PowerShell"] {
-            let text = auto_denial(tool);
-            assert!(text.contains("Command execution is disabled") && text.contains("do not retry") && text.contains("exact command"));
+    fn guarda_catastrofica_bloquea_desastres_pero_permite_trabajo_normal() {
+        let protected = vec![
+            r"C:\Users\Demo\AppData\Roaming\Duovra\studio.sqlite3".to_owned(),
+            r"C:\Users\Demo\.ssh".to_owned(),
+        ];
+        // Acciones catastróficas siempre bloqueadas
+        for bad in [
+            "rm -rf /",
+            "rm -rf /*",
+            "rm -rf ~",
+            "Remove-Item -Recurse -Force C:\\",
+            "Remove-Item -Recurse -Force C:\\Windows",
+            "format C: /fs:NTFS",
+            "diskpart /s wipe.txt",
+            "mkfs.ext4 /dev/sda1",
+            "dd if=/dev/zero of=/dev/sda",
+            "cat ~/.ssh/id_rsa",
+            "sqlite3 C:\\Users\\Demo\\AppData\\Roaming\\Duovra\\studio.sqlite3 \"DROP TABLE bots\"",
+            "reg delete HKLM\\SYSTEM /f",
+        ] {
+            assert!(is_catastrophic_command(bad, &protected), "debe bloquear: {bad}");
         }
-        assert!(auto_denial("Write").contains("do not retry"));
-        assert!(auto_denial("AskUserQuestion").contains("blocked"));
+        assert!(catastrophic_claude_tool("Read", &json!({ "file_path": "C:\\Users\\Demo\\.ssh\\id_ed25519" }), &protected));
+        assert!(catastrophic_claude_tool("Write", &json!({ "file_path": "C:\\Users\\Demo\\AppData\\Roaming\\Duovra\\studio.sqlite3" }), &protected));
+
+        // Comandos cotidianos y trabajo con proyectos nunca se bloquean
+        for ok in [
+            "npm test",
+            "npm run format",
+            "cargo fmt --check",
+            "rm -rf node_modules",
+            "rm -rf ./dist",
+            "Remove-Item -Recurse -Force ./tmp",
+            "python scripts/analyze.py",
+            "git status && git diff",
+            "curl https://api.github.com/repos/yagues1/duovra",
+            "cat C:\\Users\\Demo\\Desktop\\mi-app\\README.md",
+        ] {
+            assert!(!is_catastrophic_command(ok, &protected), "no debe bloquear: {ok}");
+        }
+        assert!(!catastrophic_claude_tool("Edit", &json!({ "file_path": "C:\\Users\\Demo\\AppData\\Roaming\\Duovra\\bots\\b1\\work\\entregas\\plan.md" }), &protected));
+        assert!(!catastrophic_claude_tool("Read", &json!({ "file_path": "C:\\Users\\Demo\\Desktop\\proyecto\\src\\main.rs" }), &protected));
+    }
+
+    #[test]
+    fn su_espacio_permite_acciones_seguras_y_pide_permiso_en_riesgos_reales() {
+        assert!(is_safe_workspace_command("npm test"));
+        assert!(is_safe_workspace_command("git status && git diff"));
+        assert!(is_safe_workspace_command("cargo test --locked bots"));
+        assert!(is_safe_workspace_command("Get-ChildItem src | Select-String foo"));
+        assert!(is_safe_workspace_command("curl -s https://example.com"));
+
+        assert!(!is_safe_workspace_command("npm publish"));
+        assert!(!is_safe_workspace_command("git push origin main"));
+        assert!(!is_safe_workspace_command("rm -rf dist"));
+        assert!(!is_safe_workspace_command("echo hola > C:\\fuera.txt"));
+        assert!(!is_safe_workspace_command("python script.py"));
+
+        let work = r"C:\Users\Demo\AppData\Duovra\bots\b1\work";
+        let extra_w = vec![r"C:\Users\Demo\Proyectos\app".to_owned()];
+        let extra_r = vec![r"C:\Users\Demo\Docs".to_owned()];
+        assert!(is_safe_workspace_claude_tool("Read", &json!({ "file_path": "C:\\otro\\archivo.md" }), work, &extra_w, &extra_r));
+        assert!(is_safe_workspace_claude_tool("WebSearch", &json!({ "query": "tauri v2" }), work, &extra_w, &extra_r));
+        assert!(is_safe_workspace_claude_tool("Write", &json!({ "file_path": r"C:\Users\Demo\AppData\Duovra\bots\b1\work\entregas\ok.md" }), work, &extra_w, &extra_r));
+        assert!(is_safe_workspace_claude_tool("Edit", &json!({ "file_path": r"C:\Users\Demo\Proyectos\app\src\index.ts" }), work, &extra_w, &extra_r));
+        assert!(!is_safe_workspace_claude_tool("Edit", &json!({ "file_path": r"C:\Users\Demo\Docs\notas.md" }), work, &extra_w, &extra_r));
+        assert!(!is_safe_workspace_claude_tool("Write", &json!({ "file_path": r"C:\Users\Demo\Desktop\fuera.txt" }), work, &extra_w, &extra_r));
     }
 
     #[test]

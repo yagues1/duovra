@@ -468,7 +468,7 @@ function RoutinesSection({
                   <button
                     type="button"
                     className="btn-link"
-                    disabled={busyId === r.id || globalPaused || bot.state === 'paused'}
+                    disabled={busyId === r.id || globalPaused}
                     onClick={() => {
                       setBusyId(r.id);
                       void act(() => botsApi.runRoutineNow(r.id)).finally(() => setBusyId(null));
@@ -511,11 +511,8 @@ function SecurityTab({ summary, onConfigure }: { summary: BotSummary; onConfigur
     return () => { alive = false; };
   }, [bot.id, bot.models, turnsToday]);
 
-  const turnsPct = Math.min(100, (turnsToday / Math.max(1, bot.limits.maxTurnsPerDay)) * 100);
-  const primaryQuota = quota[0]?.usedPercent;
   const lines = isolationLines(bot.models.map((m) => m.agent), bot.permissionLevel);
   const caps: BotCapabilities = { ...DEFAULT_CAPABILITIES, ...bot.capabilities };
-  const claudeAutonomous = bot.models[0]?.agent === 'claude' && bot.permissionLevel === 'autonomous';
 
   const toggleCap = async (key: 'files' | 'git' | 'commands' | 'autoMemory' | 'canDelegate') => {
     if (savingCap) return;
@@ -537,10 +534,10 @@ function SecurityTab({ summary, onConfigure }: { summary: BotSummary; onConfigur
     setSavingCap(null);
   };
 
-  const capRows: Array<{ key: 'files' | 'git' | 'commands' | 'autoMemory' | 'canDelegate'; label: string; restricted?: boolean }> = [
+  const capRows: Array<{ key: 'files' | 'git' | 'commands' | 'autoMemory' | 'canDelegate'; label: string }> = [
     { key: 'files', label: tr('Archivos de sus carpetas') },
     { key: 'git', label: tr('Estado y diffs de Git') },
-    { key: 'commands', label: tr('Ejecutar comandos'), restricted: claudeAutonomous },
+    { key: 'commands', label: tr('Ejecutar comandos') },
     { key: 'autoMemory', label: tr('Memoria y SOUL automáticos') },
     { key: 'canDelegate', label: tr('Delegar tareas a otros bots') },
   ];
@@ -573,7 +570,6 @@ function SecurityTab({ summary, onConfigure }: { summary: BotSummary; onConfigur
             <li key={row.key} className="bi-cap-row">
               <div className="bi-cap-copy">
                 <span>{row.label}</span>
-                {row.restricted && <small>{tr('Restringido en Claude Autónomo')}</small>}
               </div>
               <button
                 type="button"
@@ -638,26 +634,8 @@ function SecurityTab({ summary, onConfigure }: { summary: BotSummary; onConfigur
         </ul>
       </section>
 
-      <section className="bi-card">
-        <div className="bi-card-head">
-          <span className="bi-card-kicker">{tr('Consumo de hoy')}</span>
-          {primaryQuota != null && (
-            <span className="bi-chip">{tr('{n} % cuota', { n: fmt.number(primaryQuota, { maximumFractionDigits: 0 }) })}</span>
-          )}
-        </div>
-        <p className="bi-today">{tr('{n} de {max} turnos', { n: turnsToday, max: bot.limits.maxTurnsPerDay })}</p>
-        <div className="bi-meter" aria-hidden>
-          <span style={{ width: `${turnsPct}%` }} />
-        </div>
-        <div className="bi-limits-summary">
-          <span>{tr('{n} turnos/tarea', { n: bot.limits.maxTurnsPerTask })}</span>
-          <span>{tr('{n} min/tarea', { n: bot.limits.maxTaskMinutes })}</span>
-          <span>{tr('Tope {n} %', { n: bot.limits.quotaStopPercent })}</span>
-        </div>
-      </section>
-
       <button type="button" className="btn bi-adjust-btn" onClick={onConfigure}>
-        <SlidersHorizontal size={14} aria-hidden /> {tr('Ajustar permisos y límites')}
+        <SlidersHorizontal size={14} aria-hidden /> {tr('Ajustar permisos')}
       </button>
     </div>
   );

@@ -2,13 +2,12 @@ import { ArrowDown, ArrowUp, ChevronDown, ChevronLeft, FileCode2, FileSpreadshee
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { botsApi, type Bot, type BotDelegation, type BotLive, type BotRoom, type BotRoomMessage, type BotRoomThread as RoomThreadData } from '../../lib/bots/api';
 import { BUDDY_COLORS } from '../../lib/bots/buddy';
-import { extractMentionedBots, findMentionQuery, isPreviewableArtifact, liveLine, roomNeeds, roomNeedsLine, withoutReply } from '../../lib/bots/present';
+import { extractMentionedBots, findMentionQuery, isPreviewableArtifact, liveLine, roomNeeds, withoutReply } from '../../lib/bots/present';
 import { layoutTurn } from '../../lib/turnActivity';
 import { basename, fmtTime } from '../../lib/format';
 import { api } from '../../lib/ipc';
 import { roomDraftOf, useBots } from '../../state/bots';
 import { tr, useTr } from '../../i18n';
-import { QuestionCard } from '../chat/Interactions';
 import { Markdown } from '../chat/Markdown';
 import { MenuItem, Popover } from '../ui/Popover';
 import { Buddy } from './Buddy';
@@ -81,7 +80,6 @@ export function BotRoomThread({
   const act = useBots((s) => s.act);
   const summaries = useBots((s) => s.bots);
   const needs = roomNeeds(room, summaries, liveMap);
-  const questions = roomThread?.interactions;
   const botById = useMemo(() => new Map(allBots.map((b) => [b.id, b])), [allBots]);
   const members = useMemo(
     () => room.memberIds.map((id) => botById.get(id)).filter((b): b is Bot => !!b),
@@ -134,7 +132,7 @@ export function BotRoomThread({
     const el = scroller.current;
     if (!el || !stuck.current) return;
     el.scrollTop = el.scrollHeight;
-  }, [messages.length, delegations.length, activeLive, questions, sending]);
+  }, [messages.length, delegations.length, activeLive, sending]);
 
   const scrollToBottom = () => {
     const el = scroller.current;
@@ -148,7 +146,7 @@ export function BotRoomThread({
   const statusLine = globalPaused
     ? tr('Autonomía en pausa')
     : needs
-      ? roomNeedsLine(needs.kind, botById.get(needs.botId)?.name ?? tr('Bot'))
+      ? tr('{name} pide permiso', { name: botById.get(needs)?.name ?? tr('Bot') })
     : activeLive.length > 0
       ? tr('{name} trabajando…', { name: activeLive[0].bot.name })
       : tr('{n} bots', { n: members.length });
@@ -256,7 +254,6 @@ export function BotRoomThread({
             const answer = live.items.length ? layoutTurn(live.items, true).answer?.text : null;
             const text = withoutReply(answer ?? '', true);
             const approvals = Object.entries(live.approvals);
-            const asked = questions?.[bot.id] ?? [];
             return (
               <div
                 key={bot.id}
@@ -265,7 +262,7 @@ export function BotRoomThread({
               >
                 <div className="room-sender">
                   <span className="room-sender-avatar">
-                    <Buddy avatar={bot.avatar} variant="avatar" size={20} mood={approvals.length || asked.length ? 'waiting' : 'working'} still />
+                    <Buddy avatar={bot.avatar} variant="avatar" size={20} mood={approvals.length ? 'waiting' : 'working'} still />
                   </span>
                   <span className="room-sender-name">{bot.name}</span>
                 </div>
@@ -273,47 +270,26 @@ export function BotRoomThread({
                   <article className="bt-msg selectable" data-role="bot">
                     <Markdown text={text} streaming basePath="" />
                   </article>
-                ) : !approvals.length && !asked.length && (
+                ) : !approvals.length && (
                   <div className="work-inline" role="status">
                     <span className="work-pulse" aria-hidden />
                     <span className="work-inline-text">{liveLine(live.items)}</span>
                   </div>
                 )}
                 {approvals.map(([id, info]) => <Approval key={id} id={id} info={info} botName={bot.name} />)}
-                {asked.map((q) => (
-                  <QuestionCard
-                    key={q.id}
-                    question={q}
-                    onAnswer={(answers) => act(async () => {
-                      try { await api.answerQuestion(q.id, answers); }
-                      catch (e) { void useBots.getState().loadRoomThread(); throw e; }
-                    })}
-                    onDismiss={() => act(() => api.dismissQuestion(q.id))}
-                  />
-                ))}
               </div>
             );
           })}
         </div>
       </div>
 
-      {!atBottom && (
-        <button
-          type="button"
-          className="bt-jump-bottom"
-          aria-label={tr('Ir al último mensaje')}
-          onClick={scrollToBottom}
-        >
-          <ArrowDown size={14} aria-hidden />
-          <span>{tr('Último mensaje')}</span>
-        </button>
-      )}
-
       <RoomComposer
         room={room}
         members={members}
         defaultBotId={lastSpeakerId}
         globalPaused={globalPaused}
+        showJumpBottom={!atBottom}
+        onJumpBottom={scrollToBottom}
         onSent={() => {
           stuck.current = true;
           setAtBottom(true);
@@ -404,12 +380,16 @@ function RoomComposer({
   members,
   defaultBotId,
   globalPaused,
+  showJumpBottom,
+  onJumpBottom,
   onSent,
 }: {
   room: BotRoom;
   members: readonly Bot[];
   defaultBotId: string | null;
   globalPaused: boolean;
+  showJumpBottom: boolean;
+  onJumpBottom: () => void;
   onSent: () => void;
 }) {
   const { text, files, recipientBotId } = useBots((s) => roomDraftOf(s, room.id));
@@ -494,10 +474,21 @@ function RoomComposer({
   return (
     <footer className="bt-foot">
       <div className="bt-foot-inner">
+        {showJumpBottom && (
+          <button
+            type="button"
+            className="bt-jump-bottom"
+            aria-label={tr('Ir al último mensaje')}
+            onClick={onJumpBottom}
+          >
+            <ArrowDown size={14} aria-hidden />
+            <span>{tr('Último mensaje')}</span>
+          </button>
+        )}
         {globalPaused && (
           <p className="bt-note">{tr('Pausa global activa. Los mensajes en sala esperarán a que la reanudes.')}</p>
         )}
-        <div className="composer bt-composer bt-composer-wrap">
+        <div className="bt-composer-wrap">
           {mentionOptions.length > 0 && (
             <MentionAutocomplete
               options={mentionOptions}
@@ -506,111 +497,113 @@ function RoomComposer({
               onSelect={insertMention}
             />
           )}
-          {files.length > 0 && (
-            <ul className="bubble-files">
-              {files.map((path) => (
-                <li key={path}>
-                  <Paperclip size={11} aria-hidden /> {basename(path)}
-                  <button
-                    type="button"
-                    aria-label={tr('Quitar {path}', { path: basename(path) })}
-                    onClick={() => setRoomDraft(room.id, { files: files.filter((f) => f !== path) })}
-                  >
-                    <X size={11} aria-hidden />
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-          <textarea
-            ref={inputRef}
-            className="composer-input"
-            rows={1}
-            value={text}
-            aria-label={tr('Mensaje para la sala {name}', { name: room.name })}
-            placeholder={tr('Escribe en {room} o menciona @bot / @todos…', { room: room.name })}
-            onChange={(event) => {
-              setRoomDraft(room.id, { text: event.target.value });
-              setCursor(event.target.selectionStart ?? event.target.value.length);
-            }}
-            onClick={(event) => setCursor(event.currentTarget.selectionStart ?? 0)}
-            onKeyUp={(event) => setCursor(event.currentTarget.selectionStart ?? 0)}
-            onKeyDown={(event) => {
-              if (mentionOptions.length > 0) {
-                if (event.key === 'ArrowDown') {
-                  event.preventDefault();
-                  setMentionIdx((i) => (i + 1) % mentionOptions.length);
-                  return;
+          <div className="composer bt-composer">
+            {files.length > 0 && (
+              <ul className="bubble-files">
+                {files.map((path) => (
+                  <li key={path}>
+                    <Paperclip size={11} aria-hidden /> {basename(path)}
+                    <button
+                      type="button"
+                      aria-label={tr('Quitar {path}', { path: basename(path) })}
+                      onClick={() => setRoomDraft(room.id, { files: files.filter((f) => f !== path) })}
+                    >
+                      <X size={11} aria-hidden />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <textarea
+              ref={inputRef}
+              className="composer-input"
+              rows={1}
+              value={text}
+              aria-label={tr('Mensaje para la sala {name}', { name: room.name })}
+              placeholder={tr('Escribe en {room} o menciona @bot / @todos…', { room: room.name })}
+              onChange={(event) => {
+                setRoomDraft(room.id, { text: event.target.value });
+                setCursor(event.target.selectionStart ?? event.target.value.length);
+              }}
+              onClick={(event) => setCursor(event.currentTarget.selectionStart ?? 0)}
+              onKeyUp={(event) => setCursor(event.currentTarget.selectionStart ?? 0)}
+              onKeyDown={(event) => {
+                if (mentionOptions.length > 0) {
+                  if (event.key === 'ArrowDown') {
+                    event.preventDefault();
+                    setMentionIdx((i) => (i + 1) % mentionOptions.length);
+                    return;
+                  }
+                  if (event.key === 'ArrowUp') {
+                    event.preventDefault();
+                    setMentionIdx((i) => (i - 1 + mentionOptions.length) % mentionOptions.length);
+                    return;
+                  }
+                  if (event.key === 'Enter' || event.key === 'Tab') {
+                    event.preventDefault();
+                    insertMention(mentionOptions[Math.min(mentionIdx, mentionOptions.length - 1)]);
+                    return;
+                  }
+                  if (event.key === 'Escape') {
+                    event.preventDefault();
+                    setCursor(-1);
+                    return;
+                  }
                 }
-                if (event.key === 'ArrowUp') {
-                  event.preventDefault();
-                  setMentionIdx((i) => (i - 1 + mentionOptions.length) % mentionOptions.length);
-                  return;
-                }
-                if (event.key === 'Enter' || event.key === 'Tab') {
-                  event.preventDefault();
-                  insertMention(mentionOptions[Math.min(mentionIdx, mentionOptions.length - 1)]);
-                  return;
-                }
-                if (event.key === 'Escape') {
-                  event.preventDefault();
-                  setCursor(-1);
-                  return;
-                }
-              }
-              if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
-              event.preventDefault();
-              void send();
-            }}
-          />
-          <div className="bt-bar">
-            <div className="bt-bar-left">
-              <button type="button" className="btn-icon" aria-label={tr('Adjuntar archivos')} onClick={attach}>
-                <Paperclip size={16} aria-hidden />
+                if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
+                event.preventDefault();
+                void send();
+              }}
+            />
+            <div className="composer-bar bt-bar">
+              <div className="bt-bar-left">
+                <button type="button" className="btn-icon composer-attach" aria-label={tr('Adjuntar archivos')} onClick={attach}>
+                  <Paperclip size={16} aria-hidden />
+                </button>
+                {hasExplicitMention ? (
+                  <span className="room-target-pill" data-explicit="true">{targetSummary}</span>
+                ) : effectiveRecipient && (
+                  <>
+                    <button
+                      ref={pickerRef}
+                      type="button"
+                      className="room-target-pill"
+                      aria-haspopup="menu"
+                      aria-expanded={pickerOpen}
+                      aria-controls={pickerOpen ? pickerId : undefined}
+                      onClick={() => setPickerOpen((v) => !v)}
+                    >
+                      <span>{targetSummary}</span>
+                      <ChevronDown size={12} aria-hidden />
+                    </button>
+                    <Popover
+                      open={pickerOpen}
+                      onClose={() => setPickerOpen(false)}
+                      anchor={pickerRef.current}
+                      placement="top-start"
+                      width={210}
+                      menuId={pickerId}
+                      ariaLabel={tr('Elegir bot destinatario')}
+                    >
+                      {members.map((m) => (
+                        <MenuItem
+                          key={m.id}
+                          icon={<Buddy avatar={m.avatar} variant="avatar" size={16} mood="idle" still />}
+                          label={m.name}
+                          onSelect={() => {
+                            setRoomDraft(room.id, { recipientBotId: m.id });
+                            setPickerOpen(false);
+                          }}
+                        />
+                      ))}
+                    </Popover>
+                  </>
+                )}
+              </div>
+              <button type="button" className="send-btn bt-send" disabled={!ready} aria-label={tr('Enviar')} onClick={() => void send()}>
+                <ArrowUp size={17} aria-hidden />
               </button>
-              {hasExplicitMention ? (
-                <span className="room-target-pill" data-explicit="true">{targetSummary}</span>
-              ) : effectiveRecipient && (
-                <>
-                  <button
-                    ref={pickerRef}
-                    type="button"
-                    className="room-target-pill"
-                    aria-haspopup="menu"
-                    aria-expanded={pickerOpen}
-                    aria-controls={pickerOpen ? pickerId : undefined}
-                    onClick={() => setPickerOpen((v) => !v)}
-                  >
-                    <span>{targetSummary}</span>
-                    <ChevronDown size={12} aria-hidden />
-                  </button>
-                  <Popover
-                    open={pickerOpen}
-                    onClose={() => setPickerOpen(false)}
-                    anchor={pickerRef.current}
-                    placement="top-start"
-                    width={210}
-                    menuId={pickerId}
-                    ariaLabel={tr('Elegir bot destinatario')}
-                  >
-                    {members.map((m) => (
-                      <MenuItem
-                        key={m.id}
-                        icon={<Buddy avatar={m.avatar} variant="avatar" size={16} mood="idle" still />}
-                        label={m.name}
-                        onSelect={() => {
-                          setRoomDraft(room.id, { recipientBotId: m.id });
-                          setPickerOpen(false);
-                        }}
-                      />
-                    ))}
-                  </Popover>
-                </>
-              )}
             </div>
-            <button type="button" className="bt-send" disabled={!ready} aria-label={tr('Enviar')} onClick={() => void send()}>
-              <ArrowUp size={17} aria-hidden />
-            </button>
           </div>
         </div>
       </div>

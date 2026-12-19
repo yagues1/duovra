@@ -1,7 +1,7 @@
 // Tipos y comandos de la sección Bots. Todo lo suyo entra y sale por aquí; el Chat no lo importa.
 import { invoke } from '../tauriTransport';
 import type { Memory } from '../context';
-import type { Interaction, QuestionInteraction } from '../interactions';
+import type { Interaction } from '../interactions';
 import type { AgentId, ApprovalInfo, Message, TimelineItem } from '../types';
 import type { Avatar } from './buddy';
 
@@ -28,7 +28,7 @@ export const DEFAULT_CAPABILITIES: BotCapabilities = {
   git: true,
   commands: true,
   autoMemory: true,
-  canDelegate: false,
+  canDelegate: true,
   delegationMode: 'confirm',
 };
 
@@ -48,13 +48,13 @@ export interface BotInput {
 export interface Bot extends BotInput {
   id: string;
   conversationId: string | null;
-  state: 'active' | 'paused';
   capabilities: BotCapabilities;
   createdAt: number;
   updatedAt?: number;
 }
 
 export type TaskState = 'queued' | 'running' | 'waiting' | 'review' | 'done' | 'failed' | 'cancelled';
+/** `question` solo acompaña a tareas cerradas: el bot terminó preguntando. */
 export type WaitReason = 'permission' | 'question' | 'fallback' | 'quota' | 'limit' | 'day' | 'retry';
 export interface BotTask {
   id: string;
@@ -211,8 +211,6 @@ export interface BotRoomThread {
   messages: BotRoomMessage[];
   delegations: BotDelegation[];
   live: Record<string, BotLive>;
-  /** Preguntas sin responder de cada bot en esta sala. */
-  interactions?: Record<string, QuestionInteraction[]>;
 }
 export interface BotNativeNotice {
   kind: 'finished' | 'scheduled_finished' | 'permission' | 'question' | 'attention' | 'delegation_confirm' | 'delegation_finished' | 'room_reply';
@@ -269,8 +267,7 @@ export const botsApi = {
   stopAll: () => invoke<void>('bots_stop_all'),
   setGlobalPause: (paused: boolean) => invoke<void>('bots_set_global_pause', { paused }),
   setNotifications: (enabled: boolean) => invoke<void>('bots_set_notifications', { enabled }),
-  resume: (botId: string) => invoke<void>('bot_resume', { botId }),
-  /** «Continuar»: concede otro tramo de turnos y minutos a la tarea parada. */
+  /** «Reintentar» o «Continuar» la tarea parada. */
   proceed: (botId: string) => invoke<void>('bot_task_continue', { botId }),
   switchModel: (botId: string) => invoke<void>('bot_task_switch', { botId }),
   closeTask: (taskId: string) => invoke<void>('bot_task_close', { taskId }),

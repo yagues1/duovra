@@ -1,45 +1,45 @@
-import { ChevronRight, Dices, FolderPlus, Plus, X } from 'lucide-react';
-import { useEffect, useId, useState, type CSSProperties } from 'react';
+import { ChevronLeft, ChevronRight, Dices, FolderPlus, Plus, X } from 'lucide-react';
+import { useEffect, useId, useRef, useState, type CSSProperties } from 'react';
 import { botsApi, DEFAULT_CAPABILITIES, type Bot, type BotInput, type FallbackMode } from '../../lib/bots/api';
-import { BUDDY_COLORS, BUDDY_DETAILS, BUDDY_SHAPES, randomAvatar, type Avatar, type BuddyColor, type BuddyDetail, type BuddyShape } from '../../lib/bots/buddy';
+import { BUDDY_COLORS, BUDDY_DETAILS, BUDDY_SHAPES, buddyTone, randomAvatar, type Avatar, type BuddyColor, type BuddyDetail, type BuddyShape } from '../../lib/bots/buddy';
 import { useBots } from '../../state/bots';
 import { tr, useTr } from '../../i18n';
 import { segmentedTarget, Segmented } from '../ui/Controls';
 import { BotDialog } from './BotDialog';
 import { Buddy } from './Buddy';
-import { CapabilitiesField, firstModel, inputOf, LimitFields, ModelField, PermissionField, Stepper, useBotModels } from './fields';
+import { CapabilitiesField, firstModel, inputOf, ModelField, PermissionField, QuotaStopField, Stepper, useBotModels } from './fields';
 
 export type BotConfigTab = 'identity' | 'security';
 
 const SHAPE_NAME: Record<BuddyShape, () => string> = {
-  circle: () => tr('Redondo'),
-  capsule: () => tr('Cápsula'),
-  arch: () => tr('Boina'),
-  pebble: () => tr('Cubo'),
+  circle: () => tr('Capucha'),
+  capsule: () => tr('Osito'),
+  arch: () => tr('Gatito'),
+  pebble: () => tr('Mochi'),
   egg: () => tr('Búho'),
-  clover: () => tr('Nube'),
-  triangle: () => tr('Capucha'),
-  wave: () => tr('Capa'),
+  clover: () => tr('Trébol'),
+  triangle: () => tr('Duende'),
+  wave: () => tr('Espíritu'),
 };
 const COLOR_NAME: Record<BuddyColor, () => string> = {
-  bone: () => tr('Hueso'),
+  bone: () => tr('Crema'),
   slate: () => tr('Pizarra'),
   pink: () => tr('Rosa'),
   coral: () => tr('Coral'),
-  mustard: () => tr('Mostaza'),
-  olive: () => tr('Oliva'),
-  jade: () => tr('Jade'),
-  lagoon: () => tr('Laguna'),
+  mustard: () => tr('Ámbar'),
+  olive: () => tr('Salvia'),
+  jade: () => tr('Menta'),
+  lagoon: () => tr('Cielo'),
   indigo: () => tr('Índigo'),
-  plum: () => tr('Ciruela'),
+  plum: () => tr('Violeta'),
 };
 const DETAIL_NAME: Record<BuddyDetail, () => string> = {
   none: () => tr('Sin detalle'),
   antenna: () => tr('Antena'),
-  ears: () => tr('Orejas'),
-  tuft: () => tr('Mechón'),
-  freckles: () => tr('Pecas'),
-  cheeks: () => tr('Mejillas'),
+  ears: () => tr('Orejitas'),
+  tuft: () => tr('Brote'),
+  freckles: () => tr('Halo'),
+  cheeks: () => tr('Bufanda'),
 };
 
 const blank = (): BotInput => ({
@@ -50,18 +50,19 @@ const blank = (): BotInput => ({
   permissionLevel: 'workspace',
   models: [],
   folders: [],
-  limits: { maxTurnsPerTask: 6, maxTurnsPerDay: 40, maxTaskMinutes: 30, quotaStopPercent: 85 },
+  limits: { maxTurnsPerTask: 0, maxTurnsPerDay: 0, maxTaskMinutes: 0, quotaStopPercent: 85 },
   fallbackMode: 'ask',
   capabilities: { ...DEFAULT_CAPABILITIES },
 });
 
 /**
- * Creador minimalista sin scroll (aspecto, nombre y modelo principal) y editor limpio
- * con permisos, carpetas, respaldo y límites ocultos en «Ajustes avanzados».
+ * Creador integrado en el lienzo principal del chat (sin modal ni barra de escritura) para dar
+ * protagonismo a la mascota y sus selectores; la edición de un bot existente sigue en modal limpio.
  */
-export function BotCreator({ bot, onClose }: { bot?: Bot; initialTab?: BotConfigTab; onClose: () => void }) {
+export function BotCreator({ bot, onBack, onClose }: { bot?: Bot; initialTab?: BotConfigTab; onBack?: () => void; onClose: () => void }) {
   useTr();
   const id = useId();
+  const nameRef = useRef<HTMLInputElement>(null);
   const list = useBotModels();
   const act = useBots((s) => s.act);
   const maxConcurrent = useBots((s) => s.maxConcurrent);
@@ -76,6 +77,12 @@ export function BotCreator({ bot, onClose }: { bot?: Bot; initialTab?: BotConfig
     const model = firstModel(list);
     if (model && (list.claude.length || !list.loading)) set({ models: [model] });
   }, [list, draft.models.length]);
+
+  useEffect(() => {
+    if (bot) return;
+    const raf = requestAnimationFrame(() => nameRef.current?.focus());
+    return () => cancelAnimationFrame(raf);
+  }, [bot]);
 
   const ready = !!draft.name.trim() && draft.models.length > 0 && !busy;
   const save = async () => {
@@ -104,21 +111,175 @@ export function BotCreator({ bot, onClose }: { bot?: Bot; initialTab?: BotConfig
   const spare = draft.models.length > 0 && draft.models.length < 4 ? firstModel(list, draft.models) : null;
   const agents = draft.models.map((m) => m.agent);
 
+  const shapeLabel = SHAPE_NAME[draft.avatar.shape]();
+  const colorLabel = COLOR_NAME[draft.avatar.color]();
+  const detailLabel = DETAIL_NAME[draft.avatar.detail]();
+
+  if (!bot) {
+    return (
+      <section className="bot-create-canvas surface-panel" aria-label={tr('Nuevo bot')}>
+        <form
+          className="bot-create-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void save();
+          }}
+        >
+          <header className="bot-create-head">
+            <div className="bot-create-head-left">
+              {onBack && (
+                <button type="button" className="btn-icon bt-back" aria-label={tr('Volver a bots')} onClick={onBack}>
+                  <ChevronLeft size={17} aria-hidden />
+                </button>
+              )}
+              <div>
+                <h1>{tr('Nuevo bot')}</h1>
+                <p>{tr('Elige su aspecto, dale un nombre y escoge su modelo principal.')}</p>
+              </div>
+            </div>
+            <button type="button" className="btn-icon" aria-label={tr('Cancelar')} onClick={onClose}>
+              <X size={16} aria-hidden />
+            </button>
+          </header>
+
+          <div className="bot-create-body">
+            <div className="bot-create-grid">
+              <div className="bot-create-preview" style={{ '--bot': BUDDY_COLORS[draft.avatar.color] } as CSSProperties}>
+                <button
+                  type="button"
+                  className="btn-icon bot-random-btn"
+                  aria-label={tr('Aspecto aleatorio')}
+                  onClick={() => set({ avatar: randomAvatar(draft.avatar) })}
+                >
+                  <Dices size={15} aria-hidden />
+                </button>
+                <div className="bot-create-mascot">
+                  <Buddy avatar={draft.avatar} variant="full" size={168} mood="idle" />
+                </div>
+                <div className="bot-create-preview-meta">
+                  <strong className={!draft.name.trim() ? 'bot-create-placeholder' : undefined}>
+                    {draft.name.trim() || tr('Tu nuevo bot')}
+                  </strong>
+                  <span>
+                    {shapeLabel} · {colorLabel}
+                    {draft.avatar.detail !== 'none' ? ` · ${detailLabel}` : ''}
+                  </span>
+                </div>
+              </div>
+
+              <div className="bot-create-controls">
+                <div className="bot-swatch-group">
+                  <div className="bot-swatch-head">
+                    <span className="bot-label">{tr('Forma')}</span>
+                    <span className="bot-swatch-current">{shapeLabel}</span>
+                  </div>
+                  <Swatches
+                    className="bot-swatches-shapes bot-swatches-shapes-lg"
+                    label={tr('Forma')}
+                    value={draft.avatar.shape}
+                    options={BUDDY_SHAPES}
+                    name={(v) => SHAPE_NAME[v]()}
+                    onChange={(shape) => set({ avatar: { ...draft.avatar, shape } })}
+                    render={(shape) => <Buddy avatar={{ ...draft.avatar, shape, detail: 'none' }} variant="full" size={46} still />}
+                  />
+                </div>
+
+                <div className="bot-swatch-group">
+                  <div className="bot-swatch-head">
+                    <span className="bot-label">{tr('Color')}</span>
+                    <span className="bot-swatch-current">{colorLabel}</span>
+                  </div>
+                  <Swatches
+                    className="bot-swatches-colors bot-swatches-colors-lg"
+                    label={tr('Color')}
+                    value={draft.avatar.color}
+                    options={Object.keys(BUDDY_COLORS) as BuddyColor[]}
+                    name={(v) => COLOR_NAME[v]()}
+                    onChange={(color) => set({ avatar: { ...draft.avatar, color } })}
+                    render={(color) => {
+                      const tone = buddyTone(color);
+                      return (
+                        <span
+                          className="bot-dot bot-dot-lg"
+                          style={{
+                            background: `radial-gradient(circle at 34% 28%, ${tone.light}, ${tone.base} 56%, ${tone.shadow} 100%)`,
+                            boxShadow: `inset 0 0 0 1px ${tone.deep}66`,
+                          }}
+                        />
+                      );
+                    }}
+                  />
+                </div>
+
+                <div className="bot-swatch-group">
+                  <div className="bot-swatch-head">
+                    <span className="bot-label">{tr('Detalle')}</span>
+                    <span className="bot-swatch-current">{detailLabel}</span>
+                  </div>
+                  <Swatches
+                    className="bot-swatches-details bot-swatches-details-lg"
+                    label={tr('Detalle')}
+                    value={draft.avatar.detail}
+                    options={BUDDY_DETAILS}
+                    name={(v) => DETAIL_NAME[v]()}
+                    onChange={(detail) => set({ avatar: { ...draft.avatar, detail } as Avatar })}
+                    render={(detail) => <Buddy avatar={{ ...draft.avatar, detail }} variant="avatar" size={40} still />}
+                  />
+                </div>
+
+                <div className="bot-create-inputs">
+                  <label className="bot-field">
+                    <span className="bot-label">{tr('Nombre')}</span>
+                    <input
+                      ref={nameRef}
+                      className="input"
+                      maxLength={40}
+                      required
+                      placeholder={tr('Lía, Nilo, Tobi…')}
+                      value={draft.name}
+                      onChange={(e) => set({ name: e.target.value })}
+                    />
+                  </label>
+
+                  <div className="bot-field">
+                    <span className="bot-label">{tr('Modelo principal')}</span>
+                    {draft.models[0] ? (
+                      <ModelField label={tr('Modelo principal')} list={list} value={draft.models[0]} taken={draft.models} onChange={(m) => setModel(0, m)} />
+                    ) : (
+                      <p className="bot-hint" role="status">
+                        {list.loading ? tr('Consultando los modelos…') : tr('No hay modelos disponibles. Revisa Claude Code y Codex en Ajustes.')}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                <div className="bot-create-actions">
+                  <button type="button" className="btn" onClick={onClose}>{tr('Cancelar')}</button>
+                  <button type="submit" className="btn btn-primary" disabled={!ready}>{tr('Crear bot')}</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </form>
+      </section>
+    );
+  }
+
   return (
     <BotDialog
-      title={bot ? tr('Configuración de {name}', { name: bot.name }) : tr('Nuevo bot')}
-      width={bot ? 580 : 540}
+      title={tr('Configuración de {name}', { name: bot.name })}
+      width={580}
       onClose={onClose}
       onSubmit={() => void save()}
       footer={<>
         <button type="button" className="btn" onClick={onClose}>{tr('Cancelar')}</button>
-        <button type="submit" className="btn btn-primary" disabled={!ready}>{bot ? tr('Guardar cambios') : tr('Crear bot')}</button>
+        <button type="submit" className="btn btn-primary" disabled={!ready}>{tr('Guardar cambios')}</button>
       </>}
     >
-      <div className={bot ? 'bot-cfg-pane bot-cfg-edit' : 'bot-cfg-pane bot-cfg-create'}>
+      <div className="bot-cfg-pane bot-cfg-edit">
         <div className="bot-look">
           <div className="bot-look-stage" style={{ '--bot': BUDDY_COLORS[draft.avatar.color] } as CSSProperties}>
-            <Buddy avatar={draft.avatar} variant="full" size={bot ? 92 : 104} mood="idle" />
+            <Buddy avatar={draft.avatar} variant="full" size={92} mood="idle" />
             <button
               type="button"
               className="btn-icon bot-random-btn"
@@ -150,7 +311,18 @@ export function BotCreator({ bot, onClose }: { bot?: Bot; initialTab?: BotConfig
                 options={Object.keys(BUDDY_COLORS) as BuddyColor[]}
                 name={(v) => COLOR_NAME[v]()}
                 onChange={(color) => set({ avatar: { ...draft.avatar, color } })}
-                render={(color) => <span className="bot-dot" style={{ background: BUDDY_COLORS[color] }} />}
+                render={(color) => {
+                  const tone = buddyTone(color);
+                  return (
+                    <span
+                      className="bot-dot"
+                      style={{
+                        background: `radial-gradient(circle at 34% 28%, ${tone.light}, ${tone.base} 56%, ${tone.shadow} 100%)`,
+                        boxShadow: `inset 0 0 0 1px ${tone.deep}66`,
+                      }}
+                    />
+                  );
+                }}
               />
             </div>
             <div className="bot-swatch-group">
@@ -162,7 +334,7 @@ export function BotCreator({ bot, onClose }: { bot?: Bot; initialTab?: BotConfig
                 options={BUDDY_DETAILS}
                 name={(v) => DETAIL_NAME[v]()}
                 onChange={(detail) => set({ avatar: { ...draft.avatar, detail } as Avatar })}
-                render={(detail) => <Buddy avatar={{ ...draft.avatar, detail }} variant="avatar" size={26} still />}
+                render={(detail) => <Buddy avatar={{ ...draft.avatar, detail }} variant="avatar" size={24} still />}
               />
             </div>
           </div>
@@ -192,90 +364,86 @@ export function BotCreator({ bot, onClose }: { bot?: Bot; initialTab?: BotConfig
           )}
         </div>
 
-        {bot && (
-          <>
-            <div className="bot-cfg-divider" />
+        <div className="bot-cfg-divider" />
 
-            <PermissionField id={`perm${id}`} level={draft.permissionLevel} agents={agents} onChange={(permissionLevel) => set({ permissionLevel })} />
+        <PermissionField id={`perm${id}`} level={draft.permissionLevel} agents={agents} onChange={(permissionLevel) => set({ permissionLevel })} />
 
-            <CapabilitiesField
-              value={draft.capabilities ?? DEFAULT_CAPABILITIES}
-              level={draft.permissionLevel}
-              agents={agents}
-              onChange={(capabilities) => set({ capabilities })}
+        <CapabilitiesField
+          value={draft.capabilities ?? DEFAULT_CAPABILITIES}
+          level={draft.permissionLevel}
+          agents={agents}
+          onChange={(capabilities) => set({ capabilities })}
+        />
+
+        <div className="bot-field">
+          <div className="bot-field-row">
+            <span className="bot-label">{tr('Carpetas adicionales')}</span>
+            {draft.folders.length < 8 && (
+              <button type="button" className="btn bot-compact-btn" onClick={addFolder}>
+                <FolderPlus size={13} aria-hidden /> {tr('Añadir carpeta')}
+              </button>
+            )}
+          </div>
+          {draft.folders.length === 0 && (
+            <p className="bot-hint">{tr('Usa su propia carpeta de trabajo. Añade otras solo si las necesita.')}</p>
+          )}
+          {draft.folders.map((folder, i) => (
+            <div key={folder.path} className="bot-folder">
+              <span className="bot-folder-path">{folder.path}</span>
+              <Segmented
+                id={`folder${id}${i}`}
+                label={tr('Acceso a {path}', { path: folder.path })}
+                value={folder.access}
+                options={[{ value: 'read', label: tr('Leer') }, { value: 'write', label: tr('Leer y escribir') }]}
+                onChange={(access) => set({ folders: draft.folders.with(i, { ...folder, access }) })}
+              />
+              <button type="button" className="btn-icon" aria-label={tr('Quitar {path}', { path: folder.path })} onClick={() => set({ folders: draft.folders.filter((f) => f !== folder) })}>
+                <X size={14} aria-hidden />
+              </button>
+            </div>
+          ))}
+        </div>
+
+        <div className="bot-field">
+          <div className="bot-field-row">
+            <span className="bot-label">{tr('Modelos de respaldo')}</span>
+            {spare && (
+              <button type="button" className="btn bot-compact-btn" onClick={() => set({ models: [...draft.models, spare] })}>
+                <Plus size={13} aria-hidden /> {tr('Añadir respaldo')}
+              </button>
+            )}
+          </div>
+          {draft.models.length === 1 && (
+            <p className="bot-hint">{tr('Si el principal se queda sin cuota o falla, puede continuar con otro modelo.')}</p>
+          )}
+          {draft.models.slice(1).map((model, i) => (
+            <div key={i} className="bot-folder">
+              <ModelField label={tr('Respaldo {n}', { n: i + 1 })} list={list} value={model} taken={draft.models} onChange={(m) => setModel(i + 1, m)} />
+              <button type="button" className="btn-icon" aria-label={tr('Quitar respaldo {n}', { n: i + 1 })} onClick={() => setModel(i + 1, null)}>
+                <X size={14} aria-hidden />
+              </button>
+            </div>
+          ))}
+          {draft.models.length > 1 && (
+            <Segmented<FallbackMode>
+              id={`fallback${id}`}
+              label={tr('Cuándo usar el respaldo')}
+              className="bot-segmented"
+              value={draft.fallbackMode}
+              options={[{ value: 'ask', label: tr('Preguntar antes') }, { value: 'auto', label: tr('Cambiar solo') }, { value: 'off', label: tr('No usarlo') }]}
+              onChange={(fallbackMode) => set({ fallbackMode })}
             />
+          )}
+        </div>
 
-            <div className="bot-field">
-              <div className="bot-field-row">
-                <span className="bot-label">{tr('Carpetas adicionales')}</span>
-                {draft.folders.length < 8 && (
-                  <button type="button" className="btn bot-compact-btn" onClick={addFolder}>
-                    <FolderPlus size={13} aria-hidden /> {tr('Añadir carpeta')}
-                  </button>
-                )}
-              </div>
-              {draft.folders.length === 0 && (
-                <p className="bot-hint">{tr('Usa su propia carpeta de trabajo. Añade otras solo si las necesita.')}</p>
-              )}
-              {draft.folders.map((folder, i) => (
-                <div key={folder.path} className="bot-folder">
-                  <span className="bot-folder-path">{folder.path}</span>
-                  <Segmented
-                    id={`folder${id}${i}`}
-                    label={tr('Acceso a {path}', { path: folder.path })}
-                    value={folder.access}
-                    options={[{ value: 'read', label: tr('Leer') }, { value: 'write', label: tr('Leer y escribir') }]}
-                    onChange={(access) => set({ folders: draft.folders.with(i, { ...folder, access }) })}
-                  />
-                  <button type="button" className="btn-icon" aria-label={tr('Quitar {path}', { path: folder.path })} onClick={() => set({ folders: draft.folders.filter((f) => f !== folder) })}>
-                    <X size={14} aria-hidden />
-                  </button>
-                </div>
-              ))}
-            </div>
-
-            <div className="bot-field">
-              <div className="bot-field-row">
-                <span className="bot-label">{tr('Modelos de respaldo')}</span>
-                {spare && (
-                  <button type="button" className="btn bot-compact-btn" onClick={() => set({ models: [...draft.models, spare] })}>
-                    <Plus size={13} aria-hidden /> {tr('Añadir respaldo')}
-                  </button>
-                )}
-              </div>
-              {draft.models.length === 1 && (
-                <p className="bot-hint">{tr('Si el principal se queda sin cuota o falla, puede continuar con otro modelo.')}</p>
-              )}
-              {draft.models.slice(1).map((model, i) => (
-                <div key={i} className="bot-folder">
-                  <ModelField label={tr('Respaldo {n}', { n: i + 1 })} list={list} value={model} taken={draft.models} onChange={(m) => setModel(i + 1, m)} />
-                  <button type="button" className="btn-icon" aria-label={tr('Quitar respaldo {n}', { n: i + 1 })} onClick={() => setModel(i + 1, null)}>
-                    <X size={14} aria-hidden />
-                  </button>
-                </div>
-              ))}
-              {draft.models.length > 1 && (
-                <Segmented<FallbackMode>
-                  id={`fallback${id}`}
-                  label={tr('Cuándo usar el respaldo')}
-                  className="bot-segmented"
-                  value={draft.fallbackMode}
-                  options={[{ value: 'ask', label: tr('Preguntar antes') }, { value: 'auto', label: tr('Cambiar solo') }, { value: 'off', label: tr('No usarlo') }]}
-                  onChange={(fallbackMode) => set({ fallbackMode })}
-                />
-              )}
-            </div>
-
-            <details className="bot-advanced">
-              <summary><ChevronRight size={13} aria-hidden /> {tr('Ajustes avanzados')}</summary>
-              <div className="bot-advanced-body">
-                <LimitFields limits={draft.limits} onChange={(limits) => set({ limits })} />
-                <div className="bot-cfg-divider" />
-                <Stepper label={tr('Bots a la vez')} value={maxConcurrent} min={1} max={4} onChange={setMaxConcurrent} />
-              </div>
-            </details>
-          </>
-        )}
+        <details className="bot-advanced">
+          <summary><ChevronRight size={13} aria-hidden /> {tr('Ajustes avanzados')}</summary>
+          <div className="bot-advanced-body">
+            <QuotaStopField limits={draft.limits} onChange={(limits) => set({ limits })} />
+            <div className="bot-cfg-divider" />
+            <Stepper label={tr('Bots a la vez')} value={maxConcurrent} min={1} max={4} onChange={setMaxConcurrent} />
+          </div>
+        </details>
       </div>
     </BotDialog>
   );

@@ -1,6 +1,7 @@
-//! Límites de un bot. Funciones puras: se comprueban antes de cada turno, nunca a mitad.
+//! Límites de un bot y detector de bucles. Funciones puras: se comprueban entre turnos, nunca a mitad.
 
 use serde_json::Value;
+use std::collections::HashSet;
 
 use crate::db::bots::{BotLimits, BotRun, BotTask};
 
@@ -29,20 +30,76 @@ pub fn worked_ms(task: &BotTask, runs: &[BotRun]) -> i64 {
         .sum()
 }
 
+impl BotLimits {
+    pub fn day_spent(&self, today: i64) -> bool {
+        self.max_turns_per_day > 0 && today >= self.max_turns_per_day
+    }
+
+    pub fn quota_spent(&self, quota: &Quota) -> bool {
+        self.quota_stop_percent > 0 && quota.used_percent >= self.quota_stop_percent as f64
+    }
+}
+
 pub fn check(limits: &BotLimits, task: &BotTask, runs: &[BotRun], today: i64, quota: Option<Quota>) -> Verdict {
     let turns = runs.iter().filter(|r| r.turn > task.grant_turn).count() as i64;
-    if turns >= limits.max_turns_per_task {
+    if limits.max_turns_per_task > 0 && turns >= limits.max_turns_per_task {
         return Verdict::Grant;
     }
-    if today >= limits.max_turns_per_day {
+    if limits.day_spent(today) {
         return Verdict::Day;
     }
-    if worked_ms(task, runs) >= limits.max_task_minutes * 60_000 {
+    if limits.max_task_minutes > 0 && worked_ms(task, runs) >= limits.max_task_minutes * 60_000 {
         return Verdict::Grant;
     }
     match quota {
-        Some(q) if q.used_percent >= limits.quota_stop_percent as f64 => Verdict::Quota(q),
+        Some(q) if limits.quota_spent(&q) => Verdict::Quota(q),
         _ => Verdict::Go,
+    }
+}
+
+/// Turnos seguidos con lo mismo que bastan para parar a un bot.
+pub const LOOP_TURNS: usize = 3;
+
+/// Lo que no avanzó en un turno: cada acción fallida o rechazada con su resultado o, si no hubo ninguna
+/// acción, la propia respuesta. Probar, corregir y volver a probar da resultados distintos: no es un bucle.
+pub fn stalls(items: &Value, reply: &str) -> HashSet<String> {
+    let mut acted = false;
+    let mut out = HashSet::new();
+    for item in items.as_array().into_iter().flatten() {
+        let kind = item["kind"].as_str().unwrap_or_default();
+        if matches!(kind, "" | "text" | "reasoning" | "notice" | "plan" | "plan_proposal" | "question" | "diff") {
+            continue;
+        }
+        acted = true;
+        let failed = matches!(item["status"].as_str(), Some("failed" | "declined"))
+            || (kind == "command" && item["exitCode"].as_i64().is_some_and(|code| code != 0));
+        if failed {
+            let what = ["command", "changes", "input"].iter().map(|key| &item[*key]).find(|v| !v.is_null()).unwrap_or(&Value::Null);
+            let result = if item["output"].is_null() { &item["result"] } else { &item["output"] };
+            out.insert(format!("{kind}|{}|{what}|{}", item["tool"], steady(&result.to_string())));
+        }
+    }
+    if !acted {
+        out.insert(format!("text|{}", steady(reply)));
+    }
+    out
+}
+
+/// Sin duraciones ni horas, que cambian en cada intento («in 0.53s», «10:42:07»).
+fn steady(text: &str) -> String {
+    let clock = |word: &str| {
+        let word = word.trim_matches(|c: char| !c.is_alphanumeric());
+        let rest = word.trim_start_matches(|c: char| c.is_ascii_digit() || matches!(c, '.' | ',' | ':'));
+        word.len() > rest.len() && (matches!(rest, "ms" | "s" | "sec") || (rest.is_empty() && word.contains(':')))
+    };
+    text.split_whitespace().filter(|word| !clock(word)).collect::<Vec<_>>().join(" ")
+}
+
+/// ¿Los últimos turnos tropiezan todos con lo mismo?
+pub fn looping(turns: &[HashSet<String>]) -> bool {
+    turns.len() >= LOOP_TURNS && {
+        let last = &turns[turns.len() - LOOP_TURNS..];
+        last[0].iter().any(|stall| last[1..].iter().all(|turn| turn.contains(stall)))
     }
 }
 
@@ -90,7 +147,10 @@ pub(crate) mod tests {
 
     #[test]
     fn cada_tramo_vuelve_a_contar_turnos_y_minutos() {
-        let limits = BotLimits::default();
+        let free = BotLimits::default();
+        let many: Vec<_> = (1..=200).map(|n| run(n, 60, 0)).collect();
+        assert_eq!(check(&free, &task(0), &many, 900, None), Verdict::Go, "sin límites por defecto");
+        let limits = BotLimits { max_turns_per_task: 6, max_turns_per_day: 40, max_task_minutes: 30, ..free };
         let runs: Vec<_> = (1..=6).map(|n| run(n, 1, 0)).collect();
         assert_eq!(check(&limits, &task(0), &runs[..5], 5, None), Verdict::Go);
         assert_eq!(check(&limits, &task(0), &runs, 6, None), Verdict::Grant);
@@ -113,6 +173,27 @@ pub(crate) mod tests {
         let codex = json!({ "default": { "data": { "rateLimits": { "primary": { "usedPercent": 86, "resetsAt": now / 1000 + 60 }, "secondary": null } } } });
         let quota = quota_reading("codex", &codex, "default", "gpt-6-luna", now).unwrap();
         assert_eq!(quota.resets_at, Some(now + 60_000));
-        assert!(matches!(check(&BotLimits::default(), &task(0), &[], 0, Some(quota)), Verdict::Quota(_)));
+        assert!(matches!(check(&BotLimits::default(), &task(0), &[], 0, Some(quota.clone())), Verdict::Quota(_)));
+        let off = BotLimits { quota_stop_percent: 0, ..Default::default() };
+        assert_eq!(check(&off, &task(0), &[], 0, Some(quota)), Verdict::Go, "el corte de cuota es opcional");
+    }
+
+    #[test]
+    fn solo_es_un_bucle_repetir_tres_turnos_seguidos_el_mismo_fallo() {
+        let cmd = |command: &str, output: &str| json!([{ "kind": "command", "tool": "Bash", "status": "failed", "exitCode": 1, "command": command, "output": output }]);
+        let turns = |list: &[Value]| list.iter().map(|items| stalls(items, "sigo")).collect::<Vec<_>>();
+        let same = |time: &str| cmd("npm test", &format!("2 failed in {time}"));
+        assert!(looping(&turns(&[same("0.5s"), same("1.2s"), same("900ms")])), "la duración no cuenta");
+        assert!(!looping(&turns(&[same("1s"), same("1s")])), "dos no bastan");
+        assert!(!looping(&turns(&[cmd("npm test", "3 failed"), cmd("npm test", "2 failed"), cmd("npm test", "1 failed")])), "arreglar por partes es avanzar");
+        assert!(!looping(&turns(&[same("1s"), cmd("npm i", "red"), same("1s"), same("1s")])), "tienen que ser seguidos");
+        let denied = json!([{ "kind": "command", "status": "declined", "command": "npm publish" }, { "kind": "tool", "tool": "Read", "status": "completed" }]);
+        assert!(looping(&turns(&[denied.clone(), denied.clone(), denied])), "una lectura correcta entre medias no lo disimula");
+        // Sin ninguna acción, cuenta decir lo mismo.
+        let says = |text: &str| stalls(&json!([]), text);
+        assert!(looping(&[says("Sigo en ello."), says("Sigo en ello."), says("Sigo en ello.")]));
+        assert!(!looping(&[says("Parte 1"), says("Parte 2"), says("Parte 3")]));
+        let read = json!([{ "kind": "tool", "tool": "Read", "status": "completed" }]);
+        assert!(!looping(&turns(&[read.clone(), read.clone(), read])), "trabajar bien no es un bucle");
     }
 }

@@ -52,14 +52,22 @@ export function Stepper({ label, hint, value, min, max, step = 1, onChange }: {
   );
 }
 
-export function LimitFields({ limits, onChange }: { limits: BotLimits; onChange: (limits: BotLimits) => void }) {
-  const set = (patch: Partial<BotLimits>) => onChange({ ...limits, ...patch });
+/** Corte de cuota opcional: `0` lo apaga. Los turnos no tienen límite. */
+export function QuotaStopField({ limits, onChange }: { limits: BotLimits; onChange: (limits: BotLimits) => void }) {
+  const on = limits.quotaStopPercent > 0;
+  const set = (quotaStopPercent: number) => onChange({ ...limits, quotaStopPercent });
   return (
     <div className="bot-steppers">
-      <Stepper label={tr('Turnos por tarea')} value={limits.maxTurnsPerTask} min={1} max={30} onChange={(n) => set({ maxTurnsPerTask: n })} />
-      <Stepper label={tr('Minutos por tarea')} value={limits.maxTaskMinutes} min={1} max={240} step={5} onChange={(n) => set({ maxTaskMinutes: n })} />
-      <Stepper label={tr('Turnos al día')} value={limits.maxTurnsPerDay} min={1} max={500} step={5} onChange={(n) => set({ maxTurnsPerDay: n })} />
-      <Stepper label={tr('Parar con la cuota al (%)')} value={limits.quotaStopPercent} min={10} max={100} step={5} onChange={(n) => set({ quotaStopPercent: n })} />
+      <div className="bot-stepper">
+        <span className="bot-stepper-text">
+          {tr('Parar antes de agotar la cuota')}
+          <small>{tr('Reserva parte de la cuota del proveedor para ti.')}</small>
+        </span>
+        <button type="button" role="switch" aria-checked={on} aria-label={tr('Parar antes de agotar la cuota')} className="bot-switch" data-checked={on || undefined} onClick={() => set(on ? 0 : 85)}>
+          <span className="bot-switch-thumb" aria-hidden />
+        </button>
+      </div>
+      {on && <Stepper label={tr('Parar con la cuota al (%)')} value={limits.quotaStopPercent} min={10} max={100} step={5} onChange={set} />}
     </div>
   );
 }
@@ -119,7 +127,7 @@ export function ModelField({ label, value, list, taken = [], onChange }: { label
   );
 }
 
-/** Interruptores de capacidades (skills) activables por bot, informando si el nivel actual restringe comandos. */
+/** Interruptores de capacidades (skills) activables por bot, reflejando con honestidad el alcance de cada nivel. */
 export function CapabilitiesField({
   value,
   level,
@@ -131,7 +139,6 @@ export function CapabilitiesField({
   agents: BotModel['agent'][];
   onChange: (next: BotCapabilities) => void;
 }) {
-  const claudeAutonomous = agents[0] === 'claude' && level === 'autonomous';
   const codexPrimary = agents[0] === 'codex';
   const items: Array<{
     key: 'files' | 'git' | 'commands' | 'autoMemory' | 'canDelegate';
@@ -151,11 +158,11 @@ export function CapabilitiesField({
     {
       key: 'commands',
       label: tr('Ejecutar comandos'),
-      hint: claudeAutonomous
-        ? tr('Restringido por el nivel «Autónomo» de Claude Code (solo edita archivos). Usa «Su espacio» o Codex para ejecutar comandos.')
+      hint: level === 'autonomous'
+        ? tr('En modo Autónomo ejecuta comandos y scripts libremente, con protección frente a acciones catastróficas.')
         : codexPrimary
-          ? tr('Respetando el sandbox de Codex (solo escritura dentro de sus carpetas).')
-          : tr('Respeta siempre el nivel de permiso elegido.'),
+          ? tr('Ejecuta comandos respetando el sandbox de «Su espacio» en Codex.')
+          : tr('Respeta el nivel de permiso elegido y bloquea siempre acciones catastróficas.'),
     },
     {
       key: 'autoMemory',
@@ -165,7 +172,7 @@ export function CapabilitiesField({
     {
       key: 'canDelegate',
       label: tr('Delegar tareas a otros bots'),
-      hint: tr('Permite proponer o pasar subtareas a otros bots del equipo respetando sus permisos y límites.'),
+      hint: tr('Permite proponer o pasar subtareas a otros bots del equipo respetando sus permisos.'),
     },
   ];
   const delegationMode: DelegationMode = value.delegationMode === 'auto' ? 'auto' : 'confirm';
@@ -176,9 +183,8 @@ export function CapabilitiesField({
       <ul className="bot-cap-list">
         {items.map((item) => {
           const checked = value[item.key];
-          const restricted = item.key === 'commands' && claudeAutonomous;
           return (
-            <li key={item.key} className="bot-cap-row" data-restricted={restricted || undefined}>
+            <li key={item.key} className="bot-cap-row">
               <div className="bot-cap-copy">
                 <strong>{item.label}</strong>
                 {item.hint && <small>{item.hint}</small>}
