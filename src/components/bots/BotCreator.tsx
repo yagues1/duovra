@@ -1,13 +1,14 @@
 import { ChevronLeft, ChevronRight, Dices, FolderPlus, Plus, X } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type CSSProperties } from 'react';
-import { botsApi, DEFAULT_CAPABILITIES, type Bot, type BotInput, type FallbackMode } from '../../lib/bots/api';
+import { botsApi, DEFAULT_BOT_GLOBAL_SETTINGS, DEFAULT_CAPABILITIES, type Bot, type BotGlobalSettings, type BotInput, type FallbackMode, type PermissionLevel } from '../../lib/bots/api';
 import { BUDDY_COLORS, BUDDY_DETAILS, BUDDY_SHAPES, buddyTone, randomAvatar, type Avatar, type BuddyColor, type BuddyDetail, type BuddyShape } from '../../lib/bots/buddy';
+import { LEVELS, levelName, levelSummary } from '../../lib/bots/present';
 import { useBots } from '../../state/bots';
 import { tr, useTr } from '../../i18n';
 import { segmentedTarget, Segmented } from '../ui/Controls';
 import { BotDialog } from './BotDialog';
 import { Buddy } from './Buddy';
-import { CapabilitiesField, firstModel, inputOf, ModelField, PermissionField, QuotaStopField, Stepper, useBotModels } from './fields';
+import { CapabilitiesField, defaultModelFromSettings, firstModel, inputOf, ModelField, PermissionField, ProviderModelField, QuotaStopField, Stepper, useBotModels } from './fields';
 
 export type BotConfigTab = 'identity' | 'security';
 
@@ -42,15 +43,20 @@ const DETAIL_NAME: Record<BuddyDetail, () => string> = {
   cheeks: () => tr('Bufanda'),
 };
 
-const blank = (): BotInput => ({
+const blank = (defaults: BotGlobalSettings = DEFAULT_BOT_GLOBAL_SETTINGS): BotInput => ({
   name: '',
   role: '',
   instructions: '',
   avatar: randomAvatar(),
-  permissionLevel: 'workspace',
+  permissionLevel: defaults.defaultPermission ?? 'workspace',
   models: [],
   folders: [],
-  limits: { maxTurnsPerTask: 0, maxTurnsPerDay: 0, maxTaskMinutes: 0, quotaStopPercent: 85 },
+  limits: {
+    maxTurnsPerTask: 0,
+    maxTurnsPerDay: 0,
+    maxTaskMinutes: 0,
+    quotaStopPercent: defaults.quotaStopEnabled ? (defaults.quotaStopPercent || 85) : 0,
+  },
   fallbackMode: 'ask',
   capabilities: { ...DEFAULT_CAPABILITIES },
 });
@@ -67,16 +73,21 @@ export function BotCreator({ bot, onBack, onClose }: { bot?: Bot; initialTab?: B
   const act = useBots((s) => s.act);
   const maxConcurrent = useBots((s) => s.maxConcurrent);
   const setMaxConcurrent = useBots((s) => s.setMaxConcurrent);
-  const [draft, setDraft] = useState<BotInput>(() => (bot ? inputOf(bot) : blank()));
+  const globalSettings = useBots((s) => s.globalSettings);
+  const [draft, setDraft] = useState<BotInput>(() => (bot ? inputOf(bot) : blank(globalSettings)));
   const [busy, setBusy] = useState(false);
   const set = (patch: Partial<BotInput>) => setDraft((d) => ({ ...d, ...patch }));
 
-  // El modelo principal se propone en cuanto llega algún catálogo.
+  // El modelo principal se pre-rellena desde Ajustes → Bots en cuanto llega el catálogo.
   useEffect(() => {
     if (draft.models.length) return;
-    const model = firstModel(list);
-    if (model && (list.claude.length || !list.loading)) set({ models: [model] });
-  }, [list, draft.models.length]);
+    const preferred = globalSettings.defaultAgent;
+    const preferredReady = list[preferred].length > 0;
+    const model = defaultModelFromSettings(list, globalSettings);
+    if (model && model.model && (preferredReady || !list.loading)) {
+      set({ models: [model] });
+    }
+  }, [list, draft.models.length, globalSettings]);
 
   useEffect(() => {
     if (bot) return;
@@ -84,7 +95,7 @@ export function BotCreator({ bot, onBack, onClose }: { bot?: Bot; initialTab?: B
     return () => cancelAnimationFrame(raf);
   }, [bot]);
 
-  const ready = !!draft.name.trim() && draft.models.length > 0 && !busy;
+  const ready = !!draft.name.trim() && draft.models.length > 0 && !!draft.models[0].model.trim() && !busy;
   const save = async () => {
     if (!ready) return;
     setBusy(true);
@@ -134,7 +145,7 @@ export function BotCreator({ bot, onBack, onClose }: { bot?: Bot; initialTab?: B
               )}
               <div>
                 <h1>{tr('Nuevo bot')}</h1>
-                <p>{tr('Elige su aspecto, dale un nombre y escoge su modelo principal.')}</p>
+                <p>{tr('Elige su aspecto, dale un nombre y configura su modelo y nivel de autonomía.')}</p>
               </div>
             </div>
             <button type="button" className="btn-icon" aria-label={tr('Cancelar')} onClick={onClose}>
@@ -244,12 +255,30 @@ export function BotCreator({ bot, onBack, onClose }: { bot?: Bot; initialTab?: B
                   <div className="bot-field">
                     <span className="bot-label">{tr('Modelo principal')}</span>
                     {draft.models[0] ? (
-                      <ModelField label={tr('Modelo principal')} list={list} value={draft.models[0]} taken={draft.models} onChange={(m) => setModel(0, m)} />
+                      <ProviderModelField
+                        id={`prov${id}`}
+                        list={list}
+                        value={draft.models[0]}
+                        onChange={(m) => setModel(0, m)}
+                      />
                     ) : (
                       <p className="bot-hint" role="status">
                         {list.loading ? tr('Consultando los modelos…') : tr('No hay modelos disponibles. Revisa Claude Code y Codex en Ajustes.')}
                       </p>
                     )}
+                  </div>
+
+                  <div className="bot-field">
+                    <span className="bot-label">{tr('Permisos y autonomía')}</span>
+                    <Segmented<PermissionLevel>
+                      id={`cperm${id}`}
+                      label={tr('Permisos y autonomía')}
+                      className="bot-segmented"
+                      value={draft.permissionLevel}
+                      onChange={(permissionLevel) => set({ permissionLevel })}
+                      options={LEVELS.map((value) => ({ value, label: levelName(value) }))}
+                    />
+                    <p className="bot-hint" aria-live="polite">{levelSummary(draft.permissionLevel)}</p>
                   </div>
                 </div>
 

@@ -19,7 +19,11 @@ import { BotInspector } from '../../components/bots/BotInspector';
 import { BotRoomInspector } from '../../components/bots/BotRoomInspector';
 import { BotRoomThread } from '../../components/bots/BotRoomThread';
 import { RoomRow } from '../../components/bots/BotsView';
-import { BotThread as BotThreadView, welcomeGreeting } from '../../components/bots/BotThread';
+import { BotThread as BotThreadView, JUMP_BOTTOM_THRESHOLD, shouldShowJumpBottom, welcomeGreeting } from '../../components/bots/BotThread';
+import { BotsSettingsSection } from '../../components/settings/BotsSettings';
+import { defaultModelFromSettings, ProviderModelField } from '../../components/bots/fields';
+import { StatsView } from '../../components/stats/StatsView';
+import { botsAsOverview, combineStatsOverviews, type BotsStatsOverview, type StatsOverview } from '../statsOverview';
 import { Buddy, type BuddyMood } from '../../components/bots/Buddy';
 import { DelegationCard } from '../../components/bots/DelegationCard';
 import { CapabilitiesField, formatModelName, PermissionField } from '../../components/bots/fields';
@@ -1050,5 +1054,210 @@ describe('mejoras visuales y de UX en Bots (pasos humanos, subtítulo y creador 
     expect(createHtml).toContain('Crear bot');
     expect(createHtml).not.toContain('bot-dialog');
     expect(createHtml).not.toContain('bt-composer');
+  });
+
+  it('1.0.35: BotCreator hereda predeterminados de Ajustes → Bots y ofrece proveedor, modelo concreto, esfuerzo y permisos', () => {
+    const models = {
+      claude: [
+        { id: 'claude-haiku-5-5', label: 'Haiku 5.5', description: '', isDefault: true, efforts: ['low', 'medium', 'high'], defaultEffort: 'medium' },
+        { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5', description: '', isDefault: false, efforts: ['medium', 'high'], defaultEffort: 'high' },
+      ],
+      codex: [
+        { id: 'gpt-6-luna', label: 'GPT-6 Luna', description: '', isDefault: true, efforts: ['medium', 'high'], defaultEffort: 'high' },
+      ],
+      loading: false,
+    };
+
+    // Herencia desde Ajustes → Bots (proveedor + modelo concreto + esfuerzo).
+    const picked = defaultModelFromSettings(models, {
+      defaultAgent: 'codex',
+      defaultModel: 'gpt-6-luna',
+      defaultEffort: 'high',
+      defaultPermission: 'autonomous',
+      quotaStopEnabled: true,
+      quotaStopPercent: 75,
+      routinesPaused: false,
+      maxDelegationDepth: 4,
+      notificationsEnabled: true,
+      notifyCompleted: true,
+      notifyPending: true,
+      notifyErrors: true,
+    });
+    expect(picked).toEqual({ agent: 'codex', model: 'gpt-6-luna', effort: 'high' });
+
+    const pickerHtml = renderToStaticMarkup(
+      <ProviderModelField
+        id="pm-test"
+        list={models}
+        value={{ agent: 'claude', model: 'claude-sonnet-5-5', effort: 'high' }}
+        onChange={() => undefined}
+      />,
+    );
+    expect(pickerHtml).toContain('Claude Code');
+    expect(pickerHtml).toContain('Codex');
+    expect(pickerHtml).toContain('Sonnet 5.5');
+
+    const prevInit = useBots.getInitialState().globalSettings;
+    useBots.getInitialState().globalSettings = {
+      ...prevInit,
+      defaultAgent: 'codex',
+      defaultModel: 'gpt-6-luna',
+      defaultEffort: 'high',
+      defaultPermission: 'ask',
+    };
+    const html = renderToStaticMarkup(<BotCreator onClose={() => undefined} />);
+    useBots.getInitialState().globalSettings = prevInit;
+
+    expect(html).toContain('Permisos y autonomía');
+    expect(html).toContain('Solo consultar');
+    expect(html).toContain('Su espacio');
+    expect(html).toContain('Autónomo');
+    expect(html).toContain('Pide permiso antes de modificar archivos');
+  });
+
+  it('1.0.35: el umbral del botón «Último mensaje» solo aparece con scroll real suficiente (>= 160 px)', () => {
+    expect(JUMP_BOTTOM_THRESHOLD).toBeGreaterThanOrEqual(140);
+    // Hilo corto sin desborde suficiente: nunca aparece.
+    expect(shouldShowJumpBottom({ scrollHeight: 500, clientHeight: 450, scrollTop: 0 })).toBe(false);
+    // Hilo largo pero el usuario está abajo o ha subido menos del umbral: no aparece.
+    expect(shouldShowJumpBottom({ scrollHeight: 1500, clientHeight: 600, scrollTop: 900 })).toBe(false);
+    expect(shouldShowJumpBottom({ scrollHeight: 1500, clientHeight: 600, scrollTop: 780 })).toBe(false);
+    // Hilo largo y el usuario ha subido al menos 160 px: aparece.
+    expect(shouldShowJumpBottom({ scrollHeight: 1500, clientHeight: 600, scrollTop: 700 })).toBe(true);
+  });
+
+  it('1.0.35: Sala con flujo por pasos, contexto/carpetas y progreso en vivo con botón Detener flujo', () => {
+    const lia = makeBot({ id: 'lia', name: 'Lía' });
+    const nilo = makeBot({ id: 'nilo', name: 'Nilo' });
+    const room: BotRoom = {
+      id: 'room-wf',
+      name: 'Comité Técnico',
+      description: 'Evaluar arquitectura con rigor.',
+      mode: 'workflow',
+      folders: [{ path: 'C:/proyecto/docs', access: 'read' }],
+      workflow: [
+        { id: 's1', botId: 'lia', visibility: 'original_only', selectedStepIds: [] },
+        { id: 's2', botId: 'nilo', visibility: 'previous_step', selectedStepIds: [] },
+      ],
+      memberIds: ['lia', 'nilo'],
+      createdAt: 1,
+      updatedAt: 2,
+      lastMessage: null,
+    };
+    const wfRun = {
+      id: 'wf-1',
+      roomId: room.id,
+      prompt: 'Revisa el RFC',
+      attachments: [],
+      steps: room.workflow!,
+      currentStepIndex: 1,
+      stepOutputs: [
+        { stepId: 's1', stepIndex: 0, botId: 'lia', botName: 'Lía', content: 'Ok paso 1', artifacts: [], completedAt: 10 },
+      ],
+      state: 'paused' as const,
+      pauseReason: 'question',
+      activeTaskId: null,
+      createdAt: 1,
+      finishedAt: null,
+    };
+    const roomHtml = renderToStaticMarkup(
+      <BotRoomThread
+        room={room}
+        roomThread={{ room, messages: [], delegations: [], live: {}, workflowRun: wfRun }}
+        allBots={[lia, nilo]}
+        liveMap={{}}
+        inspector={false}
+        onInspector={() => undefined}
+        onJumpToBot={() => undefined}
+        onOpenArtifact={() => undefined}
+        onBack={() => undefined}
+      />,
+    );
+    expect(roomHtml).toContain('Detener flujo');
+    expect(roomHtml).toContain('Flujo en pausa · esperando tu respuesta');
+    expect(roomHtml).toContain('Solo encargo original');
+    expect(roomHtml).toContain('Paso anterior');
+    expect(roomHtml).toContain('Responde para continuar el flujo…');
+
+    const inspectorHtml = renderToStaticMarkup(
+      <BotRoomInspector
+        room={room}
+        roomThread={{ room, messages: [], delegations: [], live: {}, workflowRun: wfRun }}
+        allBots={[lia, nilo]}
+        onJumpToBot={() => undefined}
+        onOpenArtifact={() => undefined}
+        onDeleted={() => undefined}
+        onClose={() => undefined}
+      />,
+    );
+    expect(inspectorHtml).toContain('Contexto del departamento');
+    expect(inspectorHtml).toContain('Evaluar arquitectura con rigor.');
+    expect(inspectorHtml).toContain('Carpetas compartidas');
+    expect(inspectorHtml).toContain('C:/proyecto/docs');
+    expect(inspectorHtml).toContain('Flujo por pasos');
+  });
+
+  it('1.0.35: <Buddy> genera IDs únicos en <defs> por instancia y no usa filtros feGaussianBlur', () => {
+    const html = renderToStaticMarkup(
+      <>
+        <Buddy avatar={{ shape: 'circle', color: 'coral', detail: 'ears' }} size={168} variant="full" />
+        <Buddy avatar={{ shape: 'circle', color: 'jade', detail: 'cheeks' }} size={40} variant="avatar" />
+        <Buddy avatar={{ shape: 'arch', color: 'mustard', detail: 'ears' }} size={40} variant="avatar" />
+        <Buddy avatar={{ shape: 'wave', color: 'plum', detail: 'freckles' }} size={168} variant="full" />
+      </>,
+    );
+    const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]);
+    expect(ids.length).toBeGreaterThan(6);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(html).not.toContain('feGaussianBlur');
+  });
+
+  it('1.0.35: Ajustes → Bots muestra predeterminados, cuota, rutinas, delegación, avisos y almacenamiento', () => {
+    const html = renderToStaticMarkup(<BotsSettingsSection />);
+    expect(html).toContain('Predeterminados al crear bots');
+    expect(html).toContain('Cuota y límites');
+    expect(html).toContain('Pausar rutinas programadas');
+    expect(html).toContain('Profundidad máxima de delegación');
+    expect(html).toContain('Notificaciones de Bots');
+    expect(html).toContain('Almacenamiento local');
+    expect(html).toContain('Abrir carpeta');
+  });
+
+  it('1.0.35: Estadísticas ofrece ámbito Chat | Bots | Todo y combina métricas sin contaminar Chat', () => {
+    const statsHtml = renderToStaticMarkup(<StatsView />);
+    expect(statsHtml).toContain('Ámbito de estadísticas');
+    expect(statsHtml).toContain('Chat');
+    expect(statsHtml).toContain('Bots');
+    expect(statsHtml).toContain('Todo');
+
+    const chat: StatsOverview = {
+      range: { since: 0, until: 1000, previousSince: null, previousUntil: null },
+      kpis: { turns: 4, completed: 4, finished: 4, failed: 0, quota: 0, sessions: 2, turnsPerSession: 2, reliability: 100, top: { agent: 'claude', model: 'haiku', turns: 4 } },
+      previousKpis: null,
+      models: [{ agent: 'claude', model: 'haiku', turns: 4, completed: 4, finished: 4, durationMs: 8000, durationCount: 4, successRate: 100, avgSeconds: 2, fresh: 1000, freshCount: 4, cacheRead: 500, cacheWrite: 0, output: 200, outputCount: 4, partial: 0, legacy: 0 }],
+      previousModels: null,
+      daily: [{ day: 0, agent: 'claude', model: 'haiku', turns: 4, fresh: 1000, freshCount: 4, cacheRead: 500, cacheWrite: 0, output: 200, outputCount: 4, partial: 0, legacy: 0 }],
+      projects: [],
+      projectModels: [],
+      tools: [],
+    };
+    const bots: BotsStatsOverview = {
+      range: chat.range,
+      kpis: { turns: 3, completed: 2, failed: 1, stopped: 0, finished: 3, durationMs: 15000, durationCount: 3, avgSeconds: 5, reliability: 66.67, activeBots: 1, tasks: 2, tasksCompleted: 1, tasksFailed: 1, tasksStopped: 0, messages: 5, artifacts: 2 },
+      previousKpis: null,
+      models: [{ agent: 'codex', model: 'gpt-6-luna', turns: 3, completed: 2, finished: 3, durationMs: 15000, durationCount: 3, successRate: 66.67, avgSeconds: 5, fresh: 0, freshCount: 0, cacheRead: 0, cacheWrite: 0, output: 0, outputCount: 0, partial: 0, legacy: 0 }],
+      previousModels: null,
+      daily: [{ day: 0, agent: 'codex', model: 'gpt-6-luna', turns: 3, fresh: 0, freshCount: 0, cacheRead: 0, cacheWrite: 0, output: 0, outputCount: 0, partial: 0, legacy: 0 }],
+      bots: [],
+      hasTokenMetrics: false,
+      activity: { activeRooms: 1, roomMessages: 4, workflows: { total: 1, completed: 1, stopped: 0, failed: 0, running: 0 }, delegations: { total: 1, completed: 1, failed: 0, cancelled: 0, pending: 0 }, routines: { enabled: 1, runs: 2 } },
+    };
+    expect(botsAsOverview(bots).kpis.turns).toBe(3);
+    const combined = combineStatsOverviews(chat, bots);
+    expect(combined.kpis.turns).toBe(7);
+    expect(combined.kpis.completed).toBe(6);
+    expect(combined.models).toHaveLength(2);
+    // Chat sigue intacto.
+    expect(chat.kpis.turns).toBe(4);
   });
 });

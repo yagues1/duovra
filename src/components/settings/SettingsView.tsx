@@ -67,6 +67,7 @@ import { STOP_SERVER_SETTING } from '../livepreview/serverPolicy';
 import { ShortcutList } from './ShortcutSettings';
 import { TelemetryPrivacyCard } from './TelemetryPrivacy';
 import { SnippetSettings } from './SnippetSettings';
+import { BotsSettingsSection } from './BotsSettings';
 import { playChime, SOUND_SETTING } from '../../lib/chime';
 
 const REPO = 'https://github.com/yagues1/duovra';
@@ -82,6 +83,7 @@ const SECTIONS: { id: SettingsSection; label: string; hint: string; group: strin
   { id: 'providers', get label() { return tr('Proveedores y conexiones'); }, get hint() { return tr('CLIs instaladas y cuentas de cada proveedor. Duovra no guarda ni reutiliza credenciales.'); }, get group() { return tr('Agentes'); }, icon: (n) => <Plug size={n} /> },
   { id: 'models', get label() { return tr('Modelos y contexto'); }, get hint() { return tr('Modelo y razonamiento predeterminados, contexto compartido y catálogo de modelos.'); }, get group() { return tr('Agentes'); }, icon: (n) => <BrainCircuit size={n} /> },
   { id: 'agents', get label() { return tr('Agentes y sesiones'); }, get hint() { return tr('Agente de las conversaciones nuevas, escritura, avisos y worktrees.'); }, get group() { return tr('Agentes'); }, icon: (n) => <Bot size={n} /> },
+  { id: 'bots', get label() { return tr('Bots'); }, get hint() { return tr('Predeterminados al crear bots, cuota, rutinas, delegación, avisos y almacenamiento local.'); }, get group() { return tr('Agentes'); }, icon: (n) => <Bot size={n} /> },
   { id: 'permissions', get label() { return tr('Herramientas y permisos'); }, get hint() { return tr('Qué puede ejecutar cada agente y qué funciones admite.'); }, get group() { return tr('Agentes'); }, icon: (n) => <ShieldCheck size={n} /> },
   { id: 'preview', get label() { return tr('Live Preview y navegador'); }, get hint() { return tr('Dónde se abren los enlaces web y qué hacer con los servidores de desarrollo.'); }, get group() { return tr('Espacio de trabajo'); }, icon: (n) => <AppWindow size={n} /> },
   { id: 'usage', get label() { return tr('Costes y cuotas'); }, get hint() { return tr('Cuota restante de cada proveedor, actualizada automáticamente.'); }, get group() { return tr('Espacio de trabajo'); }, icon: (n) => <Gauge size={n} /> },
@@ -314,6 +316,7 @@ function SettingsFrame({ open, intensity }: { open: boolean; intensity: Intensit
                   {activeSection === 'providers' && <Providers />}
                   {activeSection === 'models' && <ModelsSection />}
                   {activeSection === 'agents' && <AgentsSection />}
+                  {activeSection === 'bots' && <><Header id="bots" /><BotsSettingsSection /></>}
                   {activeSection === 'permissions' && <PermissionsSection />}
                   {activeSection === 'preview' && <PreviewSection />}
                   {activeSection === 'usage' && <UsageSection />}

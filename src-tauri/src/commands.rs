@@ -351,6 +351,12 @@ pub async fn stats_overview(studio: S<'_>, filter: crate::db::stats::StatsFilter
     studio.db.stats_overview(&filter).map_err(e)
 }
 
+/// Estadísticas aisladas de Bots (1.0.35): solo lectura, sin contaminar las métricas del Chat.
+#[tauri::command]
+pub async fn bots_stats_overview(studio: S<'_>, filter: crate::db::stats::StatsFilter) -> Res<Value> {
+    studio.db.bots_stats_overview(&filter).map_err(e)
+}
+
 #[tauri::command]
 pub async fn usage_summary(studio: S<'_>, days: Option<i64>) -> Res<Value> {
     let days = days.unwrap_or(30).clamp(0, 365);

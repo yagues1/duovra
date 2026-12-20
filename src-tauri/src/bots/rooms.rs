@@ -1,22 +1,37 @@
-//! Motor de Salas Multi-Bot (Bloque 3).
+//! Motor de Salas Multi-Bot (Departamentos) y Flujos por pasos (Bloque 3 + 1.0.35).
 //!
-//! Enruta mensajes sin quemar cuota: solo responden los bots mencionados (`@NombreBot` en orden,
-//! `@todos` en secuencia ordenada, o el destinatario seleccionado / último en hablar). Cada bot
-//! recibe solo la ventana reciente de la sala más su propio SOUL y MEMORIA, nunca su chat 1-a-1.
+//! Dos modos complementarios por Sala:
+//! - **Modo libre (`free`)**: solo responden los bots mencionados (`@NombreBot` en orden, `@todos`
+//!   en secuencia ordenada, o el destinatario seleccionado / último en hablar).
+//! - **Flujo por pasos (`workflow`)**: encadena pasos ordenados con control estricto de visibilidad
+//!   anti-sesgo por paso (`original_only`, `previous_step`, `selected_steps`, `all_so_far`),
+//!   pausa limpia ante permisos o preguntas al usuario, y detención inmediata desde el hilo.
+//!
+//! Cada Sala puede aportar además un contexto/objetivo de departamento y carpetas compartidas que se
+//! inyectan a los bots respetando siempre sus permisos y la guarda mínima de seguridad.
 
 use anyhow::{bail, Result};
+use serde_json::json;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
-use super::{home, supervisor};
+use super::{commands, home, policy, supervisor};
 use crate::agents::Studio;
-use crate::db::bots::{Bot, BotRoom, BotRoomMessage};
+use crate::db::bots::{
+    Bot, BotRoom, BotRoomArtifact, BotRoomConfigInput, BotRoomMessage, BotRoomStepOutput,
+    BotRoomWorkflowRun, BotRoomWorkflowStep, BotTask,
+};
 use crate::db::memory::Memory;
+use crate::util::{new_id, now_ms};
 
 pub const MIN_ROOM_MEMBERS: usize = 2;
 pub const MAX_ROOM_MEMBERS: usize = 5;
+pub const MAX_ROOM_FOLDERS: usize = 8;
+pub const MAX_WORKFLOW_STEPS: usize = 10;
 const ROOM_WINDOW_MESSAGES: i64 = 16;
 const ROOM_MEMORY_CAP: usize = 20;
+
+pub const VISIBILITIES: [&str; 4] = ["original_only", "previous_step", "selected_steps", "all_so_far"];
 
 #[derive(Debug, Clone)]
 pub struct RoomTurnTicket {
@@ -24,11 +39,24 @@ pub struct RoomTurnTicket {
     pub attachments: Vec<String>,
 }
 
-/// Extrae `room_id` de un `bot_tasks.source` de sala (`room:<id>` o `room:<id>:delegation:<del>`).
+/// Extrae `room_id` de un `bot_tasks.source` de sala (`room:<id>`, `room:<id>:delegation:<del>`
+/// o `room:<id>:workflow:<run>:step:<idx>`).
 pub fn room_id_of_source(source: &str) -> Option<String> {
     let rest = source.strip_prefix("room:")?;
     let id = rest.split(':').next()?;
     if id.is_empty() { None } else { Some(id.to_owned()) }
+}
+
+/// Extrae `(room_id, workflow_run_id, step_index)` de `room:<rid>:workflow:<run_id>:step:<idx>`.
+pub fn workflow_of_source(source: &str) -> Option<(String, String, usize)> {
+    let parts: Vec<&str> = source.split(':').collect();
+    if parts.len() == 6 && parts[0] == "room" && parts[2] == "workflow" && parts[4] == "step" {
+        let idx = parts[5].parse::<usize>().ok()?;
+        if !parts[1].is_empty() && !parts[3].is_empty() {
+            return Some((parts[1].to_owned(), parts[3].to_owned(), idx));
+        }
+    }
+    None
 }
 
 /// Normaliza texto en minúsculas y sin tildes básicas para comparar menciones `@Lia` / `@Lía`.
@@ -53,7 +81,7 @@ fn is_word_boundary(ch: Option<char>) -> bool {
     }
 }
 
-/// Resuelve qué bots deben responder a un mensaje en sala, en orden y sin disparar todos a la vez.
+/// Resuelve qué bots deben responder a un mensaje en sala (modo libre), en orden y sin disparar todos a la vez.
 /// Devuelve `(target_bot_ids, explicit_mentions_found)`.
 pub fn resolve_targets(
     text: &str,
@@ -132,8 +160,24 @@ pub fn resolve_targets(
     (vec![members[0].id.clone()], vec![])
 }
 
-/// Construye el prompt aislado de sala: ventana reciente de la sala + memoria propia del bot.
-/// Nunca mezcla mensajes de chats privados 1-a-1.
+fn append_room_context(out: &mut String, room: &BotRoom, target: &Bot) {
+    let desc = room.description.trim();
+    if !desc.is_empty() {
+        out.push_str("\nDepartment / room objective and context:\n");
+        out.push_str(desc);
+        out.push('\n');
+    }
+    if target.capabilities.files && !room.folders.is_empty() {
+        out.push_str("\nShared room folders (respecting your permission level and safety guard):\n");
+        for folder in &room.folders {
+            let mode = if folder.access == "write" { "read and write" } else { "read only" };
+            out.push_str(&format!("- {} ({mode})\n", folder.path));
+        }
+    }
+}
+
+/// Construye el prompt aislado de sala en modo libre: contexto del departamento + ventana reciente
+/// de la sala + memoria propia del bot. Nunca mezcla mensajes de chats privados 1-a-1.
 pub fn build_room_prompt(
     room: &BotRoom,
     target: &Bot,
@@ -153,6 +197,8 @@ pub fn build_room_prompt(
             out.push_str(&format!("- {}{tag}: {role}\n", m.name));
         }
     }
+
+    append_room_context(&mut out, room, target);
 
     let own_mems: Vec<&Memory> = memories.iter().filter(|m| !m.archived).take(ROOM_MEMORY_CAP).collect();
     if !own_mems.is_empty() {
@@ -192,6 +238,106 @@ pub fn build_room_prompt(
     out
 }
 
+/// Selecciona las salidas visibles de pasos anteriores aplicando la regla anti-sesgo del paso actual.
+pub fn visible_step_outputs<'a>(
+    step: &BotRoomWorkflowStep,
+    step_index: usize,
+    outputs: &'a [BotRoomStepOutput],
+) -> Vec<&'a BotRoomStepOutput> {
+    let prior: Vec<&BotRoomStepOutput> = outputs
+        .iter()
+        .filter(|o| (o.step_index as usize) < step_index)
+        .collect();
+    match step.visibility.as_str() {
+        "original_only" => vec![],
+        "previous_step" => prior.into_iter().last().into_iter().collect(),
+        "selected_steps" => {
+            let wanted: HashSet<&str> = step.selected_step_ids.iter().map(String::as_str).collect();
+            prior.into_iter().filter(|o| wanted.contains(o.step_id.as_str())).collect()
+        }
+        "all_so_far" => prior,
+        _ => vec![],
+    }
+}
+
+/// Construye el prompt estrictamente aislado para un paso del flujo de Sala.
+/// Nunca inyecta mensajes de otros pasos no autorizados por `step.visibility` ni historial libre previo.
+#[allow(clippy::too_many_arguments)]
+pub fn build_workflow_step_prompt(
+    room: &BotRoom,
+    run: &BotRoomWorkflowRun,
+    step_index: usize,
+    target: &Bot,
+    memories: &[Memory],
+    copied_attachments: &[String],
+    user_answer: Option<&str>,
+) -> String {
+    let total = run.steps.len();
+    let step = &run.steps[step_index];
+    let mut out = format!(
+        "<duovra_room_workflow room=\"{}\" step=\"{}\" total_steps=\"{}\" visibility=\"{}\">\n",
+        room.name,
+        step_index + 1,
+        total,
+        step.visibility,
+    );
+
+    append_room_context(&mut out, room, target);
+
+    let own_mems: Vec<&Memory> = memories.iter().filter(|m| !m.archived).take(ROOM_MEMORY_CAP).collect();
+    if !own_mems.is_empty() {
+        out.push_str("\nYour personal memories (private to you):\n");
+        for m in own_mems {
+            out.push_str(&format!("- {}\n", m.content.trim()));
+        }
+    }
+
+    if let Some(note) = step.note.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        out.push_str(&format!("\nRole / instruction for this step:\n{note}\n"));
+    }
+
+    out.push_str("\n<original_request>\n");
+    out.push_str(run.prompt.trim());
+    out.push_str("\n</original_request>\n");
+
+    let shown = visible_step_outputs(step, step_index, &run.step_outputs);
+    if step.visibility == "original_only" {
+        out.push_str("\nIsolation rule (blind/independent evaluation): you are intentionally working solely from the user's original request without seeing any other bot's output.\n");
+    } else if !shown.is_empty() {
+        out.push_str("\nContext from authorized previous workflow step(s):\n");
+        for item in shown {
+            let snippet: String = item.content.trim().chars().take(4_000).collect();
+            out.push_str(&format!(
+                "\n--- Step {} · {} ---\n{}\n",
+                item.step_index + 1,
+                item.bot_name,
+                snippet
+            ));
+        }
+    }
+
+    if !copied_attachments.is_empty() {
+        out.push_str("\nFiles attached for this request (in your work folder):\n");
+        for path in copied_attachments {
+            out.push_str(&format!("- {path}\n"));
+        }
+    }
+
+    if let Some(answer) = user_answer.map(str::trim).filter(|s| !s.is_empty()) {
+        out.push_str(&format!(
+            "\nThe user replied to your question to unblock this step:\n{answer}\n\nContinue and complete your step now.\n"
+        ));
+    }
+
+    out.push_str(&format!(
+        "\nRespond as \"{}\" completing Step {} of {}. Do not use \"delegate\" inside a workflow step unless strictly necessary; focus on delivering your step cleanly so the next step can proceed. If you genuinely need missing user input, ask clearly and close with status \"blocked\".\n</duovra_room_workflow>",
+        target.name,
+        step_index + 1,
+        total
+    ));
+    out
+}
+
 pub fn validate_room(studio: &Studio, name: &str, member_ids: &[String]) -> Result<(String, Vec<String>)> {
     let clean_name: String = name.trim().chars().take(60).collect();
     if clean_name.is_empty() {
@@ -211,12 +357,78 @@ pub fn validate_room(studio: &Studio, name: &str, member_ids: &[String]) -> Resu
     Ok((clean_name, unique))
 }
 
+pub fn validate_room_config(
+    studio: &Studio,
+    mut input: BotRoomConfigInput,
+    allowed_folder: impl Fn(&str) -> bool,
+) -> Result<BotRoomConfigInput> {
+    let (clean_name, unique_members) = validate_room(studio, &input.name, &input.member_ids)?;
+    input.name = clean_name;
+    input.member_ids = unique_members;
+    input.description = input.description.trim().chars().take(2_000).collect();
+    if !matches!(input.mode.as_str(), "free" | "workflow") {
+        bail!("Modo de sala no admitido.");
+    }
+    if input.folders.len() > MAX_ROOM_FOLDERS {
+        bail!("Una sala admite hasta 8 carpetas compartidas.");
+    }
+    input.folders = input
+        .folders
+        .iter()
+        .map(|f| {
+            if !allowed_folder(&f.path) {
+                bail!("Elige la carpeta con el selector.");
+            }
+            commands::resolve(studio, f)
+        })
+        .collect::<Result<_>>()?;
+    policy::check_overlap(&input.folders)?;
+
+    if input.workflow.len() > MAX_WORKFLOW_STEPS {
+        bail!("Un flujo de sala admite hasta {MAX_WORKFLOW_STEPS} pasos.");
+    }
+    let member_set: HashSet<&str> = input.member_ids.iter().map(String::as_str).collect();
+    let mut prior_ids: Vec<String> = Vec::with_capacity(input.workflow.len());
+    let mut seen_ids: HashSet<String> = HashSet::new();
+    for step in &mut input.workflow {
+        if !member_set.contains(step.bot_id.as_str()) {
+            bail!("Todos los pasos del flujo deben asignarse a bots de esta sala.");
+        }
+        if !VISIBILITIES.contains(&step.visibility.as_str()) {
+            bail!("Regla de visibilidad del paso no admitida.");
+        }
+        let clean_id: String = step.id.trim().chars().take(64).collect();
+        step.id = if clean_id.is_empty() || !seen_ids.insert(clean_id.clone()) {
+            let generated = new_id();
+            seen_ids.insert(generated.clone());
+            generated
+        } else {
+            clean_id
+        };
+        step.note = step
+            .note
+            .as_deref()
+            .map(|n| n.trim().chars().take(400).collect::<String>())
+            .filter(|n| !n.is_empty());
+        if step.visibility == "selected_steps" {
+            step.selected_step_ids.retain(|id| prior_ids.iter().any(|prev| prev == id));
+            let mut dedup = HashSet::new();
+            step.selected_step_ids.retain(|id| dedup.insert(id.clone()));
+        } else {
+            step.selected_step_ids.clear();
+        }
+        prior_ids.push(step.id.clone());
+    }
+    Ok(input)
+}
+
 pub fn send_message(
     studio: &Arc<Studio>,
     room_id: &str,
     text: &str,
     attachments: &[String],
     recipient_bot_id: Option<&str>,
+    run_workflow: Option<bool>,
 ) -> Result<BotRoomMessage> {
     let _gate = studio.bots.gate.lock();
     let text = text.trim();
@@ -232,6 +444,60 @@ pub fn send_message(
     }
     if members.is_empty() {
         bail!("La sala no tiene bots disponibles.");
+    }
+
+    // Si hay un flujo en pausa esperando una respuesta del usuario, este mensaje lo reanuda sin perder pasos previos.
+    if let Some(active_wf) = studio.db.active_room_workflow_run(room_id)? {
+        if active_wf.state == "paused" && active_wf.pause_reason.as_deref() == Some("question") {
+            let content = if text.is_empty() {
+                format!("Adjuntó {} archivo(s).", attachments.len())
+            } else {
+                text.to_owned()
+            };
+            let msg = studio.db.add_bot_room_message(room_id, "user", None, None, &content, &[], &[])?;
+            dispatch_workflow_step_locked(studio, &active_wf.id, Some(&content), attachments)?;
+            studio.bots.room_changed(studio, room_id);
+            return Ok(msg);
+        }
+        bail!("Ya hay un flujo en marcha en esta sala. Detenlo o espera a que termine.");
+    }
+
+    let should_run_workflow = match run_workflow {
+        Some(true) => true,
+        Some(false) => false,
+        None => room.mode == "workflow" && !room.workflow.is_empty(),
+    };
+
+    if should_run_workflow {
+        if room.workflow.is_empty() {
+            bail!("Añade al menos un paso al flujo de esta sala.");
+        }
+        let content = if text.is_empty() {
+            format!("Adjuntó {} archivo(s).", attachments.len())
+        } else {
+            text.to_owned()
+        };
+        let msg = studio
+            .db
+            .add_bot_room_message(room_id, "user", None, None, &content, &["workflow".to_owned()], &[])?;
+        let wf = studio.db.create_room_workflow_run(room_id, &content, attachments, &room.workflow)?;
+        for step in &wf.steps {
+            supervisor::close_failed(studio, &step.bot_id)?;
+        }
+        studio.bots.emit_global(
+            studio,
+            json!({
+                "type": "workflow_started",
+                "roomId": room_id,
+                "runId": wf.id,
+                "totalSteps": wf.steps.len(),
+                "stepIndex": 0,
+                "botId": wf.steps[0].bot_id,
+            }),
+        );
+        dispatch_workflow_step_locked(studio, &wf.id, None, &[])?;
+        studio.bots.room_changed(studio, room_id);
+        return Ok(msg);
     }
 
     let recent = studio.db.list_bot_room_messages(room_id, ROOM_WINDOW_MESSAGES)?;
@@ -268,6 +534,268 @@ pub fn send_message(
     advance_room_queue_locked(studio, room_id)?;
     studio.bots.room_changed(studio, room_id);
     Ok(msg)
+}
+
+/// Despacha el paso actual (`current_step_index`) de un flujo de sala. Llamar con `gate` tomado.
+pub(super) fn dispatch_workflow_step_locked(
+    studio: &Arc<Studio>,
+    run_id: &str,
+    user_answer: Option<&str>,
+    extra_attachments: &[String],
+) -> Result<()> {
+    let wf = studio.db.get_room_workflow_run(run_id)?;
+    let idx = wf.current_step_index as usize;
+    let Some(step) = wf.steps.get(idx) else {
+        studio.db.update_room_workflow_run(&wf.id, wf.current_step_index, &wf.step_outputs, "done", None, None)?;
+        return Ok(());
+    };
+    if supervisor::global_paused(studio) {
+        studio.db.update_room_workflow_run(&wf.id, wf.current_step_index, &wf.step_outputs, "paused", Some("paused"), None)?;
+        studio.bots.emit_global(
+            studio,
+            json!({ "type": "workflow_paused", "roomId": wf.room_id, "runId": wf.id, "stepIndex": idx, "reason": "paused" }),
+        );
+        return Ok(());
+    }
+    let room = studio.db.get_bot_room(&wf.room_id)?;
+    let target = studio.db.get_bot(&step.bot_id)?;
+    supervisor::close_failed(studio, &target.id)?;
+
+    // Al empezar un paso nuevo del flujo, limpiamos la sesión nativa de la conversación de sala de este bot
+    // para garantizar el aislamiento anti-sesgo (no hereda turnos anteriores fuera de `step.visibility`).
+    if user_answer.is_none() {
+        let conv_id = studio.db.ensure_bot_room_conversation(&wf.room_id, &target)?;
+        studio.bots.register(&conv_id);
+        let _ = studio.db.clear_conversation_sessions(&conv_id, &target.id);
+    }
+
+    let memories = match target.conversation_id.as_deref() {
+        Some(conv_id) => studio.db.list_memories(conv_id, false).unwrap_or_default(),
+        None => vec![],
+    };
+
+    let all_att: Vec<String> = if user_answer.is_some() {
+        extra_attachments.to_vec()
+    } else {
+        wf.attachments.clone()
+    };
+    let copied = if !all_att.is_empty() {
+        if let Ok(proj) = studio.db.get_project(&target.project_id) {
+            home::receive(proj.path.as_ref(), &all_att).unwrap_or_default()
+        } else {
+            vec![]
+        }
+    } else {
+        vec![]
+    };
+    let rel_copied: Vec<String> = if let Ok(proj) = studio.db.get_project(&target.project_id) {
+        let work_slash = proj.path.replace('\\', "/");
+        copied
+            .iter()
+            .map(|p| {
+                let s = p.replace('\\', "/");
+                s.strip_prefix(&format!("{work_slash}/")).unwrap_or(&s).to_owned()
+            })
+            .collect()
+    } else {
+        vec![]
+    };
+
+    let prompt = build_workflow_step_prompt(&room, &wf, idx, &target, &memories, &rel_copied, user_answer);
+    let source = format!("room:{}:workflow:{}:step:{idx}", wf.room_id, wf.id);
+    let task = studio.db.add_bot_task_with_source(&target.id, &source, &prompt, &copied)?;
+    studio.db.update_room_workflow_run(&wf.id, wf.current_step_index, &wf.step_outputs, "running", None, Some(&task.id))?;
+    studio.bots.emit_global(
+        studio,
+        json!({
+            "type": "workflow_step_started",
+            "roomId": wf.room_id,
+            "runId": wf.id,
+            "stepIndex": idx,
+            "totalSteps": wf.steps.len(),
+            "botId": target.id,
+            "visibility": step.visibility,
+        }),
+    );
+    supervisor::dispatch_locked(studio);
+    studio.bots.changed(studio, &target.id);
+    studio.bots.room_changed(studio, &wf.room_id);
+    Ok(())
+}
+
+/// Actualiza el estado del flujo cuando un paso entra o sale de una solicitud de permiso.
+pub(super) fn on_workflow_permission_changed(studio: &Studio, room_id: &str, waiting: Option<&str>) {
+    let Ok(Some(wf)) = studio.db.active_room_workflow_run(room_id) else { return };
+    if wf.state != "running" && wf.pause_reason.as_deref() != Some("permission") {
+        return;
+    }
+    match waiting {
+        Some("permission") => {
+            let _ = studio.db.update_room_workflow_run(
+                &wf.id,
+                wf.current_step_index,
+                &wf.step_outputs,
+                "paused",
+                Some("permission"),
+                wf.active_task_id.as_deref(),
+            );
+            studio.bots.emit_global(
+                studio,
+                json!({
+                    "type": "workflow_paused",
+                    "roomId": room_id,
+                    "runId": wf.id,
+                    "stepIndex": wf.current_step_index,
+                    "reason": "permission",
+                }),
+            );
+        }
+        None if wf.state == "paused" && wf.pause_reason.as_deref() == Some("permission") => {
+            let _ = studio.db.update_room_workflow_run(
+                &wf.id,
+                wf.current_step_index,
+                &wf.step_outputs,
+                "running",
+                None,
+                wf.active_task_id.as_deref(),
+            );
+            studio.bots.room_changed(studio, room_id);
+        }
+        _ => {}
+    }
+}
+
+/// Avanza, pausa o cierra un flujo cuando termina la tarea de un paso. Llamar con `gate` tomado.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn on_workflow_step_settled_locked(
+    studio: &Arc<Studio>,
+    task: &BotTask,
+    bot: &Bot,
+    final_status: &str,
+    visible_body: &str,
+    summary: Option<&str>,
+    artifacts: &[BotRoomArtifact],
+    room_message_id: Option<&str>,
+) -> Result<bool> {
+    let Some((room_id, run_id, step_idx)) = workflow_of_source(&task.source) else {
+        return Ok(false);
+    };
+    let Ok(wf) = studio.db.get_room_workflow_run(&run_id) else {
+        return Ok(true);
+    };
+    if !matches!(wf.state.as_str(), "running" | "paused") {
+        return Ok(true);
+    }
+    if step_idx != wf.current_step_index as usize {
+        return Ok(true);
+    }
+
+    if final_status == "cancelled" {
+        studio.db.update_room_workflow_run(&wf.id, wf.current_step_index, &wf.step_outputs, "stopped", None, None)?;
+        studio.bots.emit_global(
+            studio,
+            json!({ "type": "workflow_finished", "roomId": room_id, "runId": wf.id, "state": "stopped" }),
+        );
+        studio.bots.room_changed(studio, &room_id);
+        return Ok(true);
+    }
+
+    if final_status == "failed" {
+        studio.db.update_room_workflow_run(&wf.id, wf.current_step_index, &wf.step_outputs, "failed", Some("error"), None)?;
+        studio.bots.emit_global(
+            studio,
+            json!({ "type": "workflow_finished", "roomId": room_id, "runId": wf.id, "state": "failed" }),
+        );
+        studio.bots.room_changed(studio, &room_id);
+        return Ok(true);
+    }
+
+    // Si el bot preguntó al usuario, pausamos el flujo limpiamente conservando los pasos ya completados.
+    if task.wait_reason.as_deref() == Some("question") {
+        studio.db.update_room_workflow_run(&wf.id, wf.current_step_index, &wf.step_outputs, "paused", Some("question"), None)?;
+        studio.bots.emit_global(
+            studio,
+            json!({
+                "type": "workflow_paused",
+                "roomId": room_id,
+                "runId": wf.id,
+                "stepIndex": step_idx,
+                "reason": "question",
+            }),
+        );
+        studio.bots.room_changed(studio, &room_id);
+        return Ok(true);
+    }
+
+    // Paso completado: guardamos su salida y pasamos al siguiente o cerramos el flujo.
+    let mut outputs = wf.step_outputs.clone();
+    let step_id = wf.steps.get(step_idx).map(|s| s.id.clone()).unwrap_or_default();
+    outputs.push(BotRoomStepOutput {
+        step_id,
+        step_index: step_idx as i64,
+        bot_id: bot.id.clone(),
+        bot_name: bot.name.clone(),
+        content: visible_body.to_owned(),
+        summary: summary.map(str::to_owned),
+        artifacts: artifacts.to_vec(),
+        message_id: room_message_id.map(str::to_owned),
+        completed_at: now_ms(),
+    });
+
+    studio.bots.emit_global(
+        studio,
+        json!({
+            "type": "workflow_step_finished",
+            "roomId": room_id,
+            "runId": wf.id,
+            "stepIndex": step_idx,
+            "totalSteps": wf.steps.len(),
+            "botId": bot.id,
+        }),
+    );
+
+    let next_idx = step_idx + 1;
+    if next_idx < wf.steps.len() {
+        studio.db.update_room_workflow_run(&wf.id, next_idx as i64, &outputs, "running", None, None)?;
+        let _ = dispatch_workflow_step_locked(studio, &wf.id, None, &[]);
+    } else {
+        studio.db.update_room_workflow_run(&wf.id, wf.steps.len() as i64, &outputs, "done", None, None)?;
+        studio.bots.emit_global(
+            studio,
+            json!({ "type": "workflow_finished", "roomId": room_id, "runId": wf.id, "state": "done" }),
+        );
+        studio.bots.room_changed(studio, &room_id);
+    }
+    Ok(true)
+}
+
+/// Detiene en cualquier momento el flujo activo o en pausa de una sala.
+pub async fn stop_workflow(studio: &Arc<Studio>, room_id: &str) -> Result<()> {
+    let run_to_cancel: Option<String> = {
+        let _gate = studio.bots.gate.lock();
+        let Some(wf) = studio.db.active_room_workflow_run(room_id)? else {
+            return Ok(());
+        };
+        studio.db.update_room_workflow_run(&wf.id, wf.current_step_index, &wf.step_outputs, "stopped", None, None)?;
+        let mut active_run = None;
+        if let Some(task_id) = wf.active_task_id.as_deref() {
+            if let Ok(task) = studio.db.get_bot_task(task_id) {
+                if let Ok(bot) = studio.db.get_bot(&task.bot_id) {
+                    active_run = supervisor::cancel_task_locked(studio, &bot, &task)?;
+                }
+            }
+        }
+        studio.bots.emit_global(
+            studio,
+            json!({ "type": "workflow_finished", "roomId": room_id, "runId": wf.id, "state": "stopped" }),
+        );
+        studio.bots.room_changed(studio, room_id);
+        active_run
+    };
+    if let Some(run_id) = run_to_cancel {
+        let _ = studio.cancel(&run_id).await;
+    }
+    Ok(())
 }
 
 /// Comprueba si algún bot tiene ya una tarea pendiente o en curso para esta sala.
@@ -357,11 +885,20 @@ pub(super) fn advance_room_queue_locked(studio: &Arc<Studio>, room_id: &str) -> 
     Ok(())
 }
 
-/// Reanuda todas las colas de salas pendientes (p. ej. al desactivar la pausa global). Con `gate` tomado.
+/// Reanuda todas las colas de salas y flujos pausados por pausa global. Con `gate` tomado.
 pub(super) fn advance_all_rooms_locked(studio: &Arc<Studio>) {
     let room_ids: Vec<String> = studio.bots.room_queues.lock().keys().cloned().collect();
     for room_id in room_ids {
         let _ = advance_room_queue_locked(studio, &room_id);
+    }
+    if let Ok(rooms) = studio.db.list_bot_rooms() {
+        for room in rooms {
+            if let Ok(Some(wf)) = studio.db.active_room_workflow_run(&room.id) {
+                if wf.state == "paused" && wf.pause_reason.as_deref() == Some("paused") {
+                    let _ = dispatch_workflow_step_locked(studio, &wf.id, None, &[]);
+                }
+            }
+        }
     }
 }
 
@@ -369,6 +906,7 @@ pub(super) fn advance_all_rooms_locked(studio: &Arc<Studio>) {
 mod tests {
     use super::*;
     use crate::db::bots::tests::input;
+    use crate::db::bots::BotFolder;
     use crate::db::Db;
 
     fn make_bot(db: &Db, id: &str, name: &str) -> Bot {
@@ -410,10 +948,68 @@ mod tests {
     }
 
     #[test]
-    fn room_id_of_source_extrae_correctamente_salas_y_delegaciones_de_sala() {
+    fn room_id_of_source_extrae_correctamente_salas_delegaciones_y_flujos() {
         assert_eq!(room_id_of_source("room:r1").as_deref(), Some("r1"));
         assert_eq!(room_id_of_source("room:r1:delegation:d9").as_deref(), Some("r1"));
+        assert_eq!(room_id_of_source("room:r1:workflow:wf1:step:2").as_deref(), Some("r1"));
+        assert_eq!(
+            workflow_of_source("room:r1:workflow:wf1:step:2"),
+            Some(("r1".into(), "wf1".into(), 2))
+        );
+        assert_eq!(workflow_of_source("room:r1"), None);
         assert_eq!(room_id_of_source("user"), None);
         assert_eq!(room_id_of_source("delegation:d9"), None);
+    }
+
+    #[test]
+    fn aislamiento_anti_sesgo_en_pasos_del_flujo() {
+        let db = Db::open_memory().unwrap();
+        let lia = make_bot(&db, "b1", "Lía");
+        let nilo = make_bot(&db, "b2", "Nilo");
+        let uma = make_bot(&db, "b3", "Uma");
+
+        let steps = vec![
+            BotRoomWorkflowStep { id: "s1".into(), bot_id: lia.id.clone(), visibility: "original_only".into(), selected_step_ids: vec![], note: None },
+            BotRoomWorkflowStep { id: "s2".into(), bot_id: nilo.id.clone(), visibility: "original_only".into(), selected_step_ids: vec![], note: None },
+            BotRoomWorkflowStep { id: "s3".into(), bot_id: uma.id.clone(), visibility: "previous_step".into(), selected_step_ids: vec![], note: None },
+            BotRoomWorkflowStep { id: "s4".into(), bot_id: lia.id.clone(), visibility: "selected_steps".into(), selected_step_ids: vec!["s1".into()], note: None },
+            BotRoomWorkflowStep { id: "s5".into(), bot_id: nilo.id.clone(), visibility: "all_so_far".into(), selected_step_ids: vec![], note: None },
+        ];
+        let room = db.create_bot_room_with_config(&BotRoomConfigInput {
+            name: "Comité".into(),
+            member_ids: vec![lia.id.clone(), nilo.id.clone(), uma.id.clone()],
+            description: "Evaluar propuestas con rigor.".into(),
+            folders: vec![BotFolder { path: "C:/proyecto/docs".into(), access: "read".into() }],
+            mode: "workflow".into(),
+            workflow: steps.clone(),
+        }).unwrap();
+        let mut run = db.create_room_workflow_run(&room.id, "Analiza la arquitectura nueva", &[], &steps).unwrap();
+        run.step_outputs = vec![
+            BotRoomStepOutput { step_id: "s1".into(), step_index: 0, bot_id: lia.id.clone(), bot_name: "Lía".into(), content: "SECRETO_PASO_1".into(), summary: None, artifacts: vec![], message_id: None, completed_at: 1 },
+            BotRoomStepOutput { step_id: "s2".into(), step_index: 1, bot_id: nilo.id.clone(), bot_name: "Nilo".into(), content: "SECRETO_PASO_2".into(), summary: None, artifacts: vec![], message_id: None, completed_at: 2 },
+            BotRoomStepOutput { step_id: "s3".into(), step_index: 2, bot_id: uma.id.clone(), bot_name: "Uma".into(), content: "SECRETO_PASO_3".into(), summary: None, artifacts: vec![], message_id: None, completed_at: 3 },
+        ];
+
+        // Paso 2 (original_only): NO debe ver SECRETO_PASO_1, pero sí el encargo y el contexto de sala.
+        let p2 = build_workflow_step_prompt(&room, &run, 1, &nilo, &[], &[], None);
+        assert!(p2.contains("Analiza la arquitectura nueva"));
+        assert!(p2.contains("Evaluar propuestas con rigor."));
+        assert!(p2.contains("C:/proyecto/docs"));
+        assert!(!p2.contains("SECRETO_PASO_1"), "original_only no debe filtrar salidas previas");
+
+        // Paso 3 (previous_step): ve SOLO paso 2, nunca paso 1.
+        let p3 = build_workflow_step_prompt(&room, &run, 2, &uma, &[], &[], None);
+        assert!(p3.contains("SECRETO_PASO_2"));
+        assert!(!p3.contains("SECRETO_PASO_1"));
+
+        // Paso 4 (selected_steps: [s1]): ve SOLO paso 1, nunca paso 2 ni 3.
+        let p4 = build_workflow_step_prompt(&room, &run, 3, &lia, &[], &[], None);
+        assert!(p4.contains("SECRETO_PASO_1"));
+        assert!(!p4.contains("SECRETO_PASO_2"));
+        assert!(!p4.contains("SECRETO_PASO_3"));
+
+        // Paso 5 (all_so_far): ve pasos 1, 2 y 3.
+        let p5 = build_workflow_step_prompt(&room, &run, 4, &nilo, &[], &[], None);
+        assert!(p5.contains("SECRETO_PASO_1") && p5.contains("SECRETO_PASO_2") && p5.contains("SECRETO_PASO_3"));
     }
 }

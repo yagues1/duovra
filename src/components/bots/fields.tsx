@@ -1,6 +1,6 @@
 import { Minus, Plus } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import type { BotCapabilities, BotInput, BotLimits, BotModel, DelegationMode, PermissionLevel } from '../../lib/bots/api';
+import type { BotCapabilities, BotGlobalSettings, BotInput, BotLimits, BotModel, DelegationMode, PermissionLevel } from '../../lib/bots/api';
 import { BOT_AGENTS, DEFAULT_CAPABILITIES } from '../../lib/bots/api';
 import { isolationLines, LEVELS, levelName } from '../../lib/bots/present';
 import { AGENT_NAME, effortLabel } from '../../lib/format';
@@ -99,6 +99,98 @@ export function firstModel(list: BotModels, skip: readonly BotModel[] = []): Bot
   const from = other.length ? other : free;
   const found = from.find(({ m }) => m.isDefault) ?? from[0];
   return found ? { agent: found.agent, model: found.m.id, effort: found.m.defaultEffort ?? null } : null;
+}
+
+export function defaultModelFromSettings(list: BotModels, settings?: BotGlobalSettings | null): BotModel | null {
+  const preferredAgent = settings?.defaultAgent && BOT_AGENTS.includes(settings.defaultAgent) ? settings.defaultAgent : null;
+  const preferredId = settings?.defaultModel?.trim() || '';
+  const preferredEffort = settings?.defaultEffort ?? null;
+  if (preferredAgent) {
+    const modelsOfAgent = list[preferredAgent];
+    if (modelsOfAgent.length > 0) {
+      const exact = preferredId ? modelsOfAgent.find((m) => m.id === preferredId) : null;
+      const picked = exact ?? modelsOfAgent.find((m) => m.isDefault) ?? modelsOfAgent[0];
+      const effort = preferredEffort && picked.efforts.includes(preferredEffort)
+        ? preferredEffort
+        : (picked.defaultEffort ?? null);
+      return { agent: preferredAgent, model: picked.id, effort };
+    }
+    if (preferredId && !list.loading) {
+      return { agent: preferredAgent, model: preferredId, effort: preferredEffort };
+    }
+  }
+  return firstModel(list);
+}
+
+/**
+ * Selector explícito de Proveedor + Modelo concreto + Esfuerzo de razonamiento.
+ * Reutiliza el mismo catálogo `useBotModels()` que la ficha del bot.
+ */
+export function ProviderModelField({
+  id,
+  value,
+  list,
+  onChange,
+}: {
+  id: string;
+  value: BotModel;
+  list: BotModels;
+  onChange: (m: BotModel) => void;
+}) {
+  const agentModels = list[value.agent];
+  const modelOptions = agentModels.map((m) => ({
+    value: m.id,
+    label: formatModelName(m.id, m.label),
+  }));
+  if (value.model && !modelOptions.some((o) => o.value === value.model)) {
+    modelOptions.unshift({ value: value.model, label: formatModelName(value.model) });
+  }
+  const info = agentModels.find((m) => m.id === value.model);
+
+  const changeAgent = (agent: BotModel['agent']) => {
+    if (agent === value.agent) return;
+    const nextList = list[agent];
+    const picked = nextList.find((m) => m.isDefault) ?? nextList[0];
+    onChange({
+      agent,
+      model: picked?.id ?? '',
+      effort: picked?.defaultEffort ?? null,
+    });
+  };
+
+  return (
+    <div className="bot-provider-model">
+      <Segmented<BotModel['agent']>
+        id={id}
+        label={tr('Proveedor')}
+        className="bot-segmented"
+        value={value.agent}
+        onChange={changeAgent}
+        options={BOT_AGENTS.map((a) => ({ value: a, label: AGENT_NAME[a] }))}
+      />
+      <div className="bot-model">
+        <Select
+          label={tr('Modelo')}
+          align="start"
+          value={value.model}
+          options={modelOptions.length ? modelOptions : [{ value: '', label: tr('Sin modelos disponibles') }]}
+          onChange={(model) => {
+            const nextInfo = list[value.agent].find((m) => m.id === model);
+            const keepEffort = value.effort && nextInfo?.efforts.includes(value.effort) ? value.effort : (nextInfo?.defaultEffort ?? null);
+            onChange({ ...value, model, effort: keepEffort });
+          }}
+        />
+        {!!info?.efforts.length && (
+          <Select
+            label={tr('Razonamiento')}
+            value={value.effort ?? ''}
+            onChange={(effort) => onChange({ ...value, effort: effort || null })}
+            options={[{ value: '', label: effortLabel(null) }, ...info.efforts.map((e) => ({ value: e, label: effortLabel(e) }))]}
+          />
+        )}
+      </div>
+    </div>
+  );
 }
 
 export function ModelField({ label, value, list, taken = [], onChange }: { label: string; value: BotModel; list: BotModels; taken?: readonly BotModel[]; onChange: (m: BotModel) => void }) {

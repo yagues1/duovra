@@ -18,18 +18,6 @@ export type BuddyVariant = 'full' | 'avatar';
 
 const INK = '#15171e';
 
-/** Anclaje vertical del cuello por silueta para que la bufanda abrace bajo el rostro sin tapar la barbilla. */
-const SCARF_Y: Record<BuddyShape, number> = {
-  circle: 36.2,
-  capsule: 35.0,
-  arch: 35.6,
-  pebble: 35.6,
-  egg: 34.4,
-  clover: 35.4,
-  triangle: 37.4,
-  wave: 34.8,
-};
-
 function normalizeMood(value?: BuddyMood | 'needs'): BuddyMood {
   if (value === 'needs') return 'waiting';
   return value ?? 'idle';
@@ -39,14 +27,50 @@ function fmt(n: number, digits = 1): string {
   return n.toFixed(digits);
 }
 
+/**
+ * Orejitas detrás de la cabeza/silueta para que nazcan de forma orgánica sin cortar la frente
+ * ni crear dobles contornos sobre Capucha, Trébol, Mochi, Espíritu o Duende.
+ */
+function BackDetailLayer({
+  detail,
+  shape,
+  geo,
+  tone,
+  bodyGradId,
+}: {
+  detail: BuddyDetail;
+  shape: BuddyShape;
+  geo: BuddyGeometry;
+  tone: BuddyTone;
+  bodyGradId: string;
+}) {
+  if (detail !== 'ears') return null;
+  // En Osito (`capsule`) y Gatito (`arch`) las orejas ya nacen integradas en su propia cabeza (evita 4 orejas).
+  if (shape === 'capsule' || shape === 'arch') return null;
+  const lx = fmt(32 - geo.earOffsetX);
+  const rx = fmt(32 + geo.earOffsetX);
+  const ey = fmt(geo.earY);
+  const { outlineOpacity, strokeWidth } = BUDDY_SHADING;
+  return (
+    <g data-part="detail" className="buddy-detail buddy-detail-back">
+      <circle cx={lx} cy={ey} r="4.2" fill={`url(#${bodyGradId})`} stroke={tone.deep} strokeOpacity={outlineOpacity} strokeWidth={strokeWidth} />
+      <circle cx={fmt(32 - geo.earOffsetX + 0.3)} cy={fmt(geo.earY + 0.2)} r="2.0" fill={tone.shadow} opacity="0.34" />
+      <circle cx={rx} cy={ey} r="4.2" fill={`url(#${bodyGradId})`} stroke={tone.deep} strokeOpacity={outlineOpacity} strokeWidth={strokeWidth} />
+      <circle cx={fmt(32 + geo.earOffsetX - 0.3)} cy={fmt(geo.earY + 0.2)} r="2.0" fill={tone.shadow} opacity="0.34" />
+    </g>
+  );
+}
+
 function BodyAndHeadLayers({
   shape,
+  detail,
   geo,
   tone,
   bodyGradId,
   faceGradId,
 }: {
   shape: BuddyShape;
+  detail: BuddyDetail;
   geo: BuddyGeometry;
   tone: BuddyTone;
   bodyGradId: string;
@@ -54,43 +78,50 @@ function BodyAndHeadLayers({
 }) {
   const bodyFill = `url(#${bodyGradId})`;
   const faceFill = `url(#${faceGradId})`;
-  const { rimOpacity, aoOpacity, outlineOpacity } = BUDDY_SHADING;
+  const { rimOpacity, faceRimOpacity, outlineOpacity, strokeWidth } = BUDDY_SHADING;
+  const hasScarf = detail === 'cheeks';
 
   if (shape === 'circle') {
-    // 1. Capucha — capucha redondeada, cuello poncho y barriga crema.
+    // 1. Capucha — capucha redondeada, cuerpo suave y barriga crema.
+    // Si lleva bufanda (`cheeks`), omitimos el pliegue de poncho para que no choquen en el cuello.
     return (
       <>
         <g data-part="body">
           <path
-            d="M18.4 36.8 C14.5 39.2 14.3 44.6 17.0 46.2 C19.0 47.4 20.6 45.0 21.0 42.2 Z"
+            d="M19.2 37.2 C15.2 39.4 14.8 44.6 17.4 46.0 C19.2 47.0 20.8 44.8 21.2 42.0 Z"
             fill={bodyFill}
             stroke={tone.deep}
             strokeOpacity={outlineOpacity}
-            strokeWidth="0.8"
+            strokeWidth={strokeWidth}
+            strokeLinejoin="round"
           />
           <path
-            d="M45.6 36.8 C49.5 39.2 49.7 44.6 47.0 46.2 C45.0 47.4 43.4 45.0 43.0 42.2 Z"
+            d="M44.8 37.2 C48.8 39.4 49.2 44.6 46.6 46.0 C44.8 47.0 43.2 44.8 42.8 42.0 Z"
             fill={bodyFill}
             stroke={tone.deep}
             strokeOpacity={outlineOpacity}
-            strokeWidth="0.8"
+            strokeWidth={strokeWidth}
+            strokeLinejoin="round"
           />
           <path
             d={geo.body}
             fill={bodyFill}
             stroke={tone.deep}
             strokeOpacity={outlineOpacity}
-            strokeWidth="0.85"
+            strokeWidth={strokeWidth}
+            strokeLinejoin="round"
           />
-          <ellipse cx="32" cy="45.2" rx="8.0" ry="6.2" fill={faceFill} opacity="0.92" />
-          <ellipse cx="32" cy="39.4" rx="12.2" ry="2.2" fill={tone.shadow} opacity={aoOpacity} />
-          <path
-            d="M16.2 33.8 C19.6 39.4 44.4 39.4 47.8 33.8 C49.0 37.8 45.4 41.4 32 41.6 C18.6 41.4 15.0 37.8 16.2 33.8 Z"
-            fill={bodyFill}
-            stroke={tone.deep}
-            strokeOpacity={outlineOpacity}
-            strokeWidth="0.8"
-          />
+          <ellipse cx="32" cy="45.2" rx="7.8" ry="6.0" fill={faceFill} opacity="0.92" />
+          {!hasScarf && (
+            <path
+              d="M17.8 35.2 C21.2 39.2 42.8 39.2 46.2 35.2 C46.8 38.0 43.8 40.4 32 40.6 C20.2 40.4 17.2 38.0 17.8 35.2 Z"
+              fill={bodyFill}
+              stroke={tone.deep}
+              strokeOpacity={outlineOpacity}
+              strokeWidth={strokeWidth}
+              strokeLinejoin="round"
+            />
+          )}
         </g>
         <g data-part="head">
           <path
@@ -98,166 +129,229 @@ function BodyAndHeadLayers({
             fill={bodyFill}
             stroke={tone.deep}
             strokeOpacity={outlineOpacity}
-            strokeWidth="0.85"
+            strokeWidth={strokeWidth}
+            strokeLinejoin="round"
           />
           <path
             d={geo.rim}
             fill="none"
             stroke={tone.rim}
             strokeOpacity={rimOpacity}
-            strokeWidth="1.35"
+            strokeWidth="1.25"
             strokeLinecap="round"
           />
-          <ellipse cx="32" cy="27.5" rx="11.5" ry="9.5" fill={tone.shadow} opacity={aoOpacity} />
-          <ellipse cx="32" cy="27.3" rx="10.9" ry="9.0" fill={faceFill} />
+          <ellipse
+            cx="32"
+            cy="27.3"
+            rx="10.9"
+            ry="9.0"
+            fill={faceFill}
+            stroke={tone.shadow}
+            strokeOpacity={faceRimOpacity}
+            strokeWidth="0.7"
+          />
         </g>
       </>
     );
   }
 
   if (shape === 'capsule') {
-    // 2. Osito — figura rechoncha de vinilo con orejas redondas y barriga crema.
+    // 2. Osito — figura rechoncha de vinilo con orejas redondas integradas y barriga crema.
+    const earR = detail === 'ears' ? 4.9 : 4.2;
     return (
       <>
+        <g data-part="head">
+          <circle cx="21.0" cy="16.8" r={earR} fill={bodyFill} stroke={tone.deep} strokeOpacity={outlineOpacity} strokeWidth={strokeWidth} />
+          <circle cx="21.2" cy="17.0" r={earR * 0.46} fill={tone.shadow} opacity="0.32" />
+          <circle cx="43.0" cy="16.8" r={earR} fill={bodyFill} stroke={tone.deep} strokeOpacity={outlineOpacity} strokeWidth={strokeWidth} />
+          <circle cx="42.8" cy="17.0" r={earR * 0.46} fill={tone.shadow} opacity="0.32" />
+        </g>
         <g data-part="body">
           <path
-            d="M18.6 35.4 C14.6 38.6 14.5 44.6 17.2 46.2 C19.2 47.3 21.0 44.8 21.2 41.8 Z"
+            d="M18.6 35.6 C14.8 38.6 14.7 44.6 17.4 46.0 C19.2 47.0 21.0 44.6 21.2 41.8 Z"
             fill={bodyFill}
             stroke={tone.deep}
             strokeOpacity={outlineOpacity}
-            strokeWidth="0.8"
+            strokeWidth={strokeWidth}
+            strokeLinejoin="round"
           />
           <path
-            d="M45.4 35.4 C49.4 38.6 49.5 44.6 46.8 46.2 C44.8 47.3 43.0 44.8 42.8 41.8 Z"
+            d="M45.4 35.6 C49.2 38.6 49.3 44.6 46.6 46.0 C44.8 47.0 43.0 44.6 42.8 41.8 Z"
             fill={bodyFill}
             stroke={tone.deep}
             strokeOpacity={outlineOpacity}
-            strokeWidth="0.8"
+            strokeWidth={strokeWidth}
+            strokeLinejoin="round"
           />
           <path
             d={geo.body}
             fill={bodyFill}
             stroke={tone.deep}
             strokeOpacity={outlineOpacity}
-            strokeWidth="0.85"
+            strokeWidth={strokeWidth}
+            strokeLinejoin="round"
           />
           <path
             d={geo.rim}
             fill="none"
             stroke={tone.rim}
             strokeOpacity={rimOpacity}
-            strokeWidth="1.35"
+            strokeWidth="1.25"
             strokeLinecap="round"
           />
-          <ellipse cx="32" cy="44.2" rx="8.6" ry="6.6" fill={faceFill} opacity="0.92" />
+          <ellipse cx="32" cy="44.2" rx="8.4" ry="6.4" fill={faceFill} opacity="0.92" />
         </g>
         <g data-part="head">
-          <circle cx="21.2" cy="17.0" r="4.3" fill={bodyFill} stroke={tone.deep} strokeOpacity={outlineOpacity} strokeWidth="0.8" />
-          <circle cx="21.4" cy="17.2" r="2.0" fill={tone.shadow} opacity="0.34" />
-          <circle cx="42.8" cy="17.0" r="4.3" fill={bodyFill} stroke={tone.deep} strokeOpacity={outlineOpacity} strokeWidth="0.8" />
-          <circle cx="42.6" cy="17.2" r="2.0" fill={tone.shadow} opacity="0.34" />
-          <rect x="20.6" y="19.0" width="22.8" height="17.6" rx="8.8" fill={tone.shadow} opacity={aoOpacity} />
-          <rect x="21.2" y="19.5" width="21.6" height="16.6" rx="8.3" fill={faceFill} />
+          <rect
+            x="21.2"
+            y="19.4"
+            width="21.6"
+            height="16.6"
+            rx="8.3"
+            fill={faceFill}
+            stroke={tone.shadow}
+            strokeOpacity={faceRimOpacity}
+            strokeWidth="0.7"
+          />
         </g>
       </>
     );
   }
 
   if (shape === 'arch') {
-    // 3. Gatito — capucha con orejas triangulares suaves y patitas recogidas.
+    // 3. Gatito — capucha con orejas triangulares suaves detrás de la silueta y patitas recogidas.
+    // Si lleva el detalle `ears`, realzamos sus propias orejas (más altas y expresivas) en lugar de duplicarlas.
+    const tallEars = detail === 'ears';
+    const leftEar = tallEars
+      ? 'M18.2 23.2 C17.4 17.4 18.6 11.4 21.0 10.6 C23.0 9.9 25.8 12.6 28.0 16.0 C24.2 17.0 20.4 19.6 18.2 23.2 Z'
+      : geo.head;
+    const rightEar = tallEars
+      ? 'M45.8 23.2 C46.6 17.4 45.4 11.4 43.0 10.6 C41.0 9.9 38.2 12.6 36.0 16.0 C39.8 17.0 43.6 19.6 45.8 23.2 Z'
+      : 'M45.4 23.0 C45.8 18.6 45.0 14.0 43.0 13.0 C41.4 12.2 39.0 13.8 36.4 16.2 C40.0 17.2 43.4 19.6 45.4 23.0 Z';
+    const leftInner = tallEars
+      ? 'M20.2 19.8 C19.9 16.4 20.6 13.4 21.9 13.0 C23.1 12.7 24.6 14.4 25.6 16.4 Z'
+      : 'M20.6 19.8 C20.4 17.4 21.0 15.2 22.0 14.8 C23.0 14.6 24.4 15.6 25.4 17.0 Z';
+    const rightInner = tallEars
+      ? 'M43.8 19.8 C44.1 16.4 43.4 13.4 42.1 13.0 C40.9 12.7 39.4 14.4 38.4 16.4 Z'
+      : 'M43.4 19.8 C43.6 17.4 43.0 15.2 42.0 14.8 C41.0 14.6 39.6 15.6 38.6 17.0 Z';
     return (
       <>
+        <g data-part="head">
+          <path
+            d={leftEar}
+            fill={bodyFill}
+            stroke={tone.deep}
+            strokeOpacity={outlineOpacity}
+            strokeWidth={strokeWidth}
+            strokeLinejoin="round"
+          />
+          <path d={leftInner} fill={tone.shadow} opacity="0.32" />
+          <path
+            d={rightEar}
+            fill={bodyFill}
+            stroke={tone.deep}
+            strokeOpacity={outlineOpacity}
+            strokeWidth={strokeWidth}
+            strokeLinejoin="round"
+          />
+          <path d={rightInner} fill={tone.shadow} opacity="0.32" />
+        </g>
         <g data-part="body">
           <path
             d={geo.body}
             fill={bodyFill}
             stroke={tone.deep}
             strokeOpacity={outlineOpacity}
-            strokeWidth="0.85"
-          />
-          <ellipse cx="24.2" cy="42.2" rx="3.4" ry="2.5" fill={tone.light} stroke={tone.deep} strokeOpacity="0.45" strokeWidth="0.65" />
-          <ellipse cx="39.8" cy="42.2" rx="3.4" ry="2.5" fill={tone.light} stroke={tone.deep} strokeOpacity="0.45" strokeWidth="0.65" />
-        </g>
-        <g data-part="head">
-          <path
-            d={geo.head}
-            fill={bodyFill}
-            stroke={tone.deep}
-            strokeOpacity={outlineOpacity}
-            strokeWidth="0.8"
+            strokeWidth={strokeWidth}
             strokeLinejoin="round"
           />
-          <path d="M20.6 19.8 C20.4 17.4 21.0 15.2 22.0 14.8 C23.0 14.6 24.4 15.6 25.4 17.0 Z" fill={tone.shadow} opacity="0.34" />
-          <path
-            d="M45.4 23.0 C45.8 18.6 45.0 14.0 43.0 13.0 C41.4 12.2 39.0 13.8 36.4 16.2 C40.0 17.2 43.4 19.6 45.4 23.0 Z"
-            fill={bodyFill}
-            stroke={tone.deep}
-            strokeOpacity={outlineOpacity}
-            strokeWidth="0.8"
-            strokeLinejoin="round"
-          />
-          <path d="M43.4 19.8 C43.6 17.4 43.0 15.2 42.0 14.8 C41.0 14.6 39.6 15.6 38.6 17.0 Z" fill={tone.shadow} opacity="0.34" />
           <path
             d={geo.rim}
             fill="none"
             stroke={tone.rim}
             strokeOpacity={rimOpacity}
-            strokeWidth="1.3"
+            strokeWidth="1.25"
             strokeLinecap="round"
           />
-          <ellipse cx="32" cy="28.6" rx="11.6" ry="9.1" fill={tone.shadow} opacity={aoOpacity} />
-          <ellipse cx="32" cy="28.4" rx="11.1" ry="8.7" fill={faceFill} />
+          <ellipse cx="24.2" cy="43.2" rx="3.2" ry="2.3" fill={tone.light} stroke={tone.deep} strokeOpacity="0.32" strokeWidth="0.7" />
+          <ellipse cx="39.8" cy="43.2" rx="3.2" ry="2.3" fill={tone.light} stroke={tone.deep} strokeOpacity="0.32" strokeWidth="0.7" />
+        </g>
+        <g data-part="head">
+          <ellipse
+            cx="32"
+            cy="28.4"
+            rx="11.1"
+            ry="8.7"
+            fill={faceFill}
+            stroke={tone.shadow}
+            strokeOpacity={faceRimOpacity}
+            strokeWidth="0.7"
+          />
         </g>
       </>
     );
   }
 
   if (shape === 'pebble') {
-    // 4. Mochi — silueta pera blanda con copete limpio en la corona.
+    // 4. Mochi — silueta pera blanda con copete limpio (se omite el copete si lleva brote o antena).
+    const hideCrest = detail === 'tuft' || detail === 'antenna';
     return (
       <>
         <g data-part="body">
           <path
-            d="M18.0 37.0 C14.5 39.2 14.8 44.2 17.5 45.4 C19.4 46.2 20.6 43.8 20.8 41.2 Z"
+            d="M18.2 37.0 C14.6 39.2 14.9 44.2 17.5 45.4 C19.4 46.2 20.6 43.8 20.8 41.2 Z"
             fill={bodyFill}
             stroke={tone.deep}
             strokeOpacity={outlineOpacity}
-            strokeWidth="0.8"
+            strokeWidth={strokeWidth}
+            strokeLinejoin="round"
           />
           <path
-            d="M46.0 37.0 C49.5 39.2 49.2 44.2 46.5 45.4 C44.6 46.2 43.4 43.8 43.2 41.2 Z"
+            d="M45.8 37.0 C49.4 39.2 49.1 44.2 46.5 45.4 C44.6 46.2 43.4 43.8 43.2 41.2 Z"
             fill={bodyFill}
             stroke={tone.deep}
             strokeOpacity={outlineOpacity}
-            strokeWidth="0.8"
+            strokeWidth={strokeWidth}
+            strokeLinejoin="round"
           />
+          {!hideCrest && (
+            <path
+              d={geo.head}
+              fill={bodyFill}
+              stroke={tone.deep}
+              strokeOpacity={outlineOpacity}
+              strokeWidth={strokeWidth}
+              strokeLinejoin="round"
+            />
+          )}
           <path
             d={geo.body}
             fill={bodyFill}
             stroke={tone.deep}
             strokeOpacity={outlineOpacity}
-            strokeWidth="0.85"
+            strokeWidth={strokeWidth}
+            strokeLinejoin="round"
           />
           <path
             d={geo.rim}
             fill="none"
             stroke={tone.rim}
             strokeOpacity={rimOpacity}
-            strokeWidth="1.35"
+            strokeWidth="1.25"
             strokeLinecap="round"
           />
         </g>
         <g data-part="head">
-          <path
-            d={geo.head}
-            fill={bodyFill}
-            stroke={tone.deep}
-            strokeOpacity={outlineOpacity}
+          <ellipse
+            cx="32"
+            cy="28.8"
+            rx="11.0"
+            ry="8.4"
+            fill={faceFill}
+            stroke={tone.shadow}
+            strokeOpacity={faceRimOpacity}
             strokeWidth="0.7"
-            strokeLinejoin="round"
           />
-          <ellipse cx="32" cy="29.0" rx="11.5" ry="8.8" fill={tone.shadow} opacity={aoOpacity} />
-          <ellipse cx="32" cy="28.8" rx="11.0" ry="8.4" fill={faceFill} />
         </g>
       </>
     );
@@ -265,71 +359,81 @@ function BodyAndHeadLayers({
 
   if (shape === 'egg') {
     // 5. Búho — compañero ovalado con alitas recogidas y plumas en la barriga.
+    // Si lleva `ears`, los penachos laterales dejan sitio limpio a las orejitas redondas.
     return (
       <>
+        {detail !== 'ears' && (
+          <g data-part="head">
+            <path
+              d="M19.8 20.0 C19.0 16.8 19.8 13.8 21.8 13.8 C23.2 13.8 24.8 14.8 26.2 16.2 C23.6 17.0 21.4 18.4 19.8 20.0 Z"
+              fill={bodyFill}
+              stroke={tone.deep}
+              strokeOpacity={outlineOpacity}
+              strokeWidth={strokeWidth}
+              strokeLinejoin="round"
+            />
+            <path
+              d="M44.2 20.0 C45.0 16.8 44.2 13.8 42.2 13.8 C40.8 13.8 39.2 14.8 37.8 16.2 C40.4 17.0 42.6 18.4 44.2 20.0 Z"
+              fill={bodyFill}
+              stroke={tone.deep}
+              strokeOpacity={outlineOpacity}
+              strokeWidth={strokeWidth}
+              strokeLinejoin="round"
+            />
+          </g>
+        )}
         <g data-part="body">
           <path
             d="M18.2 33.8 C15.2 37.4 15.6 44.6 18.4 46.2 C20.2 47.0 21.2 43.8 21.0 39.8 Z"
             fill={tone.shadow}
             stroke={tone.deep}
             strokeOpacity={outlineOpacity}
-            strokeWidth="0.8"
+            strokeWidth={strokeWidth}
+            strokeLinejoin="round"
           />
           <path
             d="M45.8 33.8 C48.8 37.4 48.4 44.6 45.6 46.2 C43.8 47.0 42.8 43.8 43.0 39.8 Z"
             fill={tone.shadow}
             stroke={tone.deep}
             strokeOpacity={outlineOpacity}
-            strokeWidth="0.8"
+            strokeWidth={strokeWidth}
+            strokeLinejoin="round"
           />
           <path
             d={geo.body}
             fill={bodyFill}
             stroke={tone.deep}
             strokeOpacity={outlineOpacity}
-            strokeWidth="0.85"
+            strokeWidth={strokeWidth}
+            strokeLinejoin="round"
           />
           <path
             d={geo.rim}
             fill="none"
             stroke={tone.rim}
             strokeOpacity={rimOpacity}
-            strokeWidth="1.35"
+            strokeWidth="1.25"
             strokeLinecap="round"
           />
-          <ellipse cx="32" cy="43.8" rx="9.0" ry="6.8" fill={faceFill} opacity="0.92" />
+          <ellipse cx="32" cy="43.8" rx="8.8" ry="6.6" fill={faceFill} opacity="0.92" />
           <path
             d="M27.4 42.6 Q29.0 44.2 30.6 42.6 M33.4 42.6 Q35.0 44.2 36.6 42.6 M30.4 45.8 Q32 47.4 33.6 45.8"
             fill="none"
             stroke={tone.shadow}
-            strokeWidth="1.1"
+            strokeWidth="1.05"
             strokeLinecap="round"
-            opacity="0.45"
+            opacity="0.42"
           />
         </g>
         <g data-part="head">
           <path
-            d="M19.6 20.0 C18.8 16.8 19.6 13.8 21.6 13.8 C23.0 13.8 24.6 14.8 26.2 16.2 C23.6 17.0 21.2 18.4 19.6 20.0 Z"
-            fill={bodyFill}
-            stroke={tone.deep}
-            strokeOpacity={outlineOpacity}
-            strokeWidth="0.75"
+            d={geo.head}
+            fill={faceFill}
+            stroke={tone.shadow}
+            strokeOpacity={faceRimOpacity}
+            strokeWidth="0.7"
             strokeLinejoin="round"
           />
-          <path
-            d="M44.4 20.0 C45.2 16.8 44.4 13.8 42.4 13.8 C41.0 13.8 39.4 14.8 37.8 16.2 C40.4 17.0 42.8 18.4 44.4 20.0 Z"
-            fill={bodyFill}
-            stroke={tone.deep}
-            strokeOpacity={outlineOpacity}
-            strokeWidth="0.75"
-            strokeLinejoin="round"
-          />
-          <path
-            d="M20.5 27.0 C20.5 21.3 25.4 18.9 32 20.6 C38.6 18.9 43.5 21.3 43.5 27.0 C43.5 32.9 38.6 35.8 32 35.8 C25.4 35.8 20.5 32.9 20.5 27.0 Z"
-            fill={tone.shadow}
-            opacity={aoOpacity}
-          />
-          <path d={geo.head} fill={faceFill} />
         </g>
       </>
     );
@@ -341,27 +445,29 @@ function BodyAndHeadLayers({
       <>
         <g data-part="body">
           <path
-            d="M18.4 36.6 C14.8 39.2 14.8 44.2 17.4 45.6 C19.2 46.5 20.8 44.2 21.0 41.6 Z"
+            d="M18.6 36.8 C15.0 39.2 15.0 44.2 17.5 45.5 C19.2 46.4 20.8 44.2 21.0 41.6 Z"
             fill={bodyFill}
             stroke={tone.deep}
             strokeOpacity={outlineOpacity}
-            strokeWidth="0.8"
+            strokeWidth={strokeWidth}
+            strokeLinejoin="round"
           />
           <path
-            d="M45.6 36.6 C49.2 39.2 49.2 44.2 46.6 45.6 C44.8 46.5 43.2 44.2 43.0 41.6 Z"
+            d="M45.4 36.8 C49.0 39.2 49.0 44.2 46.5 45.5 C44.8 46.4 43.2 44.2 43.0 41.6 Z"
             fill={bodyFill}
             stroke={tone.deep}
             strokeOpacity={outlineOpacity}
-            strokeWidth="0.8"
+            strokeWidth={strokeWidth}
+            strokeLinejoin="round"
           />
           <path
             d={geo.body}
             fill={bodyFill}
             stroke={tone.deep}
             strokeOpacity={outlineOpacity}
-            strokeWidth="0.85"
+            strokeWidth={strokeWidth}
+            strokeLinejoin="round"
           />
-          <ellipse cx="32" cy="36.2" rx="11.2" ry="2.0" fill={tone.shadow} opacity={aoOpacity} />
         </g>
         <g data-part="head">
           <path
@@ -369,18 +475,27 @@ function BodyAndHeadLayers({
             fill={bodyFill}
             stroke={tone.deep}
             strokeOpacity={outlineOpacity}
-            strokeWidth="0.85"
+            strokeWidth={strokeWidth}
+            strokeLinejoin="round"
           />
           <path
             d={geo.rim}
             fill="none"
             stroke={tone.rim}
             strokeOpacity={rimOpacity}
-            strokeWidth="1.35"
+            strokeWidth="1.25"
             strokeLinecap="round"
           />
-          <ellipse cx="32" cy="28.0" rx="11.0" ry="8.8" fill={tone.shadow} opacity={aoOpacity} />
-          <ellipse cx="32" cy="27.8" rx="10.5" ry="8.4" fill={faceFill} />
+          <ellipse
+            cx="32"
+            cy="27.8"
+            rx="10.5"
+            ry="8.4"
+            fill={faceFill}
+            stroke={tone.shadow}
+            strokeOpacity={faceRimOpacity}
+            strokeWidth="0.7"
+          />
         </g>
       </>
     );
@@ -392,25 +507,28 @@ function BodyAndHeadLayers({
       <>
         <g data-part="body">
           <path
-            d="M19.0 37.8 C15.4 40.2 15.6 45.0 18.0 46.2 C19.8 47.0 21.2 44.8 21.4 42.4 Z"
+            d="M19.2 37.8 C15.6 40.2 15.8 45.0 18.0 46.2 C19.8 47.0 21.2 44.8 21.4 42.4 Z"
             fill={bodyFill}
             stroke={tone.deep}
             strokeOpacity={outlineOpacity}
-            strokeWidth="0.8"
+            strokeWidth={strokeWidth}
+            strokeLinejoin="round"
           />
           <path
-            d="M45.0 37.8 C48.6 40.2 48.4 45.0 46.0 46.2 C44.2 47.0 42.8 44.8 42.6 42.4 Z"
+            d="M44.8 37.8 C48.4 40.2 48.2 45.0 46.0 46.2 C44.2 47.0 42.8 44.8 42.6 42.4 Z"
             fill={bodyFill}
             stroke={tone.deep}
             strokeOpacity={outlineOpacity}
-            strokeWidth="0.8"
+            strokeWidth={strokeWidth}
+            strokeLinejoin="round"
           />
           <path
             d={geo.body}
             fill={bodyFill}
             stroke={tone.deep}
             strokeOpacity={outlineOpacity}
-            strokeWidth="0.85"
+            strokeWidth={strokeWidth}
+            strokeLinejoin="round"
           />
           <ellipse cx="32" cy="45.2" rx="7.6" ry="5.8" fill={faceFill} opacity="0.9" />
         </g>
@@ -420,18 +538,27 @@ function BodyAndHeadLayers({
             fill={bodyFill}
             stroke={tone.deep}
             strokeOpacity={outlineOpacity}
-            strokeWidth="0.85"
+            strokeWidth={strokeWidth}
+            strokeLinejoin="round"
           />
           <path
             d={geo.rim}
             fill="none"
             stroke={tone.rim}
             strokeOpacity={rimOpacity}
-            strokeWidth="1.35"
+            strokeWidth="1.25"
             strokeLinecap="round"
           />
-          <ellipse cx="32" cy="31.4" rx="10.9" ry="8.1" fill={tone.shadow} opacity={aoOpacity} />
-          <ellipse cx="32" cy="31.2" rx="10.4" ry="7.8" fill={faceFill} />
+          <ellipse
+            cx="32"
+            cy="31.2"
+            rx="10.4"
+            ry="7.8"
+            fill={faceFill}
+            stroke={tone.shadow}
+            strokeOpacity={faceRimOpacity}
+            strokeWidth="0.7"
+          />
         </g>
       </>
     );
@@ -446,20 +573,29 @@ function BodyAndHeadLayers({
           fill={bodyFill}
           stroke={tone.deep}
           strokeOpacity={outlineOpacity}
-          strokeWidth="0.85"
+          strokeWidth={strokeWidth}
+          strokeLinejoin="round"
         />
         <path
           d={geo.rim}
           fill="none"
           stroke={tone.rim}
           strokeOpacity={rimOpacity}
-          strokeWidth="1.35"
+          strokeWidth="1.25"
           strokeLinecap="round"
         />
       </g>
       <g data-part="head">
-        <ellipse cx="32" cy="27.2" rx="11.3" ry="9.1" fill={tone.shadow} opacity={aoOpacity} />
-        <ellipse cx="32" cy="27.0" rx="10.8" ry="8.7" fill={faceFill} />
+        <ellipse
+          cx="32"
+          cy="27.0"
+          rx="10.8"
+          ry="8.7"
+          fill={faceFill}
+          stroke={tone.shadow}
+          strokeOpacity={faceRimOpacity}
+          strokeWidth="0.7"
+        />
       </g>
     </>
   );
@@ -618,173 +754,143 @@ function EyesLayer({
   );
 }
 
-function DetailLayer({
+function FrontDetailLayer({
   detail,
-  shape,
-  topY,
+  geo,
   tone,
-  bodyGradId,
   scarf,
   scarfGradId,
   scarfTailGradId,
 }: {
   detail: BuddyDetail;
-  shape: BuddyShape;
-  topY: number;
+  geo: BuddyGeometry;
   tone: BuddyTone;
-  bodyGradId: string;
   scarf: BuddyScarfPalette | null;
   scarfGradId: string;
   scarfTailGradId: string;
 }) {
-  const ty = topY;
-  const sy = SCARF_Y[shape];
+  if (detail === 'none' || detail === 'ears') return null;
+  const ty = geo.topY;
+  const sy = geo.scarfY;
+  const { outlineOpacity } = BUDDY_SHADING;
 
   return (
     <g data-part="detail" className="buddy-detail">
       {detail === 'antenna' && (
         <>
           <path
-            d={`M32 ${ty + 1.0} Q32.5 ${ty - 2.0} 33.6 ${ty - 3.9}`}
+            d={`M32 ${fmt(ty + 0.6)} Q32.5 ${fmt(ty - 2.2)} 33.7 ${fmt(ty - 4.0)}`}
             fill="none"
             stroke={tone.light}
             strokeWidth="1.55"
             strokeLinecap="round"
           />
-          <circle cx="34.0" cy={ty - 4.6} r="1.95" fill={tone.light} stroke={tone.deep} strokeOpacity={BUDDY_SHADING.outlineOpacity} strokeWidth="0.6" />
-          <circle cx="33.4" cy={ty - 5.2} r="0.6" fill="#ffffff" opacity="0.88" />
+          <circle
+            cx="34.1"
+            cy={fmt(ty - 4.8)}
+            r="2.0"
+            fill={tone.light}
+            stroke={tone.deep}
+            strokeOpacity={outlineOpacity}
+            strokeWidth="0.7"
+          />
+          <circle cx="33.5" cy={fmt(ty - 5.4)} r="0.62" fill="#ffffff" opacity="0.9" />
         </>
       )}
 
-      {detail === 'ears' && (
-        <>
-          <circle cx="20.8" cy={fmt(ty + 4.8)} r="3.8" fill={`url(#${bodyGradId})`} stroke={tone.deep} strokeOpacity={BUDDY_SHADING.outlineOpacity} strokeWidth="0.75" />
-          <circle cx="21.0" cy={fmt(ty + 5.0)} r="1.8" fill={tone.shadow} opacity="0.34" />
-          <circle cx="43.2" cy={fmt(ty + 4.8)} r="3.8" fill={`url(#${bodyGradId})`} stroke={tone.deep} strokeOpacity={BUDDY_SHADING.outlineOpacity} strokeWidth="0.75" />
-          <circle cx="43.0" cy={fmt(ty + 5.0)} r="1.8" fill={tone.shadow} opacity="0.34" />
-        </>
-      )}
-
-      {/* `tuft` → Brote redondeado y compacto (siempre dentro del círculo avatar) */}
+      {/* `tuft` → Brote limpio y compacto con hojas de contraste armónico */}
       {detail === 'tuft' && (
         <>
           <path
-            d={`M32 ${ty + 1.2} Q32 ${ty - 1.6} 32.2 ${ty - 3.2}`}
+            d={`M32 ${fmt(ty + 0.6)} Q32 ${fmt(ty - 1.8)} 32.1 ${fmt(ty - 3.2)}`}
             fill="none"
             stroke="#2EA86F"
             strokeWidth="1.55"
             strokeLinecap="round"
           />
           <path
-            d={`M32.0 ${ty - 2.2} C29.0 ${ty - 2.4} 27.6 ${ty - 4.4} 29.0 ${ty - 5.5} C30.4 ${ty - 6.4} 32.3 ${ty - 4.6} 32.0 ${ty - 2.2} Z`}
+            d={`M32.0 ${fmt(ty - 2.2)} C28.8 ${fmt(ty - 2.4)} 27.4 ${fmt(ty - 4.4)} 28.9 ${fmt(ty - 5.6)} C30.4 ${fmt(ty - 6.5)} 32.3 ${fmt(ty - 4.6)} 32.0 ${fmt(ty - 2.2)} Z`}
             fill="#5FD49A"
             stroke="#0C4530"
-            strokeOpacity={BUDDY_SHADING.outlineOpacity}
-            strokeWidth="0.45"
+            strokeOpacity={outlineOpacity}
+            strokeWidth="0.65"
             strokeLinejoin="round"
           />
           <path
-            d={`M32.2 ${ty - 2.4} C35.2 ${ty - 2.6} 36.6 ${ty - 4.6} 35.2 ${ty - 5.7} C33.8 ${ty - 6.6} 31.9 ${ty - 4.8} 32.2 ${ty - 2.4} Z`}
+            d={`M32.2 ${fmt(ty - 2.4)} C35.4 ${fmt(ty - 2.6)} 36.8 ${fmt(ty - 4.6)} 35.3 ${fmt(ty - 5.8)} C33.8 ${fmt(ty - 6.7)} 31.9 ${fmt(ty - 4.8)} 32.2 ${fmt(ty - 2.4)} Z`}
             fill="#2EA86F"
             stroke="#0C4530"
-            strokeOpacity={BUDDY_SHADING.outlineOpacity}
-            strokeWidth="0.45"
+            strokeOpacity={outlineOpacity}
+            strokeWidth="0.65"
             strokeLinejoin="round"
           />
         </>
       )}
 
-      {/* `freckles` → Halo */}
+      {/* `freckles` → Halo dorado limpio con contraste suave */}
       {detail === 'freckles' && (
         <>
-          <ellipse cx="32" cy={fmt(ty - 3.0)} rx="7.4" ry="2.0" fill="none" stroke="#FFCA47" strokeWidth="1.6" opacity="0.95" />
-          <ellipse cx="32" cy={fmt(ty - 3.0)} rx="7.4" ry="2.0" fill="none" stroke="#FFF2C2" strokeWidth="0.6" opacity="0.75" />
+          <ellipse cx="32" cy={fmt(ty - 3.2)} rx="7.2" ry="1.9" fill="none" stroke="#EB9E1C" strokeWidth="2.1" opacity="0.32" />
+          <ellipse cx="32" cy={fmt(ty - 3.2)} rx="7.2" ry="1.9" fill="none" stroke="#FFCA47" strokeWidth="1.5" opacity="0.96" />
+          <ellipse cx="32" cy={fmt(ty - 3.2)} rx="7.2" ry="1.9" fill="none" stroke="#FFF4CC" strokeWidth="0.55" opacity="0.82" />
         </>
       )}
 
-      {/* `cheeks` → Bufanda (scarf) */}
+      {/* `cheeks` → Bufanda limpia (3 formas coherentes, sin sombras negras sucias ni bordes dobles) */}
       {detail === 'cheeks' && scarf && (
         <>
-          {/* Sombra proyectada muy sutil bajo la vuelta y la punta */}
+          {/* Punta corta redondeada cayendo sobre el pecho derecho */}
           <path
-            d={`M21.4 ${fmt(sy + 3.2)} C25.4 ${fmt(sy + 6.1)} 38.6 ${fmt(sy + 6.1)} 42.6 ${fmt(sy + 3.2)} C41.9 ${fmt(sy + 4.7)} 37.8 ${fmt(sy + 6.7)} 32 ${fmt(sy + 6.7)} C26.2 ${fmt(sy + 6.7)} 22.1 ${fmt(sy + 4.7)} 21.4 ${fmt(sy + 3.2)} Z`}
-            fill={INK}
-            opacity="0.16"
-          />
-          <path
-            d={`M36.1 ${fmt(sy + 4.1)} C36.3 ${fmt(sy + 6.4)} 36.8 ${fmt(sy + 8.4)} 37.5 ${fmt(sy + 9.9)} C38.2 ${fmt(sy + 11.1)} 40.3 ${fmt(sy + 11.1)} 41.3 ${fmt(sy + 9.8)} C41.7 ${fmt(sy + 9.0)} 41.2 ${fmt(sy + 6.7)} 39.8 ${fmt(sy + 3.8)} Z`}
-            fill={INK}
-            opacity="0.14"
-          />
-
-          {/* Punta única corta y redondeada, ligeramente inclinada sobre el pecho */}
-          <path
-            d={`M35.8 ${fmt(sy + 3.5)} C36.0 ${fmt(sy + 5.8)} 36.5 ${fmt(sy + 7.9)} 37.2 ${fmt(sy + 9.4)} C37.9 ${fmt(sy + 10.6)} 40.0 ${fmt(sy + 10.7)} 41.0 ${fmt(sy + 9.3)} C41.4 ${fmt(sy + 8.5)} 40.9 ${fmt(sy + 6.2)} 39.4 ${fmt(sy + 3.2)} Z`}
+            d={`M35.6 ${fmt(sy + 2.8)} C35.8 ${fmt(sy + 5.2)} 36.3 ${fmt(sy + 7.4)} 37.0 ${fmt(sy + 8.9)} C37.8 ${fmt(sy + 10.1)} 39.8 ${fmt(sy + 10.2)} 40.8 ${fmt(sy + 8.8)} C41.2 ${fmt(sy + 7.9)} 40.6 ${fmt(sy + 5.4)} 39.2 ${fmt(sy + 2.6)} Z`}
             fill={`url(#${scarfTailGradId})`}
             stroke={scarf.stroke}
             strokeOpacity={scarf.strokeOpacity}
-            strokeWidth="0.64"
+            strokeWidth="0.72"
             strokeLinejoin="round"
           />
-          {/* Franja sutil de acento en la punta */}
           <path
-            d={`M37.4 ${fmt(sy + 7.7)} Q39.0 ${fmt(sy + 8.3)} 40.3 ${fmt(sy + 7.4)}`}
+            d={`M37.2 ${fmt(sy + 7.2)} Q38.8 ${fmt(sy + 7.8)} 40.1 ${fmt(sy + 6.9)}`}
+            fill="none"
+            stroke={scarf.accent}
+            strokeWidth="0.9"
+            strokeLinecap="round"
+            opacity="0.85"
+          />
+
+          {/* Vuelta suave abrazando el cuello bajo el rostro */}
+          <path
+            d={`M21.0 ${fmt(sy - 0.2)} C24.8 ${fmt(sy + 2.0)} 39.2 ${fmt(sy + 2.0)} 43.0 ${fmt(sy - 0.2)} C43.8 ${fmt(sy + 0.4)} 43.8 ${fmt(sy + 2.0)} 42.6 ${fmt(sy + 2.8)} C38.6 ${fmt(sy + 5.2)} 25.4 ${fmt(sy + 5.2)} 21.4 ${fmt(sy + 2.8)} C20.2 ${fmt(sy + 2.0)} 20.2 ${fmt(sy + 0.4)} 21.0 ${fmt(sy - 0.2)} Z`}
+            fill={`url(#${scarfGradId})`}
+            stroke={scarf.stroke}
+            strokeOpacity={scarf.strokeOpacity}
+            strokeWidth="0.75"
+            strokeLinejoin="round"
+          />
+          <path
+            d={`M22.8 ${fmt(sy + 2.4)} C26.6 ${fmt(sy + 4.4)} 37.4 ${fmt(sy + 4.4)} 41.2 ${fmt(sy + 2.4)}`}
             fill="none"
             stroke={scarf.accent}
             strokeWidth="0.82"
             strokeLinecap="round"
-            opacity="0.84"
+            opacity="0.8"
           />
-
-          {/* Vuelta suave en curva «U» poco profunda abrazando el cuello */}
           <path
-            d={`M21.0 ${fmt(sy)} C24.6 ${fmt(sy + 2.2)} 39.4 ${fmt(sy + 2.2)} 43.0 ${fmt(sy)} C43.8 ${fmt(sy + 0.5)} 43.9 ${fmt(sy + 2.1)} 42.7 ${fmt(sy + 2.9)} C38.8 ${fmt(sy + 5.5)} 25.2 ${fmt(sy + 5.5)} 21.3 ${fmt(sy + 2.9)} C20.1 ${fmt(sy + 2.1)} 20.2 ${fmt(sy + 0.5)} 21.0 ${fmt(sy)} Z`}
-            fill={`url(#${scarfGradId})`}
-            stroke={scarf.stroke}
-            strokeOpacity={scarf.strokeOpacity}
-            strokeWidth="0.66"
-            strokeLinejoin="round"
-          />
-          {/* Ribete sutil junto al borde inferior de la vuelta */}
-          <path
-            d={`M22.4 ${fmt(sy + 2.6)} C26.2 ${fmt(sy + 4.8)} 37.8 ${fmt(sy + 4.8)} 41.6 ${fmt(sy + 2.6)}`}
-            fill="none"
-            stroke={scarf.accent}
-            strokeWidth="0.74"
-            strokeLinecap="round"
-            opacity="0.78"
-          />
-          {/* Brillo superior muy ligero */}
-          <path
-            d={`M23.2 ${fmt(sy + 0.9)} C27.0 ${fmt(sy + 2.4)} 37.0 ${fmt(sy + 2.4)} 40.8 ${fmt(sy + 0.9)}`}
+            d={`M23.6 ${fmt(sy + 0.8)} C27.2 ${fmt(sy + 2.2)} 36.8 ${fmt(sy + 2.2)} 40.4 ${fmt(sy + 0.8)}`}
             fill="none"
             stroke={scarf.highlight}
             strokeOpacity={scarf.highlightOpacity}
-            strokeWidth="0.78"
+            strokeWidth="0.72"
             strokeLinecap="round"
           />
 
-          {/* Pequeño pliegue/nudo discreto en el lado derecho del cuello */}
+          {/* Nudo discreto integrado con el mismo trazo */}
           <path
-            d={`M34.9 ${fmt(sy + 3.8)} C35.6 ${fmt(sy + 4.9)} 37.8 ${fmt(sy + 5.2)} 39.3 ${fmt(sy + 4.5)} C38.4 ${fmt(sy + 5.5)} 35.7 ${fmt(sy + 5.5)} 34.9 ${fmt(sy + 3.8)} Z`}
-            fill={INK}
-            opacity="0.16"
-          />
-          <path
-            d={`M35.5 ${fmt(sy + 2.4)} C36.5 ${fmt(sy + 1.8)} 38.4 ${fmt(sy + 1.6)} 39.4 ${fmt(sy + 2.2)} C40.1 ${fmt(sy + 2.8)} 39.9 ${fmt(sy + 4.1)} 38.8 ${fmt(sy + 4.6)} C37.5 ${fmt(sy + 5.0)} 35.9 ${fmt(sy + 4.8)} 35.2 ${fmt(sy + 4.0)} C34.8 ${fmt(sy + 3.4)} 34.9 ${fmt(sy + 2.8)} 35.5 ${fmt(sy + 2.4)} Z`}
+            d={`M35.5 ${fmt(sy + 2.0)} C36.5 ${fmt(sy + 1.4)} 38.4 ${fmt(sy + 1.3)} 39.3 ${fmt(sy + 1.9)} C40.0 ${fmt(sy + 2.5)} 39.8 ${fmt(sy + 3.8)} 38.7 ${fmt(sy + 4.3)} C37.4 ${fmt(sy + 4.7)} 35.8 ${fmt(sy + 4.4)} 35.2 ${fmt(sy + 3.6)} C34.8 ${fmt(sy + 3.0)} 34.9 ${fmt(sy + 2.4)} 35.5 ${fmt(sy + 2.0)} Z`}
             fill={`url(#${scarfGradId})`}
             stroke={scarf.stroke}
             strokeOpacity={scarf.strokeOpacity}
-            strokeWidth="0.64"
+            strokeWidth="0.72"
             strokeLinejoin="round"
-          />
-          <path
-            d={`M36.1 ${fmt(sy + 2.4)} Q37.5 ${fmt(sy + 2.0)} 38.8 ${fmt(sy + 2.4)}`}
-            fill="none"
-            stroke={scarf.highlight}
-            strokeOpacity={scarf.highlightOpacity}
-            strokeWidth="0.68"
-            strokeLinecap="round"
           />
         </>
       )}
@@ -833,14 +939,14 @@ export function Buddy({
   const faceGradId = `${pid}-face`;
   const scarfGradId = `${pid}-scarf`;
   const scarfTailGradId = `${pid}-scarf-tail`;
-  const blurFilterId = `${pid}-blur`;
+  const shadowGradId = `${pid}-shadow`;
   const clipId = `${pid}-clip`;
 
   const content = (
     <>
       {!isAvatar && (
         <g data-part="shadow">
-          <ellipse cx="32" cy="57.6" rx="13.8" ry="2.8" fill="#000000" opacity="0.32" filter={`url(#${blurFilterId})`} />
+          <ellipse cx="32" cy="57.6" rx="14.2" ry="3.0" fill={`url(#${shadowGradId})`} />
         </g>
       )}
 
@@ -856,15 +962,23 @@ export function Buddy({
               fill={tone.shadow}
               stroke={tone.deep}
               strokeOpacity={BUDDY_SHADING.outlineOpacity}
-              strokeWidth="0.75"
+              strokeWidth={BUDDY_SHADING.strokeWidth}
             />
-            <ellipse cx={foot.aoCx} cy={foot.aoCy} rx="2.5" ry="0.9" fill={tone.shadow} opacity={BUDDY_SHADING.aoOpacity} />
           </g>
         ))}
       </g>
 
+      <BackDetailLayer
+        detail={detail}
+        shape={shapeId}
+        geo={geo}
+        tone={tone}
+        bodyGradId={bodyGradId}
+      />
+
       <BodyAndHeadLayers
         shape={shapeId}
+        detail={detail}
         geo={geo}
         tone={tone}
         bodyGradId={bodyGradId}
@@ -872,12 +986,10 @@ export function Buddy({
       />
 
       <EyesLayer mood={current} ack={ack} cy={geo.faceCy} spread={geo.eyeSpread} />
-      <DetailLayer
+      <FrontDetailLayer
         detail={detail}
-        shape={shapeId}
-        topY={geo.topY}
+        geo={geo}
         tone={tone}
-        bodyGradId={bodyGradId}
         scarf={scarf}
         scarfGradId={scarfGradId}
         scarfTailGradId={scarfTailGradId}
@@ -906,9 +1018,9 @@ export function Buddy({
           <stop offset="100%" stopColor={tone.shadow} />
         </radialGradient>
         <linearGradient id={faceGradId} x1="0%" y1="0%" x2="0%" y2="100%">
-          <stop offset="0%" stopColor="#FCF6EE" />
+          <stop offset="0%" stopColor="#FCF7F0" />
           <stop offset="72%" stopColor="#F5ECDC" />
-          <stop offset="100%" stopColor="#ECE0CC" />
+          <stop offset="100%" stopColor="#ECE1CE" />
         </linearGradient>
         {scarf && (
           <>
@@ -923,9 +1035,11 @@ export function Buddy({
           </>
         )}
         {!isAvatar && (
-          <filter id={blurFilterId} x="-25%" y="-40%" width="150%" height="180%">
-            <feGaussianBlur stdDeviation="1.4" />
-          </filter>
+          <radialGradient id={shadowGradId} cx="50%" cy="50%" r="50%">
+            <stop offset="0%" stopColor="#000000" stopOpacity="0.34" />
+            <stop offset="65%" stopColor="#000000" stopOpacity="0.16" />
+            <stop offset="100%" stopColor="#000000" stopOpacity="0" />
+          </radialGradient>
         )}
         {isAvatar && (
           <clipPath id={clipId}>

@@ -10,13 +10,16 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::{failover, home, limits, policy, protocol, rooms, Finished};
+use super::{failover, home, limits, policy, protocol, rooms, settings, Finished};
 use crate::agents::{SendRequest, Studio};
 use crate::db::bots::{Bot, BotDelegation, BotDelegationArtifact, BotModel, BotRoomArtifact, BotTask, RunClose, TaskChange};
 use crate::util::now_ms;
 
 pub const GLOBAL_PAUSE_SETTING: &str = "bots.globalPaused";
-pub const MAX_DELEGATION_DEPTH: i64 = 2;
+
+pub fn max_delegation_depth(studio: &Studio) -> i64 {
+    settings::max_delegation_depth(&studio.db)
+}
 
 #[cfg(not(test))]
 const RETRY_DELAY: Duration = Duration::from_secs(30);
@@ -188,7 +191,8 @@ fn turn(studio: &Arc<Studio>, bot_id: &str, task_id: &str, reason: &str) -> Resu
         let start = || -> Result<Option<limits::Verdict>> {
             let target = target_of(studio, model)?;
             let quota = quota_of(studio, model)?;
-            let verdict = limits::check(&bot.limits, &task, &runs, studio.db.bot_turns_today(bot_id)?, quota);
+            let effective_limits = settings::effective_limits(&studio.db, &bot.limits);
+            let verdict = limits::check(&effective_limits, &task, &runs, studio.db.bot_turns_today(bot_id)?, quota);
             if verdict != limits::Verdict::Go {
                 return Ok(Some(verdict));
             }
@@ -354,9 +358,12 @@ fn settle_turn(studio: &Arc<Studio>, end: &Finished) -> Result<()> {
     }
     if outcome == "cancelled" || outcome == "interrupted" {
         set(studio, &task, TaskChange { state: "cancelled", ..Default::default() })?;
-        if let Some(rid) = room_id.as_deref() {
-            studio.bots.room_changed(studio, rid);
-            let _ = rooms::advance_room_queue_locked(studio, rid);
+        let wf_handled = rooms::on_workflow_step_settled_locked(studio, &task, &bot, "cancelled", "", None, &[], None).unwrap_or(false);
+        if !wf_handled {
+            if let Some(rid) = room_id.as_deref() {
+                studio.bots.room_changed(studio, rid);
+                let _ = rooms::advance_room_queue_locked(studio, rid);
+            }
         }
         let _ = settle_delegation_if_child(studio, &task, &bot, "cancelled", None, &[]);
         return Ok(());
@@ -440,6 +447,14 @@ fn settle_turn(studio: &Arc<Studio>, end: &Finished) -> Result<()> {
             .map(|a| BotDelegationArtifact { path: a.path, size: a.size, modified_at: a.modified_at })
             .collect();
 
+        let mut room_arts_for_wf: Vec<BotRoomArtifact> = vec![];
+        let mut room_msg_id: Option<String> = None;
+        let body_for_room = if visible.is_empty() {
+            summary_ref.unwrap_or("Hecho.").to_owned()
+        } else {
+            visible.clone()
+        };
+
         if let Some(rid) = room_id.as_deref() {
             let room_arts: Vec<BotRoomArtifact> = if !detected_artifacts.is_empty() {
                 detected_artifacts
@@ -452,12 +467,10 @@ fn settle_turn(studio: &Arc<Studio>, end: &Finished) -> Result<()> {
                     .map(|a| BotRoomArtifact { bot_id: bot.id.clone(), path: a.path.clone(), size: a.size, modified_at: a.modified_at })
                     .collect()
             };
-            let body = if visible.is_empty() {
-                summary_ref.unwrap_or("Hecho.").to_owned()
-            } else {
-                visible.clone()
-            };
-            let _ = studio.db.add_bot_room_message(rid, "bot", Some(&bot.id), Some(&task.id), &body, &[], &room_arts);
+            if let Ok(added) = studio.db.add_bot_room_message(rid, "bot", Some(&bot.id), Some(&task.id), &body_for_room, &[], &room_arts) {
+                room_msg_id = Some(added.id);
+            }
+            room_arts_for_wf = room_arts;
             studio.bots.room_changed(studio, rid);
         }
 
@@ -475,8 +488,23 @@ fn settle_turn(studio: &Arc<Studio>, end: &Finished) -> Result<()> {
             });
         let _ = settle_delegation_if_child(studio, &task, &bot, "done", del_summary.as_deref(), &task_artifacts);
 
-        if let Some(rid) = room_id.as_deref() {
-            let _ = rooms::advance_room_queue_locked(studio, rid);
+        let fresh_task = studio.db.get_bot_task(&task.id).unwrap_or(task);
+        let wf_handled = rooms::on_workflow_step_settled_locked(
+            studio,
+            &fresh_task,
+            &bot,
+            "done",
+            &body_for_room,
+            summary_ref,
+            &room_arts_for_wf,
+            room_msg_id.as_deref(),
+        )
+        .unwrap_or(false);
+
+        if !wf_handled {
+            if let Some(rid) = room_id.as_deref() {
+                let _ = rooms::advance_room_queue_locked(studio, rid);
+            }
         }
     }
 
@@ -503,9 +531,12 @@ fn settle_failed(studio: &Arc<Studio>, task_id: &str, bot: &Bot, error: &str) {
         return;
     }
     let _ = settle_delegation_if_child(studio, &task, bot, "failed", Some(error), &[]);
-    if let Some(rid) = rooms::room_id_of_source(&task.source) {
-        studio.bots.room_changed(studio, &rid);
-        let _ = rooms::advance_room_queue_locked(studio, &rid);
+    let wf_handled = rooms::on_workflow_step_settled_locked(studio, &task, bot, "failed", error, Some(error), &[], None).unwrap_or(false);
+    if !wf_handled {
+        if let Some(rid) = rooms::room_id_of_source(&task.source) {
+            studio.bots.room_changed(studio, &rid);
+            let _ = rooms::advance_room_queue_locked(studio, &rid);
+        }
     }
 }
 
@@ -553,12 +584,13 @@ fn delegation_lineage(studio: &Studio, bot_id: &str, parent_task: &BotTask) -> R
 
 /// Verifica si el bot receptor puede aceptar una ejecución automática ahora mismo sin violar límites ni cuota.
 fn target_allows_auto_execution(studio: &Studio, target: &Bot) -> Result<bool> {
-    if global_paused(studio) || target.limits.day_spent(studio.db.bot_turns_today(&target.id)?) {
+    let effective = settings::effective_limits(&studio.db, &target.limits);
+    if global_paused(studio) || effective.day_spent(studio.db.bot_turns_today(&target.id)?) {
         return Ok(false);
     }
     if let Some(model) = target.models.first() {
         if let Ok(Some(q)) = quota_of(studio, model) {
-            if target.limits.quota_spent(&q) {
+            if effective.quota_spent(&q) {
                 return Ok(false);
             }
         }
@@ -602,8 +634,9 @@ fn plan_delegation(
         }
     }
 
-    // Guardas estrictas: depth <= 2 y bloqueo de ciclos (A -> B -> A o auto-delegación).
-    if depth > MAX_DELEGATION_DEPTH || chain.iter().any(|id| id == &target.id) {
+    // Guardas estrictas: depth <= límite configurado (por defecto 4) y bloqueo de ciclos (A -> B -> A o auto-delegación).
+    let max_depth = max_delegation_depth(studio);
+    if depth > max_depth || chain.iter().any(|id| id == &target.id) {
         return Ok(None);
     }
     chain.push(target.id.clone());
@@ -665,8 +698,9 @@ fn execute_delegation_locked(studio: &Arc<Studio>, del: &BotDelegation) -> Resul
     if global_paused(studio) {
         bail!("La pausa global de Bots está activa. Reanúdala para confirmar la delegación.");
     }
-    if del.depth > MAX_DELEGATION_DEPTH {
-        bail!("Se alcanzó la profundidad máxima de delegación ({MAX_DELEGATION_DEPTH}).");
+    let max_depth = max_delegation_depth(studio);
+    if del.depth > max_depth {
+        bail!("Se alcanzó la profundidad máxima de delegación ({max_depth}).");
     }
     if del.from_bot_id == del.to_bot_id {
         bail!("Un bot no puede delegarse una tarea a sí mismo.");
@@ -1012,6 +1046,15 @@ pub async fn stop_all(studio: &Arc<Studio>) -> Result<()> {
     let runs = {
         let _gate = studio.bots.gate.lock();
         studio.bots.room_queues.lock().clear();
+        if let Ok(rooms_list) = studio.db.list_bot_rooms() {
+            for room in rooms_list {
+                if let Ok(Some(wf)) = studio.db.active_room_workflow_run(&room.id) {
+                    let _ = studio.db.update_room_workflow_run(&wf.id, wf.current_step_index, &wf.step_outputs, "stopped", None, None);
+                    studio.bots.emit_global(studio, json!({ "type": "workflow_finished", "roomId": room.id, "runId": wf.id, "state": "stopped" }));
+                    studio.bots.room_changed(studio, &room.id);
+                }
+            }
+        }
         let bots = studio.db.list_bots()?;
         for bot in &bots {
             while let Some(task) = studio.db.next_bot_task(&bot.id)? {
@@ -1038,10 +1081,23 @@ fn stop_locked(studio: &Arc<Studio>, bot: &Bot, keep_retry: bool) -> Result<Opti
     if let Some(task) = task {
         set(studio, &task, TaskChange { state: "cancelled", ..Default::default() })?;
         settle_delegation_if_child(studio, &task, bot, "cancelled", None, &[])?;
-        if let Some(rid) = rooms::room_id_of_source(&task.source) {
-            studio.bots.room_changed(studio, &rid);
-            let _ = rooms::advance_room_queue_locked(studio, &rid);
+        let wf_handled = rooms::on_workflow_step_settled_locked(studio, &task, bot, "cancelled", "", None, &[], None).unwrap_or(false);
+        if !wf_handled {
+            if let Some(rid) = rooms::room_id_of_source(&task.source) {
+                studio.bots.room_changed(studio, &rid);
+                let _ = rooms::advance_room_queue_locked(studio, &rid);
+            }
         }
+        studio.bots.changed(studio, &bot.id);
+    }
+    Ok(run)
+}
+
+/// Cancela una tarea concreta (p. ej. paso activo de un flujo de sala) y devuelve su run vivo si lo hay.
+pub(super) fn cancel_task_locked(studio: &Arc<Studio>, bot: &Bot, task: &BotTask) -> Result<Option<String>> {
+    let run = studio.bots.run_of(studio, bot);
+    if !matches!(task.state.as_str(), "done" | "failed" | "cancelled") {
+        set(studio, task, TaskChange { state: "cancelled", ..Default::default() })?;
         studio.bots.changed(studio, &bot.id);
     }
     Ok(run)

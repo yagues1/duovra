@@ -198,9 +198,97 @@ export interface BotRoomMessageSummary {
   content: string;
   createdAt: number;
 }
+export type RoomMode = 'free' | 'workflow';
+export type RoomWorkflowVisibility = 'original_only' | 'previous_step' | 'selected_steps' | 'all_so_far';
+
+export interface BotRoomWorkflowStep {
+  id: string;
+  botId: string;
+  visibility: RoomWorkflowVisibility;
+  selectedStepIds: string[];
+  note?: string | null;
+}
+
+export interface BotRoomStepOutput {
+  stepId: string;
+  stepIndex: number;
+  botId: string;
+  botName: string;
+  content: string;
+  summary?: string | null;
+  artifacts: BotRoomArtifact[];
+  messageId?: string | null;
+  completedAt: number;
+}
+
+export interface BotRoomWorkflowRun {
+  id: string;
+  roomId: string;
+  prompt: string;
+  attachments: string[];
+  steps: BotRoomWorkflowStep[];
+  currentStepIndex: number;
+  stepOutputs: BotRoomStepOutput[];
+  state: 'running' | 'paused' | 'done' | 'stopped' | 'failed';
+  pauseReason: string | null;
+  activeTaskId: string | null;
+  createdAt: number;
+  finishedAt: number | null;
+}
+
+export interface BotRoomConfigInput {
+  name: string;
+  memberIds: string[];
+  description: string;
+  folders: BotFolder[];
+  mode: RoomMode;
+  workflow: BotRoomWorkflowStep[];
+}
+
+export interface BotGlobalSettings {
+  defaultAgent: BotAgent;
+  defaultModel: string;
+  defaultEffort: string | null;
+  defaultPermission: PermissionLevel;
+  quotaStopEnabled: boolean;
+  quotaStopPercent: number;
+  routinesPaused: boolean;
+  maxDelegationDepth: number;
+  notificationsEnabled: boolean;
+  notifyCompleted: boolean;
+  notifyPending: boolean;
+  notifyErrors: boolean;
+}
+
+export const DEFAULT_BOT_GLOBAL_SETTINGS: BotGlobalSettings = {
+  defaultAgent: 'claude',
+  defaultModel: '',
+  defaultEffort: null,
+  defaultPermission: 'workspace',
+  quotaStopEnabled: true,
+  quotaStopPercent: 85,
+  routinesPaused: false,
+  maxDelegationDepth: 4,
+  notificationsEnabled: true,
+  notifyCompleted: true,
+  notifyPending: true,
+  notifyErrors: true,
+};
+
+export interface BotsStorageInfo {
+  path: string;
+  bytes: number;
+  fileCount: number;
+  botCount: number;
+}
+
 export interface BotRoom {
   id: string;
   name: string;
+  description?: string;
+  mode?: RoomMode;
+  workflow?: BotRoomWorkflowStep[];
+  folders?: BotFolder[];
   memberIds: string[];
   createdAt: number;
   updatedAt: number;
@@ -211,9 +299,10 @@ export interface BotRoomThread {
   messages: BotRoomMessage[];
   delegations: BotDelegation[];
   live: Record<string, BotLive>;
+  workflowRun?: BotRoomWorkflowRun | null;
 }
 export interface BotNativeNotice {
-  kind: 'finished' | 'scheduled_finished' | 'permission' | 'question' | 'attention' | 'delegation_confirm' | 'delegation_finished' | 'room_reply';
+  kind: 'finished' | 'scheduled_finished' | 'permission' | 'question' | 'attention' | 'delegation_confirm' | 'delegation_finished' | 'room_reply' | 'workflow_finished' | 'workflow_failed';
   key: string;
   botId: string;
   botName: string;
@@ -256,7 +345,11 @@ export interface BotFile { path: string; size: number; modifiedAt: number }
 export interface BotQuota { agent: BotAgent; model: string; usedPercent: number | null; resetsAt: number | null }
 
 export const botsApi = {
-  list: () => invoke<{ bots: BotSummary[]; rooms?: BotRoom[]; maxConcurrent: number; globalPaused?: boolean; notificationsEnabled?: boolean }>('bots_list'),
+  list: () => invoke<{ bots: BotSummary[]; rooms?: BotRoom[]; maxConcurrent: number; globalPaused?: boolean; notificationsEnabled?: boolean; globalSettings?: BotGlobalSettings }>('bots_list'),
+  getSettings: () => invoke<BotGlobalSettings>('bots_settings_get'),
+  setSettings: (input: BotGlobalSettings) => invoke<BotGlobalSettings>('bots_settings_set', { input }),
+  storageInfo: () => invoke<BotsStorageInfo>('bots_storage_info'),
+  openStorageFolder: () => invoke<void>('bots_open_storage_folder'),
   create: (input: BotInput) => invoke<string>('bot_create', { input }),
   update: (botId: string, input: BotInput) => invoke<void>('bot_update', { botId, input }),
   remove: (botId: string, removeFiles: boolean) => invoke<void>('bot_delete', { botId, removeFiles }),
@@ -294,8 +387,10 @@ export const botsApi = {
   roomsList: () => invoke<BotRoom[]>('bot_rooms_list'),
   createRoom: (name: string, memberIds: string[]) => invoke<BotRoom>('bot_room_create', { name, memberIds }),
   updateRoom: (roomId: string, name: string, memberIds: string[]) => invoke<BotRoom>('bot_room_update', { roomId, name, memberIds }),
+  updateRoomConfig: (roomId: string, input: BotRoomConfigInput) => invoke<BotRoom>('bot_room_update_config', { roomId, input }),
   deleteRoom: (roomId: string) => invoke<void>('bot_room_delete', { roomId }),
   roomThread: (roomId: string) => invoke<BotRoomThread>('bot_room_thread', { roomId }),
-  sendRoomMessage: (roomId: string, text: string, attachments: string[], recipientBotId?: string | null) =>
-    invoke<BotRoomMessage>('bot_room_send', { roomId, text, attachments, recipientBotId: recipientBotId ?? null }),
+  sendRoomMessage: (roomId: string, text: string, attachments: string[], recipientBotId?: string | null, runWorkflow?: boolean | null) =>
+    invoke<BotRoomMessage>('bot_room_send', { roomId, text, attachments, recipientBotId: recipientBotId ?? null, runWorkflow: runWorkflow ?? null }),
+  stopRoomWorkflow: (roomId: string) => invoke<void>('bot_room_workflow_stop', { roomId }),
 };

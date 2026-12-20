@@ -470,7 +470,7 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  scroll-padding-bottom: 180px;
+  scroll-padding-bottom: 216px;
 }
 .bt-scroll:focus-visible { outline-offset: -2px; }
 .bt-list {
@@ -481,9 +481,9 @@
   max-width: var(--chat-max);
   min-height: 100%;
   margin-inline: auto;
-  padding: 144px 28px 184px;
+  padding: 144px 28px 216px;
 }
-.bt-list[data-has-queue] { padding-bottom: 284px; }
+.bt-list[data-has-queue] { padding-bottom: 312px; }
 .bt-older { align-self: center; }
 
 /* Estado inicial cuando no hay ningún bot creado */
@@ -1856,7 +1856,7 @@ button.work-file-chip:hover { border-color: var(--border-strong); background: va
 }
 .bot-create-controls {
   display: grid;
-  gap: 11px;
+  gap: 9px;
   min-width: 0;
   align-content: center;
 }
@@ -1873,44 +1873,44 @@ button.work-file-chip:hover { border-color: var(--border-strong); background: va
 .bot-create-controls .bot-swatches-shapes-lg {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
+  gap: 6px;
   width: 100%;
 }
 .bot-create-controls .bot-swatches-shapes-lg button {
-  height: 72px;
-  padding: 7px;
+  height: 58px;
+  padding: 5px;
   border: 1px solid transparent;
-  border-radius: 13px;
+  border-radius: 12px;
   background: color-mix(in srgb, var(--surface-sunken) 52%, transparent);
 }
 .bot-create-controls .bot-swatches-colors-lg {
   display: grid;
   grid-template-columns: repeat(10, minmax(0, 1fr));
-  gap: 6px;
+  gap: 5px;
   width: 100%;
 }
 .bot-create-controls .bot-swatches-colors-lg button {
-  height: 48px;
-  padding: 5px;
+  height: 40px;
+  padding: 4px;
   border: 1px solid transparent;
-  border-radius: 11px;
+  border-radius: 10px;
   background: color-mix(in srgb, var(--surface-sunken) 38%, transparent);
 }
 .bot-create-controls .bot-dot-lg {
-  width: 36px;
-  height: 36px;
+  width: 28px;
+  height: 28px;
 }
 .bot-create-controls .bot-swatches-details-lg {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 8px;
+  gap: 6px;
   width: 100%;
 }
 .bot-create-controls .bot-swatches-details-lg button {
-  height: 64px;
-  padding: 7px;
+  height: 54px;
+  padding: 5px;
   border: 1px solid transparent;
-  border-radius: 13px;
+  border-radius: 12px;
   background: color-mix(in srgb, var(--surface-sunken) 52%, transparent);
 }
 .bot-create-controls .bot-swatches button:hover {
@@ -1927,6 +1927,10 @@ button.work-file-chip:hover { border-color: var(--border-strong); background: va
   grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   padding-top: 2px;
+}
+.bot-provider-model {
+  display: grid;
+  gap: 7px;
 }
 .bot-create-actions {
   display: flex;
@@ -2396,3 +2400,137 @@ button.work-file-chip:hover { border-color: var(--border-strong); background: va
 .bi-del-mode-label { color: var(--text-tertiary); font-size: 11px; font-weight: 560; }
 .bi-del-mode-btns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
 .bi-del-mode-btns .btn { justify-content: center; padding-inline: 8px; font-size: 11.5px; }
+
+/* ---------- Flujos de Sala, contexto y carpetas compartidas (1.0.35) ---------- */
+.room-desc-input { min-height: 70px; font-size: var(--fs-xs); }
+.room-card-actions { display: flex; justify-content: flex-end; margin-top: 6px; }
+.room-folder-list { display: grid; gap: 6px; }
+.room-folder-row { padding: 4px 6px; border: 1px solid var(--hairline); border-radius: 9px; background: color-mix(in srgb, var(--surface-sunken) 52%, transparent); }
+
+.room-wf-editor-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.room-wf-editor-step {
+  display: grid;
+  gap: 6px;
+  padding: 9px 10px;
+  border: 1px solid var(--hairline);
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--surface-sunken) 58%, transparent);
+}
+.room-wf-editor-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.room-wf-badge {
+  color: var(--text-strong);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.room-wf-editor-ctrls {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.room-wf-pick-steps {
+  display: grid;
+  gap: 4px;
+  padding: 6px 8px;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--surface-panel) 60%, transparent);
+}
+.room-wf-check {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.room-wf-banner {
+  display: grid;
+  gap: 8px;
+  padding: 11px 13px;
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--hairline));
+  border-radius: 13px;
+  background: color-mix(in srgb, var(--surface-sunken) 74%, transparent);
+}
+.room-wf-banner[data-state='paused'] {
+  border-color: color-mix(in srgb, var(--warning) 42%, var(--hairline));
+}
+.room-wf-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.room-wf-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--text-strong);
+  font-size: var(--fs-xs);
+}
+.room-wf-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.room-wf-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--p-radius-pill);
+  background: var(--surface-control);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+}
+.room-wf-step[data-status='done'] {
+  border-color: color-mix(in srgb, var(--success) 38%, var(--hairline));
+  color: var(--text-primary);
+}
+.room-wf-step[data-status='running'] {
+  border-color: color-mix(in srgb, var(--accent) 52%, var(--hairline));
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface-control));
+  color: var(--text-strong);
+}
+.room-wf-step[data-status='paused'] {
+  border-color: color-mix(in srgb, var(--warning) 52%, var(--hairline));
+  background: color-mix(in srgb, var(--warning) 12%, var(--surface-control));
+  color: var(--text-strong);
+}
+.room-wf-step-num {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--surface-raised);
+  color: var(--text-strong);
+  font-size: 10px;
+  font-weight: 600;
+}
+.room-wf-step[data-status='done'] .room-wf-step-num {
+  background: var(--success);
+  color: #0b1116;
+}
+.room-wf-step-name { font-weight: 560; }
+.room-wf-step-vis {
+  color: var(--text-tertiary);
+  font-size: 10.5px;
+}
+.room-wf-note {
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+}

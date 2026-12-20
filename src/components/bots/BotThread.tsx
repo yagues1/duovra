@@ -17,6 +17,17 @@ import { DelegationCard } from './DelegationCard';
 import { filterMentionOptions, MentionAutocomplete, type MentionOption } from './MentionAutocomplete';
 import { WorkCard } from './WorkCard';
 
+/** Distancia mínima (px) hacia arriba para mostrar el botón flotante «Último mensaje». */
+export const JUMP_BOTTOM_THRESHOLD = 160;
+
+/** Calcula si debe mostrarse «Último mensaje»: solo si hay scroll real hacia arriba suficiente. */
+export function shouldShowJumpBottom(el: Pick<HTMLElement, 'scrollHeight' | 'scrollTop' | 'clientHeight'>): boolean {
+  const overflow = el.scrollHeight - el.clientHeight;
+  if (overflow <= JUMP_BOTTOM_THRESHOLD) return false;
+  const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+  return distanceFromBottom >= JUMP_BOTTOM_THRESHOLD;
+}
+
 /** Recuerda los bots que mostraron saludo inicial en esta sesión para no borrarlo al responder. */
 const welcomedBots = new Set<string>();
 
@@ -84,7 +95,7 @@ export function BotThread({
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const stuck = useRef(true);
-  const [atBottom, setAtBottom] = useState(true);
+  const [showJump, setShowJump] = useState(false);
   const [ack, setAck] = useState(false);
   const before = useRef<{ first?: string; height: number }>({ height: 0 });
   const first = thread?.messages[0]?.id;
@@ -106,9 +117,17 @@ export function BotThread({
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el) return;
-    if (stuck.current) el.scrollTop = el.scrollHeight;
-    else if (before.current.first && first !== before.current.first) el.scrollTop += el.scrollHeight - before.current.height;
+    if (stuck.current) {
+      el.scrollTop = el.scrollHeight;
+      setShowJump(false);
+    } else if (before.current.first && first !== before.current.first) {
+      el.scrollTop += el.scrollHeight - before.current.height;
+    }
     before.current = { first, height: el.scrollHeight };
+    if (!stuck.current) {
+      const next = shouldShowJumpBottom(el);
+      setShowJump((prev) => (prev === next ? prev : next));
+    }
   }, [entries, live, sending, first, summary.task?.state, summary.task?.waitReason]);
 
   // Cuando la actividad o las preguntas cambian de altura, mantiene visible el final si el usuario seguía abajo.
@@ -117,7 +136,13 @@ export function BotThread({
     const el = scroller.current;
     if (!list || !el || typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(() => {
-      if (stuck.current) el.scrollTop = el.scrollHeight;
+      if (stuck.current) {
+        el.scrollTop = el.scrollHeight;
+        setShowJump(false);
+      } else {
+        const next = shouldShowJumpBottom(el);
+        setShowJump((prev) => (prev === next ? prev : next));
+      }
     });
     ro.observe(list);
     return () => ro.disconnect();
@@ -127,7 +152,7 @@ export function BotThread({
     const el = scroller.current;
     if (!el) return;
     stuck.current = true;
-    setAtBottom(true);
+    setShowJump(false);
     const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     el.scrollTo({ top: el.scrollHeight, behavior: reduced ? 'auto' : 'smooth' });
   };
@@ -201,7 +226,8 @@ export function BotThread({
           const el = event.currentTarget;
           const near = el.scrollHeight - el.scrollTop - el.clientHeight < 72;
           stuck.current = near;
-          setAtBottom((prev) => (prev === near ? prev : near));
+          const next = shouldShowJumpBottom(el);
+          setShowJump((prev) => (prev === next ? prev : next));
         }}
       >
         <div ref={listRef} className="bt-list" data-has-queue={hasQueue || undefined}>
@@ -284,11 +310,11 @@ export function BotThread({
         hasSoul={hasSoul}
         globalPaused={globalPaused}
         inputRef={inputRef}
-        showJumpBottom={!atBottom}
+        showJumpBottom={showJump}
         onJumpBottom={scrollToBottom}
         onSent={() => {
           stuck.current = true;
-          setAtBottom(true);
+          setShowJump(false);
           requestAnimationFrame(() => {
             const el = scroller.current;
             if (el) el.scrollTop = el.scrollHeight;

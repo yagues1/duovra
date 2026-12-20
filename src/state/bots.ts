@@ -4,7 +4,16 @@
  */
 import { create } from 'zustand';
 import { listen } from '../lib/tauriTransport';
-import { botsApi, type BotLive, type BotRoom, type BotRoomThread, type BotSummary, type BotThread } from '../lib/bots/api';
+import {
+  botsApi,
+  DEFAULT_BOT_GLOBAL_SETTINGS,
+  type BotGlobalSettings,
+  type BotLive,
+  type BotRoom,
+  type BotRoomThread,
+  type BotSummary,
+  type BotThread,
+} from '../lib/bots/api';
 import { botMoment, replyRequestsContinue, shouldNotifyBot, shouldNotifyRoom } from '../lib/bots/present';
 import { errorText } from '../lib/ipc';
 import { capLiveOutput } from '../lib/liveOutput';
@@ -18,6 +27,12 @@ export type BotEvent =
   | { type: 'roomChanged'; roomId: string }
   | { type: 'globalPauseChanged'; paused: boolean }
   | { type: 'notificationsChanged'; enabled: boolean }
+  | { type: 'settingsChanged'; settings: BotGlobalSettings }
+  | { type: 'workflow_started'; roomId: string; runId: string; totalSteps: number; stepIndex: number; botId: string }
+  | { type: 'workflow_step_started'; roomId: string; runId: string; stepIndex: number; totalSteps: number; botId: string; visibility: string }
+  | { type: 'workflow_step_finished'; roomId: string; runId: string; stepIndex: number; totalSteps: number; botId: string }
+  | { type: 'workflow_paused'; roomId: string; runId: string; stepIndex: number; reason: string }
+  | { type: 'workflow_finished'; roomId: string; runId: string; state: string }
   | { type: 'delegation_proposed'; delegationId: string; fromBotId: string; toBotId: string; roomId?: string | null }
   | { type: 'delegation_started'; delegationId: string; fromBotId: string; toBotId: string; parentTaskId: string; childTaskId?: string | null; roomId?: string | null; depth: number }
   | { type: 'delegation_finished'; delegationId: string; fromBotId: string; toBotId: string; parentTaskId: string; childTaskId?: string | null; roomId?: string | null; status: string; resultSummary?: string | null; askedUser?: boolean }
@@ -44,6 +59,7 @@ interface BotsState {
   maxConcurrent: number;
   globalPaused: boolean;
   notificationsEnabled: boolean;
+  globalSettings: BotGlobalSettings;
   selected: string | null;
   selectedRoom: string | null;
   thread: BotThread | null;
@@ -73,6 +89,7 @@ interface BotsState {
   setMaxConcurrent: (n: number) => void;
   setGlobalPaused: (paused: boolean) => Promise<boolean>;
   setNotificationsEnabled: (enabled: boolean) => Promise<boolean>;
+  saveGlobalSettings: (settings: BotGlobalSettings) => Promise<boolean>;
 }
 
 const EMPTY = { text: '', files: [] };
@@ -104,7 +121,7 @@ function mergeById(previous: Message[], next: Message[]): Message[] {
   return [...all.values()].sort((a, b) => a.seq - b.seq);
 }
 
-type Reducible = Pick<BotsState, 'live' | 'sending' | 'roomSending' | 'lastAckAt' | 'thread' | 'selected' | 'selectedRoom' | 'bots' | 'globalPaused' | 'notificationsEnabled'>;
+type Reducible = Pick<BotsState, 'live' | 'sending' | 'roomSending' | 'lastAckAt' | 'thread' | 'selected' | 'selectedRoom' | 'bots' | 'globalPaused' | 'notificationsEnabled' | 'globalSettings'>;
 
 /** Aplica un evento al turno en curso y al hilo abierto. Los que no son de un turno conocido se ignoran. */
 function reduce(s: Reducible, ev: BotEvent): Partial<BotsState> {
@@ -112,7 +129,10 @@ function reduce(s: Reducible, ev: BotEvent): Partial<BotsState> {
     return { globalPaused: ev.paused };
   }
   if (ev.type === 'notificationsChanged') {
-    return { notificationsEnabled: ev.enabled };
+    return { notificationsEnabled: ev.enabled, globalSettings: { ...s.globalSettings, notificationsEnabled: ev.enabled } };
+  }
+  if (ev.type === 'settingsChanged') {
+    return { globalSettings: ev.settings, notificationsEnabled: ev.settings.notificationsEnabled };
   }
   if (ev.type === 'started') {
     const live: BotLive = { runId: ev.runId, messageId: ev.assistantMessage.id, roomId: ev.roomId ?? null, items: [], approvals: {} };
@@ -183,6 +203,7 @@ export const useBots = create<BotsState>((set, get) => ({
   maxConcurrent: 2,
   globalPaused: false,
   notificationsEnabled: true,
+  globalSettings: { ...DEFAULT_BOT_GLOBAL_SETTINGS },
   selected: null,
   selectedRoom: null,
   thread: null,
@@ -197,7 +218,7 @@ export const useBots = create<BotsState>((set, get) => ({
   async load() {
     const read = ++listRead;
     try {
-      const { bots, rooms, maxConcurrent, globalPaused, notificationsEnabled } = await botsApi.list();
+      const { bots, rooms, maxConcurrent, globalPaused, notificationsEnabled, globalSettings } = await botsApi.list();
       if (read !== listRead) return;
       const ids = new Set(bots.map((b) => b.bot.id));
       const nextRooms = rooms ?? get().rooms;
@@ -209,7 +230,8 @@ export const useBots = create<BotsState>((set, get) => ({
         rooms: nextRooms,
         maxConcurrent,
         globalPaused: globalPaused ?? s.globalPaused,
-        notificationsEnabled: notificationsEnabled ?? s.notificationsEnabled,
+        notificationsEnabled: notificationsEnabled ?? globalSettings?.notificationsEnabled ?? s.notificationsEnabled,
+        globalSettings: globalSettings ?? s.globalSettings,
         live: Object.fromEntries(Object.entries(s.live).filter(([id]) => ids.has(id))),
         sending: Object.fromEntries(Object.entries(s.sending).filter(([id]) => ids.has(id))),
         roomSending: Object.fromEntries(Object.entries(s.roomSending).filter(([id]) => roomIds.has(id))),
@@ -349,6 +371,7 @@ export const useBots = create<BotsState>((set, get) => ({
         bots: s.bots,
         globalPaused: s.globalPaused,
         notificationsEnabled: s.notificationsEnabled,
+        globalSettings: s.globalSettings,
       };
       for (const ev of events) next = { ...next, ...reduce(next, ev) };
       return next;
@@ -381,7 +404,24 @@ export const useBots = create<BotsState>((set, get) => ({
 
   async setNotificationsEnabled(enabled) {
     const ok = await get().act(() => botsApi.setNotifications(enabled));
-    if (ok) set({ notificationsEnabled: enabled });
+    if (ok) {
+      set((s) => ({
+        notificationsEnabled: enabled,
+        globalSettings: { ...s.globalSettings, notificationsEnabled: enabled },
+      }));
+    }
+    return ok;
+  },
+
+  async saveGlobalSettings(settings) {
+    let saved: BotGlobalSettings | null = null;
+    const ok = await get().act(async () => {
+      saved = await botsApi.setSettings(settings);
+    });
+    if (ok && saved) {
+      const next = saved as BotGlobalSettings;
+      set({ globalSettings: next, notificationsEnabled: next.notificationsEnabled });
+    }
     return ok;
   },
 }));
@@ -430,7 +470,12 @@ function maybeNotifyBot(
   }).catch(() => undefined);
 }
 
-function maybeNotifyRoom(roomId: string, roomName: string, key: string) {
+function maybeNotifyRoom(
+  roomId: string,
+  roomName: string,
+  key: string,
+  kind: 'room_reply' | 'workflow_finished' | 'workflow_failed' = 'room_reply',
+) {
   const botsState = useBots.getState();
   const view = useStore.getState().view;
   const hidden = typeof document !== 'undefined' ? document.hidden : false;
@@ -446,7 +491,7 @@ function maybeNotifyRoom(roomId: string, roomName: string, key: string) {
     return;
   }
   void botsApi.notifyNative({
-    kind: 'room_reply',
+    kind,
     key,
     botId: '',
     botName: '',
@@ -533,6 +578,34 @@ export async function subscribeBotEvents(): Promise<() => void> {
       flush();
       changedRooms.add(payload.roomId);
       timer ||= window.setTimeout(() => void refresh(), 40);
+      return;
+    }
+    if (
+      payload.type === 'workflow_started'
+      || payload.type === 'workflow_step_started'
+      || payload.type === 'workflow_step_finished'
+      || payload.type === 'workflow_paused'
+      || payload.type === 'workflow_finished'
+    ) {
+      flush();
+      changedRooms.add(payload.roomId);
+      if (payload.type === 'workflow_finished' && (payload.state === 'done' || payload.state === 'failed')) {
+        const roomObj = useBots.getState().rooms.find((r) => r.id === payload.roomId);
+        if (roomObj) {
+          maybeNotifyRoom(
+            roomObj.id,
+            roomObj.name,
+            `room:wf:${payload.runId}:${payload.state}`,
+            payload.state === 'done' ? 'workflow_finished' : 'workflow_failed',
+          );
+        }
+      }
+      timer ||= window.setTimeout(() => void refresh(), 40);
+      return;
+    }
+    if (payload.type === 'settingsChanged') {
+      flush();
+      useBots.getState().handle([payload]);
       return;
     }
     if (payload.type === 'delegation_proposed' || payload.type === 'delegation_started' || payload.type === 'delegation_finished') {

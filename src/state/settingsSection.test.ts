@@ -1,8 +1,8 @@
 import { expect, it } from 'vitest';
 import { asSection, SETTINGS_SECTIONS } from './store';
 
-it('Ajustes tiene nueve bloques y se conservan', () => {
-  expect(SETTINGS_SECTIONS).toEqual(['general', 'providers', 'models', 'agents', 'permissions', 'preview', 'usage', 'shortcuts', 'data']);
+it('Ajustes incluye Bots y conserva todas las secciones', () => {
+  expect(SETTINGS_SECTIONS).toEqual(['general', 'providers', 'models', 'agents', 'bots', 'permissions', 'preview', 'usage', 'shortcuts', 'data']);
   for (const s of SETTINGS_SECTIONS) expect(asSection(s)).toBe(s);
 });
 

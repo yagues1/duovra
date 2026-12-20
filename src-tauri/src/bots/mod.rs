@@ -12,6 +12,7 @@ pub mod policy;
 mod protocol;
 pub mod rooms;
 pub mod scheduler;
+pub mod settings;
 mod shell;
 mod supervisor;
 #[cfg(all(test, not(target_os = "macos")))]
@@ -170,6 +171,9 @@ impl State {
         }
         // Lo pendiente en una sala se responde en ella, no en el hilo 1-a-1.
         if let Ok(Some(room)) = studio.db.room_of_conversation(&run.conversation_id) {
+            if before != after {
+                rooms::on_workflow_permission_changed(studio, &room, after);
+            }
             self.room_changed(studio, &room);
         }
     }
@@ -366,6 +370,31 @@ pub fn launch(studio: &Studio, conversation_id: &str, agent: &str) -> Result<Opt
             let now = commands::resolve(studio, folder).with_context(|| format!("Revisa la carpeta {} en el perfil del bot", folder.path))?;
             anyhow::ensure!(now.path == folder.path, "La carpeta {} apunta ahora a otro sitio. Vuelve a añadirla en el perfil del bot.", folder.path);
             if folder.access == "write" { write_dirs.push(now.path) } else { read_dirs.push(now.path) }
+        }
+        // Carpetas compartidas de la Sala: se inyectan respetando siempre la guarda de seguridad,
+        // sin elevar la política de permisos del bot ni sobreescribir una carpeta propia de solo lectura.
+        if let Some(rid) = room_id.as_deref() {
+            if let Ok(room) = studio.db.get_bot_room(rid) {
+                let mut known_read: HashSet<String> = read_dirs.iter().map(|p| crate::util::path_key(p)).collect();
+                let mut known_write: HashSet<String> = write_dirs.iter().map(|p| crate::util::path_key(p)).collect();
+                for folder in &room.folders {
+                    let now = commands::resolve(studio, folder)
+                        .with_context(|| format!("Revisa la carpeta compartida {} en la configuración de la sala", folder.path))?;
+                    anyhow::ensure!(
+                        now.path == folder.path,
+                        "La carpeta compartida {} apunta ahora a otro sitio. Vuelve a añadirla en la configuración de la sala.",
+                        folder.path
+                    );
+                    let key = crate::util::path_key(&now.path);
+                    if folder.access == "write" {
+                        if !known_read.contains(&key) && known_write.insert(key) {
+                            write_dirs.push(now.path);
+                        }
+                    } else if !known_write.contains(&key) && known_read.insert(key) {
+                        read_dirs.push(now.path);
+                    }
+                }
+            }
         }
     }
     let teammates = teammates_for(studio, &bot, room_id.as_deref());

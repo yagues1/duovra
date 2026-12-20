@@ -639,6 +639,9 @@ pub fn resolve_folder(folder: &BotFolder, home: Option<&Path>, private: &[PathBu
     if !matches!(folder.access.as_str(), "read" | "write") {
         bail!("Acceso de carpeta no admitido.");
     }
+    if folder.path.split(['/', '\\']).any(|part| part == "..") {
+        bail!("La ruta de la carpeta no puede contener «..».");
+    }
     let real = plain(std::fs::canonicalize(&folder.path).with_context(|| format!("No se encuentra la carpeta {}", folder.path))?);
     let text = real.to_string_lossy().into_owned();
     if !real.is_dir() || text.starts_with(r"\\") {

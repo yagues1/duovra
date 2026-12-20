@@ -202,6 +202,301 @@ impl Db {
             "tools": tools,
         }))
     }
+
+    /// Estadísticas aisladas de la sección Bots (1.0.35). Solo lectura; nunca contamina `stats_overview`.
+    pub fn bots_stats_overview(&self, filter: &StatsFilter) -> Result<Value> {
+        let w = window(&filter.range, filter.now, filter.offset_ms)?;
+        let agent = provider(filter)?;
+        let conn = self.conn.lock();
+        let (since, until) = (w.since, w.until);
+
+        let bot_kpis = |s: i64, u: i64| -> Result<Value> {
+            let mut k: Value = conn
+                .query_row(
+                    "SELECT json_object(
+                       'turns', COUNT(*),
+                       'completed', COUNT(*) FILTER(WHERE br.outcome='done'),
+                       'failed', COUNT(*) FILTER(WHERE br.outcome='failed'),
+                       'stopped', COUNT(*) FILTER(WHERE br.outcome IN ('cancelled','interrupted')),
+                       'finished', COUNT(*) FILTER(WHERE br.outcome IN ('done','failed','cancelled','interrupted')),
+                       'durationMs', coalesce(SUM(MAX(0, br.finished_at - br.started_at - br.waited_ms)) FILTER(WHERE br.finished_at IS NOT NULL AND br.finished_at>=br.started_at), 0),
+                       'durationCount', COUNT(*) FILTER(WHERE br.finished_at IS NOT NULL AND br.finished_at>=br.started_at),
+                       'activeBots', COUNT(DISTINCT br.bot_id),
+                       'tasks', COUNT(DISTINCT br.task_id)
+                     )
+                     FROM bot_runs br
+                     WHERE br.started_at>=?1 AND br.started_at<?2 AND (?3 IS NULL OR br.agent=?3)",
+                    params![s, u, agent],
+                    |r| r.get::<_, String>(0),
+                )
+                .ok()
+                .and_then(|raw| serde_json::from_str(&raw).ok())
+                .unwrap_or_else(|| json!({}));
+
+            let finished = k["finished"].as_i64().unwrap_or(0);
+            let completed = k["completed"].as_i64().unwrap_or(0);
+            let dur_ms = k["durationMs"].as_i64().unwrap_or(0);
+            let dur_count = k["durationCount"].as_i64().unwrap_or(0);
+            k["reliability"] = if finished > 0 {
+                json!(completed as f64 * 100.0 / finished as f64)
+            } else {
+                Value::Null
+            };
+            k["avgSeconds"] = if dur_count > 0 {
+                json!(dur_ms as f64 / dur_count as f64 / 1000.0)
+            } else {
+                Value::Null
+            };
+
+            let messages: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM messages m
+                 JOIN conversations c ON c.id=m.conversation_id
+                 JOIN bots b ON b.project_id=c.project_id
+                 WHERE m.created_at>=?1 AND m.created_at<?2
+                   AND (?3 IS NULL OR m.agent=?3)",
+                params![s, u, agent],
+                |r| r.get(0),
+            )?;
+            let artifacts: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM bot_turn_artifacts a
+                 WHERE a.created_at>=?1 AND a.created_at<?2
+                   AND (?3 IS NULL OR EXISTS(SELECT 1 FROM bot_runs br WHERE br.task_id=a.task_id AND br.agent=?3))",
+                params![s, u, agent],
+                |r| r.get(0),
+            )?;
+            let tasks_done: i64 = conn.query_row(
+                "SELECT COUNT(DISTINCT t.id) FROM bot_tasks t
+                 JOIN bot_runs br ON br.task_id=t.id
+                 WHERE br.started_at>=?1 AND br.started_at<?2 AND (?3 IS NULL OR br.agent=?3) AND t.state='done'",
+                params![s, u, agent],
+                |r| r.get(0),
+            )?;
+            let tasks_failed: i64 = conn.query_row(
+                "SELECT COUNT(DISTINCT t.id) FROM bot_tasks t
+                 JOIN bot_runs br ON br.task_id=t.id
+                 WHERE br.started_at>=?1 AND br.started_at<?2 AND (?3 IS NULL OR br.agent=?3) AND t.state IN ('failed','review')",
+                params![s, u, agent],
+                |r| r.get(0),
+            )?;
+            let tasks_stopped: i64 = conn.query_row(
+                "SELECT COUNT(DISTINCT t.id) FROM bot_tasks t
+                 JOIN bot_runs br ON br.task_id=t.id
+                 WHERE br.started_at>=?1 AND br.started_at<?2 AND (?3 IS NULL OR br.agent=?3) AND t.state='cancelled'",
+                params![s, u, agent],
+                |r| r.get(0),
+            )?;
+            k["messages"] = json!(messages);
+            k["artifacts"] = json!(artifacts);
+            k["tasksCompleted"] = json!(tasks_done);
+            k["tasksFailed"] = json!(tasks_failed);
+            k["tasksStopped"] = json!(tasks_stopped);
+            Ok(k)
+        };
+
+        let bot_models = |s: i64, u: i64| -> Result<Vec<Value>> {
+            let sql = format!(
+                "SELECT json_object(
+                   'agent', br.agent,
+                   'model', coalesce(br.model, ''),
+                   'turns', COUNT(*),
+                   'completed', COUNT(*) FILTER(WHERE br.outcome='done'),
+                   'finished', COUNT(*) FILTER(WHERE br.outcome IN ('done','failed','cancelled','interrupted')),
+                   'durationMs', coalesce(SUM(MAX(0, br.finished_at - br.started_at - br.waited_ms)) FILTER(WHERE br.finished_at IS NOT NULL AND br.finished_at>=br.started_at), 0),
+                   'durationCount', COUNT(*) FILTER(WHERE br.finished_at IS NOT NULL AND br.finished_at>=br.started_at),
+                   'fresh', coalesce(SUM(r.fresh), 0),
+                   'freshCount', COUNT(r.fresh),
+                   'cacheRead', coalesce(SUM(r.cache_read), 0),
+                   'cacheWrite', coalesce(SUM(r.cache_write), 0),
+                   'output', coalesce(SUM(r.output), 0),
+                   'outputCount', COUNT(r.output),
+                   'partial', COUNT(*) FILTER(WHERE r.partial=1),
+                   'legacy', coalesce(SUM(r.legacy), 0)
+                 )
+                 FROM bot_runs br
+                 LEFT JOIN run_insights r ON r.message_id=br.message_id AND r.duplicate=0
+                 WHERE br.started_at>=?1 AND br.started_at<?2 AND (?3 IS NULL OR br.agent=?3)
+                 GROUP BY br.agent, br.model
+                 ORDER BY COUNT(*) DESC, br.agent, br.model"
+            );
+            let mut stmt = conn.prepare(&sql)?;
+            let mut out: Vec<Value> = stmt
+                .query_map(params![s, u, agent], |r| r.get::<_, String>(0))?
+                .map(|r| Ok(serde_json::from_str(&r?)?))
+                .collect::<Result<_>>()?;
+            for row in &mut out {
+                let finished = row["finished"].as_i64().unwrap_or(0);
+                let durations = row["durationCount"].as_i64().unwrap_or(0);
+                row["successRate"] = if finished > 0 {
+                    json!(row["completed"].as_i64().unwrap_or(0) as f64 * 100.0 / finished as f64)
+                } else {
+                    Value::Null
+                };
+                row["avgSeconds"] = if durations > 0 {
+                    json!(row["durationMs"].as_i64().unwrap_or(0) as f64 / durations as f64 / 1000.0)
+                } else {
+                    Value::Null
+                };
+            }
+            Ok(out)
+        };
+
+        let daily: Vec<Value> = {
+            let mut stmt = conn.prepare(&format!(
+                "SELECT json_object(
+                   'day', ((br.started_at+?4)/{DAY})*{DAY}-?4,
+                   'agent', br.agent,
+                   'model', coalesce(br.model, ''),
+                   'turns', COUNT(*),
+                   'fresh', coalesce(SUM(r.fresh), 0),
+                   'freshCount', COUNT(r.fresh),
+                   'cacheRead', coalesce(SUM(r.cache_read), 0),
+                   'cacheWrite', coalesce(SUM(r.cache_write), 0),
+                   'output', coalesce(SUM(r.output), 0),
+                   'outputCount', COUNT(r.output),
+                   'partial', COUNT(*) FILTER(WHERE r.partial=1),
+                   'legacy', coalesce(SUM(r.legacy), 0)
+                 )
+                 FROM bot_runs br
+                 LEFT JOIN run_insights r ON r.message_id=br.message_id AND r.duplicate=0
+                 WHERE br.started_at>=?1 AND br.started_at<?2 AND (?3 IS NULL OR br.agent=?3)
+                 GROUP BY (br.started_at+?4)/{DAY}, br.agent, br.model
+                 ORDER BY 1"
+            ))?;
+            let out = stmt.query_map(params![since, until, agent, filter.offset_ms], |r| r.get::<_, String>(0))?;
+            out.map(|r| Ok(serde_json::from_str(&r?)?)).collect::<Result<_>>()?
+        };
+
+        let bots: Vec<Value> = {
+            let mut stmt = conn.prepare(
+                "SELECT b.id, b.name, b.avatar,
+                        COUNT(br.id) AS turns,
+                        COUNT(br.id) FILTER(WHERE br.outcome='done') AS completed,
+                        COUNT(br.id) FILTER(WHERE br.outcome='failed') AS failed,
+                        COUNT(br.id) FILTER(WHERE br.outcome IN ('cancelled','interrupted')) AS stopped,
+                        coalesce(SUM(MAX(0, br.finished_at - br.started_at - br.waited_ms)) FILTER(WHERE br.finished_at IS NOT NULL AND br.finished_at>=br.started_at), 0) AS duration_ms,
+                        COUNT(br.id) FILTER(WHERE br.finished_at IS NOT NULL AND br.finished_at>=br.started_at) AS duration_count,
+                        MAX(br.started_at) AS last_used_at,
+                        (SELECT COUNT(*) FROM bot_turn_artifacts a WHERE a.bot_id=b.id AND a.created_at>=?1 AND a.created_at<?2) AS artifacts
+                 FROM bots b
+                 JOIN bot_runs br ON br.bot_id=b.id
+                 WHERE br.started_at>=?1 AND br.started_at<?2 AND (?3 IS NULL OR br.agent=?3)
+                 GROUP BY b.id
+                 ORDER BY turns DESC, last_used_at DESC, b.name",
+            )?;
+            let rows_it = stmt.query_map(params![since, until, agent], |r| {
+                let id: String = r.get(0)?;
+                let name: String = r.get(1)?;
+                let avatar_raw: String = r.get(2)?;
+                let turns: i64 = r.get(3)?;
+                let completed: i64 = r.get(4)?;
+                let failed: i64 = r.get(5)?;
+                let stopped: i64 = r.get(6)?;
+                let duration_ms: i64 = r.get(7)?;
+                let duration_count: i64 = r.get(8)?;
+                let last_used_at: Option<i64> = r.get(9)?;
+                let artifacts: i64 = r.get(10)?;
+                let avatar: Value = serde_json::from_str(&avatar_raw).unwrap_or(Value::Null);
+                let avg_seconds = if duration_count > 0 {
+                    json!(duration_ms as f64 / duration_count as f64 / 1000.0)
+                } else {
+                    Value::Null
+                };
+                Ok(json!({
+                    "botId": id,
+                    "name": name,
+                    "avatar": avatar,
+                    "turns": turns,
+                    "completed": completed,
+                    "failed": failed,
+                    "stopped": stopped,
+                    "durationMs": duration_ms,
+                    "avgSeconds": avg_seconds,
+                    "artifacts": artifacts,
+                    "lastUsedAt": last_used_at,
+                }))
+            })?;
+            rows_it.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+
+        let room_messages: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM bot_room_messages WHERE created_at>=?1 AND created_at<?2",
+            params![since, until],
+            |r| r.get(0),
+        )?;
+        let active_rooms: i64 = conn.query_row(
+            "SELECT COUNT(DISTINCT room_id) FROM bot_room_messages WHERE created_at>=?1 AND created_at<?2",
+            params![since, until],
+            |r| r.get(0),
+        )?;
+        let workflows: Value = conn
+            .query_row(
+                "SELECT json_object(
+                   'total', COUNT(*),
+                   'completed', COUNT(*) FILTER(WHERE state='done'),
+                   'stopped', COUNT(*) FILTER(WHERE state='stopped'),
+                   'failed', COUNT(*) FILTER(WHERE state='failed'),
+                   'running', COUNT(*) FILTER(WHERE state IN ('running','paused'))
+                 ) FROM bot_room_workflow_runs WHERE created_at>=?1 AND created_at<?2",
+                params![since, until],
+                |r| r.get::<_, String>(0),
+            )
+            .ok()
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_else(|| json!({ "total": 0, "completed": 0, "stopped": 0, "failed": 0, "running": 0 }));
+        let delegations: Value = conn
+            .query_row(
+                "SELECT json_object(
+                   'total', COUNT(*),
+                   'completed', COUNT(*) FILTER(WHERE status='done'),
+                   'failed', COUNT(*) FILTER(WHERE status='failed'),
+                   'cancelled', COUNT(*) FILTER(WHERE status IN ('cancelled','rejected')),
+                   'pending', COUNT(*) FILTER(WHERE status IN ('pending_confirm','running'))
+                 ) FROM bot_delegations WHERE created_at>=?1 AND created_at<?2",
+                params![since, until],
+                |r| r.get::<_, String>(0),
+            )
+            .ok()
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_else(|| json!({ "total": 0, "completed": 0, "failed": 0, "cancelled": 0, "pending": 0 }));
+        let enabled_routines: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM bot_routines WHERE enabled=1",
+            [],
+            |r| r.get(0),
+        )?;
+        let routine_runs: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM bot_tasks WHERE source LIKE 'schedule:%' AND created_at>=?1 AND created_at<?2",
+            params![since, until],
+            |r| r.get(0),
+        )?;
+
+        let current = bot_kpis(since, until)?;
+        let model_rows = bot_models(since, until)?;
+        let has_token_metrics = model_rows.iter().any(|m| {
+            m["freshCount"].as_i64().unwrap_or(0) > 0 || m["outputCount"].as_i64().unwrap_or(0) > 0
+        });
+        let (previous, previous_models) = match w.previous {
+            Some((ps, pu)) => (bot_kpis(ps, pu)?, json!(bot_models(ps, pu)?)),
+            None => (Value::Null, Value::Null),
+        };
+
+        Ok(json!({
+            "range": { "since": since, "until": until, "previousSince": w.previous.map(|p| p.0), "previousUntil": w.previous.map(|p| p.1) },
+            "kpis": current,
+            "previousKpis": previous,
+            "models": model_rows,
+            "previousModels": previous_models,
+            "daily": daily,
+            "bots": bots,
+            "hasTokenMetrics": has_token_metrics,
+            "activity": {
+                "activeRooms": active_rooms,
+                "roomMessages": room_messages,
+                "workflows": workflows,
+                "delegations": delegations,
+                "routines": { "enabled": enabled_routines, "runs": routine_runs },
+            },
+        }))
+    }
 }
 
 #[cfg(test)]
@@ -319,5 +614,89 @@ mod tests {
         let version: i64 = db.conn.lock().pragma_query_value(None, "user_version", |r| r.get(0)).unwrap();
         assert_eq!(version, crate::db::SCHEMA_VERSION);
         assert_eq!(crate::db::SCHEMA_VERSION, 2);
+    }
+
+    #[test]
+    fn estadisticas_de_bots_aisladas_sin_contaminar_chat() {
+        let db = fixture();
+        let bot_a = db.create_bot("ba", "C:/bots/ba/work", &crate::db::bots::tests::input("Lía")).unwrap();
+        let bot_b = db.create_bot("bb", "C:/bots/bb/work", &crate::db::bots::tests::input("Nilo")).unwrap();
+        let conv_a = db.ensure_bot_conversation(&bot_a).unwrap();
+
+        let t1 = db.add_bot_task(&bot_a.id, "Analiza informe", &[]).unwrap();
+        let t2 = db.add_bot_task_with_source(&bot_b.id, "schedule:r1", "Rutina diaria", &[]).unwrap();
+        let conn = db.conn.lock();
+        // Mensajes y runs de bots hoy (uno completado con tokens, otro fallido sin tokens).
+        conn.execute(
+            "INSERT INTO messages(id,conversation_id,seq,role,agent,model,status,items,created_at,completed_at)
+             VALUES('bm1',?1,1,'assistant','claude','haiku','done','[]',?2,?3)",
+            params![conv_a, today() + 5_000, today() + 15_000],
+        ).unwrap();
+        conn.execute(
+            "UPDATE run_insights SET metrics=?1,observed_end=?2 WHERE message_id='bm1'",
+            params![r#"{"inputTokens":500,"freshInputTokens":300,"cachedInputTokens":200,"outputTokens":80}"#, today() + 15_000],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO bot_runs(id,task_id,bot_id,message_id,turn,reason,agent,model,outcome,had_effects,auto_denied,waited_ms,started_at,finished_at)
+             VALUES('br1',?1,?2,'bm1',1,'start','claude','haiku','done',1,0,2000,?3,?4)",
+            params![t1.id, bot_a.id, today() + 5_000, today() + 15_000],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO bot_runs(id,task_id,bot_id,message_id,turn,reason,agent,model,outcome,failure,had_effects,auto_denied,waited_ms,started_at,finished_at)
+             VALUES('br2',?1,?2,NULL,1,'start','codex','gpt-6-luna','failed','network',0,0,0,?3,?4)",
+            params![t2.id, bot_b.id, today() + 20_000, today() + 26_000],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO bot_turn_artifacts(id,bot_id,task_id,message_id,path,size,modified_at,created_at)
+             VALUES('art1',?1,?2,'bm1','entregas/resumen.md',120,?3,?3)",
+            params![bot_a.id, t1.id, today() + 15_000],
+        ).unwrap();
+        drop(conn);
+
+        // Sala + flujo + delegación + rutina en el mismo periodo.
+        let room = db.create_bot_room("Mesa", &[bot_a.id.clone(), bot_b.id.clone()]).unwrap();
+        db.add_bot_room_message(&room.id, "user", None, None, "Hola", &[], &[]).unwrap();
+        let wf = db.create_room_workflow_run(&room.id, "Plan", &[], &[]).unwrap();
+        db.update_room_workflow_run(&wf.id, 0, &[], "done", None, None).unwrap();
+        db.create_bot_delegation(&bot_a.id, &bot_b.id, &t1.id, Some(&room.id), 1, "Revisa", &[], true, None, &[bot_a.id.clone(), bot_b.id.clone()], "done").unwrap();
+        db.create_bot_routine(&bot_b.id, &crate::db::bots::BotRoutineInput {
+            name: "Mañana".into(), prompt: "Resumen".into(), kind: "daily".into(),
+            schedule_time: Some("09:00".into()), interval_minutes: None, watch_target: None, enabled: true,
+        }, None, None).unwrap();
+
+        // Ajustamos timestamps de sala/flujo/delegación/rutina a `today() + 10_000` para el filtro fijo `NOW`.
+        {
+            let conn = db.conn.lock();
+            conn.execute("UPDATE bot_room_messages SET created_at=?1", [today() + 10_000]).unwrap();
+            conn.execute("UPDATE bot_room_workflow_runs SET created_at=?1, finished_at=?1", [today() + 10_000]).unwrap();
+            conn.execute("UPDATE bot_delegations SET created_at=?1, finished_at=?1", [today() + 10_000]).unwrap();
+            conn.execute("UPDATE bot_tasks SET created_at=?1 WHERE id=?2", params![today() + 10_000, t2.id]).unwrap();
+        }
+
+        // 1) Chat NO se contamina: sigue viendo exactamente sus 3 turnos de hoy.
+        let chat = db.stats_overview(&filter("today", None, None)).unwrap();
+        assert_eq!(chat["kpis"]["turns"], 3);
+
+        // 2) Bots ve únicamente sus 2 turnos, tiempo real sin esperas (8s + 6s = 14s), 1 artefacto, 2 bots y actividad.
+        let bots = db.bots_stats_overview(&filter("today", None, None)).unwrap();
+        assert_eq!(bots["kpis"]["turns"], 2);
+        assert_eq!(bots["kpis"]["completed"], 1);
+        assert_eq!(bots["kpis"]["failed"], 1);
+        assert_eq!(bots["kpis"]["durationMs"], 14_000);
+        assert_eq!(bots["kpis"]["avgSeconds"], 7.0);
+        assert_eq!(bots["kpis"]["artifacts"], 1);
+        assert_eq!(bots["kpis"]["messages"], 1);
+        assert_eq!(bots["hasTokenMetrics"], true);
+        assert_eq!(bots["bots"].as_array().unwrap().len(), 2);
+        assert_eq!(bots["activity"]["roomMessages"], 1);
+        assert_eq!(bots["activity"]["workflows"]["completed"], 1);
+        assert_eq!(bots["activity"]["delegations"]["completed"], 1);
+        assert_eq!(bots["activity"]["routines"]["enabled"], 1);
+        assert_eq!(bots["activity"]["routines"]["runs"], 1);
+
+        // 3) Si filtramos solo por Codex (sin métricas de tokens), `hasTokenMetrics` es false (no inventa ceros).
+        let codex_only = db.bots_stats_overview(&filter("today", Some("codex"), None)).unwrap();
+        assert_eq!(codex_only["kpis"]["turns"], 1);
+        assert_eq!(codex_only["hasTokenMetrics"], false);
     }
 }

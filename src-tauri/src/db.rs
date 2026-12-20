@@ -357,6 +357,7 @@ fn migrate(conn: &Connection) -> Result<()> {
     if !has("conversations", "work_modes")? {
         conn.execute_batch("ALTER TABLE conversations ADD COLUMN work_modes TEXT NOT NULL DEFAULT '{}';")?;
     }
+    bots::migrate(conn)?;
     insights::migrate(conn)
 }
 

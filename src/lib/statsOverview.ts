@@ -11,6 +11,7 @@ import { delta } from './statsFormat';
 
 export type StatsRange = 'today' | '7d' | '30d' | 'all';
 export type StatsProvider = 'all' | AgentId;
+export type StatsScope = 'chat' | 'bots' | 'all';
 
 export interface StatsFilter {
   range: StatsRange;
@@ -19,6 +20,59 @@ export interface StatsFilter {
 }
 
 export const DEFAULT_FILTER: StatsFilter = { range: '7d', provider: 'all', projectId: null };
+
+export interface BotStatsKpis {
+  turns: number;
+  completed: number;
+  failed: number;
+  stopped: number;
+  finished: number;
+  durationMs: number;
+  durationCount: number;
+  avgSeconds: number | null;
+  reliability: number | null;
+  activeBots: number;
+  tasks: number;
+  tasksCompleted: number;
+  tasksFailed: number;
+  tasksStopped: number;
+  messages: number;
+  artifacts: number;
+}
+
+export interface BotStatRow {
+  botId: string;
+  name: string;
+  avatar: import('./bots/buddy').Avatar | null;
+  turns: number;
+  completed: number;
+  failed: number;
+  stopped: number;
+  durationMs: number;
+  avgSeconds: number | null;
+  artifacts: number;
+  lastUsedAt: number | null;
+}
+
+export interface BotsStatsActivity {
+  activeRooms: number;
+  roomMessages: number;
+  workflows: { total: number; completed: number; stopped: number; failed: number; running: number };
+  delegations: { total: number; completed: number; failed: number; cancelled: number; pending: number };
+  routines: { enabled: number; runs: number };
+}
+
+export interface BotsStatsOverview {
+  range: { since: number; until: number; previousSince: number | null; previousUntil: number | null };
+  kpis: BotStatsKpis;
+  previousKpis: BotStatsKpis | null;
+  models: ModelRow[];
+  previousModels: ModelRow[] | null;
+  daily: (TokenRow & { day: number })[];
+  bots: BotStatRow[];
+  hasTokenMetrics: boolean;
+  activity: BotsStatsActivity;
+}
 
 /** Tokens por tipo y turnos con dato, tal como los devuelve el backend. */
 export interface TokenRow {
@@ -213,4 +267,151 @@ export function providerSplit(o: StatsOverview): ProviderShare[] {
   const total = rows.reduce((n, r) => n + r.value, 0);
   for (const r of rows) r.share = total > 0 ? (r.value / total) * 100 : 0;
   return rows.sort((a, b) => b.value - a.value || b.turns - a.turns);
+}
+
+function mergeModelRows(a: readonly ModelRow[], b: readonly ModelRow[]): ModelRow[] {
+  const map = new Map<string, ModelRow>();
+  for (const row of [...a, ...b]) {
+    const key = `${row.agent}|${row.model}`;
+    const cur = map.get(key);
+    if (!cur) {
+      map.set(key, { ...row });
+    } else {
+      cur.turns += row.turns;
+      cur.completed += row.completed;
+      cur.finished += row.finished;
+      cur.durationMs += row.durationMs;
+      cur.durationCount += row.durationCount;
+      cur.fresh += row.fresh;
+      cur.freshCount += row.freshCount;
+      cur.cacheRead += row.cacheRead;
+      cur.cacheWrite += row.cacheWrite;
+      cur.output += row.output;
+      cur.outputCount += row.outputCount;
+      cur.partial += row.partial;
+      cur.legacy += row.legacy;
+    }
+  }
+  return [...map.values()]
+    .map((r) => ({
+      ...r,
+      successRate: r.finished > 0 ? (r.completed * 100) / r.finished : null,
+      avgSeconds: r.durationCount > 0 ? r.durationMs / r.durationCount / 1000 : null,
+    }))
+    .sort((x, y) => y.turns - x.turns || x.agent.localeCompare(y.agent) || x.model.localeCompare(y.model));
+}
+
+function mergeDailyRows(
+  a: readonly (TokenRow & { day: number })[],
+  b: readonly (TokenRow & { day: number })[],
+): (TokenRow & { day: number })[] {
+  const map = new Map<string, TokenRow & { day: number }>();
+  for (const row of [...a, ...b]) {
+    const key = `${row.day}|${row.agent}|${row.model}`;
+    const cur = map.get(key);
+    if (!cur) {
+      map.set(key, { ...row });
+    } else {
+      cur.turns += row.turns;
+      cur.fresh += row.fresh;
+      cur.freshCount += row.freshCount;
+      cur.cacheRead += row.cacheRead;
+      cur.cacheWrite += row.cacheWrite;
+      cur.output += row.output;
+      cur.outputCount += row.outputCount;
+      cur.partial += row.partial;
+      cur.legacy += row.legacy;
+    }
+  }
+  return [...map.values()].sort((x, y) => x.day - y.day);
+}
+
+/** Convierte `BotsStatsOverview` en el contrato base para reutilizar gráficas (DailyChart, Donut, ModelTable). */
+export function botsAsOverview(bots: BotsStatsOverview): StatsOverview {
+  const top = bots.models[0] ? { agent: bots.models[0].agent, model: bots.models[0].model, turns: bots.models[0].turns } : null;
+  return {
+    range: bots.range,
+    kpis: {
+      turns: bots.kpis.turns,
+      completed: bots.kpis.completed,
+      finished: bots.kpis.finished,
+      failed: bots.kpis.failed,
+      quota: 0,
+      sessions: bots.kpis.activeBots,
+      turnsPerSession: bots.kpis.activeBots > 0 ? bots.kpis.turns / bots.kpis.activeBots : null,
+      reliability: bots.kpis.reliability,
+      top,
+    },
+    previousKpis: bots.previousKpis
+      ? {
+          turns: bots.previousKpis.turns,
+          completed: bots.previousKpis.completed,
+          finished: bots.previousKpis.finished,
+          failed: bots.previousKpis.failed,
+          quota: 0,
+          sessions: bots.previousKpis.activeBots,
+          turnsPerSession: bots.previousKpis.activeBots > 0 ? bots.previousKpis.turns / bots.previousKpis.activeBots : null,
+          reliability: bots.previousKpis.reliability,
+          top: null,
+        }
+      : null,
+    models: bots.models,
+    previousModels: bots.previousModels,
+    daily: bots.daily,
+    projects: [],
+    projectModels: [],
+    tools: [],
+  };
+}
+
+/** Combina Chat + Bots para la vista «Todo», manteniendo Chat intacto. */
+export function combineStatsOverviews(chat: StatsOverview, bots: BotsStatsOverview): StatsOverview {
+  const models = mergeModelRows(chat.models, bots.models);
+  const previousModels = chat.previousModels || bots.previousModels
+    ? mergeModelRows(chat.previousModels ?? [], bots.previousModels ?? [])
+    : null;
+  const turns = chat.kpis.turns + bots.kpis.turns;
+  const completed = chat.kpis.completed + bots.kpis.completed;
+  const finished = chat.kpis.finished + bots.kpis.finished;
+  const failed = chat.kpis.failed + bots.kpis.failed;
+  const sessions = chat.kpis.sessions + bots.kpis.activeBots;
+  const prevTurns = (chat.previousKpis?.turns ?? 0) + (bots.previousKpis?.turns ?? 0);
+  const prevCompleted = (chat.previousKpis?.completed ?? 0) + (bots.previousKpis?.completed ?? 0);
+  const prevFinished = (chat.previousKpis?.finished ?? 0) + (bots.previousKpis?.finished ?? 0);
+  const prevFailed = (chat.previousKpis?.failed ?? 0) + (bots.previousKpis?.failed ?? 0);
+  const prevSessions = (chat.previousKpis?.sessions ?? 0) + (bots.previousKpis?.activeBots ?? 0);
+  const hasPrev = Boolean(chat.previousKpis || bots.previousKpis);
+  return {
+    range: chat.range,
+    kpis: {
+      turns,
+      completed,
+      finished,
+      failed,
+      quota: chat.kpis.quota,
+      sessions,
+      turnsPerSession: sessions > 0 ? turns / sessions : null,
+      reliability: finished > 0 ? (completed * 100) / finished : null,
+      top: models[0] ? { agent: models[0].agent, model: models[0].model, turns: models[0].turns } : null,
+    },
+    previousKpis: hasPrev
+      ? {
+          turns: prevTurns,
+          completed: prevCompleted,
+          finished: prevFinished,
+          failed: prevFailed,
+          quota: chat.previousKpis?.quota ?? 0,
+          sessions: prevSessions,
+          turnsPerSession: prevSessions > 0 ? prevTurns / prevSessions : null,
+          reliability: prevFinished > 0 ? (prevCompleted * 100) / prevFinished : null,
+          top: null,
+        }
+      : null,
+    models,
+    previousModels,
+    daily: mergeDailyRows(chat.daily, bots.daily),
+    projects: chat.projects,
+    projectModels: chat.projectModels,
+    tools: chat.tools,
+  };
 }

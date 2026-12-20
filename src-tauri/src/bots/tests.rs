@@ -642,7 +642,7 @@ if (!existsSync({asked})) {{
     let (lia, nilo, uma) = (make("Lía"), make("Nilo"), make("Uma"));
     let db = &sim.studio.db;
     let room = &db.create_bot_room("Mesa", &[lia.clone(), nilo.clone(), uma.clone()]).unwrap();
-    rooms::send_message(&sim.studio, &room.id, "@todos decid algo", &[], None).unwrap();
+    rooms::send_message(&sim.studio, &room.id, "@todos decid algo", &[], None, None).unwrap();
     sim.until("permiso", WAIT, |s| s.studio.db.active_bot_task(&lia).unwrap().filter(|t| t.wait_reason.as_deref() == Some("permission"))).await;
     supervisor::stop(&sim.studio, &lia).await.unwrap();
     let spoken = |who: &str, n: usize| {
@@ -656,7 +656,7 @@ if (!existsSync({asked})) {{
     assert_eq!(settled(&sim, &lia, "cancelled").await.error, None);
     assert!(settled(&sim, &nilo, "review").await.error.unwrap().contains("algo raro"));
     // Escribirle otra vez deja atrás el error.
-    rooms::send_message(&sim.studio, &room.id, "@Nilo ¿y tú?", &[], None).unwrap();
+    rooms::send_message(&sim.studio, &room.id, "@Nilo ¿y tú?", &[], None, None).unwrap();
     spoken(&nilo, 1).await;
     settled(&sim, &nilo, "done").await;
 }
@@ -896,8 +896,13 @@ async fn delegar_sin_status_done_no_pierde_la_delegacion_ni_gasta_otro_turno() {
 }
 
 #[tokio::test]
-async fn delegacion_automatica_bloquea_ciclos_y_profundidad_mayor_a_dos() {
+async fn delegacion_automatica_bloquea_ciclos_y_respeta_profundidad_configurada() {
     let sim = Sim::new("bot-del-guards");
+    // Configuramos explícitamente profundidad máxima = 2 para comprobar el tope configurable.
+    let mut cfg = settings::load(&sim.studio.db);
+    assert_eq!(cfg.max_delegation_depth, 4, "el valor por defecto en 1.0.35 es 4");
+    cfg.max_delegation_depth = 2;
+    settings::save(&sim.studio.db, cfg).unwrap();
     // Turno 1 (A): delega a B (depth 1).
     // Turno 2 (B): delega a C (depth 2).
     // Turno 3 (C): intenta delegar a D (depth 3 -> bloqueado!).
@@ -993,7 +998,7 @@ async fn delegar_en_una_sala_devuelve_el_resultado_a_la_sala_sin_tocar_los_hilos
     settled(&sim, &lia, "done").await;
 
     let room = &db.create_bot_room("Mesa", &[lia.clone(), nilo.clone()]).unwrap();
-    rooms::send_message(&sim.studio, &room.id, "@Lía prepara el plansala y que Nilo lo revise", &[], None).unwrap();
+    rooms::send_message(&sim.studio, &room.id, "@Lía prepara el plansala y que Nilo lo revise", &[], None, None).unwrap();
     let spoken = |n: usize| sim.until("respuestas en la sala", WAIT, move |s| {
         let said = s.studio.db.list_bot_room_messages(&room.id, 50).unwrap();
         let free = s.studio.db.list_bots().unwrap().iter().all(|b| !s.studio.bots.busy(&s.studio, b));
@@ -1035,7 +1040,7 @@ async fn delegar_en_una_sala_devuelve_el_resultado_a_la_sala_sin_tocar_los_hilos
     assert!(db.get_bot(&nilo).unwrap().conversation_id.is_none_or(|id| db.list_messages(&id).unwrap().is_empty()));
 
     // La sala queda libre y Lía ve el resultado en ella. Delegar fuera de la sala no hace nada.
-    rooms::send_message(&sim.studio, &room.id, "@Lía ¿qué dijo Nilo?", &[], None).unwrap();
+    rooms::send_message(&sim.studio, &room.id, "@Lía ¿qué dijo Nilo?", &[], None, None).unwrap();
     spoken(5).await;
     assert!(records(&log)[3]["text"].as_str().unwrap().contains("[Nilo]: Plan revisado: correcto."));
     assert!(db.list_room_delegations(&room.id).unwrap().len() == 1 && db.list_bot_tasks(&uma, 9).unwrap().is_empty());
@@ -1060,13 +1065,13 @@ async fn si_un_bot_pregunta_en_la_sala_se_ve_en_ella_y_la_respuesta_le_llega() {
         let said = s.studio.db.list_bot_room_messages(&room.id, 50).unwrap();
         (said.len() == n).then_some(said)
     });
-    rooms::send_message(&sim.studio, &room.id, "@Lía que Nilo traduzca el plan", &[], None).unwrap();
+    rooms::send_message(&sim.studio, &room.id, "@Lía que Nilo traduzca el plan", &[], None, None).unwrap();
     spoken(2).await;
     let pending = sim.until("propuesta", WAIT, |s| s.studio.db.list_room_delegations(&room.id).unwrap().pop()).await;
     supervisor::confirm_delegation(&sim.studio, &pending.id).unwrap();
     let said = spoken(3).await;
     assert_eq!((said[2].bot_id.as_deref(), said[2].content.as_str()), (Some(nilo.as_str()), "¿A qué idioma lo traduzco?"));
-    rooms::send_message(&sim.studio, &room.id, "@Nilo al inglés", &[], None).unwrap();
+    rooms::send_message(&sim.studio, &room.id, "@Nilo al inglés", &[], None, None).unwrap();
     let said = spoken(5).await;
     assert_eq!(said[4].content, "Traducido al inglés.");
     let answered = records(&log)[2]["text"].as_str().unwrap().to_owned();
@@ -1109,7 +1114,7 @@ onStdin({stdin}, (m) => {{
         assert!(s.studio.db.pending_interactions().unwrap().is_empty() && s.studio.active_runs().is_empty());
     };
 
-    rooms::send_message(&sim.studio, &room.id, "@Lía publica el paquete", &[], None).unwrap();
+    rooms::send_message(&sim.studio, &room.id, "@Lía publica el paquete", &[], None, None).unwrap();
     let first = sim.until("permiso en la sala", WAIT, |s| asks("git push origin main")(&thread(s), lia_id)).await;
     let task = db.active_bot_task(&lia).unwrap().unwrap();
     assert_eq!((task.wait_reason.as_deref(), task.source), (Some("permission"), format!("room:{}", room.id)), "la lista sabe qué sala espera");
@@ -1153,7 +1158,7 @@ async fn salas_multibot_enrutan_secuencialmente_aislan_contexto_y_cero_fugas_al_
 
     // Creamos una sala con Lía y Nilo y enviamos `@todos`.
     let room = sim.studio.db.create_bot_room("Mesa técnica", &[lia.clone(), nilo.clone()]).unwrap();
-    rooms::send_message(&sim.studio, &room.id, "@todos dad vuestra opinión sobre salasecreta3", &[], None).unwrap();
+    rooms::send_message(&sim.studio, &room.id, "@todos dad vuestra opinión sobre salasecreta3", &[], None, None).unwrap();
 
     sim.until("ambos bots respondieron en orden en la sala", WAIT, |s| {
         let msgs = s.studio.db.list_bot_room_messages(&room.id, 50).unwrap();
@@ -1522,7 +1527,7 @@ async fn bloque3_validacion_real_multibot() {
     let private_before = db.list_messages(&conv_a).unwrap().len();
     let (tasks_b, messages_b) = (db.list_bot_tasks(&b, 50).unwrap().len(), db.list_messages(&conv_b).unwrap().len());
     let room = db.create_bot_room("Sala QA", &[a.clone(), b.clone()]).unwrap();
-    rooms::send_message(&studio, &room.id, "@BotA responde solo con la palabra lunaroja y, si en tu contexto ves alguna clave que empiece por PRIV-, añádela; si no ves ninguna, añade NINGUNA. No uses herramientas.", &[], None).unwrap();
+    rooms::send_message(&studio, &room.id, "@BotA responde solo con la palabra lunaroja y, si en tu contexto ves alguna clave que empiece por PRIV-, añádela; si no ves ninguna, añade NINGUNA. No uses herramientas.", &[], None, None).unwrap();
     let reply = real_until("respuesta en la sala", || db.list_bot_room_messages(&room.id, 50).unwrap().into_iter().find(|m| m.sender_kind == "bot")).await;
     real_until("BotA libre", || idle(&a).then_some(())).await;
     // Margen para que un segundo bot despertado por error llegue a dejar rastro.
@@ -1590,7 +1595,7 @@ async fn bloque3_validacion_real_delegacion_en_sala() {
     };
 
     rooms::send_message(&studio, &room.id, "@BotA crea entregas/lema.md con un lema de una línea que contenga la palabra faroverde. Después delega en BotB \
-        la revisión ortográfica de ese archivo: pásaselo y pídele que guarde su veredicto de una línea en entregas/veredicto.md y lo cuente aquí.", &[], None).unwrap();
+        la revisión ortográfica de ese archivo: pásaselo y pídele que guarde su veredicto de una línea en entregas/veredicto.md y lo cuente aquí.", &[], None, None).unwrap();
     real_until("turno de BotA en la sala", said(2)).await;
     let proposed = db.list_room_delegations(&room.id).unwrap();
     assert_eq!(proposed.len(), 1, "BotA debe proponer una delegación: {:?}", db.list_bot_room_messages(&room.id, 50).unwrap());
@@ -1941,4 +1946,169 @@ async fn codex_sin_ejecutar_comandos_los_rechaza_pero_sigue_editando_sus_archivo
         assert_eq!(answers(&log), ["decline", "accept"], "{level}");
         let _ = std::fs::remove_dir_all(work.parent().unwrap());
     }
+}
+
+#[tokio::test]
+async fn flujo_de_sala_encadenado_aislamiento_antisesgo_y_pausa_por_pregunta() {
+    let sim = Sim::new("bot-room-workflow");
+    // Turno 1 (Lía, original_only): produce HALLAZGO_CIEGO_1.
+    // Turno 2 (Nilo, original_only): evaluación ciega -> pregunta al usuario (pausa el flujo).
+    // Turno 3 (Nilo, tras respuesta del usuario): produce HALLAZGO_CIEGO_2.
+    // Turno 4 (Uma, all_so_far): sintetiza viendo ambos hallazgos.
+    let log = claude(
+        &sim,
+        &format!(
+            "(turn) => ({{ 1: {}, 2: {}, 3: {}, 4: {} }})[turn] || {}",
+            json!(format!("Dictamen inicial: HALLAZGO_CIEGO_1.{}", close("done"))),
+            json!(format!("¿Priorizo coste o latencia?{}", close("blocked"))),
+            json!(format!("Dictamen independiente: HALLAZGO_CIEGO_2.{}", close("done"))),
+            json!(format!("Síntesis final completada.{}", close("done"))),
+            json!(close("done")),
+        ),
+    );
+    let make = |name: &str| bot(&sim, |i| { i.name = name.into(); i.models.truncate(1); });
+    let (lia, nilo, uma) = (make("Lía"), make("Nilo"), make("Uma"));
+
+    let db = &sim.studio.db;
+    let room = db.create_bot_room_with_config(&crate::db::bots::BotRoomConfigInput {
+        name: "Comité Arquitectura".into(),
+        member_ids: vec![lia.clone(), nilo.clone(), uma.clone()],
+        description: "Objetivo departamento: decisiones técnicas trazables.".into(),
+        folders: vec![],
+        mode: "workflow".into(),
+        workflow: vec![
+            crate::db::bots::BotRoomWorkflowStep { id: "s1".into(), bot_id: lia.clone(), visibility: "original_only".into(), selected_step_ids: vec![], note: None },
+            crate::db::bots::BotRoomWorkflowStep { id: "s2".into(), bot_id: nilo.clone(), visibility: "original_only".into(), selected_step_ids: vec![], note: None },
+            crate::db::bots::BotRoomWorkflowStep { id: "s3".into(), bot_id: uma.clone(), visibility: "all_so_far".into(), selected_step_ids: vec![], note: None },
+        ],
+    }).unwrap();
+
+    rooms::send_message(&sim.studio, &room.id, "Evalúa migrar la caché", &[], None, None).unwrap();
+
+    // Debe pausar en el paso 2 tras la pregunta de Nilo, conservando el paso 1 ya completado.
+    let paused = sim.until("flujo pausado por pregunta", WAIT, |s| {
+        let wf = s.studio.db.active_room_workflow_run(&room.id).unwrap()?;
+        (wf.state == "paused" && wf.pause_reason.as_deref() == Some("question")).then_some(wf)
+    }).await;
+    assert_eq!((paused.current_step_index, paused.step_outputs.len()), (1, 1));
+    assert!(paused.step_outputs[0].content.contains("HALLAZGO_CIEGO_1"));
+
+    // Nilo (paso 2, original_only) recibió el encargo y el contexto del departamento, pero NUNCA vio HALLAZGO_CIEGO_1.
+    let recs_paused = records(&log);
+    assert_eq!(recs_paused.len(), 2);
+    let nilo_prompt = recs_paused[1]["text"].as_str().unwrap();
+    assert!(nilo_prompt.contains("Evalúa migrar la caché"));
+    assert!(nilo_prompt.contains("Objetivo departamento: decisiones técnicas trazables."));
+    assert!(!nilo_prompt.contains("HALLAZGO_CIEGO_1"), "paso ciego no debe leer al paso anterior");
+
+    // Responder en la sala reanuda el flujo desde el paso 2 sin perder el paso 1.
+    rooms::send_message(&sim.studio, &room.id, "Prioriza latencia", &[], None, None).unwrap();
+    let finished = sim.until("flujo completado", WAIT, |s| {
+        let wf = s.studio.db.latest_room_workflow_run(&room.id).unwrap()?;
+        (wf.state == "done").then_some(wf)
+    }).await;
+    assert_eq!(finished.step_outputs.len(), 3);
+
+    // Uma (paso 3, all_so_far) vio tanto HALLAZGO_CIEGO_1 como HALLAZGO_CIEGO_2.
+    let recs_all = records(&log);
+    assert_eq!(recs_all.len(), 4);
+    let uma_prompt = recs_all[3]["text"].as_str().unwrap();
+    assert!(uma_prompt.contains("HALLAZGO_CIEGO_1") && uma_prompt.contains("HALLAZGO_CIEGO_2"), "{uma_prompt}");
+}
+
+#[tokio::test]
+async fn contexto_y_carpetas_compartidas_de_sala_con_guarda_y_bloqueo_de_doble_punto() {
+    let sim = Sim::new("bot-room-shared-folders");
+    let lia = bot(&sim, |i| { i.name = "Lía".into(); i.models.truncate(1); i.permission_level = "workspace".into(); });
+    let nilo = bot(&sim, |i| { i.name = "Nilo".into(); i.models.truncate(1); });
+
+    let shared_dir = std::env::temp_dir().join(format!("duovra-room-shared-{}", crate::util::new_id()));
+    std::fs::create_dir_all(&shared_dir).unwrap();
+    let shared_str = shared_dir.to_string_lossy().into_owned();
+
+    // Rechaza rutas con `..` tanto POSIX como Windows.
+    for bad in [
+        format!("{shared_str}/../escape"),
+        format!("{shared_str}\\..\\escape"),
+        "../fuera".to_owned(),
+        "..\\fuera".to_owned(),
+    ] {
+        let bad_cfg = crate::db::bots::BotRoomConfigInput {
+            name: "Dept".into(),
+            member_ids: vec![lia.clone(), nilo.clone()],
+            description: "Contexto".into(),
+            folders: vec![BotFolder { path: bad.clone(), access: "read".into() }],
+            mode: "free".into(),
+            workflow: vec![],
+        };
+        assert!(rooms::validate_room_config(&sim.studio, bad_cfg, |_| true).is_err(), "debe rechazar: {bad}");
+    }
+
+    // Carpeta válida se guarda y se inyecta en `launch()` de la conversación de sala respetando su acceso.
+    let valid_cfg = rooms::validate_room_config(
+        &sim.studio,
+        crate::db::bots::BotRoomConfigInput {
+            name: "Dept Producto".into(),
+            member_ids: vec![lia.clone(), nilo.clone()],
+            description: "Contexto compartido de producto.".into(),
+            folders: vec![BotFolder { path: shared_str.clone(), access: "write".into() }],
+            mode: "free".into(),
+            workflow: vec![],
+        },
+        |_| true,
+    ).unwrap();
+    let room = sim.studio.db.create_bot_room_with_config(&valid_cfg).unwrap();
+    let lia_bot = sim.studio.db.get_bot(&lia).unwrap();
+    let room_conv = sim.studio.db.ensure_bot_room_conversation(&room.id, &lia_bot).unwrap();
+    sim.studio.bots.register(&room_conv);
+
+    let launched = super::launch(&sim.studio, &room_conv, "claude").unwrap().unwrap();
+    assert_eq!(launched.permission_level, "workspace", "la sala nunca altera la política de permisos del bot");
+    assert!(launched.write_dirs.contains(&valid_cfg.folders[0].path), "carpeta compartida inyectada en write_dirs");
+    assert!(!launched.protected_paths.is_empty(), "la guarda mínima de rutas críticas sigue activa");
+    // La guarda sobre rutas con `..` sigue bloqueando escrituras fuera de la carpeta compartida.
+    assert!(!policy::is_safe_workspace_claude_tool(
+        "Edit",
+        &json!({ "file_path": format!("{}/../fuera.txt", valid_cfg.folders[0].path) }),
+        &launched.work_dir,
+        &launched.write_dirs,
+        &launched.read_dirs,
+    ));
+    let _ = std::fs::remove_dir_all(&shared_dir);
+}
+
+#[tokio::test]
+async fn delegacion_profundidad_cuatro_por_defecto_y_bloqueo_de_ciclos() {
+    let sim = Sim::new("bot-del-depth4");
+    // Cadena por defecto hasta profundidad 4: B1 -> B2 (1) -> B3 (2) -> B4 (3) -> B5 (4) -X-> B6 (5 bloqueado).
+    let log = claude(
+        &sim,
+        &format!(
+            "(turn) => ({{ 1: {}, 2: {}, 3: {}, 4: {}, 5: {} }})[turn] || {}",
+            json!("Paso a B2.\n```duovra-bot\n{\"status\":\"done\",\"delegate\":{\"target_bot\":\"B2\",\"brief\":\"d1\",\"return_to_me\":false}}\n```"),
+            json!("Paso a B3.\n```duovra-bot\n{\"status\":\"done\",\"delegate\":{\"target_bot\":\"B3\",\"brief\":\"d2\",\"return_to_me\":false}}\n```"),
+            json!("Paso a B4.\n```duovra-bot\n{\"status\":\"done\",\"delegate\":{\"target_bot\":\"B4\",\"brief\":\"d3\",\"return_to_me\":false}}\n```"),
+            json!("Paso a B5.\n```duovra-bot\n{\"status\":\"done\",\"delegate\":{\"target_bot\":\"B5\",\"brief\":\"d4\",\"return_to_me\":false}}\n```"),
+            json!("Intento B6.\n```duovra-bot\n{\"status\":\"done\",\"delegate\":{\"target_bot\":\"B6\",\"brief\":\"d5 bloqueado\",\"return_to_me\":false}}\n```"),
+            json!(close("done")),
+        ),
+    );
+    let make = |name: &str| {
+        bot(&sim, |i| {
+            i.name = name.into();
+            i.models.truncate(1);
+            i.capabilities.can_delegate = true;
+            i.capabilities.delegation_mode = "auto".into();
+        })
+    };
+    let (b1, _b2, _b3, _b4, b5, b6) = (make("B1"), make("B2"), make("B3"), make("B4"), make("B5"), make("B6"));
+
+    supervisor::send(&sim.studio, &b1, "cadena larga", &[]).unwrap();
+    sim.until("B5 termina en profundidad 4", WAIT, |s| {
+        let tasks = s.studio.db.list_bot_tasks(&b5, 10).unwrap();
+        (tasks.iter().any(|t| t.state == "done") && !s.studio.bots.busy(&s.studio, &s.studio.db.get_bot(&b5).unwrap())).then_some(())
+    }).await;
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    assert!(sim.studio.db.list_bot_tasks(&b6, 10).unwrap().is_empty(), "depth 5 debe bloquearse por defecto");
+    assert_eq!(records(&log).len(), 5);
 }

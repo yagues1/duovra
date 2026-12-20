@@ -6,9 +6,12 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::{AppHandle, State};
 
-use super::{home, policy, rooms, scheduler, supervisor};
+use super::{home, policy, rooms, scheduler, settings, supervisor};
 use crate::agents::{redact_secrets, Studio};
-use crate::db::bots::{Bot, BotDelegation, BotFolder, BotInput, BotRoom, BotRoomMessage, BotRoutine, BotRoutineInput};
+use crate::db::bots::{
+    Bot, BotDelegation, BotFolder, BotInput, BotRoom, BotRoomConfigInput, BotRoomMessage,
+    BotRoutine, BotRoutineInput,
+};
 use crate::db::memory::{Memory, MemoryInput};
 use crate::grants::PathGrants;
 use crate::notify::BOTS_SETTING as BOTS_NOTIFY_SETTING;
@@ -117,13 +120,52 @@ pub fn bots_list(studio: S<'_>) -> Res<Value> {
     (|| {
         let bots = studio.db.list_bots()?.iter().map(|b| summary(&studio, b)).collect::<Result<Vec<_>>>()?;
         let rooms = studio.db.list_bot_rooms()?;
+        let global_settings = settings::load(&studio.db);
         Ok(json!({
             "bots": bots,
             "rooms": rooms,
             "maxConcurrent": supervisor::max_concurrent(&studio),
             "globalPaused": supervisor::global_paused(&studio),
-            "notificationsEnabled": studio.setting_bool(BOTS_NOTIFY_SETTING, true),
+            "notificationsEnabled": global_settings.notifications_enabled,
+            "globalSettings": global_settings,
         }))
+    })().map_err(e)
+}
+
+#[tauri::command]
+pub fn bots_settings_get(studio: S<'_>) -> Res<settings::BotGlobalSettings> {
+    Ok(settings::load(&studio.db))
+}
+
+#[tauri::command]
+pub fn bots_settings_set(studio: S<'_>, input: settings::BotGlobalSettings) -> Res<settings::BotGlobalSettings> {
+    (|| {
+        let saved = settings::save(&studio.db, input)?;
+        studio.bots.emit_global(&studio, json!({ "type": "settingsChanged", "settings": saved }));
+        studio.bots.emit_global(&studio, json!({ "type": "notificationsChanged", "enabled": saved.notifications_enabled }));
+        Ok(saved)
+    })().map_err(e)
+}
+
+#[tauri::command]
+pub async fn bots_storage_info(studio: S<'_>) -> Res<settings::BotsStorageInfo> {
+    let data = data_dir(&studio).map_err(e)?;
+    let bot_count = studio.db.list_bots().map_err(e)?.len();
+    tauri::async_runtime::spawn_blocking(move || settings::storage_info(&data, bot_count))
+        .await
+        .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+pub fn bots_open_storage_folder(app: AppHandle, studio: S<'_>) -> Res<()> {
+    use tauri_plugin_opener::OpenerExt;
+    (|| {
+        let root = home::root(&data_dir(&studio)?);
+        std::fs::create_dir_all(&root)?;
+        let clean = root.to_string_lossy();
+        let clean = clean.strip_prefix(r"\\?\").unwrap_or(&clean);
+        app.opener().open_path(clean, None::<&str>)?;
+        Ok(())
     })().map_err(e)
 }
 
@@ -587,6 +629,37 @@ pub fn bot_room_update(studio: S<'_>, room_id: String, name: String, member_ids:
 }
 
 #[tauri::command]
+pub fn bot_room_update_config(
+    studio: S<'_>,
+    folders: State<'_, BotFolders>,
+    room_id: String,
+    input: BotRoomConfigInput,
+) -> Res<BotRoom> {
+    (|| {
+        let _gate = studio.bots.gate.lock();
+        let known: Vec<String> = studio
+            .db
+            .get_bot_room(&room_id)?
+            .folders
+            .iter()
+            .map(|f| path_key(&f.path))
+            .collect();
+        let valid = rooms::validate_room_config(&studio, input, |p| {
+            folders.0.contains(p.as_ref()) || known.contains(&path_key(p))
+        })?;
+        let room = studio.db.update_bot_room_config(&room_id, &valid)?;
+        studio.bots.room_changed(&studio, &room.id);
+        Ok(room)
+    })()
+    .map_err(e)
+}
+
+#[tauri::command]
+pub async fn bot_room_workflow_stop(studio: S<'_>, room_id: String) -> Res<()> {
+    rooms::stop_workflow(&studio, &room_id).await.map_err(e)
+}
+
+#[tauri::command]
 pub fn bot_room_delete(studio: S<'_>, room_id: String) -> Res<()> {
     (|| {
         let _gate = studio.bots.gate.lock();
@@ -640,11 +713,15 @@ pub(super) fn room_thread(studio: &Studio, room_id: &str) -> Result<Value> {
             }
         }
     }
+    let workflow_run = db
+        .active_room_workflow_run(room_id)?
+        .or_else(|| db.latest_room_workflow_run(room_id).ok().flatten());
     Ok(json!({
         "room": room,
         "messages": messages,
         "delegations": delegations,
         "live": live_by_bot,
+        "workflowRun": workflow_run,
     }))
 }
 
@@ -656,12 +733,13 @@ pub fn bot_room_send(
     text: String,
     attachments: Vec<String>,
     recipient_bot_id: Option<String>,
+    run_workflow: Option<bool>,
 ) -> Res<BotRoomMessage> {
     (|| {
         if attachments.iter().any(|p| !grants.0.contains(p.as_ref())) {
             bail!("Vuelve a adjuntar los archivos.");
         }
-        rooms::send_message(&studio, &room_id, &text, &attachments, recipient_bot_id.as_deref())
+        rooms::send_message(&studio, &room_id, &text, &attachments, recipient_bot_id.as_deref(), run_workflow)
     })()
     .map_err(e)
 }

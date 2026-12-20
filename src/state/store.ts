@@ -65,12 +65,12 @@ export interface SendOptions {
   providerCommand?: boolean;
 }
 
-/** Nueve bloques temáticos cortos (1.0.21), en el orden del índice de Ajustes. */
+/** Bloques temáticos cortos de Ajustes, en el orden del índice. */
 export type SettingsSection =
-  | 'general' | 'providers' | 'models' | 'agents' | 'permissions'
+  | 'general' | 'providers' | 'models' | 'agents' | 'bots' | 'permissions'
   | 'preview' | 'usage' | 'shortcuts' | 'data';
 export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
-  'general', 'providers', 'models', 'agents', 'permissions', 'preview', 'usage', 'shortcuts', 'data',
+  'general', 'providers', 'models', 'agents', 'bots', 'permissions', 'preview', 'usage', 'shortcuts', 'data',
 ];
 /** Secciones anteriores (0.5.1 – 1.0.20): los enlaces antiguos llevan a su nuevo bloque. */
 const LEGACY_SECTION: Record<string, SettingsSection> = {

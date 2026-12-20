@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::supervisor;
+use super::{settings, supervisor};
 use crate::agents::Studio;
 use crate::db::bots::{BotFolder, BotRoutine, BotRoutineInput};
 use crate::util::{now_ms, path_key};
@@ -235,13 +235,14 @@ fn build_routine_prompt(routine: &BotRoutine, changed_files: &[String]) -> Strin
 
 /// Comprueba si el bot puede aceptar una ejecución programada según límite diario y cuota.
 fn can_run_within_budget(studio: &Studio, bot: &crate::db::bots::Bot) -> Result<Result<(), &'static str>> {
+    let limits = settings::effective_limits(&studio.db, &bot.limits);
     let today = studio.db.bot_turns_today(&bot.id)?;
-    if bot.limits.day_spent(today) {
+    if limits.day_spent(today) {
         return Ok(Err("skipped_day"));
     }
     if let Some(model) = bot.models.first() {
         if let Ok(Some(quota)) = supervisor::quota_of(studio, model) {
-            if bot.limits.quota_spent(&quota) {
+            if limits.quota_spent(&quota) {
                 return Ok(Err("skipped_quota"));
             }
         }
@@ -251,7 +252,7 @@ fn can_run_within_budget(studio: &Studio, bot: &crate::db::bots::Bot) -> Result<
 
 /// Ejecuta una pasada del evaluador ligero (0 tokens). Devuelve el número de rutinas encoladas.
 pub fn tick(studio: &Arc<Studio>, now: i64, local_offset_ms: i64) -> usize {
-    if studio.closing() || supervisor::global_paused(studio) {
+    if studio.closing() || supervisor::global_paused(studio) || settings::routines_paused(&studio.db) {
         return 0;
     }
     let Ok(routines) = studio.db.list_enabled_bot_routines() else { return 0 };
