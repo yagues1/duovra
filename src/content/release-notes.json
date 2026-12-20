@@ -2,6 +2,75 @@
   "$comment": "Fuente única de las notas de versión (es/en). Genera CHANGELOG.md con scripts/release/release-notes.mjs write.",
   "releases": [
     {
+      "version": "1.0.35",
+      "title": {
+        "es": "Flujos de sala y ajustes de Bots",
+        "en": "Room Workflows & Bot Settings"
+      },
+      "items": [
+        {
+          "title": {
+            "es": "Salas con flujo por pasos.",
+            "en": "Rooms with step-by-step workflows."
+          },
+          "body": {
+            "es": "Una sala puede funcionar ahora como un departamento: además del modo libre, encadena hasta 10 pasos y cada mensaje los ejecuta en orden, del primer bot al último. En cada paso decides qué ve el bot: solo tu encargo, el paso anterior, los pasos que elijas o todo lo acumulado. Así un bot puede dar su opinión sin leer antes la de los demás. Si un bot te pregunta algo o necesita permiso, el flujo queda en pausa y sigue donde estaba cuando respondes, sin perder los pasos completados. «Detener flujo» lo corta en cualquier momento.",
+            "en": "A room can now work like a department: alongside free mode, you can chain up to 10 steps and each message runs them in order, from the first bot to the last. For each step you decide what the bot sees: only your request, the previous step, the steps you choose or everything so far. That way a bot can give its opinion without reading the others’ first. If a bot asks you something or needs permission, the workflow pauses and picks up where it was when you reply, without losing completed steps. “Stop workflow” ends it at any time."
+          }
+        },
+        {
+          "title": {
+            "es": "Contexto, carpetas y relevos de la sala.",
+            "en": "Room context, folders and handoffs."
+          },
+          "body": {
+            "es": "Escribe el objetivo y las convenciones de la sala una sola vez y comparte con ella hasta 8 carpetas, de solo lectura o también de escritura. Llegan a todos los bots de la sala, y cada uno conserva sus permisos y la guarda de seguridad. Los relevos encadenados entre bots pasan a un máximo de 4, que puedes ajustar de 1 a 6; los ciclos siguen bloqueados.",
+            "en": "Write the room’s goal and conventions once and share up to 8 folders with it, read-only or with write access. They reach every bot in the room, and each one keeps its own permissions and the safety guard. Chained handoffs between bots now go up to 4, which you can set from 1 to 6; cycles are still blocked."
+          }
+        },
+        {
+          "title": {
+            "es": "Creador de bots completo.",
+            "en": "A complete bot creator."
+          },
+          "body": {
+            "es": "Elige al crear el bot su proveedor, el modelo concreto, el esfuerzo de razonamiento y su nivel de autonomía, con una línea que explica qué puede hacer en cada uno. El creador se abre con los valores predeterminados que hayas fijado en Ajustes. El nivel «Preguntar» se llama ahora «Solo consultar».",
+            "en": "When creating a bot, choose its provider, specific model, reasoning effort and autonomy level, with a line explaining what it can do at each one. The creator opens with the defaults you set in Settings. The “Ask” level is now called “Ask only”."
+          }
+        },
+        {
+          "title": {
+            "es": "Estadísticas de Bots.",
+            "en": "Bot statistics."
+          },
+          "body": {
+            "es": "Estadísticas incorpora el selector «Chat | Bots | Todo». «Bots» muestra turnos, tiempo de ejecución, archivos generados y actividad por bot, por modelo y por sala, flujo, delegación y rutina; el coste estimado aparece solo cuando hay datos de tokens. «Chat» sigue contando únicamente el Chat, y «Todo» suma ambos.",
+            "en": "Statistics adds a “Chat | Bots | All” selector. “Bots” shows turns, run time, generated files and activity by bot, by model and by room, workflow, delegation and routine; the estimated cost appears only when token data exists. “Chat” still counts Chat alone, and “All” adds both together."
+          }
+        },
+        {
+          "title": {
+            "es": "Nueva sección Ajustes → Bots.",
+            "en": "New Settings → Bots section."
+          },
+          "body": {
+            "es": "Reúne los valores predeterminados al crear bots, el corte de cuota, la pausa de todas las rutinas programadas, el máximo de relevos y los avisos por tipo: encargos completados, permisos y preguntas pendientes, y errores. También muestra cuánto ocupan en tu equipo los archivos de los bots y abre su carpeta.",
+            "en": "It brings together the defaults for new bots, the quota cutoff, a pause for all scheduled routines, the maximum number of handoffs and notifications by type: completed tasks, pending permissions and questions, and errors. It also shows how much space bot files take up on your computer and opens their folder."
+          }
+        },
+        {
+          "title": {
+            "es": "Mascotas más nítidas y conversación más limpia.",
+            "en": "Sharper mascots and a cleaner conversation."
+          },
+          "body": {
+            "es": "Las mascotas SVG se han redibujado, sin solapes ni texturas borrosas en ningún tamaño. El botón flotante «Último mensaje» ya solo aparece cuando te has alejado del final de la conversación.",
+            "en": "The SVG mascots have been redrawn, with no overlaps or blurry textures at any size. The floating “Latest message” button now appears only when you have scrolled away from the end of the conversation."
+          }
+        }
+      ]
+    },
+    {
       "version": "1.0.34",
       "title": {
         "es": "Bots, salas y rutinas",

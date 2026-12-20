@@ -2,6 +2,28 @@
 
 All notable changes to Duovra are documented here. Older entries keep their original language.
 
+## 1.0.35
+
+**Room Workflows & Bot Settings**
+
+### Español
+
+- **Salas con flujo por pasos.** Una sala puede funcionar ahora como un departamento: además del modo libre, encadena hasta 10 pasos y cada mensaje los ejecuta en orden, del primer bot al último. En cada paso decides qué ve el bot: solo tu encargo, el paso anterior, los pasos que elijas o todo lo acumulado. Así un bot puede dar su opinión sin leer antes la de los demás. Si un bot te pregunta algo o necesita permiso, el flujo queda en pausa y sigue donde estaba cuando respondes, sin perder los pasos completados. «Detener flujo» lo corta en cualquier momento.
+- **Contexto, carpetas y relevos de la sala.** Escribe el objetivo y las convenciones de la sala una sola vez y comparte con ella hasta 8 carpetas, de solo lectura o también de escritura. Llegan a todos los bots de la sala, y cada uno conserva sus permisos y la guarda de seguridad. Los relevos encadenados entre bots pasan a un máximo de 4, que puedes ajustar de 1 a 6; los ciclos siguen bloqueados.
+- **Creador de bots completo.** Elige al crear el bot su proveedor, el modelo concreto, el esfuerzo de razonamiento y su nivel de autonomía, con una línea que explica qué puede hacer en cada uno. El creador se abre con los valores predeterminados que hayas fijado en Ajustes. El nivel «Preguntar» se llama ahora «Solo consultar».
+- **Estadísticas de Bots.** Estadísticas incorpora el selector «Chat | Bots | Todo». «Bots» muestra turnos, tiempo de ejecución, archivos generados y actividad por bot, por modelo y por sala, flujo, delegación y rutina; el coste estimado aparece solo cuando hay datos de tokens. «Chat» sigue contando únicamente el Chat, y «Todo» suma ambos.
+- **Nueva sección Ajustes → Bots.** Reúne los valores predeterminados al crear bots, el corte de cuota, la pausa de todas las rutinas programadas, el máximo de relevos y los avisos por tipo: encargos completados, permisos y preguntas pendientes, y errores. También muestra cuánto ocupan en tu equipo los archivos de los bots y abre su carpeta.
+- **Mascotas más nítidas y conversación más limpia.** Las mascotas SVG se han redibujado, sin solapes ni texturas borrosas en ningún tamaño. El botón flotante «Último mensaje» ya solo aparece cuando te has alejado del final de la conversación.
+
+### English
+
+- **Rooms with step-by-step workflows.** A room can now work like a department: alongside free mode, you can chain up to 10 steps and each message runs them in order, from the first bot to the last. For each step you decide what the bot sees: only your request, the previous step, the steps you choose or everything so far. That way a bot can give its opinion without reading the others’ first. If a bot asks you something or needs permission, the workflow pauses and picks up where it was when you reply, without losing completed steps. “Stop workflow” ends it at any time.
+- **Room context, folders and handoffs.** Write the room’s goal and conventions once and share up to 8 folders with it, read-only or with write access. They reach every bot in the room, and each one keeps its own permissions and the safety guard. Chained handoffs between bots now go up to 4, which you can set from 1 to 6; cycles are still blocked.
+- **A complete bot creator.** When creating a bot, choose its provider, specific model, reasoning effort and autonomy level, with a line explaining what it can do at each one. The creator opens with the defaults you set in Settings. The “Ask” level is now called “Ask only”.
+- **Bot statistics.** Statistics adds a “Chat | Bots | All” selector. “Bots” shows turns, run time, generated files and activity by bot, by model and by room, workflow, delegation and routine; the estimated cost appears only when token data exists. “Chat” still counts Chat alone, and “All” adds both together.
+- **New Settings → Bots section.** It brings together the defaults for new bots, the quota cutoff, a pause for all scheduled routines, the maximum number of handoffs and notifications by type: completed tasks, pending permissions and questions, and errors. It also shows how much space bot files take up on your computer and opens their folder.
+- **Sharper mascots and a cleaner conversation.** The SVG mascots have been redrawn, with no overlaps or blurry textures at any size. The floating “Latest message” button now appears only when you have scrolled away from the end of the conversation.
+
 ## 1.0.34
 
 **Bots, Rooms & Routines**

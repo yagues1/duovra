@@ -3,7 +3,7 @@
 // - Acepta campos enriquecidos opcionales de versiones nuevas: `channel`, `platform` y `provider`.
 // - Nunca acepta identificadores personales, prompts, código, rutas, stack traces ni marcas de hora.
 export const SCHEMA = 2;
-export const VERSION = "1.0.34";
+export const VERSION = "1.0.35";
 export const MIN_VERSION = "1.0.12";
 export const LIVE_DAYS = 82;
 export const MAX_EVENTS = 100;
