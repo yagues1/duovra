@@ -1000,10 +1000,16 @@ async fn delegar_en_una_sala_devuelve_el_resultado_a_la_sala_sin_tocar_los_hilos
         (said.len() == n && free).then_some(said)
     });
     spoken(2).await;
-    let pending = db.list_room_delegations(&room.id).unwrap();
+    // La propuesta se guarda justo después del mensaje.
+    let pending = sim.until("propuesta de relevo", WAIT, |s| {
+        Some(s.studio.db.list_room_delegations(&room.id).unwrap()).filter(|list| !list.is_empty())
+    }).await;
     assert_eq!((pending.len(), pending[0].status.as_str(), records(&log).len()), (1, "pending_confirm", 2));
     supervisor::confirm_delegation(&sim.studio, &pending[0].id).unwrap();
     let said = spoken(3).await;
+    // El relevo se cierra después de guardar el mensaje: se espera a su evento, que es lo último.
+    sim.until("relevo terminado", WAIT, |_| events.seen.lock().iter()
+        .any(|(c, v)| *c == "bot-event" && v["type"] == "delegation_finished" && v["roomId"] == room.id.as_str()).then_some(())).await;
     // Margen para que un retorno o un ciclo indebidos lleguen a dejar rastro.
     tokio::time::sleep(Duration::from_millis(300)).await;
 
@@ -1034,7 +1040,8 @@ async fn delegar_en_una_sala_devuelve_el_resultado_a_la_sala_sin_tocar_los_hilos
     assert!(records(&log)[3]["text"].as_str().unwrap().contains("[Nilo]: Plan revisado: correcto."));
     assert!(db.list_room_delegations(&room.id).unwrap().len() == 1 && db.list_bot_tasks(&uma, 9).unwrap().is_empty());
     assert_chat_sees_nothing(&sim.studio, Some(&sim.project), &["plansala", "Plan revisado", "privadosecreto"]);
-    assert!(!events.seen.lock().iter().any(|(c, v)| *c != "bot-event" && v.to_string().contains("Plan ")));
+    // Los eventos son de todo el proceso: se buscan textos que solo escribe esta prueba.
+    assert!(!events.seen.lock().iter().any(|(c, v)| *c != "bot-event" && ["Plan listo, se lo", "Plan revisado: correcto"].iter().any(|text| v.to_string().contains(text))));
 }
 
 #[tokio::test]

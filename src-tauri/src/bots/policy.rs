@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use super::shell;
 use crate::agents::Permissions;
 use crate::db::bots::BotFolder;
-use crate::util::path_key;
+use crate::util::{path_key, windows_style_path};
 
 pub const ASK: &str = "ask";
 pub const WORKSPACE: &str = "workspace";
@@ -609,19 +609,23 @@ pub fn is_safe_workspace_claude_tool(
             .or_else(|| input["path"].as_str())
             .or_else(|| input["notebook_path"].as_str());
         let Some(raw) = raw else { return false };
+        // Las carpetas se comparan como texto: una ruta que sube con `..` siempre se consulta.
+        if raw.split(['/', '\\']).any(|part| part == "..") {
+            return false;
+        }
         let candidate = Path::new(raw);
-        let full = if candidate.is_absolute() {
+        let full = if candidate.is_absolute() || windows_style_path(raw) {
             candidate.to_path_buf()
         } else {
             Path::new(work_dir).join(candidate)
         };
-        let key = path_key(&norm_slash(&plain(full).to_string_lossy()));
-        let in_read = read_dirs.iter().any(|d| inside(&key, &path_key(&norm_slash(d))));
+        let key = path_key(&plain(full).to_string_lossy());
+        let in_read = read_dirs.iter().any(|d| inside(&key, &path_key(d)));
         if in_read {
             return false;
         }
-        let in_work = inside(&key, &path_key(&norm_slash(work_dir)));
-        let in_write = write_dirs.iter().any(|d| inside(&key, &path_key(&norm_slash(d))));
+        let in_work = inside(&key, &path_key(work_dir));
+        let in_write = write_dirs.iter().any(|d| inside(&key, &path_key(d)));
         return in_work || in_write;
     }
     if matches!(tool, "Bash" | "PowerShell") {
@@ -837,6 +841,18 @@ mod tests {
         assert!(is_safe_workspace_claude_tool("Edit", &json!({ "file_path": r"C:\Users\Demo\Proyectos\app\src\index.ts" }), work, &extra_w, &extra_r));
         assert!(!is_safe_workspace_claude_tool("Edit", &json!({ "file_path": r"C:\Users\Demo\Docs\notas.md" }), work, &extra_w, &extra_r));
         assert!(!is_safe_workspace_claude_tool("Write", &json!({ "file_path": r"C:\Users\Demo\Desktop\fuera.txt" }), work, &extra_w, &extra_r));
+    }
+
+    #[test]
+    fn una_ruta_con_puntos_no_sale_de_las_carpetas_sin_preguntar() {
+        let edit = |path: &str, work: &str, write: &[String]| is_safe_workspace_claude_tool("Edit", &json!({ "file_path": path }), work, write, &[]);
+        for out in [r"..\fuera.md", "../fuera.md", "entregas/../../fuera.md", r"C:\bots\b1\work\..\..\fuera.md", r"C:\app\..\fuera.md"] {
+            assert!(!edit(out, r"C:\bots\b1\work", &[r"C:\app".into()]), "debe preguntar: {out}");
+        }
+        assert!(!edit("/srv/bots/b1/work/../../fuera.md", "/srv/bots/b1/work", &[]));
+        assert!(edit("/srv/bots/b1/work/a..b.md", "/srv/bots/b1/work", &[]), "dos puntos dentro de un nombre no suben de carpeta");
+        // Fuera de Windows, `App` y `app` pueden ser carpetas distintas.
+        assert_eq!(edit("/srv/App/a.md", "/srv/bots/b1/work", &["/srv/app".into()]), cfg!(windows));
     }
 
     #[test]
