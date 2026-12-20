@@ -135,7 +135,7 @@ function reduce(s: Reducible, ev: BotEvent): Partial<BotsState> {
     return { globalSettings: ev.settings, notificationsEnabled: ev.settings.notificationsEnabled };
   }
   if (ev.type === 'started') {
-    const live: BotLive = { runId: ev.runId, messageId: ev.assistantMessage.id, roomId: ev.roomId ?? null, items: [], approvals: {} };
+    const live: BotLive = { runId: ev.runId, messageId: ev.assistantMessage.id, taskId: ev.taskId, roomId: ev.roomId ?? null, items: [], approvals: {} };
     const { [ev.botId]: _, ...sending } = s.sending;
     const roomSending = ev.roomId ? (() => { const { [ev.roomId]: __, ...rest } = s.roomSending; return rest; })() : s.roomSending;
     const thread = !ev.roomId && s.thread && s.selected === ev.botId
@@ -294,12 +294,16 @@ export const useBots = create<BotsState>((set, get) => ({
     const roomId = get().selectedRoom;
     if (!roomId) return;
     const read = ++roomThreadRead;
+    // Turnos que ya se seguían al pedir la sala: si la respuesta no los trae, han acabado.
+    const followed = new Set(Object.values(get().live).filter((l) => l.roomId === roomId).map((l) => l.runId));
     try {
       const fresh = await botsApi.roomThread(roomId);
       if (read !== roomThreadRead) return;
       set((s) => {
-        const live = { ...s.live };
-        for (const [botId, l] of Object.entries(fresh.live ?? {})) {
+        const current = fresh.live ?? {};
+        const live = Object.fromEntries(Object.entries(s.live)
+          .filter(([botId, l]) => !followed.has(l.runId) || current[botId]?.runId === l.runId));
+        for (const [botId, l] of Object.entries(current)) {
           if (live[botId]?.runId !== l.runId) {
             live[botId] = { ...l, roomId, items: l.items.map(sanitizeTimelineItem) };
           }

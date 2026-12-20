@@ -33,7 +33,7 @@ import { botsNeedingYou, subscribeBotEvents, useBots } from '../../state/bots';
 import { useStore } from '../../state/store';
 import { api } from '../ipc';
 import type { ApprovalInfo } from '../types';
-import { DEFAULT_CAPABILITIES, botsApi, type Bot, type BotDelegation, type BotLive, type BotRoom, type BotRoomThread as BotRoomThreadData, type BotRoutine, type BotRoutineProposal, type BotRun, type BotSummary, type BotTask, type BotThread } from './api';
+import { DEFAULT_CAPABILITIES, botsApi, type Bot, type BotDelegation, type BotLive, type BotRoom, type BotRoomMessage, type BotRoomThread as BotRoomThreadData, type BotRoomWorkflowRun, type BotRoutine, type BotRoutineProposal, type BotRun, type BotSummary, type BotTask, type BotThread } from './api';
 import { BUDDY_COLORS, BUDDY_DETAILS, BUDDY_FEET, BUDDY_SHAPES, BUDDY_TONES, buddyScarfPalette, buddyShape, randomAvatar, type Avatar } from './buddy';
 import {
   botLine,
@@ -59,6 +59,7 @@ import {
   teamSubtitle,
   threadEntries,
   withoutReply,
+  workflowBar,
 } from './present';
 
 const LIMITS = { maxTurnsPerTask: 0, maxTurnsPerDay: 0, maxTaskMinutes: 0, quotaStopPercent: 85 };
@@ -1174,9 +1175,8 @@ describe('mejoras visuales y de UX en Bots (pasos humanos, subtítulo y creador 
       />,
     );
     expect(roomHtml).toContain('Detener flujo');
-    expect(roomHtml).toContain('Flujo en pausa · esperando tu respuesta');
-    expect(roomHtml).toContain('Solo encargo original');
-    expect(roomHtml).toContain('Paso anterior');
+    expect(roomHtml).toContain('Paso 2/2 · Nilo');
+    expect(roomHtml).toContain('Espera tu respuesta');
     expect(roomHtml).toContain('Responde para continuar el flujo…');
 
     const inspectorHtml = renderToStaticMarkup(
@@ -1194,7 +1194,7 @@ describe('mejoras visuales y de UX en Bots (pasos humanos, subtítulo y creador 
     expect(inspectorHtml).toContain('Evaluar arquitectura con rigor.');
     expect(inspectorHtml).toContain('Carpetas compartidas');
     expect(inspectorHtml).toContain('C:/proyecto/docs');
-    expect(inspectorHtml).toContain('Flujo por pasos');
+    expect(inspectorHtml).toContain('Flujo de 2 pasos');
   });
 
   it('1.0.35: <Buddy> genera IDs únicos en <defs> por instancia y no usa filtros feGaussianBlur', () => {
@@ -1259,5 +1259,177 @@ describe('mejoras visuales y de UX en Bots (pasos humanos, subtítulo y creador 
     expect(combined.models).toHaveLength(2);
     // Chat sigue intacto.
     expect(chat.kpis.turns).toBe(4);
+  });
+});
+
+describe('salas en vivo: pasos, barra del flujo y errores', () => {
+  const lia = makeBot({ id: 'lia', conversationId: 'conv-lia', name: 'Lía' });
+  const nilo = makeBot({ id: 'nilo', conversationId: 'conv-nilo', name: 'Nilo' });
+  const steps = [
+    { id: 's1', botId: 'lia', visibility: 'original_only' as const, selectedStepIds: [] },
+    { id: 's2', botId: 'nilo', visibility: 'previous_step' as const, selectedStepIds: [] },
+  ];
+  const room: BotRoom = { id: 'room-1', name: 'Equipo', mode: 'workflow', workflow: steps, memberIds: ['lia', 'nilo'], createdAt: 1, updatedAt: 1, lastMessage: null };
+  const makeRun = (patch: Partial<BotRoomWorkflowRun> = {}): BotRoomWorkflowRun => ({
+    id: 'wf', roomId: room.id, prompt: 'Compara', attachments: [], steps, currentStepIndex: 1,
+    stepOutputs: [{ stepId: 's1', stepIndex: 0, botId: 'lia', botName: 'Lía', content: 'Listo', artifacts: [], completedAt: 10 }],
+    state: 'running', pauseReason: null, activeTaskId: 't-nilo', createdAt: 1, finishedAt: null, ...patch,
+  });
+  const read = { id: 'r1', kind: 'tool' as const, tool: 'Read', status: 'completed' as const, input: { file_path: 'C:/p/notas.md' } };
+  const live = (patch: Partial<BotLive> = {}): BotLive => ({ runId: 'run-1', messageId: 'a2', taskId: 't-nilo', roomId: room.id, items: [], approvals: {}, ...patch });
+  const message = (patch: Partial<BotRoomMessage>): BotRoomMessage => ({ id: 'm', roomId: room.id, senderKind: 'bot', botId: 'lia', taskId: 't-lia', content: 'Primera opinión', mentions: [], artifacts: [], createdAt: 5, ...patch });
+  const delegation = (patch: Partial<BotDelegation> = {}): BotDelegation => ({
+    id: 'd1', fromBotId: 'lia', toBotId: 'nilo', parentTaskId: 't-lia', childTaskId: 't2', roomId: room.id, depth: 1, brief: 'Revisa las licencias', attachments: [], copiedFiles: [],
+    returnToMe: true, sourceMessageId: null, originChain: ['lia', 'nilo'], status: 'done', resultSummary: 'Todas son MIT', resultArtifacts: [], createdAt: 1, finishedAt: 2, ...patch,
+  });
+  const html = (patch: Partial<BotRoomThreadData> = {}, liveMap: Record<string, BotLive> = {}, summaries: BotSummary[] = []) => {
+    const initial = useBots.getInitialState();
+    initial.bots = summaries;
+    const out = renderToStaticMarkup(
+      <BotRoomThread
+        room={room}
+        roomThread={{ room, messages: [], delegations: [], live: {}, ...patch }}
+        allBots={[lia, nilo]}
+        liveMap={liveMap}
+        inspector={false}
+        onInspector={() => undefined}
+        onJumpToBot={() => undefined}
+        onOpenArtifact={() => undefined}
+        onBack={() => undefined}
+      />,
+    );
+    initial.bots = [];
+    return out;
+  };
+
+  it('un subagente se cuenta como tal, no como una herramienta auxiliar', () => {
+    const task = { id: 'a', kind: 'tool' as const, tool: 'Task', status: 'completed' as const, input: { description: 'Compara licencias', prompt: 'largo' } };
+    expect(humanizeSteps([task]).map((s) => [s.kind, s.label])).toEqual([['agent', 'Pidió a un subagente: Compara licencias']]);
+    expect(humanizeSteps([task, { ...task, id: 'b', tool: 'Agent' }])[0].label).toBe('Trabajó con 2 subagentes');
+    expect(humanizeSteps([{ id: 'c', kind: 'tool', tool: 'collabAgentToolCall', status: 'completed' }])[0].label).toBe('Trabajó con un subagente');
+    expect(liveLine([{ ...task, status: 'running' }])).toBe('Trabajando con un subagente…');
+  });
+
+  it('mientras un bot trabaja, la sala enseña sus pasos desplegados y lo que hace ahora', () => {
+    const out = html({}, { nilo: live({ items: [read, { id: 'w', kind: 'web_search', status: 'running', query: 'licencias' }] }) });
+    expect(out).toMatch(/<details class="work-steps"[^>]* open=""/);
+    expect(out).toContain('Leyó notas.md');
+    expect(out).toContain('Consultando la web…');
+    // Lo que aún está en marcha se dice en presente, no como un paso ya hecho.
+    expect(out).not.toContain('Buscó información en internet');
+    expect(out).toContain('Ir a la conversación de Nilo');
+  });
+
+  it('los pasos siguen a la vista mientras escribe la respuesta, incluidos los de turnos anteriores de la misma tarea', () => {
+    const turns = [{ taskId: 't-nilo', botId: 'nilo', messageId: 'a1', items: [{ ...read, id: 'r0', input: { file_path: 'C:/p/antes.md' } }] }, { taskId: 't-nilo', botId: 'nilo', messageId: 'a2', items: [] }];
+    const out = html({ turns }, { nilo: live({ items: [read, { id: 't', kind: 'text', status: 'running', text: 'Creo que conviene' }] }) });
+    expect(out).toContain('Creo que conviene');
+    expect(out).toContain('Leyó antes.md y notas.md');
+  });
+
+  it('un mensaje terminado conserva su trabajo plegado para inspeccionarlo', () => {
+    const out = html({ messages: [message({})], turns: [{ taskId: 't-lia', botId: 'lia', messageId: 'a1', items: [read, { id: 'c', kind: 'command', status: 'completed', command: 'npm test', exitCode: 0 }] }] });
+    expect(out).toContain('2 pasos');
+    expect(out).toContain('Ejecutó pruebas');
+    expect(out).toContain('Ver detalle técnico');
+    expect(out).not.toMatch(/<details class="work-steps"[^>]* open/);
+  });
+
+  it('una consulta a otro bot es un paso más, con su resultado; solo la que espera confirmación lleva tarjeta', () => {
+    const out = html({ messages: [message({})], delegations: [delegation()] });
+    expect(out).toContain('1 paso');
+    expect(out).toContain('Consultó a Nilo');
+    expect(out).toContain('Todas son MIT');
+    expect(out).not.toContain('del-card');
+
+    const pending = html({ messages: [message({})], delegations: [delegation({ status: 'pending_confirm', resultSummary: null })] });
+    expect(pending).toContain('Lía propone pasárselo a Nilo');
+    expect(pending).not.toContain('Consultó a Nilo');
+
+    const running = html({ delegations: [delegation({ status: 'running', resultSummary: null })] }, { lia: live({ taskId: 't-lia', items: [read] }) });
+    expect(running).toContain('Consultando a Nilo');
+    expect(running).toContain('Revisa las licencias');
+
+    // Al abrir la sala con el turno empezado, la tarea se sabe por la lista de turnos.
+    const opened = html(
+      { delegations: [delegation({ status: 'running', resultSummary: null })], turns: [{ taskId: 't-lia', botId: 'lia', messageId: 'a2', items: [] }] },
+      { lia: live({ taskId: undefined, items: [read] }) },
+    );
+    expect(opened).toContain('Consultando a Nilo');
+    expect(opened).not.toContain('del-card');
+  });
+
+  it('el flujo ocupa una sola línea: paso, bot, estado en vivo y un único botón para detenerlo', () => {
+    const out = html({ workflowRun: makeRun() }, { nilo: live({ items: [{ ...read, status: 'running' }] }) });
+    expect(out).toContain('Paso 2/2 · Nilo');
+    expect(out).toContain('Leyendo notas.md');
+    expect(out.match(/Detener flujo/g)).toHaveLength(1);
+    expect(out).not.toContain('room-wf-banner');
+    expect(out).not.toContain('Solo encargo original');
+  });
+
+  it('la barra dice por qué espera el flujo', () => {
+    const bar = (patch: Partial<BotRoomWorkflowRun>, ctx: Partial<Parameters<typeof workflowBar>[1]> = {}) => workflowBar(makeRun(patch), { messages: [], ...ctx });
+    expect(bar({})).toMatchObject({ step: 2, total: 2, done: 1, botId: 'nilo', tone: 'running', status: 'Pensando…', stoppable: true });
+    expect(bar({ state: 'paused', pauseReason: 'question' })).toMatchObject({ tone: 'waiting', status: 'Espera tu respuesta' });
+    expect(bar({ state: 'paused', pauseReason: 'permission' })).toMatchObject({ tone: 'waiting', status: 'Pide permiso' });
+    expect(bar({ state: 'paused', pauseReason: 'paused' })).toMatchObject({ tone: 'waiting', status: 'Autonomía en pausa' });
+    const summary = (task: Partial<BotTask>) => makeSummary({ bot: nilo, task: makeTask({ botId: 'nilo', source: 'room:room-1:workflow:wf:step:1', ...task }) });
+    expect(bar({}, { summary: summary({ state: 'queued' }) })).toMatchObject({ tone: 'waiting', status: 'En cola' });
+    expect(bar({}, { summary: summary({ state: 'waiting', waitReason: 'limit' }) })).toMatchObject({ tone: 'waiting', status: 'Ha llegado al límite de la tarea' });
+    // El bot está con otra cosa: el paso aún no ha empezado.
+    expect(bar({}, { summary: summary({ source: 'user' }) })).toMatchObject({ tone: 'waiting', status: 'En cola' });
+    expect(bar({ state: 'done' })).toBeNull();
+    expect(bar({ state: 'stopped' })).toBeNull();
+  });
+
+  it('un flujo que falla lo dice en la barra, sin botón de detener, hasta que el usuario sigue adelante', () => {
+    const failed = makeRun({ state: 'failed', pauseReason: 'error', error: 'No se pudo continuar el flujo. El bot ya no existe.', finishedAt: 100 });
+    const out = html({ workflowRun: failed });
+    expect(out).toContain('No se pudo continuar el flujo. El bot ya no existe.');
+    expect(out).not.toContain('Detener flujo');
+    expect(workflowBar(failed, { messages: [message({ senderKind: 'user', createdAt: 50 })] })).toMatchObject({ tone: 'error', stoppable: false });
+    expect(workflowBar(failed, { messages: [message({ senderKind: 'user', createdAt: 150 })] })).toBeNull();
+    setLocale('en');
+    expect(workflowBar(failed, { messages: [] })?.status).toBe('The workflow could not continue. The bot no longer exists.');
+  });
+
+  it('una tarea de la sala que se para enseña su motivo y cómo seguir, sin quedarse en «Pensando…»', () => {
+    const stopped = makeTask({ botId: 'nilo', source: 'room:room-1', state: 'review', error: 'Duovra no pudo cerrar este turno. Disco lleno.' });
+    const out = html({}, {}, [makeSummary({ bot: lia }), makeSummary({ bot: nilo, task: stopped })]);
+    expect(out).toContain('Duovra no pudo cerrar este turno. Disco lleno.');
+    expect(out).toContain('Reintentar');
+    expect(out).toContain('Cerrar tarea');
+    expect(out).not.toContain('Pensando…');
+    // Lo que se paró en otra parte no se resuelve aquí.
+    const elsewhere = html({}, {}, [makeSummary({ bot: nilo, task: { ...stopped, source: 'user' } })]);
+    expect(elsewhere).not.toContain('Reintentar');
+  });
+
+  it('la ficha tiene una fila de pestañas con texto: Equipo, Flujo y Archivos', () => {
+    const out = renderToStaticMarkup(
+      <BotRoomInspector room={room} roomThread={null} allBots={[lia, nilo]} onJumpToBot={() => undefined} onOpenArtifact={() => undefined} onDeleted={() => undefined} onClose={() => undefined} />,
+    );
+    const tabs = [...out.matchAll(/role="tab"[^>]*>(.*?)<\/button>/g)].map((m) => m[1].replace(/<[^>]+>/g, ''));
+    expect(tabs).toEqual(['Equipo', 'Flujo', 'Archivos']);
+    expect(out).not.toContain('Actividad');
+  });
+
+  it('recargar la sala retira un turno que ya no existe, pero no uno que acaba de empezar', async () => {
+    const spy = vi.spyOn(botsApi, 'roomThread');
+    const fresh: BotRoomThreadData = { room, messages: [], delegations: [], live: {} };
+    useBots.setState({ selectedRoom: room.id, live: { nilo: live(), otro: live({ runId: 'run-9', roomId: 'room-2' }) } });
+    spy.mockResolvedValueOnce(fresh);
+    await useBots.getState().loadRoomThread();
+    expect(Object.keys(useBots.getState().live)).toEqual(['otro']);
+
+    // El turno empieza mientras se lee la sala: la instantánea va por detrás.
+    spy.mockImplementationOnce(async () => {
+      useBots.setState({ live: { nilo: live({ runId: 'run-2' }) } });
+      return fresh;
+    });
+    await useBots.getState().loadRoomThread();
+    expect(useBots.getState().live.nilo?.runId).toBe('run-2');
+    spy.mockRestore();
   });
 });

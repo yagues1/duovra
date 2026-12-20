@@ -690,6 +690,26 @@ pub fn bot_room_thread(studio: S<'_>, room_id: String) -> Res<Value> {
     room_thread(&studio, &room_id).map_err(e)
 }
 
+/// Turnos de la sala cuyo trabajo se puede inspeccionar, y texto que se conserva de cada salida.
+const ROOM_TURNS: i64 = 40;
+const ROOM_OUTPUT_CHARS: usize = 4_000;
+
+/// Lo que hizo el bot en un turno, para verlo en la sala: sin el texto, que ya es el mensaje, y con las
+/// salidas recortadas para no cargar el hilo.
+fn room_work(items: &Value) -> Vec<Value> {
+    fn clip(value: &Value) -> Value {
+        match value {
+            Value::String(s) if s.len() > ROOM_OUTPUT_CHARS => json!(s.chars().take(ROOM_OUTPUT_CHARS).collect::<String>() + "\n…"),
+            Value::Array(list) => list.iter().map(clip).collect(),
+            Value::Object(map) => Value::Object(map.iter().map(|(k, v)| (k.clone(), clip(v))).collect()),
+            other => other.clone(),
+        }
+    }
+    items.as_array().into_iter().flatten()
+        .filter(|i| !matches!(i["kind"].as_str(), Some("text" | "reasoning" | "diff")))
+        .map(clip).collect()
+}
+
 pub(super) fn room_thread(studio: &Studio, room_id: &str) -> Result<Value> {
     let db = &studio.db;
     let room = db.get_bot_room(room_id)?;
@@ -716,12 +736,16 @@ pub(super) fn room_thread(studio: &Studio, room_id: &str) -> Result<Value> {
     let workflow_run = db
         .active_room_workflow_run(room_id)?
         .or_else(|| db.latest_room_workflow_run(room_id).ok().flatten());
+    let turns: Vec<Value> = db.room_turns(room_id, ROOM_TURNS)?.iter()
+        .map(|(task, bot, message, items)| json!({ "taskId": task, "botId": bot, "messageId": message, "items": room_work(items) }))
+        .collect();
     Ok(json!({
         "room": room,
         "messages": messages,
         "delegations": delegations,
         "live": live_by_bot,
         "workflowRun": workflow_run,
+        "turns": turns,
     }))
 }
 

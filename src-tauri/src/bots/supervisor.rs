@@ -26,6 +26,7 @@ const RETRY_DELAY: Duration = Duration::from_secs(30);
 #[cfg(test)]
 const RETRY_DELAY: Duration = Duration::from_millis(200);
 
+const UNSETTLED: &str = "Duovra no pudo cerrar este turno.";
 const LOOPING: &str = "El bot ha repetido tres veces lo mismo sin avanzar y Duovra lo ha detenido.";
 
 pub fn max_concurrent(studio: &Studio) -> i64 {
@@ -230,8 +231,10 @@ fn turn(studio: &Arc<Studio>, bot_id: &str, task_id: &str, reason: &str) -> Resu
             Ok(None) => return Ok(()),
             Ok(Some(verdict)) => verdict,
             Err(err) => {
-                let message = crate::agents::redact_secrets(&format!("{err:#}"));
-                return set(studio, &task, TaskChange { state: "review", error: Some(&message), ..Default::default() });
+                let message = reason_of(&err);
+                set(studio, &task, TaskChange { state: "review", error: Some(&message), ..Default::default() })?;
+                settle_failed(studio, task_id, &bot, &message);
+                return Ok(());
             }
         };
         let wait = |why: &'static str, resume_at: Option<i64>| set(studio, &task, TaskChange { state: "waiting", wait_reason: Some(why), resume_at, ..Default::default() });
@@ -263,10 +266,76 @@ pub(super) fn settle(studio: &Arc<Studio>, end: Finished) {
     }
     let _gate = studio.bots.gate.lock();
     if let Err(err) = settle_turn(studio, &end) {
-        eprintln!("No se pudo cerrar el turno del bot: {}", crate::agents::redact_secrets(&format!("{err:#}")));
+        settle_broken(studio, &end, &reason_of(&err));
     }
     dispatch(studio);
     studio.bots.changed(studio, &end.bot_id);
+}
+
+/// Motivo de un error para enseñarlo, sin credenciales.
+pub(super) fn reason_of(err: &anyhow::Error) -> String {
+    crate::agents::redact_secrets(&format!("{err:#}"))
+}
+
+/// Duovra no pudo cerrar el turno. La tarea queda en revisión con el motivo y el flujo, si lo hay, fallido:
+/// nada se queda «Pensando…» por un error que solo vería quien mire la consola.
+fn settle_broken(studio: &Arc<Studio>, end: &Finished, reason: &str) {
+    eprintln!("No se pudo cerrar el turno del bot: {reason}");
+    let error = format!("{UNSETTLED} {reason}");
+    let (Ok(Some(task)), Ok(bot)) = (studio.db.bot_task_of_message(&end.message.id), studio.db.get_bot(&end.bot_id)) else { return };
+    let _ = set(studio, &task, TaskChange { state: "review", error: Some(&error), ..Default::default() });
+    settle_failed(studio, &task.id, &bot, &error);
+    // Si el error llegó con la tarea ya cerrada, lo que falla es avanzar.
+    rooms::fail_workflow_of_locked(studio, &task, &error);
+}
+
+/// Guarda lo que el bot aprendió en el turno. Es un extra del cierre: cada parte va por su cuenta y un
+/// error no impide terminar la tarea, publicar la respuesta ni seguir el flujo.
+fn learn(studio: &Studio, bot: &Bot, message_id: &str, reply: Option<&protocol::Reply>, files: (Option<String>, Option<(Option<String>, String)>)) {
+    let (file_soul, file_memory) = files;
+    for (what, saved) in [
+        ("los recuerdos", learn_memories(studio, bot, message_id, reply, file_memory)),
+        ("el SOUL", learn_soul(studio, bot, message_id, reply, file_soul)),
+    ] {
+        if let Err(err) = saved {
+            eprintln!("No se pudieron guardar {what} del bot: {}", reason_of(&err));
+        }
+    }
+}
+
+fn learn_memories(studio: &Studio, bot: &Bot, message_id: &str, reply: Option<&protocol::Reply>, file: Option<(Option<String>, String)>) -> Result<()> {
+    let mut proposed = reply.map_or_else(Vec::new, protocol::Reply::all_remember);
+    if let Some((before, after)) = file {
+        proposed.extend(protocol::parse_memory_markdown(before.as_deref(), &after));
+    }
+    let forget: &[String] = reply.map_or(&[], |r| r.forget.as_slice());
+    if proposed.is_empty() && forget.is_empty() {
+        return Ok(());
+    }
+    let conversation = studio.db.ensure_bot_conversation(bot)?;
+    studio.bots.register(&conversation);
+    let current = studio.db.list_memories(&conversation, true)?;
+    let (add, archive) = (protocol::accept(&proposed, &current), protocol::retract(forget, &current));
+    if !add.is_empty() || !archive.is_empty() {
+        studio.db.import_memories(&conversation, message_id, &add, &archive)?;
+    }
+    Ok(())
+}
+
+fn learn_soul(studio: &Studio, bot: &Bot, message_id: &str, reply: Option<&protocol::Reply>, file: Option<String>) -> Result<()> {
+    let from_file = || file.as_deref().and_then(protocol::parse_soul_markdown).and_then(|u| protocol::accept_soul(Some(&u)));
+    let Some((role, instructions)) = reply.and_then(|r| protocol::accept_soul(r.soul.as_ref())).or_else(from_file) else { return Ok(()) };
+    if studio.db.update_bot_soul(&bot.id, role.as_deref(), instructions.as_deref())? {
+        studio.db.record_bot_soul_update(
+            message_id,
+            &bot.id,
+            &bot.role,
+            &bot.instructions,
+            role.as_deref().unwrap_or(&bot.role),
+            instructions.as_deref().unwrap_or(&bot.instructions),
+        )?;
+    }
+    Ok(())
 }
 
 fn settle_turn(studio: &Arc<Studio>, end: &Finished) -> Result<()> {
@@ -287,47 +356,8 @@ fn settle_turn(studio: &Arc<Studio>, end: &Finished) -> Result<()> {
 
     if end.status == "done" && bot.capabilities.auto_memory {
         // Doble vía de persistencia: bloque estructurado `duovra-bot` + escritura directa en `SOUL.md` / `MEMORY.md`.
-        let (file_soul_raw, file_memory_raw) = project
-            .as_ref()
-            .map(|p| home::read_meta_changes(p.path.as_ref(), &live.meta_before))
-            .unwrap_or((None, None));
-
-        let mut proposed_memories = reply.as_ref().map_or_else(Vec::new, protocol::Reply::all_remember);
-        if let Some((prev_mem, next_mem)) = file_memory_raw {
-            proposed_memories.extend(protocol::parse_memory_markdown(prev_mem.as_deref(), &next_mem));
-        }
-        let forget_list: &[String] = reply.as_ref().map_or(&[], |r| r.forget.as_slice());
-        if !proposed_memories.is_empty() || !forget_list.is_empty() {
-            let mem_conv = studio.db.ensure_bot_conversation(&bot)?;
-            studio.bots.register(&mem_conv);
-            let current = studio.db.list_memories(&mem_conv, true)?;
-            let (add, archive) = (protocol::accept(&proposed_memories, &current), protocol::retract(forget_list, &current));
-            if !add.is_empty() || !archive.is_empty() {
-                studio.db.import_memories(&mem_conv, &message.id, &add, &archive)?;
-            }
-        }
-
-        let protocol_soul = reply.as_ref().and_then(|r| protocol::accept_soul(r.soul.as_ref()));
-        let file_soul = file_soul_raw
-            .as_deref()
-            .and_then(protocol::parse_soul_markdown)
-            .and_then(|u| protocol::accept_soul(Some(&u)));
-        if let Some((role, instructions)) = protocol_soul.or(file_soul) {
-            let prev_role = bot.role.clone();
-            let prev_instructions = bot.instructions.clone();
-            if studio.db.update_bot_soul(&bot.id, role.as_deref(), instructions.as_deref())? {
-                let next_role = role.as_deref().unwrap_or(&prev_role);
-                let next_instructions = instructions.as_deref().unwrap_or(&prev_instructions);
-                let _ = studio.db.record_bot_soul_update(
-                    &message.id,
-                    &bot.id,
-                    &prev_role,
-                    &prev_instructions,
-                    next_role,
-                    next_instructions,
-                );
-            }
-        }
+        let files = project.as_ref().map(|p| home::read_meta_changes(p.path.as_ref(), &live.meta_before)).unwrap_or((None, None));
+        learn(studio, &bot, &message.id, reply.as_ref(), files);
     }
 
     if let Some(reply) = &reply {
@@ -358,8 +388,7 @@ fn settle_turn(studio: &Arc<Studio>, end: &Finished) -> Result<()> {
     }
     if outcome == "cancelled" || outcome == "interrupted" {
         set(studio, &task, TaskChange { state: "cancelled", ..Default::default() })?;
-        let wf_handled = rooms::on_workflow_step_settled_locked(studio, &task, &bot, "cancelled", "", None, &[], None).unwrap_or(false);
-        if !wf_handled {
+        if !rooms::on_workflow_step_settled_locked(studio, &task, &bot, "cancelled", "", None, &[], None) {
             if let Some(rid) = room_id.as_deref() {
                 studio.bots.room_changed(studio, rid);
                 let _ = rooms::advance_room_queue_locked(studio, rid);
@@ -498,8 +527,7 @@ fn settle_turn(studio: &Arc<Studio>, end: &Finished) -> Result<()> {
             summary_ref,
             &room_arts_for_wf,
             room_msg_id.as_deref(),
-        )
-        .unwrap_or(false);
+        );
 
         if !wf_handled {
             if let Some(rid) = room_id.as_deref() {
@@ -531,8 +559,7 @@ fn settle_failed(studio: &Arc<Studio>, task_id: &str, bot: &Bot, error: &str) {
         return;
     }
     let _ = settle_delegation_if_child(studio, &task, bot, "failed", Some(error), &[]);
-    let wf_handled = rooms::on_workflow_step_settled_locked(studio, &task, bot, "failed", error, Some(error), &[], None).unwrap_or(false);
-    if !wf_handled {
+    if !rooms::on_workflow_step_settled_locked(studio, &task, bot, "failed", error, Some(error), &[], None) {
         if let Some(rid) = rooms::room_id_of_source(&task.source) {
             studio.bots.room_changed(studio, &rid);
             let _ = rooms::advance_room_queue_locked(studio, &rid);
@@ -1006,6 +1033,7 @@ pub fn proceed(studio: &Arc<Studio>, bot_id: &str) -> Result<()> {
     };
     studio.db.grant_bot_task(&task.id)?;
     set(studio, &task, TaskChange { state: "running", ..Default::default() })?;
+    rooms::reopen_workflow_locked(studio, &task)?;
     turn(studio, bot_id, &task.id, reason)?;
     studio.bots.changed(studio, bot_id);
     Ok(())
@@ -1025,6 +1053,7 @@ pub fn switch(studio: &Arc<Studio>, bot_id: &str) -> Result<()> {
     let reason = if studio.db.list_bot_runs(&task.id)?.is_empty() { "start" } else { "fallback" };
     studio.db.set_bot_task_model(&task.id, task.model_position + 1)?;
     set(studio, &task, TaskChange { state: "running", ..Default::default() })?;
+    rooms::reopen_workflow_locked(studio, &task)?;
     turn(studio, bot_id, &task.id, reason)?;
     studio.bots.changed(studio, bot_id);
     Ok(())
@@ -1081,8 +1110,7 @@ fn stop_locked(studio: &Arc<Studio>, bot: &Bot, keep_retry: bool) -> Result<Opti
     if let Some(task) = task {
         set(studio, &task, TaskChange { state: "cancelled", ..Default::default() })?;
         settle_delegation_if_child(studio, &task, bot, "cancelled", None, &[])?;
-        let wf_handled = rooms::on_workflow_step_settled_locked(studio, &task, bot, "cancelled", "", None, &[], None).unwrap_or(false);
-        if !wf_handled {
+        if !rooms::on_workflow_step_settled_locked(studio, &task, bot, "cancelled", "", None, &[], None) {
             if let Some(rid) = rooms::room_id_of_source(&task.source) {
                 studio.bots.room_changed(studio, &rid);
                 let _ = rooms::advance_room_queue_locked(studio, &rid);

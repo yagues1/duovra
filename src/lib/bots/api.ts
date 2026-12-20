@@ -231,6 +231,8 @@ export interface BotRoomWorkflowRun {
   stepOutputs: BotRoomStepOutput[];
   state: 'running' | 'paused' | 'done' | 'stopped' | 'failed';
   pauseReason: string | null;
+  /** Por qué falló, si `state` es `failed`. */
+  error?: string | null;
   activeTaskId: string | null;
   createdAt: number;
   finishedAt: number | null;
@@ -294,12 +296,20 @@ export interface BotRoom {
   updatedAt: number;
   lastMessage: BotRoomMessageSummary | null;
 }
+/** Lo que hizo un bot en un turno de la sala: operaciones y herramientas, sin el texto de la respuesta. */
+export interface BotRoomTurn {
+  taskId: string;
+  botId: string;
+  messageId: string;
+  items: TimelineItem[];
+}
 export interface BotRoomThread {
   room: BotRoom;
   messages: BotRoomMessage[];
   delegations: BotDelegation[];
   live: Record<string, BotLive>;
   workflowRun?: BotRoomWorkflowRun | null;
+  turns?: BotRoomTurn[];
 }
 export interface BotNativeNotice {
   kind: 'finished' | 'scheduled_finished' | 'permission' | 'question' | 'attention' | 'delegation_confirm' | 'delegation_finished' | 'room_reply' | 'workflow_finished' | 'workflow_failed';
@@ -325,7 +335,7 @@ export interface BotRun {
   finishedAt: number | null;
 }
 export interface BotSummary { bot: Bot; task: BotTask | null; last: BotTask | null; queued: number; activeTurn?: number; turnsToday: number; workDir: string }
-export interface BotLive { runId: string; messageId: string; roomId?: string | null; items: TimelineItem[]; approvals: Record<string, ApprovalInfo> }
+export interface BotLive { runId: string; messageId: string; taskId?: string; roomId?: string | null; items: TimelineItem[]; approvals: Record<string, ApprovalInfo> }
 export interface BotThread {
   summary: BotSummary;
   hasMore: boolean;

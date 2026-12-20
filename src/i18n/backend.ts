@@ -432,6 +432,9 @@ const BACKEND_PATTERNS: ReadonlyArray<readonly [RegExp, string | ((match: string
   [/^Revisa la carpeta ([\s\S]+?) en el perfil del bot([\s\S]*)$/, 'Check the folder $1 in the bot’s profile$2'],
   [/^«([\s\S]+)» es una carpeta\. Añádela en el perfil del bot, en Carpetas\.$/, '“$1” is a folder. Add it in the bot’s profile, under Folders.'],
   [/^«([\s\S]+)» supera 100 MB\. Añade su carpeta en el perfil del bot\.$/, '“$1” is larger than 100 MB. Add its folder in the bot’s profile.'],
+  // Bots · Un turno o un flujo que no se pudo cerrar: el motivo se traduce aparte.
+  [/^Duovra no pudo cerrar este turno\.(?: ([\s\S]+))?$/, (_match, reason) => ['Duovra could not finish this turn.', reason && trBackend(reason)].filter(Boolean).join(' ')],
+  [/^No se pudo continuar el flujo\.(?: ([\s\S]+))?$/, (_match, reason) => ['The workflow could not continue.', reason && trBackend(reason)].filter(Boolean).join(' ')],
   // Bots · Rutinas, salas, delegaciones y archivos. Un contexto de Rust llega como «mensaje: causa».
   [/^La carpeta compartida ([\s\S]+) apunta ahora a otro sitio\. Vuelve a añadirla en la configuración de la sala\.$/, 'The shared folder $1 now points somewhere else. Add it again in the room settings.'],
   [/^Revisa la carpeta compartida ([\s\S]+?) en la configuración de la sala([\s\S]*)$/, 'Check the shared folder $1 in the room settings$2'],

@@ -445,11 +445,13 @@ impl Db {
 
     /// Incorpora recuerdos aprobados de una propuesta (resumen o reorganización) en una sola
     /// transacción. `archive` son recuerdos que el usuario decidió sustituir: se archivan, nunca se borran.
+    /// El origen es un mensaje de esta conversación o, si es la de un bot, de las salas en las que participa.
     pub fn import_memories(&self, conversation_id: &str, source_message: &str, items: &[ProposedMemory], archive: &[String]) -> Result<Vec<Memory>> {
         let mut c = self.conn.lock();
         let tx = c.transaction()?;
         let (role, agent, model): (String, Option<String>, Option<String>) = tx.query_row(
-            "SELECT role,agent,model FROM messages WHERE id=?1 AND conversation_id=?2",
+            "SELECT role,agent,model FROM messages WHERE id=?1 AND (conversation_id=?2 OR conversation_id IN (
+               SELECT r.conversation_id FROM bot_room_conversations r JOIN bots b ON b.id=r.bot_id WHERE b.conversation_id=?2))",
             params![source_message, conversation_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         ).optional()?.ok_or_else(|| anyhow!("El mensaje de origen no pertenece a esta conversación."))?;
         if role != "assistant" {
@@ -619,6 +621,27 @@ mod tests {
         assert_eq!(revisions[2]["content"], "Usar SQLite");
         db.delete_memory(&m.id).unwrap();
         assert!(db.memory_revisions(&m.id).unwrap().is_empty());
+    }
+
+    #[test]
+    fn un_bot_recuerda_lo_que_dice_en_sus_salas_pero_no_lo_de_otros() {
+        let db = setup();
+        let make = |id: &str, name: &str| {
+            let bot = db.create_bot(id, &format!("C:/bots/{id}/work"), &crate::db::bots::tests::input(name)).unwrap();
+            (db.ensure_bot_conversation(&bot).unwrap(), bot)
+        };
+        let ((own, lia), (_, nilo)) = (make("lia", "Lía"), make("nilo", "Nilo"));
+        let room = db.create_bot_room("Mesa", &[lia.id.clone(), nilo.id.clone()]).unwrap();
+        for (bot, message) in [(&lia, "m-lia"), (&nilo, "m-nilo")] {
+            let conversation = db.ensure_bot_room_conversation(&room.id, bot).unwrap();
+            db.insert_message(message, &conversation, "assistant", Some("claude"), Some("haiku"), None, "listo", "done", &Value::Null, &json!([])).unwrap();
+        }
+        let item = [ProposedMemory { category: "decision".into(), content: "Usar SQLite".into(), priority: 0 }];
+        let saved = db.import_memories(&own, "m-lia", &item, &[]).unwrap();
+        assert_eq!((saved.len(), saved[0].conversation_id.as_str()), (1, own.as_str()));
+        assert!(db.import_memories(&own, "m-nilo", &item, &[]).is_err(), "lo que dijo otro bot de la sala no es suyo");
+        assert!(db.import_memories(&own, "a1", &item, &[]).is_err(), "ni un mensaje del Chat");
+        assert!(db.import_memories("c", "m-lia", &item, &[]).is_err(), "ni al revés");
     }
 
     #[test]

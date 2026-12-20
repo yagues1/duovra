@@ -667,6 +667,15 @@
   font-style: normal;
 }
 .work-human-flag[data-error] { color: var(--danger); }
+.work-consult { align-items: flex-start; }
+.work-consult-body { flex: 1; min-width: 0; padding-top: 1px; }
+.work-consult-body > summary { display: flex; gap: 7px; min-width: 0; cursor: pointer; list-style: none; }
+.work-consult-body > summary::-webkit-details-marker { display: none; }
+.work-consult-body > summary > strong { flex: none; font-weight: 560; }
+.work-consult-body > summary > span { flex: 1; min-width: 0; overflow: hidden; color: var(--text-secondary); text-overflow: ellipsis; white-space: nowrap; }
+.work-consult-body[open] > summary > span { display: none; }
+.work-consult-body > p { margin-top: 4px; color: var(--text-secondary); overflow-wrap: anywhere; white-space: pre-wrap; }
+.work-consult-body > .work-consult-answer { padding-left: 9px; border-left: 2px solid var(--border); color: var(--text-primary); }
 
 .work-tech-foot {
   display: grid;
@@ -1297,6 +1306,35 @@ button.work-file-chip:hover { border-color: var(--border-strong); background: va
   opacity: 1;
   transform: translate(-50%, 0);
 }
+
+/* Pestañas con texto de la ficha de una sala: una sola fila */
+.bi-tabs {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: 3px;
+  width: 100%;
+  max-width: 270px;
+  margin-top: 14px;
+  padding: 3px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--p-radius-pill);
+  background: var(--surface-sunken);
+  box-shadow: var(--press-well);
+}
+.bi-tab {
+  height: 28px;
+  overflow: hidden;
+  border-radius: var(--p-radius-pill);
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+  font-weight: 540;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: color var(--motion-quick) var(--motion-ease), background var(--motion-quick) var(--motion-ease);
+}
+.bi-tab:hover, .bi-tab:focus-visible { color: var(--text-primary); }
+.bi-tab[data-active] { background: var(--surface-raised); box-shadow: var(--press-up); color: var(--text-strong); }
 
 .bi-body { flex: 1; min-width: 0; min-height: 0; padding: 14px 14px 20px; overflow: hidden auto; }
 :is(.bi-stack, .bi-activity, .bi-day-group, .bi-act-list, .bi-card, .bi-routines, .bi-routine-list, .bi-routine-main) { grid-template-columns: minmax(0, 1fr); }
@@ -2227,6 +2265,13 @@ button.work-file-chip:hover { border-color: var(--border-strong); background: va
   padding: 0;
 }
 .room-sender-btn:hover .room-sender-name { text-decoration: underline; }
+.room-sender-open {
+  flex: none;
+  color: var(--text-tertiary);
+  opacity: .45;
+  transition: opacity var(--motion-quick) var(--motion-ease);
+}
+.room-sender-btn:is(:hover, :focus-visible) .room-sender-open { opacity: 1; }
 .room-sender-avatar {
   display: grid;
   place-items: center;
@@ -2451,86 +2496,35 @@ button.work-file-chip:hover { border-color: var(--border-strong); background: va
   color: var(--text-secondary);
 }
 
-.room-wf-banner {
-  display: grid;
-  gap: 8px;
-  padding: 11px 13px;
-  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--hairline));
-  border-radius: 13px;
-  background: color-mix(in srgb, var(--surface-sunken) 74%, transparent);
-}
-.room-wf-banner[data-state='paused'] {
-  border-color: color-mix(in srgb, var(--warning) 42%, var(--hairline));
-}
-.room-wf-head {
+/* Progreso del flujo: una línea sobre el compositor, del mismo material */
+.wf-line {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-.room-wf-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  color: var(--text-strong);
-  font-size: var(--fs-xs);
-}
-.room-wf-steps {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.room-wf-step {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 9px;
+  gap: 9px;
+  min-width: 0;
+  padding: 6px 12px;
   border: 1px solid var(--hairline);
-  border-radius: var(--p-radius-pill);
-  background: var(--surface-control);
-  color: var(--text-secondary);
-  font-size: 11.5px;
-}
-.room-wf-step[data-status='done'] {
-  border-color: color-mix(in srgb, var(--success) 38%, var(--hairline));
-  color: var(--text-primary);
-}
-.room-wf-step[data-status='running'] {
-  border-color: color-mix(in srgb, var(--accent) 52%, var(--hairline));
-  background: color-mix(in srgb, var(--accent) 12%, var(--surface-control));
-  color: var(--text-strong);
-}
-.room-wf-step[data-status='paused'] {
-  border-color: color-mix(in srgb, var(--warning) 52%, var(--hairline));
-  background: color-mix(in srgb, var(--warning) 12%, var(--surface-control));
-  color: var(--text-strong);
-}
-.room-wf-step-num {
-  display: grid;
-  place-items: center;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: var(--surface-raised);
-  color: var(--text-strong);
-  font-size: 10px;
-  font-weight: 600;
-}
-.room-wf-step[data-status='done'] .room-wf-step-num {
-  background: var(--success);
-  color: #0b1116;
-}
-.room-wf-step-name { font-weight: 560; }
-.room-wf-step-vis {
-  color: var(--text-tertiary);
-  font-size: 10.5px;
-}
-.room-wf-note {
+  border-radius: var(--p-radius-md);
+  background: var(--glass-sheen), rgb(16 17 22 / .58);
+  -webkit-backdrop-filter: var(--blur-pane);
+  backdrop-filter: var(--blur-pane);
   color: var(--text-secondary);
   font-size: var(--fs-xs);
-  line-height: 1.45;
 }
+.wf-track { display: inline-flex; flex: none; gap: 3px; }
+.wf-track i {
+  width: 12px;
+  height: 3px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--text-tertiary) 34%, transparent);
+  transition: background var(--motion-quick) var(--motion-ease);
+}
+.wf-track i[data-state='done'] { background: var(--text-secondary); }
+.wf-track i[data-state='current'] { background: var(--accent); }
+.wf-line[data-tone='waiting'] .wf-track i[data-state='current'] { background: var(--warning); }
+.wf-line[data-tone='error'] .wf-track i[data-state='current'] { background: var(--danger); }
+.wf-line strong { flex: none; max-width: 45%; overflow: hidden; color: var(--text-primary); font-weight: 560; text-overflow: ellipsis; white-space: nowrap; }
+.wf-status { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wf-line[data-tone='waiting'] .wf-status { color: var(--warning); }
+.wf-line[data-tone='error'] .wf-status { color: var(--danger); white-space: normal; overflow-wrap: anywhere; }
+.wf-stop { min-height: 22px; }

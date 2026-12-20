@@ -2112,3 +2112,154 @@ async fn delegacion_profundidad_cuatro_por_defecto_y_bloqueo_de_ciclos() {
     assert!(sim.studio.db.list_bot_tasks(&b6, 10).unwrap().is_empty(), "depth 5 debe bloquearse por defecto");
     assert_eq!(records(&log).len(), 5);
 }
+
+/// Sala en modo flujo con un paso por bot, todos a ciegas.
+fn workflow_room(sim: &Sim, bots: &[&str]) -> String {
+    sim.studio.db.create_bot_room_with_config(&crate::db::bots::BotRoomConfigInput {
+        name: "Investigación".into(),
+        member_ids: bots.iter().map(|b| b.to_string()).collect(),
+        description: String::new(),
+        folders: vec![],
+        mode: "workflow".into(),
+        workflow: bots.iter().enumerate().map(|(i, b)| crate::db::bots::BotRoomWorkflowStep {
+            id: format!("s{}", i + 1), bot_id: b.to_string(), visibility: "original_only".into(), selected_step_ids: vec![], note: None,
+        }).collect(),
+    }).unwrap().id
+}
+
+/// El flujo de la sala cuando ya no está en marcha.
+async fn ended_workflow(sim: &Sim, room: &str) -> crate::db::bots::BotRoomWorkflowRun {
+    sim.until("fin del flujo", WAIT, |s| {
+        s.studio.db.latest_room_workflow_run(room).unwrap().filter(|wf| wf.state != "running")
+    }).await
+}
+
+fn named(sim: &Sim, name: &str) -> String {
+    bot(sim, |i| { i.name = name.into(); i.models.truncate(1); })
+}
+
+const REMEMBERS: &str = "Tres opciones comparadas.\n```duovra-bot\n{\"status\":\"done\",\"summary\":\"comparativa\",\"remember\":[\"El usuario prefiere tablas cortas\",{\"category\":\"constraint\",\"content\":\"Citar siempre la fuente\"}],\"soul\":{\"role\":\"Comparador\",\"instructions\":\"Compara con criterios fijos.\"}}\n```";
+
+#[tokio::test]
+async fn un_paso_de_flujo_que_recuerda_algo_avanza_al_siguiente_y_guarda_el_recuerdo() {
+    let sim = Sim::new("bot-wf-remember");
+    let log = claude(&sim, &format!("(turn) => turn === 1 ? {} : {}", json!(REMEMBERS), json!(format!("Revisado.{}", close("done")))));
+    let (lia, nilo) = (named(&sim, "Lía"), named(&sim, "Nilo"));
+    let room = workflow_room(&sim, &[&lia, &nilo]);
+
+    rooms::send_message(&sim.studio, &room, "Compara tres opciones", &[], None, None).unwrap();
+
+    let wf = ended_workflow(&sim, &room).await;
+    assert_eq!((wf.state.as_str(), wf.step_outputs.len(), records(&log).len()), ("done", 2, 2));
+    let replies: Vec<String> = sim.studio.db.list_bot_room_messages(&room, 10).unwrap().into_iter()
+        .filter(|m| m.sender_kind == "bot").map(|m| m.content).collect();
+    assert_eq!(replies, ["Tres opciones comparadas.", "Revisado."]);
+    // Lo aprendido en la sala es del bot: vive en su memoria, no en la conversación oculta de la sala.
+    let learned = sim.studio.db.get_bot(&lia).unwrap();
+    let memories = sim.studio.db.list_memories(&learned.conversation_id.unwrap(), false).unwrap();
+    let contents: Vec<&str> = memories.iter().map(|m| m.content.as_str()).collect();
+    assert!(contents.contains(&"El usuario prefiere tablas cortas") && contents.contains(&"Citar siempre la fuente"), "{contents:?}");
+    assert_eq!(learned.role, "Comparador");
+}
+
+#[tokio::test]
+async fn si_no_se_puede_guardar_lo_aprendido_el_paso_se_cierra_y_el_flujo_sigue() {
+    let sim = Sim::new("bot-wf-learn-fails");
+    claude(&sim, &format!("(turn) => turn === 1 ? {} : {}", json!(REMEMBERS), json!(format!("Revisado.{}", close("done")))));
+    let (lia, nilo) = (named(&sim, "Lía"), named(&sim, "Nilo"));
+    let room = workflow_room(&sim, &[&lia, &nilo]);
+    sim.studio.db.exec_for_tests("CREATE TEMP TRIGGER sin_memoria BEFORE INSERT ON memories BEGIN SELECT RAISE(ABORT, 'disco lleno'); END;").unwrap();
+
+    rooms::send_message(&sim.studio, &room, "Compara tres opciones", &[], None, None).unwrap();
+
+    let wf = ended_workflow(&sim, &room).await;
+    assert_eq!((wf.state.as_str(), wf.step_outputs.len()), ("done", 2));
+    // Cada cosa aprendida va por su cuenta: fallar en la memoria no pierde el cambio de especialidad.
+    assert_eq!(sim.studio.db.get_bot(&lia).unwrap().role, "Comparador");
+}
+
+#[tokio::test]
+async fn si_un_paso_no_se_puede_cerrar_el_flujo_falla_con_su_error_y_el_bot_queda_en_revision() {
+    let sim = Sim::new("bot-wf-settle-fails");
+    claude(&sim, &always(&format!("Hecho.{}", close("done"))));
+    let (lia, nilo) = (named(&sim, "Lía"), named(&sim, "Nilo"));
+    let room = workflow_room(&sim, &[&lia, &nilo]);
+    sim.studio.db.exec_for_tests("CREATE TEMP TRIGGER sin_cierre BEFORE UPDATE OF state ON bot_tasks WHEN NEW.state='done' BEGIN SELECT RAISE(ABORT, 'disco lleno'); END;").unwrap();
+
+    rooms::send_message(&sim.studio, &room, "Compara tres opciones", &[], None, None).unwrap();
+
+    let wf = ended_workflow(&sim, &room).await;
+    assert_eq!((wf.state.as_str(), wf.pause_reason.as_deref()), ("failed", Some("error")));
+    assert!(wf.error.as_deref().is_some_and(|e| e.contains("disco lleno")), "{:?}", wf.error);
+    let task = settled(&sim, &lia, "review").await;
+    assert!(task.error.is_some_and(|e| e.contains("disco lleno")));
+    assert!(sim.studio.db.list_bot_tasks(&nilo, 5).unwrap().is_empty(), "el paso 2 no empieza");
+}
+
+#[tokio::test]
+async fn si_no_se_puede_pasar_al_siguiente_paso_el_flujo_falla_en_vez_de_quedarse_en_marcha() {
+    let sim = Sim::new("bot-wf-advance-fails");
+    claude(&sim, &always(&format!("Hecho.{}", close("done"))));
+    let (lia, nilo) = (named(&sim, "Lía"), named(&sim, "Nilo"));
+    let room = workflow_room(&sim, &[&lia, &nilo]);
+    sim.studio.db.exec_for_tests("CREATE TEMP TRIGGER sin_paso BEFORE INSERT ON bot_tasks WHEN NEW.source LIKE '%:step:1' BEGIN SELECT RAISE(ABORT, 'disco lleno'); END;").unwrap();
+
+    rooms::send_message(&sim.studio, &room, "Compara tres opciones", &[], None, None).unwrap();
+
+    let wf = ended_workflow(&sim, &room).await;
+    assert_eq!((wf.state.as_str(), wf.step_outputs.len(), wf.current_step_index), ("failed", 1, 1), "conserva lo ya hecho");
+    assert!(wf.error.is_some_and(|e| e.contains("disco lleno")));
+}
+
+#[tokio::test]
+async fn si_el_bot_del_siguiente_paso_no_puede_arrancar_el_flujo_falla_con_el_motivo() {
+    let sim = Sim::new("bot-wf-start-fails");
+    claude(&sim, &always(&format!("Hecho.{}", close("done"))));
+    let (lia, nilo) = (named(&sim, "Lía"), named(&sim, "Nilo"));
+    let room = workflow_room(&sim, &[&lia, &nilo]);
+    let work = sim.studio.db.get_project(&sim.studio.db.get_bot(&nilo).unwrap().project_id).unwrap().path;
+    std::fs::remove_dir_all(&work).unwrap();
+
+    rooms::send_message(&sim.studio, &room, "Compara tres opciones", &[], None, None).unwrap();
+
+    let wf = ended_workflow(&sim, &room).await;
+    assert_eq!((wf.state.as_str(), wf.current_step_index), ("failed", 1));
+    assert!(wf.error.is_some_and(|e| e.contains("no existe")));
+    settled(&sim, &nilo, "review").await;
+
+    // Reintentar ese paso retoma el flujo donde estaba, sin repetir lo ya hecho.
+    std::fs::create_dir_all(&work).unwrap();
+    supervisor::proceed(&sim.studio, &nilo).unwrap();
+    let wf = ended_workflow(&sim, &room).await;
+    assert_eq!((wf.state.as_str(), wf.step_outputs.len(), wf.error), ("done", 2, None));
+    assert_eq!(sim.studio.db.list_bot_tasks(&lia, 5).unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn la_sala_entrega_el_trabajo_de_cada_turno_sin_repetir_la_respuesta() {
+    let sim = Sim::new("bot-room-turns");
+    claude(&sim, &always(&format!("Hecho.{}", close("done"))));
+    let (lia, nilo) = (named(&sim, "Lía"), named(&sim, "Nilo"));
+    let room = sim.studio.db.create_bot_room("Mesa", &[lia.clone(), nilo.clone()]).unwrap().id;
+    supervisor::send(&sim.studio, &lia, "a solas", &[]).unwrap();
+    settled(&sim, &lia, "done").await;
+    rooms::send_message(&sim.studio, &room, "@Lía mira esto", &[], None, None).unwrap();
+    let task = sim.until("respuesta en la sala", WAIT, |s| {
+        s.studio.db.list_bot_room_messages(&room, 10).unwrap().into_iter().find(|m| m.sender_kind == "bot").and_then(|m| m.task_id)
+    }).await;
+    let message = sim.studio.db.list_bot_runs(&task).unwrap()[0].message_id.clone().unwrap();
+    let long = "x".repeat(20_000);
+    sim.studio.db.finish_message(&message, "Hecho.", &json!([
+        { "id": "t", "kind": "text", "text": "Hecho." },
+        { "id": "r", "kind": "reasoning", "text": "pensando" },
+        { "id": "c", "kind": "command", "status": "completed", "command": "npm test", "output": long },
+    ]), "done", None, &Value::Null, None).unwrap();
+
+    let thread = commands::room_thread(&sim.studio, &room).unwrap();
+    let turns = thread["turns"].as_array().unwrap();
+    assert_eq!(turns.len(), 1, "solo los turnos de esta sala, no los del hilo del bot");
+    assert_eq!((turns[0]["taskId"].as_str(), turns[0]["botId"].as_str()), (Some(task.as_str()), Some(lia.as_str())));
+    let items = turns[0]["items"].as_array().unwrap();
+    assert_eq!(items.iter().map(|i| i["id"].as_str().unwrap()).collect::<Vec<_>>(), ["c"]);
+    assert!(items[0]["output"].as_str().unwrap().len() < 5_000, "las salidas largas llegan recortadas");
+}

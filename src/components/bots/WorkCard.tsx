@@ -1,23 +1,13 @@
 import {
   CalendarClock,
   Check,
-  ChevronRight,
   FileCode2,
-  FilePenLine,
   FileSpreadsheet,
   FileText,
-  FolderSearch,
-  Globe,
-  ListChecks,
   Pencil,
-  Play,
-  Repeat,
-  RotateCw,
   ShieldAlert,
   Sparkles,
-  Terminal,
   Undo2,
-  Wrench,
   X,
 } from 'lucide-react';
 import { useState } from 'react';
@@ -35,34 +25,22 @@ import {
   canContinue,
   changedFiles,
   humanError,
-  humanizeSteps,
   isPreviewableArtifact,
   liveLine,
   routineScheduleLabel,
   taskLine,
-  type HumanStepKind,
 } from '../../lib/bots/present';
 import type { Memory } from '../../lib/context';
-import { activityOperations, operationFailed } from '../../lib/turnActivity';
-import { activityRow } from '../../lib/activityTimeline';
-import { AGENT_NAME, basename, displayCommand, fmtDuration } from '../../lib/format';
+import { activityOperations } from '../../lib/turnActivity';
+import { AGENT_NAME, displayCommand } from '../../lib/format';
 import { api } from '../../lib/ipc';
-import type { ApprovalDecision, ApprovalInfo, TimelineItem } from '../../lib/types';
+import type { ApprovalDecision, ApprovalInfo } from '../../lib/types';
 import { useBots } from '../../state/bots';
 import { trBackend } from '../../i18n/backend';
 import { fmt, tr } from '../../i18n';
 import { DelegationCard } from './DelegationCard';
-
-/** Salida que se enseña de cada operación: basta para entenderla sin cargar el hilo. */
-const MAX_OUTPUT = 4_000;
-const MAX_FILE_CHIPS = 4;
-
-const isWorkRelative = (path: string) => !/^[a-zA-Z]:[\\/]|^\//.test(path) && !path.includes('..');
-
-function stepsLabel(count: number, filesCount: number): string {
-  if (count > 0) return count === 1 ? tr('1 paso') : tr('{n} pasos', { n: count });
-  return filesCount === 1 ? tr('1 archivo') : tr('{n} archivos', { n: filesCount });
-}
+import { TaskPause } from './TaskPause';
+import { WorkSteps } from './WorkSteps';
 
 function artifactSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -89,18 +67,6 @@ function artifactIcon(path: string) {
  * - Permisos, errores y esperas por cuota o respaldo: notas humanas claras y accionables.
  * Las preguntas del bot son texto normal: no llevan tarjeta.
  */
-function stepIcon(kind: HumanStepKind) {
-  switch (kind) {
-    case 'web': return <Globe size={12} aria-hidden />;
-    case 'explore': return <FolderSearch size={12} aria-hidden />;
-    case 'read': return <FileText size={12} aria-hidden />;
-    case 'edit': return <FilePenLine size={12} aria-hidden />;
-    case 'command': return <Terminal size={12} aria-hidden />;
-    case 'plan': return <ListChecks size={12} aria-hidden />;
-    default: return <Wrench size={12} aria-hidden />;
-  }
-}
-
 export function WorkCard({
   task,
   runs,
@@ -124,15 +90,12 @@ export function WorkCard({
 }) {
   const act = useBots((s) => s.act);
   const allBots = useBots((s) => s.bots);
-  const [busy, setBusy] = useState(false);
-  const [showTech, setShowTech] = useState(false);
   const { bot } = summary;
   const mine = new Set(runs.map((r) => r.messageId).filter((id): id is string => !!id));
   const turn = live && mine.has(live.messageId) ? live : undefined;
   const taskMessages = thread.messages.filter((m) => mine.has(m.id));
   const items = taskMessages.flatMap((m) => (turn?.messageId === m.id ? turn.items : m.items ?? []));
   const { operations } = activityOperations(items);
-  const humanSteps = humanizeSteps(operations);
   const touched = changedFiles(items, summary.workDir);
   const learned = thread.memories.filter((m) => m.author === 'agent' && !m.archived && m.sourceMessages.some((id) => mine.has(id)));
   const soulUpdated = (thread.soulUpdates ?? []).some((u) => mine.has(u.messageId));
@@ -147,19 +110,11 @@ export function WorkCard({
   const settledLocally = !turn && !!latestMsg && latestMsg.status !== 'running' && latestRun?.outcome != null;
   const running = !!turn || (task.state === 'running' && !settledLocally);
   const approvals = turn ? Object.entries(turn.approvals) : [];
-  const next = bot.models[task.modelPosition + 1];
   const proceed = canContinue(task, turn);
-  const isRetryableError = task.state === 'review' && !!error;
   const finished = task.state === 'done' || task.state === 'cancelled' || task.state === 'failed';
-  const offer = task.waitReason === 'fallback' && next;
   const stopped = task.state === 'cancelled' && !error && runs.length > 0;
   const waitingNotice = stopped || (!running && !approvals.length && !finished && task.waitReason !== null);
   const hasDetails = operations.length > 0 || touched.length > 0;
-
-  const runAction = (action: () => Promise<void>) => {
-    setBusy(true);
-    void act(action).finally(() => setBusy(false));
-  };
 
   if (
     !running
@@ -235,75 +190,7 @@ export function WorkCard({
 
       {(hasDetails || soulUpdated) && (
         <div className="work-meta-strip">
-          {hasDetails && (
-            <details className="work-steps">
-              <summary className="work-steps-pill">
-                <span>{stepsLabel(humanSteps.length, touched.length)}</span>
-                <ChevronRight size={12} aria-hidden />
-              </summary>
-              <div className="work-steps-body">
-                {touched.length > 0 && (
-                  <div className="work-files" aria-label={tr('Archivos tocados')}>
-                    {touched.slice(0, MAX_FILE_CHIPS).map((file) => (
-                      isWorkRelative(file)
-                        ? (
-                          <button
-                            key={file}
-                            type="button"
-                            className="work-file-chip"
-                            onClick={() => (isPreviewableArtifact(file) && onOpenArtifact
-                              ? onOpenArtifact(file)
-                              : void act(() => botsApi.reveal(bot.id, file)))}
-                          >
-                            <FileCode2 size={11} aria-hidden />
-                            <span>{file}</span>
-                          </button>
-                        )
-                        : (
-                          <span key={file} className="work-file-chip">
-                            <FileCode2 size={11} aria-hidden />
-                            <span>{basename(file)}</span>
-                          </span>
-                        )
-                    ))}
-                    {touched.length > MAX_FILE_CHIPS && (
-                      <span className="work-file-more">{tr('+{n} más', { n: touched.length - MAX_FILE_CHIPS })}</span>
-                    )}
-                  </div>
-                )}
-                {humanSteps.length > 0 && (
-                  <ul className="work-human-steps">
-                    {humanSteps.map((step) => (
-                      <li key={step.key} className="work-human-step">
-                        <span className="work-human-ico">{stepIcon(step.kind)}</span>
-                        <span className="work-human-label">{step.label}</span>
-                        {step.declined
-                          ? <em className="work-human-flag">{tr('Rechazado')}</em>
-                          : step.failed
-                            ? <em className="work-human-flag" data-error>{tr('Falló')}</em>
-                            : null}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                {operations.length > 0 && (
-                  <div className="work-tech-foot">
-                    <button
-                      type="button"
-                      className="btn-link work-tech-toggle"
-                      aria-expanded={showTech}
-                      onClick={() => setShowTech((v) => !v)}
-                    >
-                      {showTech ? tr('Ocultar detalle técnico') : tr('Ver detalle técnico')}
-                    </button>
-                    {showTech && (
-                      <ul className="work-ops">{operations.map((item) => <Operation key={item.id} item={item} />)}</ul>
-                    )}
-                  </div>
-                )}
-              </div>
-            </details>
-          )}
+          {hasDetails && <WorkSteps botId={bot.id} items={items} workDir={summary.workDir} onOpenArtifact={onOpenArtifact} />}
 
           {soulUpdated && (
             <span className="work-meta-chip" role="status">
@@ -321,25 +208,7 @@ export function WorkCard({
 
       {learned.length > 0 && <Learned botId={bot.id} memories={learned} />}
 
-      {proceed ? (
-        <div className="work-pause" data-tone={isRetryableError ? 'error' : 'limit'} role="status">
-          <p className="work-pause-note">{error ?? taskLine(task, bot)}</p>
-          <div className="work-actions">
-            {offer && (
-              <button type="button" className="btn btn-primary" disabled={busy} onClick={() => runAction(() => botsApi.switchModel(bot.id))}>
-                <Repeat size={13} aria-hidden /> {tr('Pasar a {model}', { model: `${AGENT_NAME[next.agent]} · ${next.model}` })}
-              </button>
-            )}
-            <button type="button" className={offer ? 'btn' : 'btn btn-primary'} disabled={busy} onClick={() => runAction(() => botsApi.proceed(bot.id))}>
-              {isRetryableError ? <RotateCw size={13} aria-hidden /> : <Play size={13} aria-hidden />}
-              {isRetryableError ? tr('Reintentar') : tr('Continuar')}
-            </button>
-            <button type="button" className="btn" disabled={busy} onClick={() => runAction(() => botsApi.closeTask(task.id))}>
-              {tr('Cerrar tarea')}
-            </button>
-          </div>
-        </div>
-      ) : (
+      {proceed ? <TaskPause task={task} bot={bot} /> : (
         <>
           {error && <p className="work-error selectable" role={finished ? undefined : 'alert'}>{error}</p>}
           {waitingNotice && <p className="work-note" role="status">{taskLine(task, bot)}</p>}
@@ -456,25 +325,6 @@ function Learned({ botId, memories }: { botId: string; memories: Memory[] }) {
       ))}
     </div>
   );
-}
-
-const VERB = {
-  command: () => tr('Ejecutó'), read: () => tr('Leyó'), search: () => tr('Buscó'), edit: () => tr('Editó'),
-  web: () => tr('Consultó'), plan: () => tr('Organizó'), tool: () => tr('Usó'),
-};
-
-function Operation({ item }: { item: TimelineItem }) {
-  const row = activityRow(item);
-  if (!row) return null;
-  const body = (item.changes ?? []).map((c) => c.diff || c.newText || '').filter(Boolean).join('\n') || item.output || '';
-  const line = <>
-    <span className="work-verb">{VERB[row.kind]()}</span>
-    <code>{row.target}</code>
-    {item.status === 'declined' ? <em>{tr('Rechazado')}</em> : operationFailed(item) ? <em data-error>{tr('Falló')}</em> : row.durationMs ? <small>{fmtDuration(row.durationMs)}</small> : null}
-  </>;
-  return <li>{body
-    ? <details><summary>{line}</summary><pre className="selectable">{body.length > MAX_OUTPUT ? body.slice(0, MAX_OUTPUT) + '\n…' : body}</pre></details>
-    : <div>{line}</div>}</li>;
 }
 
 const DECISION: Record<ApprovalDecision, () => string> = {

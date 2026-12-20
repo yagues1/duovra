@@ -6,7 +6,7 @@ import { AGENT_NAME, basename, fmtTime } from '../format';
 import { operationKind } from '../turnActivity';
 import type { TimelineItem } from '../types';
 import type { BuddyMood } from '../../components/bots/Buddy';
-import type { Bot, BotAgent, BotLimits, BotLive, BotRoom, BotRoutine, BotRun, BotSummary, BotTask, BotThread, PermissionLevel, RoutineKind } from './api';
+import type { Bot, BotAgent, BotLimits, BotLive, BotRoom, BotRoomMessage, BotRoomWorkflowRun, BotRoutine, BotRun, BotSummary, BotTask, BotThread, PermissionLevel, RoutineKind } from './api';
 
 const FENCE = '```duovra-bot';
 
@@ -100,6 +100,52 @@ export function roomNeeds(room: Pick<BotRoom, 'id' | 'memberIds'>, summaries: re
   }) ?? null;
 }
 
+/** Línea de progreso de un flujo: en qué paso va, quién lo hace y qué está pasando. */
+export interface WorkflowBar {
+  step: number;
+  total: number;
+  done: number;
+  botId: string;
+  tone: 'running' | 'waiting' | 'error';
+  status: string;
+  stoppable: boolean;
+}
+
+/** `null` si no hay nada que contar: no hay flujo, ya terminó o el usuario siguió adelante tras el fallo. */
+export function workflowBar(
+  run: BotRoomWorkflowRun | null | undefined,
+  { messages, live, summary }: { messages: readonly BotRoomMessage[]; live?: BotLive; summary?: Pick<BotSummary, 'bot' | 'task'> },
+): WorkflowBar | null {
+  if (!run || !run.steps.length) return null;
+  const index = Math.min(run.currentStepIndex, run.steps.length - 1);
+  const base = { step: index + 1, total: run.steps.length, done: run.stepOutputs.length, botId: run.steps[index].botId };
+  const task = summary?.task;
+  const own = task && isRoomTask(task, run.roomId) ? task : null;
+  if (run.state === 'failed') {
+    const dismissed = messages.some((m) => m.senderKind === 'user' && m.createdAt > (run.finishedAt ?? 0));
+    if (dismissed) return null;
+    // Si la tarea sigue parada en la sala, ella explica el motivo y cómo continuar.
+    const status = own?.state === 'review' || !run.error ? tr('Se ha detenido por un error') : humanReason(trBackend(run.error));
+    return { ...base, tone: 'error', status, stoppable: false };
+  }
+  if (run.state !== 'running' && run.state !== 'paused') return null;
+  const waiting = (status: string): WorkflowBar => ({ ...base, tone: 'waiting', status, stoppable: true });
+  if (run.state === 'paused') {
+    return waiting(run.pauseReason === 'question' ? tr('Espera tu respuesta')
+      : run.pauseReason === 'permission' ? tr('Pide permiso')
+        : tr('Autonomía en pausa'));
+  }
+  if (live?.roomId === run.roomId) {
+    return Object.keys(live.approvals).length
+      ? waiting(tr('Pide permiso'))
+      : { ...base, tone: 'running', status: liveLine(live.items), stoppable: true };
+  }
+  // El bot está con otro encargo: este paso espera su turno.
+  if (task && !own) return waiting(tr('En cola'));
+  if (own && own.state !== 'running') return waiting(taskLine(own, summary!.bot));
+  return { ...base, tone: 'running', status: tr('Pensando…'), stoppable: true };
+}
+
 /** Estado visual de la mascota derivado del momento real del bot. */
 export function botMood(summary: BotSummary, live?: BotLive): BuddyMood {
   const moment = botMoment(summary, live);
@@ -162,12 +208,17 @@ function isWebToolPrep(item: TimelineItem): boolean {
   return /web|fetch|search|internet|url/.test(target);
 }
 
+/** Trabajo que el agente pasa a un subagente suyo: `Task`/`Agent` en Claude Code, agentes colaboradores en Codex. */
+const SUBAGENT_TOOLS = new Set(['Task', 'Agent', 'collabAgentToolCall', 'subAgentActivity']);
+const isSubagent = (item: TimelineItem): boolean => item.kind === 'tool' && !!item.tool && SUBAGENT_TOOLS.has(item.tool);
+
 /** Última operación del turno en pocas palabras naturales, sin exponer rutas crudas ni scripts. */
 export function liveLine(items: readonly TimelineItem[]): string {
   const item = items.findLast((i) => operationKind(i) !== null || (i.kind === 'text' && i.status === 'running' && !!i.text));
   if (!item) return tr('Pensando…');
   if (item.kind === 'text') return tr('Escribiendo…');
   if (isWebToolPrep(item)) return tr('Consultando la web…');
+  if (isSubagent(item)) return tr('Trabajando con un subagente…');
   const target = operationTarget(item).split('\n')[0].trim();
   const safeTarget = !target || RAW_PATH_RE.test(target) || NOISY_TARGET_RE.test(target) ? '' : target;
   switch (operationKind(item)) {
@@ -181,7 +232,7 @@ export function liveLine(items: readonly TimelineItem[]): string {
   }
 }
 
-export type HumanStepKind = 'web' | 'explore' | 'read' | 'edit' | 'command' | 'plan' | 'tool';
+export type HumanStepKind = 'web' | 'explore' | 'read' | 'edit' | 'command' | 'plan' | 'agent' | 'tool';
 
 export interface HumanStep {
   key: string;
@@ -193,12 +244,13 @@ export interface HumanStep {
   durationMs: number | null;
 }
 
-type StepBucket = 'web' | 'explore' | 'search' | 'read' | 'edit' | 'test' | 'build' | 'git' | 'command' | 'plan' | 'tool';
+type StepBucket = 'web' | 'explore' | 'search' | 'read' | 'edit' | 'test' | 'build' | 'git' | 'command' | 'plan' | 'agent' | 'tool';
 
 interface RawStep {
   id: string;
   bucket: StepBucket;
   kind: HumanStepKind;
+  /** Archivos que tocó o, en un subagente, qué se le pidió. */
   files: string[];
   internalPrep: boolean;
   failed: boolean;
@@ -216,6 +268,11 @@ function classifyOperation(item: TimelineItem): RawStep | null {
   const durationMs = typeof item.durationMs === 'number' && item.durationMs >= 0 ? item.durationMs : null;
   const files = itemFiles(item);
 
+  if (isSubagent(item)) {
+    const asked = (item.input as { description?: unknown } | undefined)?.description;
+    const brief = typeof asked === 'string' ? asked.replace(/\s+/g, ' ').trim() : '';
+    return { id: item.id, bucket: 'agent', kind: 'agent', files: brief ? [brief] : [], internalPrep: false, failed, declined, durationMs };
+  }
   if (isWebToolPrep(item)) {
     return { id: item.id, bucket: 'web', kind: 'web', files: [], internalPrep: true, failed, declined, durationMs };
   }
@@ -299,6 +356,9 @@ function formatGroupLabel(bucket: StepBucket, count: number, files: readonly str
       return count <= 1 ? tr('Ejecutó una tarea en la terminal') : tr('Ejecutó {n} tareas en la terminal', { n: count });
     case 'plan':
       return tr('Organizó el plan de trabajo');
+    case 'agent':
+      if (count > 1) return tr('Trabajó con {n} subagentes', { n: count });
+      return files.length ? tr('Pidió a un subagente: {task}', { task: files[0] }) : tr('Trabajó con un subagente');
     case 'tool':
       return count <= 1 ? tr('Usó una herramienta auxiliar') : tr('Usó herramientas auxiliares ({n})', { n: count });
   }
@@ -466,7 +526,10 @@ export const errorLine = (task: BotTask): string | null => (task.error ? trBacke
  */
 export function humanError(task: BotTask): string | null {
   const raw = errorLine(task);
-  if (!raw) return null;
+  return raw ? humanReason(raw) : null;
+}
+
+function humanReason(raw: string): string {
   const lower = raw.toLowerCase();
   if (/econnrefused|enotfound|etimedout|network|socket|fetch failed|conexi[oó]n|timeout/.test(lower)) {
     return tr('Hubo un problema temporal de conexión con el proveedor. Puedes reintentar ahora.');

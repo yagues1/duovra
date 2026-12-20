@@ -197,6 +197,7 @@ CREATE TABLE IF NOT EXISTS bot_room_workflow_runs (
   state TEXT NOT NULL DEFAULT 'running'
     CHECK(state IN ('running','paused','done','stopped','failed')),
   pause_reason TEXT,
+  error TEXT,
   active_task_id TEXT REFERENCES bot_tasks(id) ON DELETE SET NULL,
   created_at INTEGER NOT NULL,
   finished_at INTEGER
@@ -298,6 +299,10 @@ pub(super) fn migrate(conn: &Connection) -> Result<()> {
         }
         if !has("bot_rooms", "workflow_json")? {
             conn.execute_batch("ALTER TABLE bot_rooms ADD COLUMN workflow_json TEXT NOT NULL DEFAULT '[]';")?;
+        }
+        // 1.0.36: motivo por el que falló un flujo.
+        if !has("bot_room_workflow_runs", "error")? {
+            conn.execute_batch("ALTER TABLE bot_room_workflow_runs ADD COLUMN error TEXT;")?;
         }
     }
     Ok(())
@@ -629,6 +634,8 @@ pub struct BotRoomWorkflowRun {
     pub step_outputs: Vec<BotRoomStepOutput>,
     pub state: String,
     pub pause_reason: Option<String>,
+    /// Por qué falló, si falló.
+    pub error: Option<String>,
     pub active_task_id: Option<String>,
     pub created_at: i64,
     pub finished_at: Option<i64>,
@@ -893,6 +900,7 @@ fn map_workflow_run(r: &Row) -> rusqlite::Result<BotRoomWorkflowRun> {
         step_outputs: serde_json::from_value(super::json_col(r, "step_outputs_json")?).unwrap_or_default(),
         state: r.get("state")?,
         pause_reason: r.get("pause_reason")?,
+        error: r.get("error")?,
         active_task_id: r.get("active_task_id")?,
         created_at: r.get("created_at")?,
         finished_at: r.get("finished_at")?,
@@ -1322,10 +1330,31 @@ impl Db {
         Ok(c.query_row("SELECT * FROM bot_runs WHERE message_id=?1", [message_id], map_run).optional()?)
     }
 
+    /// Tarea a la que pertenece el turno de un mensaje.
+    pub fn bot_task_of_message(&self, message_id: &str) -> Result<Option<BotTask>> {
+        Ok(self.conn.lock().query_row(
+            "SELECT t.* FROM bot_tasks t JOIN bot_runs r ON r.task_id=t.id WHERE r.message_id=?1", [message_id], map_task,
+        ).optional()?)
+    }
+
     pub fn list_bot_runs(&self, task_id: &str) -> Result<Vec<BotRun>> {
         let c = self.conn.lock();
         let rows = c.prepare("SELECT * FROM bot_runs WHERE task_id=?1 ORDER BY turn")?
             .query_map([task_id], map_run)?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    /// Últimos turnos hechos en una sala, del más antiguo al más reciente: tarea, bot, mensaje y elementos.
+    pub fn room_turns(&self, room_id: &str, limit: i64) -> Result<Vec<(String, String, String, Value)>> {
+        let c = self.conn.lock();
+        let mut rows = c.prepare(
+            "SELECT r.task_id,r.bot_id,m.id,m.items FROM bot_room_conversations rc
+               JOIN messages m ON m.conversation_id=rc.conversation_id
+               JOIN bot_runs r ON r.message_id=m.id
+             WHERE rc.room_id=?1 ORDER BY r.started_at DESC, r.rowid DESC LIMIT ?2",
+        )?.query_map(params![room_id, limit], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, super::json_col(r, "items")?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        rows.reverse();
         Ok(rows)
     }
 
@@ -1369,7 +1398,8 @@ impl Db {
         )?;
         c.execute("UPDATE bot_tasks SET state='review',wait_reason=NULL,revision=revision+1 WHERE state='waiting' AND wait_reason='question'", [])?;
         c.execute(
-            "UPDATE bot_room_workflow_runs SET state='stopped',pause_reason='interrupted',finished_at=?1 WHERE state='running'",
+            "UPDATE bot_room_workflow_runs SET state='stopped',pause_reason='interrupted',finished_at=?1
+             WHERE state='running' OR (state='paused' AND pause_reason='permission')",
             [now_ms()],
         )?;
         Ok(())
@@ -1877,7 +1907,7 @@ impl Db {
         let ended = matches!(state, "done" | "stopped" | "failed");
         self.conn.lock().execute(
             "UPDATE bot_room_workflow_runs
-             SET current_step_index=?2,step_outputs_json=?3,state=?4,pause_reason=?5,active_task_id=?6,finished_at=?7
+             SET current_step_index=?2,step_outputs_json=?3,state=?4,pause_reason=?5,active_task_id=?6,finished_at=?7,error=NULL
              WHERE id=?1",
             params![
                 run_id,
@@ -1890,6 +1920,15 @@ impl Db {
             ],
         )?;
         self.get_room_workflow_run(run_id)
+    }
+
+    /// Da por fallido un flujo que sigue abierto, conservando los pasos ya hechos. `false` si ya había terminado.
+    pub fn fail_room_workflow_run(&self, run_id: &str, error: &str) -> Result<bool> {
+        Ok(self.conn.lock().execute(
+            "UPDATE bot_room_workflow_runs SET state='failed',pause_reason='error',error=?2,active_task_id=NULL,finished_at=?3
+             WHERE id=?1 AND state IN ('running','paused')",
+            params![run_id, error, now_ms()],
+        )? == 1)
     }
 
     pub fn delete_bot_room(&self, room_id: &str) -> Result<()> {
@@ -2027,6 +2066,30 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn al_reabrir_un_flujo_que_esperaba_un_permiso_no_se_queda_en_pausa_para_siempre() {
+        let dir = std::env::temp_dir().join(format!("duovra-wf-reopen-{}", new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("studio.sqlite3");
+        let state = |db: &Db, room: &str| db.latest_room_workflow_run(room).unwrap().map(|w| (w.state, w.pause_reason)).unwrap();
+        let rooms: Vec<String> = {
+            let db = Db::open(&path).unwrap();
+            let bots: Vec<String> = ["a", "b"].iter().map(|id| db.create_bot(id, &format!("C:/bots/{id}/work"), &input(id)).unwrap().id).collect();
+            ["permission", "question"].iter().map(|reason| {
+                let room = db.create_bot_room(reason, &bots).unwrap().id;
+                let wf = db.create_room_workflow_run(&room, "encargo", &[], &[]).unwrap();
+                db.update_room_workflow_run(&wf.id, 0, &[], "paused", Some(reason), None).unwrap();
+                room
+            }).collect()
+        };
+        let db = Db::open(&path).unwrap();
+        // El permiso murió con el turno; la pregunta se puede responder igual.
+        assert_eq!(state(&db, &rooms[0]), ("stopped".into(), Some("interrupted".into())));
+        assert_eq!(state(&db, &rooms[1]), ("paused".into(), Some("question".into())));
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn una_base_con_limites_de_turnos_pasa_a_ilimitados_sin_perder_nada_de_los_bots() {
         let dir = std::env::temp_dir().join(format!("duovra-limits-{}", new_id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -2089,6 +2152,29 @@ pub(crate) mod tests {
         let old = Connection::open(&backup).unwrap();
         assert!(old.prepare("SELECT 1 FROM bots").is_err(), "el respaldo conserva el esquema anterior");
         drop((old, db));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn una_base_de_1_0_35_conserva_sus_salas_y_flujos() {
+        let dir = std::env::temp_dir().join(format!("duovra-mig-1035-{}", new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("studio.sqlite3");
+        let (room, run);
+        {
+            let db = Db::open(&path).unwrap();
+            let bots: Vec<String> = ["a", "b"].iter().map(|id| db.create_bot(id, &format!("C:/bots/{id}/work"), &input(id)).unwrap().id).collect();
+            room = db.create_bot_room("Mesa 1.0.35", &bots).unwrap().id;
+            run = db.create_room_workflow_run(&room, "encargo", &[], &[]).unwrap().id;
+            db.update_room_workflow_run(&run, 0, &[], "done", None, None).unwrap();
+            db.exec_for_tests("ALTER TABLE bot_room_workflow_runs DROP COLUMN error;").unwrap();
+        }
+        for _ in 0..2 {
+            let db = Db::open(&path).unwrap();
+            assert_eq!(db.get_bot_room(&room).unwrap().member_ids, ["a", "b"]);
+            let wf = db.get_room_workflow_run(&run).unwrap();
+            assert_eq!((wf.state.as_str(), wf.prompt.as_str(), wf.error), ("done", "encargo", None));
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

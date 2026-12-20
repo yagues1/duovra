@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, ArrowUpRight, Check, FileText, FolderPlus, List, Pencil, Plus, Trash2, Users, Workflow, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpRight, Check, FileText, FolderPlus, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { useEffect, useId, useMemo, useState, type CSSProperties } from 'react';
 import {
   botsApi,
@@ -20,7 +20,7 @@ import { confirmDialog } from '../ui/Dialog';
 import { AvatarStack } from './BotRoomThread';
 import { Buddy } from './Buddy';
 
-type RoomInspectorTab = 'members' | 'workflow' | 'activity' | 'files';
+type RoomInspectorTab = 'members' | 'workflow' | 'files';
 
 const VISIBILITY_OPTIONS: { value: RoomWorkflowVisibility; label: () => string }[] = [
   { value: 'original_only', label: () => tr('Solo tu encargo original') },
@@ -254,24 +254,22 @@ export function BotRoomInspector({
             : tr('{n} bots en la sala', { n: members.length })}
         </span>
 
-        <div className="bi-seg" role="tablist" aria-label={tr('Secciones de la sala')}>
+        <div className="bi-tabs" role="tablist" aria-label={tr('Secciones de la sala')}>
           {([
-            { value: 'members' as const, label: tr('Miembros'), icon: <Users size={15} aria-hidden /> },
-            { value: 'workflow' as const, label: tr('Flujo por pasos'), icon: <Workflow size={15} aria-hidden /> },
-            { value: 'activity' as const, label: tr('Actividad'), icon: <List size={15} aria-hidden /> },
-            { value: 'files' as const, label: tr('Archivos'), icon: <FileText size={15} aria-hidden /> },
+            { value: 'members' as const, label: tr('Equipo') },
+            { value: 'workflow' as const, label: tr('Flujo') },
+            { value: 'files' as const, label: tr('Archivos') },
           ]).map((opt) => (
             <button
               key={opt.value}
               type="button"
               role="tab"
               aria-selected={tab === opt.value}
-              aria-label={opt.label}
               data-active={tab === opt.value || undefined}
-              className="bi-seg-btn"
+              className="bi-tab"
               onClick={() => setTab(opt.value)}
             >
-              <span className="bi-seg-ico">{opt.icon}</span>
+              {opt.label}
             </button>
           ))}
         </div>
@@ -556,36 +554,6 @@ export function BotRoomInspector({
                 </div>
               )}
             </section>
-          </div>
-        )}
-
-        {tab === 'activity' && (
-          <div className="bi-stack">
-            {(roomThread?.delegations.length ?? 0) === 0 ? (
-              <div className="bi-empty-state">
-                <span className="bi-empty-ico" aria-hidden><List size={18} /></span>
-                <p>{tr('Sin relevos todavía.')}</p>
-                <small>{tr('Aquí aparecerán las delegaciones entre bots de esta sala.')}</small>
-              </div>
-            ) : (
-              <ul className="bi-act-list">
-                {(roomThread?.delegations ?? []).slice().reverse().map((del) => {
-                  const fromName = botById.get(del.fromBotId)?.name ?? tr('Bot');
-                  const toName = botById.get(del.toBotId)?.name ?? tr('Bot');
-                  return (
-                    <li key={del.id} className="bi-act-row" data-state={del.status}>
-                      <div className="bi-act-content">
-                        <div className="bi-act-top">
-                          <strong className="bi-act-title">{fromName} → {toName}</strong>
-                          <time className="bi-act-time">{fmtTime(del.createdAt)}</time>
-                        </div>
-                        <p className="bi-act-desc">{del.resultSummary || del.brief}</p>
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
           </div>
         )}
 

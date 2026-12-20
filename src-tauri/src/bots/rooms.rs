@@ -28,6 +28,7 @@ pub const MIN_ROOM_MEMBERS: usize = 2;
 pub const MAX_ROOM_MEMBERS: usize = 5;
 pub const MAX_ROOM_FOLDERS: usize = 8;
 pub const MAX_WORKFLOW_STEPS: usize = 10;
+const STEP_NOT_STARTED: &str = "No se pudo continuar el flujo.";
 const ROOM_WINDOW_MESSAGES: i64 = 16;
 const ROOM_MEMORY_CAP: usize = 20;
 
@@ -455,7 +456,7 @@ pub fn send_message(
                 text.to_owned()
             };
             let msg = studio.db.add_bot_room_message(room_id, "user", None, None, &content, &[], &[])?;
-            dispatch_workflow_step_locked(studio, &active_wf.id, Some(&content), attachments)?;
+            start_workflow_step_locked(studio, &active_wf.id, Some(&content), attachments);
             studio.bots.room_changed(studio, room_id);
             return Ok(msg);
         }
@@ -495,7 +496,7 @@ pub fn send_message(
                 "botId": wf.steps[0].bot_id,
             }),
         );
-        dispatch_workflow_step_locked(studio, &wf.id, None, &[])?;
+        start_workflow_step_locked(studio, &wf.id, None, &[]);
         studio.bots.room_changed(studio, room_id);
         return Ok(msg);
     }
@@ -536,8 +537,49 @@ pub fn send_message(
     Ok(msg)
 }
 
+/// Da por fallido un flujo abierto y lo dice en la sala: nunca se queda en marcha sin nadie trabajando.
+fn fail_workflow_locked(studio: &Studio, room_id: &str, run_id: &str, error: &str) {
+    if studio.db.fail_room_workflow_run(run_id, error).unwrap_or(false) {
+        studio.bots.emit_global(
+            studio,
+            json!({ "type": "workflow_finished", "roomId": room_id, "runId": run_id, "state": "failed" }),
+        );
+    }
+    studio.bots.room_changed(studio, room_id);
+}
+
+/// Como `fail_workflow_locked`, para el flujo cuyo paso actual es esta tarea.
+pub(super) fn fail_workflow_of_locked(studio: &Studio, task: &BotTask, error: &str) {
+    let Some((room_id, run_id, step)) = workflow_of_source(&task.source) else { return };
+    if studio.db.get_room_workflow_run(&run_id).is_ok_and(|wf| wf.current_step_index as usize == step) {
+        fail_workflow_locked(studio, &room_id, &run_id, error);
+    }
+}
+
+/// Reintentar el paso en el que se paró un flujo lo retoma: al terminar sigue con los demás. Con `gate` tomado.
+pub(super) fn reopen_workflow_locked(studio: &Studio, task: &BotTask) -> Result<()> {
+    let Some((room_id, run_id, step)) = workflow_of_source(&task.source) else { return Ok(()) };
+    let wf = studio.db.get_room_workflow_run(&run_id)?;
+    let interrupted = wf.state == "failed" || (wf.state == "stopped" && wf.pause_reason.as_deref() == Some("interrupted"));
+    if interrupted && wf.current_step_index as usize == step && studio.db.active_room_workflow_run(&room_id)?.is_none() {
+        studio.db.update_room_workflow_run(&wf.id, wf.current_step_index, &wf.step_outputs, "running", None, Some(&task.id))?;
+        studio.bots.room_changed(studio, &room_id);
+    }
+    Ok(())
+}
+
+/// Empieza el paso actual de un flujo. Si no se puede, el flujo falla con el motivo. Con `gate` tomado.
+fn start_workflow_step_locked(studio: &Arc<Studio>, run_id: &str, user_answer: Option<&str>, extra_attachments: &[String]) {
+    if let Err(err) = dispatch_workflow_step_locked(studio, run_id, user_answer, extra_attachments) {
+        let error = format!("{STEP_NOT_STARTED} {}", supervisor::reason_of(&err));
+        if let Ok(wf) = studio.db.get_room_workflow_run(run_id) {
+            fail_workflow_locked(studio, &wf.room_id, run_id, &error);
+        }
+    }
+}
+
 /// Despacha el paso actual (`current_step_index`) de un flujo de sala. Llamar con `gate` tomado.
-pub(super) fn dispatch_workflow_step_locked(
+fn dispatch_workflow_step_locked(
     studio: &Arc<Studio>,
     run_id: &str,
     user_answer: Option<&str>,
@@ -665,9 +707,27 @@ pub(super) fn on_workflow_permission_changed(studio: &Studio, room_id: &str, wai
     }
 }
 
-/// Avanza, pausa o cierra un flujo cuando termina la tarea de un paso. Llamar con `gate` tomado.
+/// Avanza, pausa o cierra un flujo cuando termina la tarea de un paso. `false` si la tarea no es de un
+/// flujo. Un error al avanzar deja el flujo fallido, no en marcha. Llamar con `gate` tomado.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn on_workflow_step_settled_locked(
+    studio: &Arc<Studio>,
+    task: &BotTask,
+    bot: &Bot,
+    final_status: &str,
+    visible_body: &str,
+    summary: Option<&str>,
+    artifacts: &[BotRoomArtifact],
+    room_message_id: Option<&str>,
+) -> bool {
+    settle_workflow_step(studio, task, bot, final_status, visible_body, summary, artifacts, room_message_id).unwrap_or_else(|err| {
+        fail_workflow_of_locked(studio, task, &format!("{STEP_NOT_STARTED} {}", supervisor::reason_of(&err)));
+        true
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn settle_workflow_step(
     studio: &Arc<Studio>,
     task: &BotTask,
     bot: &Bot,
@@ -701,12 +761,7 @@ pub(super) fn on_workflow_step_settled_locked(
     }
 
     if final_status == "failed" {
-        studio.db.update_room_workflow_run(&wf.id, wf.current_step_index, &wf.step_outputs, "failed", Some("error"), None)?;
-        studio.bots.emit_global(
-            studio,
-            json!({ "type": "workflow_finished", "roomId": room_id, "runId": wf.id, "state": "failed" }),
-        );
-        studio.bots.room_changed(studio, &room_id);
+        fail_workflow_locked(studio, &room_id, &wf.id, visible_body);
         return Ok(true);
     }
 
@@ -757,7 +812,7 @@ pub(super) fn on_workflow_step_settled_locked(
     let next_idx = step_idx + 1;
     if next_idx < wf.steps.len() {
         studio.db.update_room_workflow_run(&wf.id, next_idx as i64, &outputs, "running", None, None)?;
-        let _ = dispatch_workflow_step_locked(studio, &wf.id, None, &[]);
+        start_workflow_step_locked(studio, &wf.id, None, &[]);
     } else {
         studio.db.update_room_workflow_run(&wf.id, wf.steps.len() as i64, &outputs, "done", None, None)?;
         studio.bots.emit_global(
@@ -895,7 +950,7 @@ pub(super) fn advance_all_rooms_locked(studio: &Arc<Studio>) {
         for room in rooms {
             if let Ok(Some(wf)) = studio.db.active_room_workflow_run(&room.id) {
                 if wf.state == "paused" && wf.pause_reason.as_deref() == Some("paused") {
-                    let _ = dispatch_workflow_step_locked(studio, &wf.id, None, &[]);
+                    start_workflow_step_locked(studio, &wf.id, None, &[]);
                 }
             }
         }

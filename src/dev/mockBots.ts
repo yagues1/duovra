@@ -1,5 +1,6 @@
 // Equipo simulado para revisar la sección Bots en un navegador. No es una prueba de los proveedores.
-// `?bots=vacio` empieza sin ninguno; `?bots=sala` deja a Uma pidiendo permiso en una sala .
+// `?bots=vacio` empieza sin ninguno; `?bots=sala` deja a Uma pidiendo permiso en una sala;
+// `?bots=flujo` enseña un flujo por su segundo paso y `?bots=fallo`, el mismo flujo parado por un error.
 import { emitFixture } from '../lib/tauriTransport';
 
 type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -232,6 +233,39 @@ function roomScene() {
   delegations.find((d) => d.id === 'del-demo-room')!.askedUser = true;
 }
 
+/** Un flujo de tres pasos por el segundo: Lía ya respondió y Uma trabaja (o se ha parado, con `fallo`). */
+const flows: Record<string, Row> = {};
+const roomTurns: Record<string, Row[]> = {};
+function flowScene(failed: boolean) {
+  const room = rooms[0];
+  if (flows[room.id]) return;
+  const steps = [['lia', 'original_only'], ['uma', 'original_only'], ['nilo', 'all_so_far']].map(([botId, visibility], i) => ({ id: `s${i + 1}`, botId, visibility, selectedStepIds: [] }));
+  Object.assign(room, { mode: 'workflow', workflow: steps });
+  const t = active('uma')!;
+  Object.assign(t, { source: `room:${room.id}:workflow:wf-demo:step:1` });
+  flows[room.id] = {
+    id: 'wf-demo', roomId: room.id, prompt: 'Compara', attachments: [], steps, currentStepIndex: 1,
+    stepOutputs: [{ stepId: 's1', stepIndex: 0, botId: 'lia', botName: 'Lía', content: '', artifacts: [], completedAt: now }],
+    state: 'running', pauseReason: null, activeTaskId: t.id, createdAt: now - 5e5, finishedAt: null,
+  };
+  const ask = { id: uid('i'), kind: 'tool', tool: 'Task', status: 'completed', input: { description: 'Comparar el tamaño de cada librería' } };
+  const web = { id: uid('i'), kind: 'web_search', status: 'completed', query: 'uplot bundle size' };
+  const done = [read('web/inicio.md'), read('web/graficos.md'), web, cmd('npm run lint', 'error', 1), ask, edit('entregas/revision.md')];
+  roomTurns[room.id] = [
+    { taskId: 'rm-task-lia', botId: 'lia', messageId: 'm-lia', items: [read('docs/licencias.md'), web, cmd('npm view uplot license', 'MIT')] },
+    { taskId: 'rm-task-nilo', botId: 'nilo', messageId: 'm-nilo', items: [edit('entregas/resumen-ejecutivo.md')] },
+    ...(failed ? [{ taskId: t.id, botId: 'uma', messageId: 'm-uma', items: done }] : []),
+  ];
+  if (failed) {
+    delete lives.uma;
+    Object.assign(t, { state: 'review', error: 'Duovra no pudo cerrar este turno. No queda espacio en el disco.' });
+    Object.assign(flows[room.id], { state: 'failed', pauseReason: 'error', error: t.error, finishedAt: Date.now() });
+    return;
+  }
+  Object.assign(lives.uma, { roomId: room.id, items: [...done, { ...read('entregas/graficos.md'), status: 'running' }] });
+  delegations.push({ ...delegations.find((d) => d.id === 'del-demo-room')!, id: 'del-flujo', fromBotId: 'uma', toBotId: 'tobi', parentTaskId: t.id, childTaskId: null, brief: 'Comprueba si la gráfica aguanta 100.000 puntos.', status: 'running', resultSummary: null, resultArtifacts: [], finishedAt: null });
+}
+
 /** Decisión sobre el permiso de la sala simulada. */
 export function resolveBotApproval(approvalId: string) {
   if (approvalId !== 'ap-sala' || !lives.uma?.approvals[approvalId]) return;
@@ -244,6 +278,7 @@ export function resolveBotApproval(approvalId: string) {
 export function mockBots(cmd: string, a: Row, query: URLSearchParams): unknown {
   if (query.get('bots') === 'vacio' && bots.length === 6 && bots[0].id === 'lia') { bots.length = 0; tasks.length = 0; }
   if (query.get('bots') === 'sala') roomScene();
+  if (query.get('bots') === 'flujo' || query.get('bots') === 'fallo') flowScene(query.get('bots') === 'fallo');
   const b = bots.find((x) => x.id === a.botId);
   const t = b && active(b.id);
   switch (cmd) {
@@ -337,6 +372,25 @@ export function mockBots(cmd: string, a: Row, query: URLSearchParams): unknown {
       }
       return structuredClone(r ?? null);
     }
+    case 'bot_room_update_config': {
+      const r = rooms.find((x) => x.id === a.roomId);
+      if (r) {
+        Object.assign(r, structuredClone(a.input), { updatedAt: Date.now() });
+        emitFixture('bot-event', { type: 'roomChanged', roomId: r.id });
+      }
+      return structuredClone(r ?? null);
+    }
+    case 'bot_room_workflow_stop': {
+      const live = Object.entries(lives).find(([, l]) => l.roomId === a.roomId);
+      if (flows[a.roomId]) Object.assign(flows[a.roomId], { state: 'stopped', finishedAt: Date.now() });
+      if (live) {
+        Object.assign(active(live[0])!, { state: 'cancelled', finishedAt: Date.now() });
+        delete lives[live[0]];
+        changed(live[0]);
+      }
+      emitFixture('bot-event', { type: 'roomChanged', roomId: a.roomId });
+      return null;
+    }
     case 'bot_room_delete': {
       const idx = rooms.findIndex((x) => x.id === a.roomId);
       if (idx >= 0) rooms.splice(idx, 1);
@@ -351,6 +405,9 @@ export function mockBots(cmd: string, a: Row, query: URLSearchParams): unknown {
         messages: roomMessages[a.roomId] ?? [],
         delegations: delegations.filter((d) => d.roomId === a.roomId),
         live: Object.fromEntries(Object.entries(lives).filter(([, l]) => l.roomId === a.roomId)),
+        workflowRun: flows[a.roomId] ?? null,
+        turns: [...(roomTurns[a.roomId] ?? []), ...Object.entries(lives).filter(([, l]) => l.roomId === a.roomId)
+          .map(([botId, l]) => ({ taskId: active(botId)?.id, botId, messageId: l.messageId, items: [] }))],
       });
     }
     case 'bot_room_send': {
