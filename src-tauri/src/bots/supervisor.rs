@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use super::{failover, home, limits, policy, protocol, rooms, settings, Finished};
 use crate::agents::{SendRequest, Studio};
-use crate::db::bots::{Bot, BotDelegation, BotDelegationArtifact, BotModel, BotRoomArtifact, BotTask, RunClose, TaskChange};
+use crate::db::bots::{Bot, BotDelegation, BotDelegationArtifact, BotModel, BotRoomArtifact, BotRoomWorkflowRun, BotTask, RunClose, TaskChange};
 use crate::util::now_ms;
 
 pub const GLOBAL_PAUSE_SETTING: &str = "bots.globalPaused";
@@ -27,6 +27,9 @@ const RETRY_DELAY: Duration = Duration::from_secs(30);
 const RETRY_DELAY: Duration = Duration::from_millis(200);
 
 const UNSETTLED: &str = "Duovra no pudo cerrar este turno.";
+/// Motivo con el que un compañero consultado devuelve el turno si sus límites no le dejan trabajar.
+const OUT_OF_QUOTA: &str = "Ha llegado a su límite de uso.";
+const MAX_ANSWER_CHARS: usize = 6_000;
 const LOOPING: &str = "El bot ha repetido tres veces lo mismo sin avanzar y Duovra lo ha detenido.";
 
 pub fn max_concurrent(studio: &Studio) -> i64 {
@@ -45,8 +48,9 @@ pub async fn set_global_pause(studio: &Arc<Studio>, paused: bool) -> Result<()> 
         let mut active_runs = vec![];
         if paused {
             for bot in studio.db.list_bots()? {
-                if let Some(run_id) = stop_locked(studio, &bot, true)? {
-                    active_runs.push(run_id);
+                let runs = stop_locked(studio, &bot, Stop::Pause)?;
+                if !runs.is_empty() {
+                    active_runs.extend(runs);
                 } else if let Some(task) = studio.db.active_bot_task(&bot.id)?.filter(|t| t.wait_reason.as_deref() == Some("retry")) {
                     let error = task.error.clone();
                     set(studio, &task, TaskChange { state: "review", error: error.as_deref(), ..Default::default() })?;
@@ -63,7 +67,7 @@ pub async fn set_global_pause(studio: &Arc<Studio>, paused: bool) -> Result<()> 
     cancel_runs(studio, runs_to_cancel).await
 }
 
-async fn cancel_runs(studio: &Arc<Studio>, runs: Vec<String>) -> Result<()> {
+pub(super) async fn cancel_runs(studio: &Arc<Studio>, runs: Vec<String>) -> Result<()> {
     let mut failed = None;
     for run in runs {
         // Si terminó mientras tanto, su cierre ya encuentra la tarea cancelada.
@@ -155,17 +159,39 @@ fn dispatch(studio: &Arc<Studio>) {
     }
 }
 
-fn prompt(task: &BotTask, reason: &str) -> (String, Vec<String>) {
+/// `helped`: ayuda ya resuelta que pidió esta tarea en una sala. `last_turn`: cuándo empezó su último turno.
+fn prompt(task: &BotTask, reason: &str, helped: &[(BotDelegation, String)], last_turn: i64) -> (String, Vec<String>) {
     let original = || if task.prompt.is_empty() { "Mira los archivos adjuntos.".to_owned() } else { task.prompt.clone() };
-    match reason {
-        "start" => (original(), task.attachments.clone()),
-        "continue" => (format!("Continúa con la tarea por donde la dejaste y resuélvela de punta a punta con tus herramientas. Tarea: {}", original()), vec![]),
-        _ => (format!("El turno anterior no terminó. Comprueba lo que ya está hecho, no lo repitas y completa la tarea: {}", original()), task.attachments.clone()),
+    let fresh = helped.last().filter(|(del, _)| del.finished_at.is_some_and(|at| at > last_turn));
+    match (reason, fresh) {
+        ("start", _) => (original(), task.attachments.clone()),
+        ("continue" | "answer", Some((_, note))) => (format!("{note}\n\nSigue con tu tarea por donde la dejaste y termínala. No vuelvas a pedírselo."), vec![]),
+        ("continue" | "answer", None) => (format!("Continúa con la tarea por donde la dejaste y resuélvela de punta a punta con tus herramientas. Tarea: {}", original()), vec![]),
+        _ => {
+            let notes: String = helped.iter().map(|(_, note)| format!("\n\n{note}")).collect();
+            (format!("El turno anterior no terminó. Comprueba lo que ya está hecho, no lo repitas y completa la tarea: {}{notes}", original()), task.attachments.clone())
+        }
     }
 }
 
+/// Consultas de sala ya resueltas de una tarea, contadas a quien preguntó.
+fn helped(studio: &Studio, task: &BotTask) -> Result<Vec<(BotDelegation, String)>> {
+    let mut out = vec![];
+    for del in studio.db.delegations_of_task(&task.id)?.into_iter().filter(|d| d.room_id.is_some() && d.finished_at.is_some()) {
+        let name = studio.db.get_bot(&del.to_bot_id).map_or_else(|_| "Tu compañero".to_owned(), |b| b.name);
+        let note = match (del.status.as_str(), &del.answer) {
+            ("done", Some(answer)) => format!("{name} responde a tu consulta:\n{answer}"),
+            ("cancelled", _) => format!("{name} no ha podido responder a tu consulta: el usuario lo ha detenido. Termina sin su ayuda."),
+            _ => format!("{name} no ha podido responder a tu consulta. Motivo: {} Termina sin su ayuda y di qué ha quedado sin comprobar.",
+                del.result_summary.as_deref().unwrap_or("no estaba disponible.")),
+        };
+        out.push((del, note));
+    }
+    Ok(out)
+}
+
 /// Cuenta con la que trabaja un modelo: la suya o la activa en Duovra.
-fn target_of(studio: &Studio, model: &BotModel) -> Result<crate::agents::queue::ProviderTarget> {
+pub(super) fn target_of(studio: &Studio, model: &BotModel) -> Result<crate::agents::queue::ProviderTarget> {
     match model.account_id.as_deref() {
         Some(id) => studio.provider_target(&model.agent, Some(id)),
         None => studio.active_provider_target(&model.agent),
@@ -206,7 +232,7 @@ fn turn(studio: &Arc<Studio>, bot_id: &str, task_id: &str, reason: &str) -> Resu
             let work = studio.db.get_project(&bot.project_id)?.path;
             let work_before = home::snapshot_work(work.as_ref());
             let meta_before = home::snapshot_meta_files(work.as_ref());
-            let (prompt, attachments) = prompt(&task, reason);
+            let (prompt, attachments) = prompt(&task, reason, &helped(studio, &task)?, runs.last().map_or(0, |r| r.started_at));
             let request = SendRequest {
                 conversation_id: conversation, agent: model.agent.clone(), model: model.model.clone(), effort: model.effort.clone(),
                 text: prompt, attachments, speed: None, permissions: Some(policy::turn_permissions(&model.agent, &bot.permission_level, bot.capabilities.commands)?),
@@ -237,7 +263,11 @@ fn turn(studio: &Arc<Studio>, bot_id: &str, task_id: &str, reason: &str) -> Resu
                 return Ok(());
             }
         };
-        let wait = |why: &'static str, resume_at: Option<i64>| set(studio, &task, TaskChange { state: "waiting", wait_reason: Some(why), resume_at, ..Default::default() });
+        let wait = |why: &'static str, resume_at: Option<i64>| -> Result<()> {
+            set(studio, &task, TaskChange { state: "waiting", wait_reason: Some(why), resume_at, ..Default::default() })?;
+            settle_failed(studio, task_id, &bot, OUT_OF_QUOTA);
+            Ok(())
+        };
         return match verdict {
             limits::Verdict::Go => unreachable!("se trata al arrancar"),
             limits::Verdict::Grant => wait("limit", None),
@@ -394,7 +424,7 @@ fn settle_turn(studio: &Arc<Studio>, end: &Finished) -> Result<()> {
                 let _ = rooms::advance_room_queue_locked(studio, rid);
             }
         }
-        let _ = settle_delegation_if_child(studio, &task, &bot, "cancelled", None, &[]);
+        let _ = settle_delegation_if_child(studio, &task, &bot, ChildEnd::cancelled());
         return Ok(());
     }
     if let Some(failure) = failure {
@@ -423,6 +453,19 @@ fn settle_turn(studio: &Arc<Studio>, end: &Finished) -> Result<()> {
         .or_else(|| protocol::fallback_summary(&message.content));
     let summary_ref = summary.as_deref();
     let asks_user = protocol::asks_for_user_input(&message.content);
+    let requester = requester_of(studio, &task);
+    // En una sala, pedir ayuda a un compañero no cierra la tarea: sigue abierta hasta que responda. Solo quien
+    // pasa el relevo en modo libre acaba ahí; un paso de flujo o una consulta siempre los termina su bot.
+    if let Some(proposed) = proposed_delegation.as_ref().filter(|_| room_id.is_some()) {
+        let asks = asks_user && reply.as_ref().is_some_and(|r| r.status == protocol::Status::Blocked);
+        let returns = proposed.return_to_me || requester.is_some() || rooms::workflow_of_source(&task.source).is_some();
+        if returns && !asks && !global_paused(studio) {
+            if let Some(plan) = plan_delegation(studio, &bot, &task, proposed, room_id.as_deref())? {
+                set(studio, &task, TaskChange { state: "running", summary: summary_ref, ..Default::default() })?;
+                return consult(studio, &bot, &task, &message.id, proposed, plan);
+            }
+        }
+    }
     // Quien delega suele cerrar con `continue` o `blocked` porque espera a su compañero. Su turno acaba ahí
     // igualmente: el resultado le llega como un encargo nuevo. Si las guardas la rechazan, nada cambia.
     let hands_off = !asks_user && proposed_delegation.as_ref()
@@ -452,7 +495,7 @@ fn settle_turn(studio: &Arc<Studio>, end: &Finished) -> Result<()> {
         }
         Some(_) if global_paused(studio) => {
             set(studio, &task, TaskChange { state: "cancelled", summary: summary_ref, ..Default::default() })?;
-            return settle_delegation_if_child(studio, &task, &bot, "cancelled", None, &[]);
+            return settle_delegation_if_child(studio, &task, &bot, ChildEnd::cancelled());
         }
         Some(_) => {
             if looping(studio, &task)? {
@@ -496,8 +539,11 @@ fn settle_turn(studio: &Arc<Studio>, end: &Finished) -> Result<()> {
                     .map(|a| BotRoomArtifact { bot_id: bot.id.clone(), path: a.path.clone(), size: a.size, modified_at: a.modified_at })
                     .collect()
             };
-            if let Ok(added) = studio.db.add_bot_room_message(rid, "bot", Some(&bot.id), Some(&task.id), &body_for_room, &[], &room_arts) {
-                room_msg_id = Some(added.id);
+            // La respuesta a una consulta es para quien preguntó: se ve dentro de su trabajo, no como otro mensaje.
+            if requester.is_none() {
+                if let Ok(added) = studio.db.add_bot_room_message(rid, "bot", Some(&bot.id), Some(&task.id), &body_for_room, &[], &room_arts) {
+                    room_msg_id = Some(added.id);
+                }
             }
             room_arts_for_wf = room_arts;
             studio.bots.room_changed(studio, rid);
@@ -515,7 +561,8 @@ fn settle_turn(studio: &Arc<Studio>, end: &Finished) -> Result<()> {
                 let clipped: String = visible.chars().take(480).collect();
                 (!clipped.is_empty()).then_some(clipped)
             });
-        let _ = settle_delegation_if_child(studio, &task, &bot, "done", del_summary.as_deref(), &task_artifacts);
+        let _ = settle_delegation_if_child(studio, &task, &bot,
+            ChildEnd { summary: del_summary.as_deref(), answer: Some(&body_for_room), artifacts: &task_artifacts, ..ChildEnd::new("done") });
 
         let fresh_task = studio.db.get_bot_task(&task.id).unwrap_or(task);
         let wf_handled = rooms::on_workflow_step_settled_locked(
@@ -554,11 +601,16 @@ fn looping(studio: &Studio, task: &BotTask) -> Result<bool> {
 
 /// Si la tarea quedó fallida o por revisar, avisa a quien se la delegó y deja seguir a la sala.
 fn settle_failed(studio: &Arc<Studio>, task_id: &str, bot: &Bot, error: &str) {
-    let Ok(task) = studio.db.get_bot_task(task_id) else { return };
+    let Ok(mut task) = studio.db.get_bot_task(task_id) else { return };
+    // Una consulta no espera al usuario: si el consultado se queda parado, se cierra y quien preguntó sigue sin él.
+    let parked = task.state == "review" || (task.state == "waiting" && matches!(task.wait_reason.as_deref(), Some("quota" | "fallback" | "limit" | "day")));
+    if parked && requester_of(studio, &task).is_some() && set(studio, &task, TaskChange { state: "failed", error: Some(error), ..Default::default() }).is_ok() {
+        task.state = "failed".to_owned();
+    }
     if !matches!(task.state.as_str(), "review" | "failed") {
         return;
     }
-    let _ = settle_delegation_if_child(studio, &task, bot, "failed", Some(error), &[]);
+    let _ = settle_delegation_if_child(studio, &task, bot, ChildEnd { summary: Some(error), ..ChildEnd::new("failed") });
     if !rooms::on_workflow_step_settled_locked(studio, &task, bot, "failed", error, Some(error), &[], None) {
         if let Some(rid) = rooms::room_id_of_source(&task.source) {
             studio.bots.room_changed(studio, &rid);
@@ -594,6 +646,10 @@ fn find_target_bot(studio: &Studio, raw_name: &str) -> Result<Option<Bot>> {
 
 /// Calcula profundidad y cadena de origen heredada de una tarea para impedir ciclos y `depth > 2`.
 fn delegation_lineage(studio: &Studio, bot_id: &str, parent_task: &BotTask) -> Result<(i64, Vec<String>, Option<String>)> {
+    // Cada consulta de una misma tarea gasta un nivel y no repite compañero: pedir ayuda siempre termina.
+    if let Some(last) = studio.db.delegations_of_task(&parent_task.id)?.into_iter().rfind(|d| d.room_id.is_some()) {
+        return Ok((last.depth + 1, last.origin_chain, last.room_id));
+    }
     if let Some(parent_del) = studio.db.delegation_by_child_task(&parent_task.id)? {
         let mut chain = parent_del.origin_chain;
         if !chain.iter().any(|id| id == bot_id) {
@@ -696,9 +752,13 @@ fn handle_proposed_delegation(
         "pending_confirm",
     )?;
 
-    if from_bot.capabilities.delegation_mode == "auto" && target_allows_auto_execution(studio, &target).unwrap_or(false) {
-        if let Ok(started) = execute_delegation_locked(studio, &delegation) {
-            return Ok(Some(started));
+    // Entre compañeros de una sala el relevo no se confirma.
+    let in_room = delegation.room_id.is_some();
+    if in_room || (from_bot.capabilities.delegation_mode == "auto" && target_allows_auto_execution(studio, &target).unwrap_or(false)) {
+        match execute_delegation_locked(studio, &delegation) {
+            Ok(started) => return Ok(Some(started)),
+            Err(err) if in_room => return Ok(Some(studio.db.finish_bot_delegation(&delegation.id, "failed", Some(&reason_of(&err)), &[])?)),
+            Err(_) => {}
         }
     }
 
@@ -717,6 +777,70 @@ fn handle_proposed_delegation(
         studio.bots.room_changed(studio, rid);
     }
     Ok(Some(delegation))
+}
+
+/// Tarea que espera la respuesta de esta: la de un compañero de sala que pidió ayuda y sigue abierta.
+fn requester_of(studio: &Studio, child: &BotTask) -> Option<BotTask> {
+    let del = studio.db.delegation_by_child_task(&child.id).ok()??;
+    if del.status != "running" || del.room_id.is_none() {
+        return None;
+    }
+    studio.db.get_bot_task(&del.parent_task_id).ok().filter(|t| t.state == "running")
+}
+
+/// ¿Esta tarea está parada hasta que responda un compañero?
+fn awaits_teammate(studio: &Studio, task: &BotTask) -> Result<bool> {
+    Ok(task.state == "running" && studio.db.delegations_of_task(&task.id)?.iter().any(|d| d.status == "running" && d.room_id.is_some()))
+}
+
+/// Pide ayuda a un compañero de la sala, sin aprobación. Con `gate` tomado y la tarea de quien pregunta
+/// abierta. Si el compañero no puede, quien pregunta sigue en el acto: nunca espera a alguien que no vendrá.
+fn consult(studio: &Arc<Studio>, from: &Bot, task: &BotTask, message_id: &str, proposed: &protocol::ProposedDelegation, plan: DelegationPlan) -> Result<()> {
+    let DelegationPlan { target, depth, chain, room_id } = plan;
+    let del = studio.db.create_bot_delegation(
+        &from.id, &target.id, &task.id, room_id.as_deref(), depth, &proposed.brief, &proposed.files, true, Some(message_id), &chain, "pending_confirm",
+    )?;
+    if let Err(err) = can_help(studio, &target).and_then(|()| execute_delegation_locked(studio, &del)) {
+        studio.db.finish_bot_delegation(&del.id, "failed", Some(&reason_of(&err)), &[])?;
+        resume(studio, task);
+    }
+    Ok(())
+}
+
+/// Un compañero ocupado se espera; uno parado, no. Si además espera a otro, esperarse entre sí no acabaría nunca.
+fn can_help(studio: &Arc<Studio>, target: &Bot) -> Result<()> {
+    close_failed(studio, &target.id)?;
+    let Some(active) = studio.db.active_bot_task(&target.id)? else { return Ok(()) };
+    if awaits_teammate(studio, &active)? {
+        bail!("Está esperando la respuesta de otro bot.");
+    }
+    if active.state == "waiting" && active.wait_reason.as_deref() != Some("retry") {
+        bail!("Está parado en otra tarea que necesita tu respuesta.");
+    }
+    Ok(())
+}
+
+/// Devuelve el turno a quien preguntó. Con `gate` tomado.
+fn resume(studio: &Arc<Studio>, task: &BotTask) {
+    if let Err(err) = turn(studio, &task.bot_id, &task.id, "answer") {
+        let error = reason_of(&err);
+        let _ = set(studio, task, TaskChange { state: "review", error: Some(&error), ..Default::default() });
+        if let Ok(bot) = studio.db.get_bot(&task.bot_id) {
+            settle_failed(studio, &task.id, &bot, &error);
+        }
+    }
+    studio.bots.changed(studio, &task.bot_id);
+}
+
+/// Ejecución de flujo en la que trabaja una tarea, aunque sea ayudando a quien hace el paso.
+fn workflow_of_task(studio: &Studio, mut task: BotTask) -> Result<Option<BotRoomWorkflowRun>> {
+    loop {
+        if let Some((_, run, _)) = rooms::workflow_of_source(&task.source) {
+            return Ok(Some(studio.db.get_room_workflow_run(&run)?));
+        }
+        let Some(del) = studio.db.delegation_by_child_task(&task.id)? else { return Ok(None) };
+        task = studio.db.get_bot_task(&del.parent_task_id)?;
+    }
 }
 
 /// Ejecuta una delegación validada: copia segura de archivos, encola tarea hija y emite `delegation_started`.
@@ -763,16 +887,24 @@ fn execute_delegation_locked(studio: &Arc<Studio>, del: &BotDelegation) -> Resul
                 members.push(b);
             }
         }
-        let recent = studio.db.list_bot_room_messages(rid, 16)?;
         let memories = match to_bot.conversation_id.as_deref() {
             Some(cid) => studio.db.list_memories(cid, false).unwrap_or_default(),
             None => vec![],
         };
-        let base_room_prompt = rooms::build_room_prompt(&room, &to_bot, &members, &recent, &memories, &copied_files);
-        let full = format!(
-            "{base_room_prompt}\n\n[Delegated task from {}]: {}",
-            from_bot.name, del.brief
-        );
+        let full = match workflow_of_task(studio, studio.db.get_bot_task(&del.parent_task_id)?)? {
+            // Dentro de un flujo manda la regla del paso: el consultado no ve la sala ni recuerda otros pasos.
+            Some(run) => {
+                let conversation = studio.db.ensure_bot_room_conversation(rid, &to_bot)?;
+                studio.bots.register(&conversation);
+                studio.db.clear_conversation_sessions(&conversation, &to_bot.id)?;
+                rooms::build_consult_prompt(&room, &run.prompt, &from_bot.name, &to_bot, &del.brief, &memories, &copied_files)
+            }
+            None => {
+                let recent = studio.db.list_bot_room_messages(rid, 16)?;
+                let base_room_prompt = rooms::build_room_prompt(&room, &to_bot, &members, &recent, &memories, &copied_files);
+                format!("{base_room_prompt}\n\n[Delegated task from {}]: {}", from_bot.name, del.brief)
+            }
+        };
         (format!("room:{rid}:delegation:{}", del.id), full)
     } else {
         let mut full = format!("Encargo delegado por {}:\n{}", from_bot.name, del.brief);
@@ -810,20 +942,55 @@ fn execute_delegation_locked(studio: &Arc<Studio>, del: &BotDelegation) -> Resul
     Ok(updated)
 }
 
-/// Cierra una delegación cuando termina su `child_task`, emite `delegation_finished` y devuelve resultado si `return_to_me`.
-fn settle_delegation_if_child(
-    studio: &Arc<Studio>,
-    child_task: &BotTask,
-    to_bot: &Bot,
-    final_status: &str,
-    result_summary: Option<&str>,
-    result_artifacts: &[BotDelegationArtifact],
-) -> Result<()> {
+/// Cómo terminó una tarea delegada.
+struct ChildEnd<'a> {
+    status: &'static str,
+    summary: Option<&'a str>,
+    /// Respuesta completa, para quien preguntó en una sala.
+    answer: Option<&'a str>,
+    artifacts: &'a [BotDelegationArtifact],
+    /// Se está deteniendo todo: nadie retoma su tarea.
+    stopping: bool,
+}
+
+impl ChildEnd<'_> {
+    fn new(status: &'static str) -> Self {
+        ChildEnd { status, summary: None, answer: None, artifacts: &[], stopping: false }
+    }
+
+    fn cancelled() -> Self {
+        Self::new("cancelled")
+    }
+}
+
+/// Copia a quien delegó los archivos que entregó el otro bot. Devuelve sus rutas en la carpeta de destino.
+fn return_files(studio: &Studio, from_bot: &Bot, to_bot: &Bot, artifacts: &[BotDelegationArtifact]) -> Vec<String> {
+    if artifacts.is_empty() || !from_bot.capabilities.files || !to_bot.capabilities.files {
+        return vec![];
+    }
+    let (Some(data_dir), Ok(to_proj), Ok(from_proj)) =
+        (studio.db.data_dir(), studio.db.get_project(&to_bot.project_id), studio.db.get_project(&from_bot.project_id)) else { return vec![] };
+    let rels: Vec<String> = artifacts.iter().take(5).map(|a| a.path.clone()).collect();
+    home::handoff_files(&data_dir, &to_bot.id, to_proj.path.as_ref(), &to_bot.name, &from_bot.id, from_proj.path.as_ref(), &rels).unwrap_or_default()
+}
+
+/// Cierra una delegación cuando termina su `child_task`, emite `delegation_finished` y devuelve el resultado a quien lo espera.
+fn settle_delegation_if_child(studio: &Arc<Studio>, child_task: &BotTask, to_bot: &Bot, end: ChildEnd) -> Result<()> {
+    let ChildEnd { status: final_status, summary: result_summary, artifacts: result_artifacts, .. } = end;
     let Some(del) = studio.db.delegation_by_child_task(&child_task.id)? else {
         return Ok(());
     };
     if del.status != "running" {
         return Ok(());
+    }
+    let requester = requester_of(studio, child_task);
+    if let (Some(answer), Some(task)) = (end.answer, &requester) {
+        let mut answer: String = answer.chars().take(MAX_ANSWER_CHARS).collect();
+        let files = studio.db.get_bot(&task.bot_id).map_or_else(|_| vec![], |from| return_files(studio, &from, to_bot, result_artifacts));
+        if !files.is_empty() {
+            answer.push_str(&format!("\n\nArchivos en tu carpeta de trabajo:\n- {}", files.join("\n- ")));
+        }
+        studio.db.set_delegation_answer(&del.id, &answer)?;
     }
     let updated = studio.db.finish_bot_delegation(&del.id, final_status, result_summary, result_artifacts)?;
     studio.bots.emit_global(
@@ -839,6 +1006,7 @@ fn settle_delegation_if_child(
             "status": updated.status,
             "resultSummary": updated.result_summary,
             "askedUser": updated.asked_user,
+            "returnToMe": updated.return_to_me,
             "artifacts": updated.result_artifacts,
         }),
     );
@@ -847,26 +1015,7 @@ fn settle_delegation_if_child(
     // Si acabó preguntando no hay resultado que entregar: `send` retoma el encargo con la respuesta del usuario.
     if final_status == "done" && !updated.asked_user && updated.return_to_me && updated.room_id.is_none() && !global_paused(studio) {
         if let Ok(from_bot) = studio.db.get_bot(&updated.from_bot_id) {
-            let mut returned_files: Vec<String> = vec![];
-            if !result_artifacts.is_empty() && from_bot.capabilities.files && to_bot.capabilities.files {
-                if let (Some(data_dir), Ok(to_proj), Ok(from_proj)) = (
-                    studio.db.data_dir(),
-                    studio.db.get_project(&to_bot.project_id),
-                    studio.db.get_project(&from_bot.project_id),
-                ) {
-                    let rels: Vec<String> = result_artifacts.iter().take(5).map(|a| a.path.clone()).collect();
-                    returned_files = home::handoff_files(
-                        &data_dir,
-                        &to_bot.id,
-                        to_proj.path.as_ref(),
-                        &to_bot.name,
-                        &from_bot.id,
-                        from_proj.path.as_ref(),
-                        &rels,
-                    )
-                    .unwrap_or_default();
-                }
-            }
+            let returned_files = return_files(studio, &from_bot, to_bot, result_artifacts);
             let mut prompt = format!(
                 "{} completó el encargo que le delegaste.\nResumen: {}",
                 to_bot.name,
@@ -888,6 +1037,10 @@ fn settle_delegation_if_child(
         }
     }
 
+    // En pausa no se retoma nada: la propia pausa cancela también la tarea de quien preguntó.
+    if let Some(task) = requester.filter(|_| !end.stopping && !global_paused(studio)) {
+        resume(studio, &task);
+    }
     studio.bots.changed(studio, &updated.from_bot_id);
     studio.bots.changed(studio, &updated.to_bot_id);
     if let Some(rid) = updated.room_id.as_deref() {
@@ -1061,13 +1214,13 @@ pub fn switch(studio: &Arc<Studio>, bot_id: &str) -> Result<()> {
 
 /// Cancela lo que el bot esté haciendo. Sigue disponible: lo que tuviera en cola empieza después.
 pub async fn stop(studio: &Arc<Studio>, bot_id: &str) -> Result<()> {
-    let run = {
+    let runs = {
         let _gate = studio.bots.gate.lock();
-        let run = stop_locked(studio, &studio.db.get_bot(bot_id)?, false)?;
+        let runs = stop_locked(studio, &studio.db.get_bot(bot_id)?, Stop::One)?;
         dispatch(studio);
-        run
+        runs
     };
-    cancel_runs(studio, run.into_iter().collect()).await
+    cancel_runs(studio, runs).await
 }
 
 /// Cancela todo: los turnos en curso y lo que esperaba en las colas, que si no empezaría a continuación.
@@ -1088,12 +1241,12 @@ pub async fn stop_all(studio: &Arc<Studio>) -> Result<()> {
         for bot in &bots {
             while let Some(task) = studio.db.next_bot_task(&bot.id)? {
                 set(studio, &task, TaskChange { state: "cancelled", ..Default::default() })?;
-                settle_delegation_if_child(studio, &task, bot, "cancelled", None, &[])?;
+                settle_delegation_if_child(studio, &task, bot, ChildEnd { stopping: true, ..ChildEnd::cancelled() })?;
             }
         }
         let mut runs = vec![];
         for bot in &bots {
-            runs.extend(stop_locked(studio, bot, false)?);
+            runs.extend(stop_locked(studio, bot, Stop::All)?);
             studio.bots.changed(studio, &bot.id);
         }
         runs
@@ -1101,15 +1254,26 @@ pub async fn stop_all(studio: &Arc<Studio>) -> Result<()> {
     cancel_runs(studio, runs).await
 }
 
-/// Cierra la tarea en marcha y devuelve el turno que falta por cancelar. Cerrarla antes evita que un turno
-/// que acaba justo ahora encadene otro. `keep_retry`: un reintento pendiente no es trabajo en curso.
-fn stop_locked(studio: &Arc<Studio>, bot: &Bot, keep_retry: bool) -> Result<Option<String>> {
-    let run = studio.bots.run_of(studio, bot);
+#[derive(Clone, Copy, PartialEq)]
+enum Stop {
+    /// Solo este bot: quien le hubiera pedido ayuda sigue sin él.
+    One,
+    /// Todos: nadie retoma nada.
+    All,
+    /// La pausa global. Un reintento pendiente no es trabajo en curso.
+    Pause,
+}
+
+/// Cierra la tarea en marcha y devuelve los turnos que faltan por cancelar, también los de quien le ayudaba.
+/// Cerrarla antes evita que un turno que acaba justo ahora encadene otro.
+fn stop_locked(studio: &Arc<Studio>, bot: &Bot, how: Stop) -> Result<Vec<String>> {
+    let mut runs: Vec<String> = studio.bots.run_of(studio, bot).into_iter().collect();
     let task = studio.db.active_bot_task(&bot.id)?
-        .filter(|t| run.is_some() || t.state == "running" || (!keep_retry && t.wait_reason.as_deref() == Some("retry")));
+        .filter(|t| !runs.is_empty() || t.state == "running" || (how != Stop::Pause && t.wait_reason.as_deref() == Some("retry")));
     if let Some(task) = task {
         set(studio, &task, TaskChange { state: "cancelled", ..Default::default() })?;
-        settle_delegation_if_child(studio, &task, bot, "cancelled", None, &[])?;
+        runs.extend(cancel_consults_locked(studio, &task)?);
+        settle_delegation_if_child(studio, &task, bot, ChildEnd { stopping: how != Stop::One, ..ChildEnd::cancelled() })?;
         if !rooms::on_workflow_step_settled_locked(studio, &task, bot, "cancelled", "", None, &[], None) {
             if let Some(rid) = rooms::room_id_of_source(&task.source) {
                 studio.bots.room_changed(studio, &rid);
@@ -1118,17 +1282,52 @@ fn stop_locked(studio: &Arc<Studio>, bot: &Bot, keep_retry: bool) -> Result<Opti
         }
         studio.bots.changed(studio, &bot.id);
     }
-    Ok(run)
+    Ok(runs)
 }
 
-/// Cancela una tarea concreta (p. ej. paso activo de un flujo de sala) y devuelve su run vivo si lo hay.
-pub(super) fn cancel_task_locked(studio: &Arc<Studio>, bot: &Bot, task: &BotTask) -> Result<Option<String>> {
-    let run = studio.bots.run_of(studio, bot);
-    if !matches!(task.state.as_str(), "done" | "failed" | "cancelled") {
-        set(studio, task, TaskChange { state: "cancelled", ..Default::default() })?;
-        studio.bots.changed(studio, &bot.id);
+/// Cancela una tarea concreta (p. ej. el paso activo de un flujo de sala) y la ayuda que hubiera pedido.
+/// Devuelve los turnos vivos que faltan por cancelar.
+pub(super) fn cancel_task_locked(studio: &Arc<Studio>, bot: &Bot, task: &BotTask) -> Result<Vec<String>> {
+    if matches!(task.state.as_str(), "done" | "failed" | "cancelled") {
+        return Ok(vec![]);
     }
-    Ok(run)
+    // Si seguía en la cola, lo que el bot tenga en marcha es otra cosa.
+    let mut runs: Vec<String> = if task.state == "queued" { vec![] } else { studio.bots.run_of(studio, bot).into_iter().collect() };
+    set(studio, task, TaskChange { state: "cancelled", ..Default::default() })?;
+    runs.extend(cancel_consults_locked(studio, task)?);
+    studio.bots.changed(studio, &bot.id);
+    Ok(runs)
+}
+
+/// Detiene a los compañeros que ayudaban a una tarea ya cerrada: su respuesta no le sirve a nadie.
+fn cancel_consults_locked(studio: &Arc<Studio>, task: &BotTask) -> Result<Vec<String>> {
+    let mut runs = vec![];
+    for del in studio.db.delegations_of_task(&task.id)?.into_iter().filter(|d| d.status == "running" && d.room_id.is_some()) {
+        let Some(child) = del.child_task_id.as_deref().and_then(|id| studio.db.get_bot_task(id).ok()) else { continue };
+        let helper = studio.db.get_bot(&del.to_bot_id)?;
+        runs.extend(cancel_task_locked(studio, &helper, &child)?);
+        settle_delegation_if_child(studio, &child, &helper, ChildEnd::cancelled())?;
+    }
+    Ok(runs)
+}
+
+/// Cierra todo lo que un bot libre tuviera pendiente antes de eliminarlo: nadie se queda esperándolo.
+pub(super) fn drop_tasks_locked(studio: &Arc<Studio>, bot: &Bot) -> Result<()> {
+    let open = studio.db.list_bot_tasks(&bot.id, 0)?;
+    for task in &open {
+        cancel_task_locked(studio, bot, task)?;
+    }
+    for task in &open {
+        leave(studio, bot, task)?;
+    }
+    Ok(())
+}
+
+/// Avisa a quien esperaba una tarea que el usuario ha quitado: quien pidió la ayuda o el flujo del que era un paso.
+fn leave(studio: &Arc<Studio>, bot: &Bot, task: &BotTask) -> Result<()> {
+    settle_delegation_if_child(studio, task, bot, ChildEnd::cancelled())?;
+    rooms::on_workflow_step_settled_locked(studio, task, bot, "cancelled", "", None, &[], None);
+    Ok(())
 }
 
 /// Quita una tarea: de la cola, o la parada. Si llegó a responder cuenta como hecha.
@@ -1136,6 +1335,7 @@ pub fn close(studio: &Arc<Studio>, task_id: &str) -> Result<()> {
     let _gate = studio.bots.gate.lock();
     let task = studio.db.get_bot_task(task_id)?;
     close_locked(studio, &task)?;
+    leave(studio, &studio.db.get_bot(&task.bot_id)?, &task)?;
     if let Some(rid) = rooms::room_id_of_source(&task.source) {
         let _ = rooms::advance_room_queue_locked(studio, &rid);
     }

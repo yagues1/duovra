@@ -214,7 +214,7 @@ impl Db {
         let c = self.conn.lock();
         let mut st = c.prepare(
             "SELECT conversation_id, COUNT(*) FROM interactions WHERE status='pending'
-               AND NOT EXISTS(SELECT 1 FROM conversations c JOIN bots b ON b.project_id=c.project_id WHERE c.id=interactions.conversation_id)
+               AND NOT EXISTS(SELECT 1 FROM conversations c JOIN hidden_projects b ON b.project_id=c.project_id WHERE c.id=interactions.conversation_id)
              GROUP BY conversation_id",
         )?;
         let rows = st.query_map([], |r| Ok(json!({ "conversationId": r.get::<_, String>(0)?, "count": r.get::<_, i64>(1)? })))?

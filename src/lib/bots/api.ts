@@ -169,6 +169,8 @@ export interface BotDelegation {
   originChain: string[];
   status: DelegationStatus;
   resultSummary: string | null;
+  /** Respuesta completa, en las consultas dentro de una sala: no se publica como mensaje. */
+  answer?: string | null;
   resultArtifacts: BotDelegationArtifact[];
   /** Terminó preguntando al usuario en la sala, no con el encargo hecho. */
   askedUser?: boolean;
@@ -241,6 +243,8 @@ export interface BotRoomWorkflowRun {
 export interface BotRoomConfigInput {
   name: string;
   memberIds: string[];
+  /** Miembros de apoyo: no tienen pasos propios; los demás les piden ayuda. */
+  supportIds: string[];
   description: string;
   folders: BotFolder[];
   mode: RoomMode;
@@ -292,10 +296,51 @@ export interface BotRoom {
   workflow?: BotRoomWorkflowStep[];
   folders?: BotFolder[];
   memberIds: string[];
+  supportIds?: string[];
   createdAt: number;
   updatedAt: number;
   lastMessage: BotRoomMessageSummary | null;
 }
+
+/** Bot de un equipo propuesto por el asistente. */
+export interface TeamPlanBot {
+  /** `null`: se crea al aplicar. */
+  id: string | null;
+  name: string;
+  support: boolean;
+  specialty: string;
+  soul: string;
+  avatar: Avatar;
+  action: 'create' | 'update' | 'keep';
+}
+export interface TeamPlanStep {
+  bot: string;
+  sees: RoomWorkflowVisibility;
+  /** Pasos anteriores que ve, contando desde 1. */
+  steps: number[];
+  note: string | null;
+}
+export interface TeamPlan {
+  name: string;
+  context: string;
+  bots: TeamPlanBot[];
+  steps: TeamPlanStep[];
+  /** Miembros actuales que salen de la sala. */
+  leaving: string[];
+}
+export interface TeamMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  status: string;
+  error: string | null;
+  createdAt: number;
+  /** Solo el último mensaje con propuesta la trae. */
+  plan: TeamPlan | null;
+  planError: string | null;
+}
+export interface TeamLive { runId: string; messageId: string; items: TimelineItem[] }
+export interface TeamAssistantState { messages: TeamMessage[]; live: TeamLive | null; appliedMessageId: string | null }
 /** Lo que hizo un bot en un turno de la sala: operaciones y herramientas, sin el texto de la respuesta. */
 export interface BotRoomTurn {
   taskId: string;
@@ -395,7 +440,7 @@ export const botsApi = {
   sendMention: (fromBotId: string, toBotId: string, text: string, attachments: string[]) =>
     invoke<BotDelegation>('bot_send_mention', { fromBotId, toBotId, text, attachments }),
   roomsList: () => invoke<BotRoom[]>('bot_rooms_list'),
-  createRoom: (name: string, memberIds: string[]) => invoke<BotRoom>('bot_room_create', { name, memberIds }),
+  createRoom: (name: string, memberIds: string[], supportIds: string[] = []) => invoke<BotRoom>('bot_room_create', { name, memberIds, supportIds }),
   updateRoom: (roomId: string, name: string, memberIds: string[]) => invoke<BotRoom>('bot_room_update', { roomId, name, memberIds }),
   updateRoomConfig: (roomId: string, input: BotRoomConfigInput) => invoke<BotRoom>('bot_room_update_config', { roomId, input }),
   deleteRoom: (roomId: string) => invoke<void>('bot_room_delete', { roomId }),
@@ -403,4 +448,11 @@ export const botsApi = {
   sendRoomMessage: (roomId: string, text: string, attachments: string[], recipientBotId?: string | null, runWorkflow?: boolean | null) =>
     invoke<BotRoomMessage>('bot_room_send', { roomId, text, attachments, recipientBotId: recipientBotId ?? null, runWorkflow: runWorkflow ?? null }),
   stopRoomWorkflow: (roomId: string) => invoke<void>('bot_room_workflow_stop', { roomId }),
+  /** Asistente de equipos. `roomId: null` es el de una sala que aún no existe. */
+  assistant: (roomId: string | null) => invoke<TeamAssistantState>('bot_team_assistant_get', { roomId }),
+  askAssistant: (roomId: string | null, text: string, model: BotModel) => invoke<TeamAssistantState>('bot_team_assistant_send', { roomId, text, model }),
+  stopAssistant: (roomId: string | null) => invoke<void>('bot_team_assistant_stop', { roomId }),
+  resetAssistant: (roomId: string | null) => invoke<void>('bot_team_assistant_reset', { roomId }),
+  /** Crea los bots que faltan, guarda las instrucciones y deja la sala lista. Devuelve la sala. */
+  applyTeam: (roomId: string | null, messageId: string, model: BotModel) => invoke<string>('bot_team_assistant_apply', { roomId, messageId, model }),
 };

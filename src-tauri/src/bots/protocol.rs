@@ -27,6 +27,8 @@ fn default_true() -> bool {
 pub struct TeammateBrief {
     pub name: String,
     pub summary: String,
+    /// Bot de apoyo en la sala: está ahí para que le consulten.
+    pub support: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -144,9 +146,14 @@ pub struct Remember {
 
 /// Texto visible de la respuesta, sin el bloque final `duovra-bot`.
 pub fn visible_reply(content: &str) -> String {
-    let Some(at) = content.rfind(FENCE) else { return content.trim().to_owned() };
+    without_block(content, FENCE)
+}
+
+/// Respuesta sin su último bloque `fence`.
+pub fn without_block(content: &str, fence: &str) -> String {
+    let Some(at) = content.rfind(fence) else { return content.trim().to_owned() };
     let head = content[..at].trim_end();
-    let tail = &content[at + FENCE.len()..];
+    let tail = &content[at + fence.len()..];
     let rest = tail.split_once("\n```").map_or("", |(_, after)| after.trim());
     if rest.is_empty() {
         head.to_owned()
@@ -571,10 +578,11 @@ pub fn profile(bot: &Bot, _agent: &str, work: &str, teammates: &[TeammateBrief])
     if bot.capabilities.can_delegate && !teammates.is_empty() {
         out.push_str("\nTeammates available for delegation (names & brief roles only):\n");
         for tm in teammates {
+            let tag = if tm.support { " (support)" } else { "" };
             if tm.summary.is_empty() {
-                out.push_str(&format!("- {}\n", tm.name));
+                out.push_str(&format!("- {}{tag}\n", tm.name));
             } else {
-                out.push_str(&format!("- {}: {}\n", tm.name, tm.summary));
+                out.push_str(&format!("- {}{tag}: {}\n", tm.name, tm.summary));
             }
         }
     }
@@ -766,7 +774,7 @@ mod tests {
         let mut input = crate::db::bots::tests::input("Lía");
         input.capabilities.can_delegate = true;
         let bot = db.create_bot("b", "C:/w", &input).unwrap();
-        let text = profile(&bot, "claude", "C:/w", &[TeammateBrief { name: "Nilo".into(), summary: "Documentación técnica".into() }]);
+        let text = profile(&bot, "claude", "C:/w", &[TeammateBrief { name: "Nilo".into(), summary: "Documentación técnica".into(), support: false }]);
         assert!(text.contains("Teammates available for delegation"));
         assert!(text.contains("- Nilo: Documentación técnica"));
         assert!(text.contains("Delegating ends your turn"));

@@ -1,17 +1,18 @@
-import { ArrowDown, ArrowUp, ArrowUpRight, Check, FileText, FolderPlus, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpRight, Check, FileText, FolderPlus, Pencil, Plus, Sparkles, Trash2, X } from 'lucide-react';
 import { useEffect, useId, useMemo, useState, type CSSProperties } from 'react';
 import {
   botsApi,
   type Bot,
   type BotFolder,
   type BotRoom,
+  type BotRoomConfigInput,
   type BotRoomThread,
   type BotRoomWorkflowStep,
   type RoomMode,
   type RoomWorkflowVisibility,
 } from '../../lib/bots/api';
 import { BUDDY_COLORS } from '../../lib/bots/buddy';
-import { isPreviewableArtifact } from '../../lib/bots/present';
+import { isPreviewableArtifact, roomConfig } from '../../lib/bots/present';
 import { fmtTime } from '../../lib/format';
 import { useBots } from '../../state/bots';
 import { tr, useTr } from '../../i18n';
@@ -37,6 +38,7 @@ export function BotRoomInspector({
   room,
   roomThread,
   allBots,
+  onAssistant,
   onJumpToBot,
   onOpenArtifact,
   onDeleted,
@@ -45,6 +47,7 @@ export function BotRoomInspector({
   room: BotRoom;
   roomThread: BotRoomThread | null;
   allBots: readonly Bot[];
+  onAssistant?: () => void;
   onJumpToBot: (botId: string) => void;
   onOpenArtifact: (botId: string, path: string) => void;
   onDeleted: () => void;
@@ -75,6 +78,8 @@ export function BotRoomInspector({
     () => room.memberIds.map((id) => botById.get(id)).filter((b): b is Bot => !!b),
     [room.memberIds, botById],
   );
+  const supportSet = useMemo(() => new Set(room.supportIds ?? []), [room.supportIds]);
+  const principals = useMemo(() => members.filter((b) => !supportSet.has(b.id)), [members, supportSet]);
   const available = useMemo(
     () => allBots.filter((b) => !room.memberIds.includes(b.id)),
     [allBots, room.memberIds],
@@ -99,28 +104,20 @@ export function BotRoomInspector({
     return out.reverse();
   }, [roomThread, botById]);
 
-  const saveConfig = async (overrides?: {
-    name?: string;
-    memberIds?: string[];
-    description?: string;
-    folders?: BotFolder[];
-    mode?: RoomMode;
-    workflow?: BotRoomWorkflowStep[];
-  }) => {
+  const saveConfig = async (overrides?: Partial<BotRoomConfigInput>) => {
     if (busy) return;
-    const nextMembers = overrides?.memberIds ?? room.memberIds;
-    const memberSet = new Set(nextMembers);
-    const nextSteps = (overrides?.workflow ?? stepsDraft).filter((s) => memberSet.has(s.botId));
+    const next = roomConfig(room, {
+      name: overrides?.name ?? room.name,
+      memberIds: overrides?.memberIds ?? room.memberIds,
+      supportIds: overrides?.supportIds ?? room.supportIds ?? [],
+      description: overrides?.description ?? descDraft,
+      folders: overrides?.folders ?? foldersDraft,
+      mode: overrides?.mode ?? modeDraft,
+      workflow: overrides?.workflow ?? stepsDraft,
+    });
     setBusy(true);
     await act(async () => {
-      await botsApi.updateRoomConfig(room.id, {
-        name: (overrides?.name ?? room.name).trim() || room.name,
-        memberIds: nextMembers,
-        description: overrides?.description ?? descDraft,
-        folders: overrides?.folders ?? foldersDraft,
-        mode: overrides?.mode ?? modeDraft,
-        workflow: nextSteps,
-      });
+      await botsApi.updateRoomConfig(room.id, next);
       await useBots.getState().load();
       await useBots.getState().loadRoomThread();
     });
@@ -148,8 +145,8 @@ export function BotRoomInspector({
   });
 
   const addStep = () => {
-    if (!members.length || stepsDraft.length >= 10) return;
-    const nextBot = members[stepsDraft.length % members.length];
+    if (!principals.length || stepsDraft.length >= 10) return;
+    const nextBot = principals[stepsDraft.length % principals.length];
     const nextVis: RoomWorkflowVisibility = stepsDraft.length === 0 ? 'original_only' : 'previous_step';
     setStepsDraft((prev) => [
       ...prev,
@@ -254,6 +251,13 @@ export function BotRoomInspector({
             : tr('{n} bots en la sala', { n: members.length })}
         </span>
 
+        {onAssistant && (
+          <button type="button" className="btn room-assistant-btn" onClick={onAssistant}>
+            <Sparkles size={13} aria-hidden />
+            <span>{tr('Configurar con asistente')}</span>
+          </button>
+        )}
+
         <div className="bi-tabs" role="tablist" aria-label={tr('Secciones de la sala')}>
           {([
             { value: 'members' as const, label: tr('Equipo') },
@@ -351,36 +355,56 @@ export function BotRoomInspector({
                 <span className="bi-card-kicker">{tr('Miembros ({n}/5)', { n: members.length })}</span>
               </div>
               <ul className="room-member-list">
-                {members.map((bot) => (
-                  <li key={bot.id} className="room-member-row" style={{ '--bot': BUDDY_COLORS[bot.avatar.color] } as CSSProperties}>
-                    <button
-                      type="button"
-                      className="room-member-jump"
-                      onClick={() => onJumpToBot(bot.id)}
-                    >
-                      <span className="room-member-avatar">
-                        <Buddy avatar={bot.avatar} variant="avatar" size={26} mood="idle" still />
-                      </span>
-                      <span className="room-member-copy">
-                        <strong>{bot.name}</strong>
-                        <small>{bot.role || tr('Bot')}</small>
-                      </span>
-                      <ArrowUpRight size={12} aria-hidden />
-                    </button>
-                    {members.length > 2 && (
+                {members.map((bot) => {
+                  const isSupport = supportSet.has(bot.id);
+                  const lastPrincipal = !isSupport && principals.length <= 1;
+                  return (
+                    <li key={bot.id} className="room-member-row" style={{ '--bot': BUDDY_COLORS[bot.avatar.color] } as CSSProperties}>
                       <button
                         type="button"
-                        className="btn-icon"
-                        disabled={busy}
-                        aria-label={tr('Quitar a {name} de la sala', { name: bot.name })}
-                        onClick={() => void saveConfig({ memberIds: room.memberIds.filter((id) => id !== bot.id) })}
+                        className="room-member-jump"
+                        onClick={() => onJumpToBot(bot.id)}
                       >
-                        <X size={12} aria-hidden />
+                        <span className="room-member-avatar">
+                          <Buddy avatar={bot.avatar} variant="avatar" size={26} mood="idle" still />
+                        </span>
+                        <span className="room-member-copy">
+                          <strong>{bot.name}</strong>
+                          <small>{bot.role || tr('Bot')}</small>
+                        </span>
+                        <ArrowUpRight size={12} aria-hidden />
                       </button>
-                    )}
-                  </li>
-                ))}
+                      <button
+                        type="button"
+                        className="room-role-btn"
+                        data-role={isSupport ? 'support' : 'principal'}
+                        disabled={busy || lastPrincipal}
+                        aria-label={tr('Papel de {name}', { name: bot.name })}
+                        onClick={() => {
+                          const nextSupport = isSupport
+                            ? (room.supportIds ?? []).filter((id) => id !== bot.id)
+                            : [...(room.supportIds ?? []), bot.id];
+                          void saveConfig({ supportIds: nextSupport });
+                        }}
+                      >
+                        {isSupport ? tr('Apoyo') : tr('Principal')}
+                      </button>
+                      {members.length > 2 && (
+                        <button
+                          type="button"
+                          className="btn-icon"
+                          disabled={busy || lastPrincipal}
+                          aria-label={tr('Quitar a {name} de la sala', { name: bot.name })}
+                          onClick={() => void saveConfig({ memberIds: room.memberIds.filter((id) => id !== bot.id) })}
+                        >
+                          <X size={12} aria-hidden />
+                        </button>
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
+              <p className="bot-hint">{tr('Un bot de apoyo no tiene pasos propios: los demás le piden ayuda cuando la necesitan.')}</p>
             </section>
 
             {available.length > 0 && members.length < 5 && (
@@ -498,7 +522,7 @@ export function BotRoomInspector({
                           align="start"
                           value={step.botId}
                           onChange={(botId) => updateStep(idx, { botId })}
-                          options={members.map((m) => ({ value: m.id, label: m.name }))}
+                          options={principals.map((m) => ({ value: m.id, label: m.name }))}
                         />
 
                         <Select

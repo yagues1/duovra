@@ -207,6 +207,7 @@ CREATE TABLE IF NOT EXISTS bot_room_members (
   room_id TEXT NOT NULL REFERENCES bot_rooms(id) ON DELETE CASCADE,
   bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
   added_at INTEGER NOT NULL,
+  role TEXT NOT NULL DEFAULT 'principal' CHECK(role IN ('principal','support')),
   PRIMARY KEY (room_id, bot_id)
 );
 CREATE INDEX IF NOT EXISTS idx_bot_room_members_bot ON bot_room_members(bot_id);
@@ -247,13 +248,26 @@ CREATE TABLE IF NOT EXISTS bot_delegations (
   result_summary TEXT,
   result_artifacts_json TEXT NOT NULL DEFAULT '[]',
   created_at INTEGER NOT NULL,
-  finished_at INTEGER
+  finished_at INTEGER,
+  answer TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_bot_delegations_from ON bot_delegations(from_bot_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_bot_delegations_to ON bot_delegations(to_bot_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_bot_delegations_parent ON bot_delegations(parent_task_id);
 CREATE INDEX IF NOT EXISTS idx_bot_delegations_child ON bot_delegations(child_task_id);
+CREATE TABLE IF NOT EXISTS bot_team_drafts (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL UNIQUE REFERENCES projects(id) ON DELETE CASCADE,
+  conversation_id TEXT UNIQUE REFERENCES conversations(id) ON DELETE SET NULL,
+  applied_message_id TEXT,
+  created_at INTEGER NOT NULL
+);
+CREATE VIEW IF NOT EXISTS hidden_projects AS
+  SELECT project_id FROM bots UNION ALL SELECT project_id FROM bot_team_drafts;
 "#;
+
+/// Identificador del asistente que todavía no tiene sala.
+pub const NEW_TEAM: &str = "new";
 
 /// Las primeras versiones exigían al menos un turno y un minuto. `0` es «sin límite», así que la tabla se
 /// rehace con los datos que tenga y todos los bots pasan a no tener límite de turnos ni de minutos.
@@ -267,7 +281,8 @@ pub(super) fn lift_turn_limits(conn: &mut Connection) -> Result<()> {
     conn.pragma_update(None, "foreign_keys", false)?;
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     tx.execute_batch(&format!(
-        "{table};
+        "DROP VIEW IF EXISTS hidden_projects;
+         {table};
          INSERT INTO bots_next SELECT * FROM bots;
          UPDATE bots_next SET max_turns_per_task=0,max_turns_per_day=0,max_task_minutes=0;
          DROP TABLE bots;
@@ -300,9 +315,15 @@ pub(super) fn migrate(conn: &Connection) -> Result<()> {
         if !has("bot_rooms", "workflow_json")? {
             conn.execute_batch("ALTER TABLE bot_rooms ADD COLUMN workflow_json TEXT NOT NULL DEFAULT '[]';")?;
         }
-        // 1.0.36: motivo por el que falló un flujo.
+        // 1.0.36: motivo por el que falló un flujo, rol de cada miembro y respuesta a una consulta.
         if !has("bot_room_workflow_runs", "error")? {
             conn.execute_batch("ALTER TABLE bot_room_workflow_runs ADD COLUMN error TEXT;")?;
+        }
+        if !has("bot_room_members", "role")? {
+            conn.execute_batch("ALTER TABLE bot_room_members ADD COLUMN role TEXT NOT NULL DEFAULT 'principal' CHECK(role IN ('principal','support'));")?;
+        }
+        if !has("bot_delegations", "answer")? {
+            conn.execute_batch("ALTER TABLE bot_delegations ADD COLUMN answer TEXT;")?;
         }
     }
     Ok(())
@@ -554,6 +575,8 @@ pub struct BotDelegation {
     pub status: String,
     pub result_summary: Option<String>,
     pub result_artifacts: Vec<BotDelegationArtifact>,
+    /// Respuesta completa que recibió quien preguntó en una sala.
+    pub answer: Option<String>,
     /// Terminó preguntando al usuario en la sala, no con el encargo hecho.
     pub asked_user: bool,
     pub created_at: i64,
@@ -641,11 +664,14 @@ pub struct BotRoomWorkflowRun {
     pub finished_at: Option<i64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BotRoomConfigInput {
     pub name: String,
     pub member_ids: Vec<String>,
+    /// Miembros de apoyo: ayudan cuando un compañero los consulta. Los demás son principales.
+    #[serde(default)]
+    pub support_ids: Vec<String>,
     #[serde(default)]
     pub description: String,
     #[serde(default)]
@@ -654,6 +680,28 @@ pub struct BotRoomConfigInput {
     pub mode: String,
     #[serde(default)]
     pub workflow: Vec<BotRoomWorkflowStep>,
+}
+
+/// Conversación con el asistente de equipos: de una sala o, con `NEW_TEAM`, de la que se va a crear.
+#[derive(Debug, Clone)]
+pub struct TeamDraft {
+    pub id: String,
+    pub project_id: String,
+    pub conversation_id: String,
+    pub applied_message_id: Option<String>,
+}
+
+/// Lo que cambia al aplicar un equipo. Se guarda todo o nada.
+pub struct TeamChange<'a> {
+    pub draft_id: &'a str,
+    pub message_id: &'a str,
+    /// `None`: la sala es nueva.
+    pub room_id: Option<&'a str>,
+    /// Bots nuevos: identificador, carpeta de trabajo y perfil.
+    pub bots: &'a [(String, String, BotInput)],
+    /// Especialidad e instrucciones de bots que ya existían.
+    pub souls: &'a [(String, String, String)],
+    pub room: &'a BotRoomConfigInput,
 }
 
 fn default_room_mode() -> String {
@@ -670,6 +718,7 @@ pub struct BotRoom {
     pub workflow: Vec<BotRoomWorkflowStep>,
     pub folders: Vec<BotFolder>,
     pub member_ids: Vec<String>,
+    pub support_ids: Vec<String>,
     pub created_at: i64,
     pub updated_at: i64,
     pub last_message: Option<BotRoomMessageSummary>,
@@ -869,6 +918,7 @@ fn map_delegation(r: &Row) -> rusqlite::Result<BotDelegation> {
         status: r.get("status")?,
         result_summary: r.get("result_summary")?,
         result_artifacts: serde_json::from_value(super::json_col(r, "result_artifacts_json")?).unwrap_or_default(),
+        answer: r.get("answer")?,
         asked_user: r.get("asked_user")?,
         created_at: r.get("created_at")?,
         finished_at: r.get("finished_at")?,
@@ -917,10 +967,12 @@ fn complete_room(
     created_at: i64,
     updated_at: i64,
 ) -> rusqlite::Result<BotRoom> {
-    let member_ids = c
-        .prepare_cached("SELECT bot_id FROM bot_room_members WHERE room_id=?1 ORDER BY added_at, rowid")?
-        .query_map([&id], |r| r.get::<_, String>(0))?
+    let members = c
+        .prepare_cached("SELECT bot_id,role='support' FROM bot_room_members WHERE room_id=?1 ORDER BY added_at, rowid")?
+        .query_map([&id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?)))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
+    let support_ids = members.iter().filter(|(_, support)| *support).map(|(id, _)| id.clone()).collect();
+    let member_ids = members.into_iter().map(|(id, _)| id).collect();
     let folders = c
         .prepare_cached("SELECT path,access FROM bot_room_folders WHERE room_id=?1 ORDER BY rowid")?
         .query_map([&id], |r| Ok(BotFolder { path: r.get(0)?, access: r.get(1)? }))?
@@ -945,6 +997,7 @@ fn complete_room(
         workflow,
         folders,
         member_ids,
+        support_ids,
         created_at,
         updated_at,
         last_message,
@@ -1020,27 +1073,81 @@ fn write_parts(c: &Connection, id: &str, input: &BotInput) -> rusqlite::Result<(
     Ok(())
 }
 
+/// Bot nuevo y su proyecto oculto.
+fn insert_bot(c: &Connection, id: &str, work: &str, input: &BotInput, now: i64) -> rusqlite::Result<()> {
+    let project = new_id();
+    c.execute(
+        "INSERT INTO projects(id,name,path,created_at,updated_at) VALUES(?1,?2,?3,?4,?4)",
+        params![project, input.name, work, now],
+    )?;
+    c.execute(
+        "INSERT INTO bots(id,project_id,name,role,instructions,avatar,permission_level,max_turns_per_task,max_turns_per_day,
+           max_task_minutes,quota_stop_percent,fallback_mode,position,created_at,updated_at)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,(SELECT COALESCE(MAX(position),0)+1 FROM bots),?13,?13)",
+        params![id, project, input.name, input.role, input.instructions, input.avatar.to_string(), input.permission_level,
+            input.limits.max_turns_per_task, input.limits.max_turns_per_day, input.limits.max_task_minutes,
+            input.limits.quota_stop_percent, input.fallback_mode, now],
+    )?;
+    write_parts(c, id, input)
+}
+
+fn write_soul(c: &Connection, id: &str, role: &str, instructions: &str) -> rusqlite::Result<usize> {
+    c.execute(
+        "UPDATE bots SET role=?2,instructions=?3,profile_revision=profile_revision+1,updated_at=?4 WHERE id=?1",
+        params![id, role, instructions, now_ms()],
+    )
+}
+
+fn room_mode(input: &BotRoomConfigInput) -> &'static str {
+    if input.mode == "workflow" { "workflow" } else { "free" }
+}
+
+fn insert_room(c: &Connection, id: &str, input: &BotRoomConfigInput) -> Result<()> {
+    let now = now_ms();
+    c.execute(
+        "INSERT INTO bot_rooms(id,name,description,mode,workflow_json,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?6)",
+        params![id, input.name, input.description, room_mode(input), json!(input.workflow).to_string(), now],
+    )?;
+    Ok(write_room_parts(c, id, input, now)?)
+}
+
+fn update_room(c: &Connection, id: &str, input: &BotRoomConfigInput) -> Result<()> {
+    let now = now_ms();
+    let changed = c.execute(
+        "UPDATE bot_rooms SET name=?2,description=?3,mode=?4,workflow_json=?5,updated_at=?6 WHERE id=?1",
+        params![id, input.name, input.description, room_mode(input), json!(input.workflow).to_string(), now],
+    )?;
+    anyhow::ensure!(changed == 1, "La sala ya no existe.");
+    Ok(write_room_parts(c, id, input, now)?)
+}
+
+/// Miembros, con su rol, y carpetas de una sala.
+fn write_room_parts(c: &Connection, room_id: &str, input: &BotRoomConfigInput, now: i64) -> rusqlite::Result<()> {
+    c.execute("DELETE FROM bot_room_members WHERE room_id=?1", [room_id])?;
+    for (idx, bot_id) in input.member_ids.iter().enumerate() {
+        let role = if input.support_ids.contains(bot_id) { "support" } else { "principal" };
+        c.execute(
+            "INSERT INTO bot_room_members(room_id,bot_id,added_at,role) VALUES(?1,?2,?3,?4)",
+            params![room_id, bot_id, now + idx as i64, role],
+        )?;
+    }
+    c.execute("DELETE FROM bot_room_folders WHERE room_id=?1", [room_id])?;
+    for folder in &input.folders {
+        c.execute(
+            "INSERT INTO bot_room_folders(room_id,path,access,created_at) VALUES(?1,?2,?3,?4)",
+            params![room_id, folder.path, folder.access, now],
+        )?;
+    }
+    Ok(())
+}
+
 impl Db {
     /// Crea el bot y su proyecto oculto. La conversación nace con el primer mensaje o recuerdo.
     pub fn create_bot(&self, id: &str, work: &str, input: &BotInput) -> Result<Bot> {
-        let now = now_ms();
         {
             let mut c = self.conn.lock();
             let tx = c.transaction()?;
-            let project = new_id();
-            tx.execute(
-                "INSERT INTO projects(id,name,path,created_at,updated_at) VALUES(?1,?2,?3,?4,?4)",
-                params![project, input.name, work, now],
-            )?;
-            tx.execute(
-                "INSERT INTO bots(id,project_id,name,role,instructions,avatar,permission_level,max_turns_per_task,max_turns_per_day,
-                   max_task_minutes,quota_stop_percent,fallback_mode,position,created_at,updated_at)
-                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,(SELECT COALESCE(MAX(position),0)+1 FROM bots),?13,?13)",
-                params![id, project, input.name, input.role, input.instructions, input.avatar.to_string(), input.permission_level,
-                    input.limits.max_turns_per_task, input.limits.max_turns_per_day, input.limits.max_task_minutes,
-                    input.limits.quota_stop_percent, input.fallback_mode, now],
-            )?;
-            write_parts(&tx, id, input)?;
+            insert_bot(&tx, id, work, input, now_ms())?;
             tx.commit()?;
         }
         self.get_bot(id)
@@ -1102,7 +1209,7 @@ impl Db {
     pub fn hidden_bot_ids(&self) -> Result<(HashSet<String>, HashSet<String>)> {
         let c = self.conn.lock();
         let read = |sql: &str| -> rusqlite::Result<HashSet<String>> { c.prepare(sql)?.query_map([], |r| r.get(0))?.collect() };
-        Ok((read("SELECT project_id FROM bots")?, read("SELECT c.id FROM conversations c JOIN bots b ON b.project_id=c.project_id")?))
+        Ok((read("SELECT project_id FROM hidden_projects")?, read("SELECT c.id FROM conversations c JOIN hidden_projects h ON h.project_id=c.project_id")?))
     }
 
     /// Conversación permanente del bot; se crea aquí la primera vez.
@@ -1183,10 +1290,7 @@ impl Db {
         if next_role == old.role && next_instructions == old.instructions {
             return Ok(false);
         }
-        self.conn.lock().execute(
-            "UPDATE bots SET role=?2,instructions=?3,profile_revision=profile_revision+1,updated_at=?4 WHERE id=?1",
-            params![id, next_role, next_instructions, now_ms()],
-        )?;
+        write_soul(&self.conn.lock(), id, next_role, next_instructions)?;
         Ok(true)
     }
 
@@ -1375,9 +1479,13 @@ impl Db {
         )?)
     }
 
-    /// Bots ocupando un turno ahora mismo. Los que esperan al usuario no cuentan.
+    /// Bots ocupando un turno ahora mismo. Los que esperan al usuario o a un compañero no cuentan.
     pub fn busy_bots(&self) -> Result<i64> {
-        Ok(self.conn.lock().query_row("SELECT COUNT(*) FROM bot_tasks WHERE state='running'", [], |r| r.get(0))?)
+        Ok(self.conn.lock().query_row(
+            "SELECT COUNT(*) FROM bot_tasks t WHERE state='running' AND NOT EXISTS(
+               SELECT 1 FROM bot_delegations d WHERE d.parent_task_id=t.id AND d.status='running' AND d.room_id IS NOT NULL)",
+            [], |r| r.get(0),
+        )?)
     }
 
     /// Al abrir Duovra nada continúa solo: lo que estaba a medias queda para revisar.
@@ -1390,6 +1498,15 @@ impl Db {
                SELECT 1 FROM bot_runs r WHERE r.task_id=bot_tasks.id AND r.finished_at IS NULL)))", [],
         )?;
         c.execute("UPDATE bot_runs SET outcome='interrupted',had_effects=1,finished_at=?1 WHERE finished_at IS NULL", [now_ms()])?;
+        // Quien preguntó a un compañero en una sala ya no lo espera: al reintentar su tarea decidirá si vuelve a pedir ayuda.
+        c.execute(
+            "UPDATE bot_tasks SET state='cancelled',error=NULL,finished_at=?1,revision=revision+1
+             WHERE state IN ('queued','review') AND id IN (
+               SELECT d.child_task_id FROM bot_delegations d JOIN bot_tasks p ON p.id=d.parent_task_id
+               WHERE d.status='running' AND d.room_id IS NOT NULL AND p.state='review')", [now_ms()],
+        )?;
+        c.execute("UPDATE bot_delegations SET status='cancelled',finished_at=?1 WHERE status='running' AND room_id IS NOT NULL
+             AND child_task_id IN (SELECT id FROM bot_tasks WHERE state='cancelled')", [now_ms()])?;
         // Restos de cuando un bot se pausaba y una pregunta dejaba la tarea en espera: ya no hay botón que los saque de ahí.
         c.execute("UPDATE bots SET state='active' WHERE state<>'active'", [])?;
         c.execute(
@@ -1688,6 +1805,29 @@ impl Db {
             .optional()?)
     }
 
+    /// Ayuda que pidió una tarea a otros bots, en orden.
+    pub fn delegations_of_task(&self, parent_task_id: &str) -> Result<Vec<BotDelegation>> {
+        let c = self.conn.lock();
+        let rows = c
+            .prepare_cached(&format!("{DELEGATIONS} WHERE parent_task_id=?1 ORDER BY created_at, rowid"))?
+            .query_map([parent_task_id], map_delegation)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    pub fn set_delegation_answer(&self, id: &str, answer: &str) -> Result<()> {
+        self.conn.lock().execute("UPDATE bot_delegations SET answer=?2 WHERE id=?1", params![id, answer])?;
+        Ok(())
+    }
+
+    /// ¿Alguna tarea de esta sala está en marcha o a punto de empezar?
+    pub fn room_is_working(&self, room_id: &str) -> Result<bool> {
+        Ok(self.conn.lock().query_row(
+            "SELECT EXISTS(SELECT 1 FROM bot_tasks WHERE state IN ('queued','running') AND (source='room:'||?1 OR source LIKE 'room:'||?1||':%'))",
+            [room_id], |r| r.get(0),
+        )?)
+    }
+
     pub fn list_bot_delegations(&self, bot_id: &str) -> Result<Vec<BotDelegation>> {
         let c = self.conn.lock();
         let rows = c
@@ -1730,10 +1870,12 @@ impl Db {
 
     // ---------- Salas Multi-Bot (Bloque 3) ----------
 
+    #[cfg(test)]
     pub fn create_bot_room(&self, name: &str, member_ids: &[String]) -> Result<BotRoom> {
         self.create_bot_room_with_config(&BotRoomConfigInput {
             name: name.to_owned(),
             member_ids: member_ids.to_vec(),
+            support_ids: vec![],
             description: String::new(),
             folders: vec![],
             mode: "free".to_owned(),
@@ -1743,27 +1885,10 @@ impl Db {
 
     pub fn create_bot_room_with_config(&self, input: &BotRoomConfigInput) -> Result<BotRoom> {
         let id = new_id();
-        let now = now_ms();
-        let mode = if input.mode == "workflow" { "workflow" } else { "free" };
         {
             let mut c = self.conn.lock();
             let tx = c.transaction()?;
-            tx.execute(
-                "INSERT INTO bot_rooms(id,name,description,mode,workflow_json,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?6)",
-                params![id, input.name, input.description, mode, json!(input.workflow).to_string(), now],
-            )?;
-            for (idx, bot_id) in input.member_ids.iter().enumerate() {
-                tx.execute(
-                    "INSERT INTO bot_room_members(room_id,bot_id,added_at) VALUES(?1,?2,?3)",
-                    params![id, bot_id, now + idx as i64],
-                )?;
-            }
-            for folder in &input.folders {
-                tx.execute(
-                    "INSERT INTO bot_room_folders(room_id,path,access,created_at) VALUES(?1,?2,?3,?4)",
-                    params![id, folder.path, folder.access, now],
-                )?;
-            }
+            insert_room(&tx, &id, input)?;
             tx.commit()?;
         }
         self.get_bot_room(&id)
@@ -1806,6 +1931,7 @@ impl Db {
             &BotRoomConfigInput {
                 name: name.to_owned(),
                 member_ids: member_ids.to_vec(),
+                support_ids: existing.support_ids,
                 description: existing.description,
                 folders: existing.folders,
                 mode: existing.mode,
@@ -1815,33 +1941,69 @@ impl Db {
     }
 
     pub fn update_bot_room_config(&self, room_id: &str, input: &BotRoomConfigInput) -> Result<BotRoom> {
-        let now = now_ms();
-        let mode = if input.mode == "workflow" { "workflow" } else { "free" };
         {
             let mut c = self.conn.lock();
             let tx = c.transaction()?;
-            let changed = tx.execute(
-                "UPDATE bot_rooms SET name=?2,description=?3,mode=?4,workflow_json=?5,updated_at=?6 WHERE id=?1",
-                params![room_id, input.name, input.description, mode, json!(input.workflow).to_string(), now],
-            )?;
-            anyhow::ensure!(changed == 1, "La sala ya no existe.");
-            tx.execute("DELETE FROM bot_room_members WHERE room_id=?1", [room_id])?;
-            for (idx, bot_id) in input.member_ids.iter().enumerate() {
-                tx.execute(
-                    "INSERT INTO bot_room_members(room_id,bot_id,added_at) VALUES(?1,?2,?3)",
-                    params![room_id, bot_id, now + idx as i64],
-                )?;
-            }
-            tx.execute("DELETE FROM bot_room_folders WHERE room_id=?1", [room_id])?;
-            for folder in &input.folders {
-                tx.execute(
-                    "INSERT INTO bot_room_folders(room_id,path,access,created_at) VALUES(?1,?2,?3,?4)",
-                    params![room_id, folder.path, folder.access, now],
-                )?;
-            }
+            update_room(&tx, room_id, input)?;
             tx.commit()?;
         }
         self.get_bot_room(room_id)
+    }
+
+    // ---------- Asistente de equipos (1.0.36) ----------
+
+    pub fn team_draft(&self, id: &str) -> Result<Option<TeamDraft>> {
+        Ok(self.conn.lock().query_row(
+            "SELECT id,project_id,conversation_id,applied_message_id FROM bot_team_drafts WHERE id=?1 AND conversation_id IS NOT NULL", [id],
+            |r| Ok(TeamDraft { id: r.get(0)?, project_id: r.get(1)?, conversation_id: r.get(2)?, applied_message_id: r.get(3)? }),
+        ).optional()?)
+    }
+
+    pub fn team_draft_of_conversation(&self, conversation_id: &str) -> Result<Option<String>> {
+        Ok(self.conn.lock().query_row("SELECT id FROM bot_team_drafts WHERE conversation_id=?1", [conversation_id], |r| r.get(0)).optional()?)
+    }
+
+    /// Conversación del asistente; se crea con el primer mensaje. El borrador existe antes que ella: el Chat
+    /// no llega a verla ni un instante.
+    pub fn ensure_team_draft(&self, id: &str, work: &str) -> Result<TeamDraft> {
+        if let Some(draft) = self.team_draft(id)? {
+            return Ok(draft);
+        }
+        let (project, conversation, now) = (new_id(), new_id(), now_ms());
+        {
+            let mut c = self.conn.lock();
+            let tx = c.transaction()?;
+            tx.execute("DELETE FROM projects WHERE id IN (SELECT project_id FROM bot_team_drafts WHERE id=?1)", [id])?;
+            tx.execute("INSERT INTO projects(id,name,path,created_at,updated_at) VALUES(?1,'Asistente de equipos',?2,?3,?3)", params![project, work, now])?;
+            tx.execute("INSERT INTO bot_team_drafts(id,project_id,created_at) VALUES(?1,?2,?3)", params![id, project, now])?;
+            tx.commit()?;
+        }
+        self.create_conversation_in(&conversation, &project, None, None)?;
+        self.set_context_prefs(&conversation, &json!({ "mode": "auto" }))?;
+        self.conn.lock().execute("UPDATE bot_team_drafts SET conversation_id=?2 WHERE id=?1", params![id, conversation])?;
+        self.team_draft(id)?.ok_or_else(|| anyhow!("No se pudo abrir el asistente."))
+    }
+
+    /// Crea y ajusta los bots, guarda la sala y deja la conversación en ella. Todo o nada.
+    pub fn apply_team(&self, change: &TeamChange) -> Result<BotRoom> {
+        let room_id = change.room_id.map_or_else(new_id, str::to_owned);
+        {
+            let mut c = self.conn.lock();
+            let tx = c.transaction()?;
+            for (id, work, input) in change.bots {
+                insert_bot(&tx, id, work, input, now_ms())?;
+            }
+            for (id, role, instructions) in change.souls {
+                anyhow::ensure!(write_soul(&tx, id, role, instructions)? == 1, "El bot ya no existe.");
+            }
+            match change.room_id {
+                Some(id) => update_room(&tx, id, change.room)?,
+                None => insert_room(&tx, &room_id, change.room)?,
+            }
+            tx.execute("UPDATE bot_team_drafts SET id=?2,applied_message_id=?3 WHERE id=?1", params![change.draft_id, room_id, change.message_id])?;
+            tx.commit()?;
+        }
+        self.get_bot_room(&room_id)
     }
 
     // ---------- Ejecuciones de flujo encadenado en Sala (1.0.35) ----------
@@ -1939,6 +2101,7 @@ impl Db {
             .query_map([room_id], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?;
         tx.execute("DELETE FROM bot_rooms WHERE id=?1", [room_id])?;
+        tx.execute("DELETE FROM projects WHERE id IN (SELECT project_id FROM bot_team_drafts WHERE id=?1)", [room_id])?;
         for cid in conv_ids {
             tx.execute("DELETE FROM conversations WHERE id=?1", [cid])?;
         }
@@ -2090,6 +2253,30 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn al_reabrir_quien_esperaba_a_un_companero_puede_reintentar_y_la_consulta_no_sigue_sola() {
+        let dir = std::env::temp_dir().join(format!("duovra-consult-reopen-{}", new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("studio.sqlite3");
+        let (del, child) = {
+            let db = Db::open(&path).unwrap();
+            let bots: Vec<String> = ["a", "b"].iter().map(|id| db.create_bot(id, &format!("C:/bots/{id}/work"), &input(id)).unwrap().id).collect();
+            let room = db.create_bot_room("Sala", &bots).unwrap().id;
+            let asks = db.add_bot_task_with_source("a", &format!("room:{room}"), "uno", &[]).unwrap();
+            db.begin_bot_task(&asks).unwrap();
+            let del = db.create_bot_delegation("a", "b", &asks.id, Some(&room), 1, "ayuda", &[], true, None, &[], "pending_confirm").unwrap();
+            let child = db.add_bot_task_with_source("b", &format!("room:{room}:delegation:{}", del.id), "dos", &[]).unwrap();
+            db.mark_bot_delegation_running(&del.id, &child.id, &[]).unwrap();
+            (del.id, child.id)
+        };
+        let db = Db::open(&path).unwrap();
+        assert_eq!(db.active_bot_task("a").unwrap().unwrap().state, "review");
+        assert_eq!((db.get_bot_task(&child).unwrap().state, db.get_bot_delegation(&del).unwrap().status), ("cancelled".into(), "cancelled".into()));
+        assert!(db.next_bot_task("b").unwrap().is_none());
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn una_base_con_limites_de_turnos_pasa_a_ilimitados_sin_perder_nada_de_los_bots() {
         let dir = std::env::temp_dir().join(format!("duovra-limits-{}", new_id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -2113,6 +2300,7 @@ pub(crate) mod tests {
                 .replace("BETWEEN 0 AND 500", "BETWEEN 1 AND 500").replace("BETWEEN 0 AND 240", "BETWEEN 1 AND 240")
                 .replace("IF NOT EXISTS bots (", "bots_old (");
             db.exec_for_tests(&format!("PRAGMA foreign_keys=OFF;
+                DROP VIEW IF EXISTS hidden_projects;
                 UPDATE bots SET max_turns_per_task=6,max_turns_per_day=40,max_task_minutes=30,state='paused';
                 {old}; INSERT INTO bots_old SELECT * FROM bots; DROP TABLE bots; ALTER TABLE bots_old RENAME TO bots;")).unwrap();
         }
@@ -2167,11 +2355,17 @@ pub(crate) mod tests {
             room = db.create_bot_room("Mesa 1.0.35", &bots).unwrap().id;
             run = db.create_room_workflow_run(&room, "encargo", &[], &[]).unwrap().id;
             db.update_room_workflow_run(&run, 0, &[], "done", None, None).unwrap();
-            db.exec_for_tests("ALTER TABLE bot_room_workflow_runs DROP COLUMN error;").unwrap();
+            db.exec_for_tests("ALTER TABLE bot_room_workflow_runs DROP COLUMN error; ALTER TABLE bot_delegations DROP COLUMN answer;
+                CREATE TABLE members_1035 (room_id TEXT NOT NULL REFERENCES bot_rooms(id) ON DELETE CASCADE,
+                  bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE, added_at INTEGER NOT NULL, PRIMARY KEY (room_id, bot_id));
+                INSERT INTO members_1035 SELECT room_id,bot_id,added_at FROM bot_room_members;
+                DROP TABLE bot_room_members; ALTER TABLE members_1035 RENAME TO bot_room_members;").unwrap();
         }
         for _ in 0..2 {
             let db = Db::open(&path).unwrap();
-            assert_eq!(db.get_bot_room(&room).unwrap().member_ids, ["a", "b"]);
+            let saved = db.get_bot_room(&room).unwrap();
+            assert_eq!((saved.member_ids, saved.support_ids), (vec!["a".to_owned(), "b".to_owned()], vec![]), "quien ya estaba es principal");
+            assert!(db.list_room_delegations(&room).unwrap().is_empty());
             let wf = db.get_room_workflow_run(&run).unwrap();
             assert_eq!((wf.state.as_str(), wf.prompt.as_str(), wf.error), ("done", "encargo", None));
         }

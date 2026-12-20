@@ -65,7 +65,7 @@ fn provider(filter: &StatsFilter) -> Result<Option<&str>> {
 /// Condición común (sin los bots, que no son actividad del Chat): turnos sin duplicar del intervalo, proveedor y proyecto.
 const WHERE: &str = "r.duplicate=0 AND r.started_at>=?1 AND r.started_at<?2
     AND (?3 IS NULL OR m.agent=?3) AND (?4 IS NULL OR p.id=?4)
-    AND NOT EXISTS(SELECT 1 FROM bots b WHERE b.project_id=p.id)";
+    AND NOT EXISTS(SELECT 1 FROM hidden_projects b WHERE b.project_id=p.id)";
 const FROM: &str = "FROM run_insights r
     JOIN messages m ON m.id=r.message_id
     JOIN conversations c ON c.id=r.conversation_id

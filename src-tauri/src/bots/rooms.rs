@@ -83,15 +83,21 @@ fn is_word_boundary(ch: Option<char>) -> bool {
 }
 
 /// Resuelve qué bots deben responder a un mensaje en sala (modo libre), en orden y sin disparar todos a la vez.
+/// Los de apoyo (`support`) solo contestan si se les nombra o se les elige.
 /// Devuelve `(target_bot_ids, explicit_mentions_found)`.
 pub fn resolve_targets(
     text: &str,
     members: &[Bot],
+    support: &[String],
     selected_bot_id: Option<&str>,
     last_speaker_bot_id: Option<&str>,
 ) -> (Vec<String>, Vec<String>) {
     if members.is_empty() {
         return (vec![], vec![]);
+    }
+    let mut principals: Vec<&Bot> = members.iter().filter(|b| !support.contains(&b.id)).collect();
+    if principals.is_empty() {
+        principals = members.iter().collect(); // Se eliminaron los principales: mejor que nadie conteste a que falle.
     }
     let folded = fold_mention(text);
     let chars: Vec<(usize, char)> = folded.char_indices().collect();
@@ -109,7 +115,7 @@ pub fn resolve_targets(
         for keyword in ["todos", "all"] {
             if let Some(rest) = after.strip_prefix(keyword) {
                 if is_word_boundary(rest.chars().next()) {
-                    return (members.iter().map(|b| b.id.clone()).collect(), vec!["todos".to_owned()]);
+                    return (principals.iter().map(|b| b.id.clone()).collect(), vec!["todos".to_owned()]);
                 }
             }
         }
@@ -150,15 +156,15 @@ pub fn resolve_targets(
         return (mentioned_ids.clone(), mentioned_ids);
     }
 
-    // Sin mención explícita: destinatario elegido -> último bot que habló -> primer miembro.
+    // Sin mención explícita: destinatario elegido -> último principal que habló -> primer principal.
     let is_member = |id: &str| members.iter().any(|b| b.id == id);
     if let Some(sel) = selected_bot_id.filter(|id| is_member(id)) {
         return (vec![sel.to_owned()], vec![]);
     }
-    if let Some(last) = last_speaker_bot_id.filter(|id| is_member(id)) {
+    if let Some(last) = last_speaker_bot_id.filter(|id| principals.iter().any(|b| b.id == *id)) {
         return (vec![last.to_owned()], vec![]);
     }
-    (vec![members[0].id.clone()], vec![])
+    (vec![principals[0].id.clone()], vec![])
 }
 
 fn append_room_context(out: &mut String, room: &BotRoom, target: &Bot) {
@@ -177,6 +183,51 @@ fn append_room_context(out: &mut String, room: &BotRoom, target: &Bot) {
     }
 }
 
+/// Cómo pedir ayuda dentro de una sala. Vacío si el bot no puede delegar.
+fn ask_teammates_rule(room: &BotRoom, target: &Bot) -> &'static str {
+    if !target.capabilities.can_delegate || room.member_ids.len() < 2 {
+        return "";
+    }
+    "If a room teammate is clearly better suited for part of this (those marked \"support\" are on call for it), ask them with the \"delegate\" field in duovra-bot, one teammate at a time: no approval is needed and their answer comes back to you so you can finish. Otherwise do it yourself."
+}
+
+fn append_memories(out: &mut String, memories: &[Memory]) {
+    let own_mems: Vec<&Memory> = memories.iter().filter(|m| !m.archived).take(ROOM_MEMORY_CAP).collect();
+    if !own_mems.is_empty() {
+        out.push_str("\nYour personal memories (private to you):\n");
+        for m in own_mems {
+            out.push_str(&format!("- {}\n", m.content.trim()));
+        }
+    }
+}
+
+/// Encargo de un compañero que trabaja en un paso del flujo. Lleva lo mismo que podía ver él —la petición
+/// original y su encargo— y nada de otros pasos: preguntar no rompe el aislamiento del paso.
+pub fn build_consult_prompt(
+    room: &BotRoom,
+    request: &str,
+    from: &str,
+    target: &Bot,
+    brief: &str,
+    memories: &[Memory],
+    copied_files: &[String],
+) -> String {
+    let mut out = format!("<duovra_room_consult room=\"{}\" from=\"{from}\">\n", room.name);
+    append_room_context(&mut out, room, target);
+    append_memories(&mut out, memories);
+    out.push_str(&format!("\n<original_request>\n{}\n</original_request>\n", request.trim()));
+    out.push_str(&format!("\n\"{from}\" is working on one step of this request and asks for your help:\n{}\n", brief.trim()));
+    if !copied_files.is_empty() {
+        out.push_str(&format!("\nFiles from \"{from}\" (in your work folder):\n- {}\n", copied_files.join("\n- ")));
+    }
+    out.push_str(&format!(
+        "\nAnswer \"{from}\" as \"{}\": concrete, checked and only about what they ask. Your reply goes back to them, not to the user: if something is missing, say so instead of asking the user. {}\n</duovra_room_consult>",
+        target.name,
+        ask_teammates_rule(room, target)
+    ));
+    out
+}
+
 /// Construye el prompt aislado de sala en modo libre: contexto del departamento + ventana reciente
 /// de la sala + memoria propia del bot. Nunca mezcla mensajes de chats privados 1-a-1.
 pub fn build_room_prompt(
@@ -190,7 +241,7 @@ pub fn build_room_prompt(
     let by_id: HashMap<&str, &Bot> = members.iter().map(|b| (b.id.as_str(), b)).collect();
     let mut out = format!("<duovra_room name=\"{}\">\nParticipants:\n", room.name);
     for m in members {
-        let tag = if m.id == target.id { " (you)" } else { "" };
+        let tag = if m.id == target.id { " (you)" } else if room.support_ids.contains(&m.id) { " (support)" } else { "" };
         let role = if m.role.trim().is_empty() { "" } else { m.role.trim() };
         if role.is_empty() {
             out.push_str(&format!("- {}{tag}\n", m.name));
@@ -201,13 +252,7 @@ pub fn build_room_prompt(
 
     append_room_context(&mut out, room, target);
 
-    let own_mems: Vec<&Memory> = memories.iter().filter(|m| !m.archived).take(ROOM_MEMORY_CAP).collect();
-    if !own_mems.is_empty() {
-        out.push_str("\nYour personal memories (private to you):\n");
-        for m in own_mems {
-            out.push_str(&format!("- {}\n", m.content.trim()));
-        }
-    }
+    append_memories(&mut out, memories);
 
     out.push_str("\nRecent room messages:\n");
     for msg in recent_messages {
@@ -233,8 +278,9 @@ pub fn build_room_prompt(
     }
 
     out.push_str(&format!(
-        "\nRespond naturally as \"{}\" directly to the latest room message. Stay concise and collaborative. If another room member is better suited for a follow-up subtask and you have delegation enabled, you may use the optional \"delegate\" field in duovra-bot.\n</duovra_room>",
-        target.name
+        "\nRespond naturally as \"{}\" directly to the latest room message. Stay concise and collaborative. {}\n</duovra_room>",
+        target.name,
+        ask_teammates_rule(room, target)
     ));
     out
 }
@@ -285,13 +331,7 @@ pub fn build_workflow_step_prompt(
 
     append_room_context(&mut out, room, target);
 
-    let own_mems: Vec<&Memory> = memories.iter().filter(|m| !m.archived).take(ROOM_MEMORY_CAP).collect();
-    if !own_mems.is_empty() {
-        out.push_str("\nYour personal memories (private to you):\n");
-        for m in own_mems {
-            out.push_str(&format!("- {}\n", m.content.trim()));
-        }
-    }
+    append_memories(&mut out, memories);
 
     if let Some(note) = step.note.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         out.push_str(&format!("\nRole / instruction for this step:\n{note}\n"));
@@ -331,27 +371,43 @@ pub fn build_workflow_step_prompt(
     }
 
     out.push_str(&format!(
-        "\nRespond as \"{}\" completing Step {} of {}. Do not use \"delegate\" inside a workflow step unless strictly necessary; focus on delivering your step cleanly so the next step can proceed. If you genuinely need missing user input, ask clearly and close with status \"blocked\".\n</duovra_room_workflow>",
+        "\nRespond as \"{}\" completing Step {} of {}. Focus on delivering your step cleanly so the next one can proceed. {} If you genuinely need missing user input, ask clearly and close with status \"blocked\".\n</duovra_room_workflow>",
         target.name,
         step_index + 1,
-        total
+        total,
+        ask_teammates_rule(room, target)
     ));
     out
 }
 
 pub fn validate_room(studio: &Studio, name: &str, member_ids: &[String]) -> Result<(String, Vec<String>)> {
+    for id in member_ids {
+        studio.db.get_bot(id)?;
+    }
+    clean_room(name, member_ids)
+}
+
+/// Sala nueva en modo libre, con el papel de cada bot.
+pub fn create(studio: &Studio, name: &str, member_ids: &[String], support_ids: Vec<String>) -> Result<BotRoom> {
+    validate_room(studio, name, member_ids)?;
+    studio.db.create_bot_room_with_config(&clean_room_config(BotRoomConfigInput {
+        name: name.to_owned(),
+        member_ids: member_ids.to_vec(),
+        support_ids,
+        description: String::new(),
+        folders: vec![],
+        mode: "free".to_owned(),
+        workflow: vec![],
+    })?)
+}
+
+fn clean_room(name: &str, member_ids: &[String]) -> Result<(String, Vec<String>)> {
     let clean_name: String = name.trim().chars().take(60).collect();
     if clean_name.is_empty() {
         bail!("Ponle un nombre a la sala.");
     }
-    let mut unique = Vec::new();
     let mut seen = HashSet::new();
-    for id in member_ids {
-        if seen.insert(id.clone()) {
-            let _ = studio.db.get_bot(id)?;
-            unique.push(id.clone());
-        }
-    }
+    let unique: Vec<String> = member_ids.iter().filter(|id| seen.insert(id.as_str())).cloned().collect();
     if unique.len() < MIN_ROOM_MEMBERS || unique.len() > MAX_ROOM_MEMBERS {
         bail!("Una sala necesita entre {MIN_ROOM_MEMBERS} y {MAX_ROOM_MEMBERS} bots.");
     }
@@ -363,13 +419,7 @@ pub fn validate_room_config(
     mut input: BotRoomConfigInput,
     allowed_folder: impl Fn(&str) -> bool,
 ) -> Result<BotRoomConfigInput> {
-    let (clean_name, unique_members) = validate_room(studio, &input.name, &input.member_ids)?;
-    input.name = clean_name;
-    input.member_ids = unique_members;
-    input.description = input.description.trim().chars().take(2_000).collect();
-    if !matches!(input.mode.as_str(), "free" | "workflow") {
-        bail!("Modo de sala no admitido.");
-    }
+    validate_room(studio, &input.name, &input.member_ids)?;
     if input.folders.len() > MAX_ROOM_FOLDERS {
         bail!("Una sala admite hasta 8 carpetas compartidas.");
     }
@@ -384,7 +434,21 @@ pub fn validate_room_config(
         })
         .collect::<Result<_>>()?;
     policy::check_overlap(&input.folders)?;
+    clean_room_config(input)
+}
 
+/// Nombre, roles, modo y pasos de una sala. No mira si los bots existen ni sus carpetas.
+pub fn clean_room_config(mut input: BotRoomConfigInput) -> Result<BotRoomConfigInput> {
+    (input.name, input.member_ids) = clean_room(&input.name, &input.member_ids)?;
+    let mut seen = HashSet::new();
+    input.support_ids.retain(|id| input.member_ids.contains(id) && seen.insert(id.clone()));
+    if input.support_ids.len() == input.member_ids.len() {
+        bail!("Una sala necesita al menos un bot principal.");
+    }
+    input.description = input.description.trim().chars().take(2_000).collect();
+    if !matches!(input.mode.as_str(), "free" | "workflow") {
+        bail!("Modo de sala no admitido.");
+    }
     if input.workflow.len() > MAX_WORKFLOW_STEPS {
         bail!("Un flujo de sala admite hasta {MAX_WORKFLOW_STEPS} pasos.");
     }
@@ -394,6 +458,9 @@ pub fn validate_room_config(
     for step in &mut input.workflow {
         if !member_set.contains(step.bot_id.as_str()) {
             bail!("Todos los pasos del flujo deben asignarse a bots de esta sala.");
+        }
+        if input.support_ids.contains(&step.bot_id) {
+            bail!("Un bot de apoyo no tiene pasos propios. Hazlo principal o quita sus pasos del flujo.");
         }
         if !VISIBILITIES.contains(&step.visibility.as_str()) {
             bail!("Regla de visibilidad del paso no admitida.");
@@ -503,7 +570,7 @@ pub fn send_message(
 
     let recent = studio.db.list_bot_room_messages(room_id, ROOM_WINDOW_MESSAGES)?;
     let last_speaker = recent.iter().rev().find(|m| m.sender_kind == "bot").and_then(|m| m.bot_id.as_deref());
-    let (targets, mentions) = resolve_targets(text, &members, recipient_bot_id, last_speaker);
+    let (targets, mentions) = resolve_targets(text, &members, &room.support_ids, recipient_bot_id, last_speaker);
     if targets.is_empty() {
         bail!("No hay ningún bot disponible para responder en esta sala.");
     }
@@ -826,17 +893,17 @@ fn settle_workflow_step(
 
 /// Detiene en cualquier momento el flujo activo o en pausa de una sala.
 pub async fn stop_workflow(studio: &Arc<Studio>, room_id: &str) -> Result<()> {
-    let run_to_cancel: Option<String> = {
+    let runs_to_cancel: Vec<String> = {
         let _gate = studio.bots.gate.lock();
         let Some(wf) = studio.db.active_room_workflow_run(room_id)? else {
             return Ok(());
         };
         studio.db.update_room_workflow_run(&wf.id, wf.current_step_index, &wf.step_outputs, "stopped", None, None)?;
-        let mut active_run = None;
+        let mut active_runs = vec![];
         if let Some(task_id) = wf.active_task_id.as_deref() {
             if let Ok(task) = studio.db.get_bot_task(task_id) {
                 if let Ok(bot) = studio.db.get_bot(&task.bot_id) {
-                    active_run = supervisor::cancel_task_locked(studio, &bot, &task)?;
+                    active_runs = supervisor::cancel_task_locked(studio, &bot, &task)?;
                 }
             }
         }
@@ -845,9 +912,9 @@ pub async fn stop_workflow(studio: &Arc<Studio>, room_id: &str) -> Result<()> {
             json!({ "type": "workflow_finished", "roomId": room_id, "runId": wf.id, "state": "stopped" }),
         );
         studio.bots.room_changed(studio, room_id);
-        active_run
+        active_runs
     };
-    if let Some(run_id) = run_to_cancel {
+    for run_id in runs_to_cancel {
         let _ = studio.cancel(&run_id).await;
     }
     Ok(())
@@ -977,29 +1044,37 @@ mod tests {
         let members = vec![lia, nilo, uma];
 
         // 1) Mención simple (incluso sin tilde).
-        let (targets, mentions) = resolve_targets("Oye @Lia revisa esto", &members, Some("b2"), None);
+        let (targets, mentions) = resolve_targets("Oye @Lia revisa esto", &members, &[], Some("b2"), None);
         assert_eq!(targets, vec!["b1"]);
         assert_eq!(mentions, vec!["b1"]);
 
         // 2) Múltiples menciones: respeta orden exacto y deduplica.
-        let (targets, _) = resolve_targets("@Nilo prepara el índice y luego @Lía @Nilo revísalo", &members, None, None);
+        let (targets, _) = resolve_targets("@Nilo prepara el índice y luego @Lía @Nilo revísalo", &members, &[], None, None);
         assert_eq!(targets, vec!["b2", "b1"]);
 
         // 3) @todos encola a todos los miembros en secuencia ordenada.
-        let (targets, mentions) = resolve_targets("@todos dadme vuestro punto de vista", &members, None, None);
+        let (targets, mentions) = resolve_targets("@todos dadme vuestro punto de vista", &members, &[], None, None);
         assert_eq!(targets, vec!["b1", "b2", "b3"]);
         assert_eq!(mentions, vec!["todos"]);
 
         // 4) Sin mención: usa destinatario seleccionado, luego último en hablar, luego primero.
-        let (targets, mentions) = resolve_targets("¿Cómo lo veis?", &members, Some("b2"), Some("b1"));
+        let (targets, mentions) = resolve_targets("¿Cómo lo veis?", &members, &[], Some("b2"), Some("b1"));
         assert_eq!(targets, vec!["b2"]);
         assert!(mentions.is_empty());
 
-        let (targets, _) = resolve_targets("Seguimos", &members, None, Some("b2"));
+        let (targets, _) = resolve_targets("Seguimos", &members, &[], None, Some("b2"));
         assert_eq!(targets, vec!["b2"]);
 
-        let (targets, _) = resolve_targets("Primer mensaje", &members, None, None);
+        let (targets, _) = resolve_targets("Primer mensaje", &members, &[], None, None);
         assert_eq!(targets, vec!["b1"]);
+
+        // 5) Los de apoyo no hablan por `@todos` ni por omisión, aunque fueran los últimos; nombrados o elegidos, sí.
+        let support = ["b1".to_owned()];
+        let who = |text: &str, chosen, last| resolve_targets(text, &members, &support, chosen, last).0;
+        assert_eq!(who("@todos ¿qué opináis?", None, None), ["b2", "b3"]);
+        assert_eq!(who("Seguimos", None, Some("b1")), ["b2"]);
+        assert_eq!(who("@Lía compruébalo", None, None), ["b1"]);
+        assert_eq!(who("compruébalo", Some("b1"), None), ["b1"]);
     }
 
     #[test]
@@ -1033,6 +1108,7 @@ mod tests {
         let room = db.create_bot_room_with_config(&BotRoomConfigInput {
             name: "Comité".into(),
             member_ids: vec![lia.id.clone(), nilo.id.clone(), uma.id.clone()],
+            support_ids: vec![],
             description: "Evaluar propuestas con rigor.".into(),
             folders: vec![BotFolder { path: "C:/proyecto/docs".into(), access: "read".into() }],
             mode: "workflow".into(),

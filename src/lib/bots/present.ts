@@ -3,18 +3,27 @@ import { tr, fmt } from '../../i18n';
 import { trBackend } from '../../i18n/backend';
 import { operationTarget } from '../activityTimeline';
 import { AGENT_NAME, basename, fmtTime } from '../format';
-import { operationKind } from '../turnActivity';
+import { layoutTurn, operationKind } from '../turnActivity';
 import type { TimelineItem } from '../types';
 import type { BuddyMood } from '../../components/bots/Buddy';
-import type { Bot, BotAgent, BotLimits, BotLive, BotRoom, BotRoomMessage, BotRoomWorkflowRun, BotRoutine, BotRun, BotSummary, BotTask, BotThread, PermissionLevel, RoutineKind } from './api';
+import type { Bot, BotAgent, BotDelegation, BotLimits, BotLive, BotRoom, BotRoomConfigInput, BotRoomMessage, BotRoomTurn, BotRoomWorkflowRun, BotRoutine, BotRun, BotSummary, BotTask, BotThread, PermissionLevel, RoutineKind, TeamPlanStep } from './api';
 
 const FENCE = '```duovra-bot';
+const TEAM_FENCE = '```duovra-team';
 
 /** Quita el bloque con el que el bot cierra el turno, también mientras se está escribiendo. */
-export function withoutReply(text: string, streaming = false): string {
-  const at = text.lastIndexOf(FENCE);
+export const withoutReply = (text: string, streaming = false): string => withoutBlock(text, FENCE, streaming);
+
+/** Lo que el asistente de equipos lleva escrito: la propuesta no se enseña en crudo, sino como tarjeta al acabar. */
+export function assistantDraft(items: readonly TimelineItem[]): { text: string; drafting: boolean } {
+  const raw = layoutTurn(items, true).answer?.text ?? '';
+  return { text: withoutBlock(raw, TEAM_FENCE, true), drafting: raw.includes(TEAM_FENCE) };
+}
+
+function withoutBlock(text: string, fence: string, streaming: boolean): string {
+  const at = text.lastIndexOf(fence);
   if (at >= 0 && (at === 0 || text[at - 1] === '\n')) {
-    const close = text.indexOf('\n```', at + FENCE.length);
+    const close = text.indexOf('\n```', at + fence.length);
     const rest = close < 0 ? '' : text.slice(close + 4).trim();
     return [text.slice(0, at).trimEnd(), rest].filter(Boolean).join('\n\n');
   }
@@ -23,7 +32,7 @@ export function withoutReply(text: string, streaming = false): string {
   const head = text.slice(0, cut);
   const tail = text.slice(cut);
   const openFence = ((head.match(/^```/gm)?.length ?? 0) % 2) === 1;
-  if (!openFence && tail && FENCE.startsWith(tail) && (streaming || tail.length > 3)) {
+  if (!openFence && tail && fence.startsWith(tail) && (streaming || tail.length > 3)) {
     return head.trimEnd();
   }
   return text;
@@ -100,6 +109,106 @@ export function roomNeeds(room: Pick<BotRoom, 'id' | 'memberIds'>, summaries: re
   }) ?? null;
 }
 
+/** Configuración de la sala con unos cambios: quien sale o pasa a apoyo deja sus pasos y nadie sigue viéndolos. */
+export function roomConfig(room: BotRoom, patch: Partial<BotRoomConfigInput> = {}): BotRoomConfigInput {
+  const memberIds = patch.memberIds ?? room.memberIds;
+  const supportIds = (patch.supportIds ?? room.supportIds ?? []).filter((id) => memberIds.includes(id));
+  const kept = (patch.workflow ?? room.workflow ?? []).filter((s) => memberIds.includes(s.botId) && !supportIds.includes(s.botId));
+  const ids = new Set(kept.map((s) => s.id));
+  return {
+    name: patch.name?.trim() || room.name,
+    description: patch.description ?? room.description ?? '',
+    folders: patch.folders ?? room.folders ?? [],
+    mode: patch.mode ?? room.mode ?? 'free',
+    memberIds,
+    supportIds,
+    workflow: kept.map((s) => ({ ...s, selectedStepIds: s.selectedStepIds.filter((id) => ids.has(id)) })),
+  };
+}
+
+/** Un bot con trabajo a la vista en la sala. Sin `live`, espera a quien responde su consulta. */
+export interface RoomTurn {
+  bot: string;
+  taskId?: string;
+  live?: BotLive;
+}
+export interface RoomWork {
+  turns: RoomTurn[];
+  /** Encargos a otros bots de cada tarea: se enseñan dentro del trabajo de quien los hizo. */
+  consults: Map<string, BotDelegation[]>;
+  /** Los que esperan confirmación, tras el mensaje que los propuso. */
+  pending: Map<string, BotDelegation[]>;
+  /** Sin trabajo a la vista al que unirse. */
+  orphan: BotDelegation[];
+  /** Turno vivo de una tarea, también si es la de un consultado. */
+  liveOf: (taskId: string | null | undefined) => BotLive | undefined;
+  /** Consulta cuya respuesta espera una tarea. */
+  waitingFor: (taskId: string | null | undefined) => BotDelegation | undefined;
+}
+
+/**
+ * Reparte lo que pasa en la sala: quién tiene turno propio y qué es ayuda dentro del trabajo de otro.
+ * Una consulta (`returnToMe`) no abre turno: el paso sigue siendo de quien preguntó hasta que recibe la respuesta.
+ * `halted`: tareas paradas que la sala enseña aunque no tengan turno ni mensaje.
+ */
+export function roomWork(
+  room: Pick<BotRoom, 'id' | 'memberIds'>,
+  { live, delegations, messages, turns, halted = [] }: {
+    live: Record<string, BotLive>;
+    delegations: readonly BotDelegation[];
+    messages: readonly BotRoomMessage[];
+    turns: readonly BotRoomTurn[];
+    halted?: readonly string[];
+  },
+): RoomWork {
+  const working: RoomTurn[] = room.memberIds.flatMap((bot) => {
+    const l = live[bot];
+    // Si la sala se abrió con el turno empezado, la tarea se sabe por la lista de turnos.
+    return l?.roomId === room.id ? [{ bot, live: l, taskId: l.taskId ?? turns.find((t) => t.messageId === l.messageId)?.taskId }] : [];
+  });
+  const said = new Set(messages.flatMap((m) => (m.taskId ? [m.taskId] : [])));
+  const liveOf: RoomWork['liveOf'] = (taskId) => (taskId ? working.find((t) => t.taskId === taskId)?.live : undefined);
+  const asking = delegations.filter((d) => d.status === 'running' && d.returnToMe);
+  const waitingFor: RoomWork['waitingFor'] = (taskId) => (taskId ? asking.find((d) => d.parentTaskId === taskId) : undefined);
+  const helping = new Set(asking.map((d) => d.childTaskId));
+  const shown: RoomTurn[] = working.filter((t) => !helping.has(t.taskId ?? null));
+  for (const d of asking) {
+    if (!helping.has(d.parentTaskId) && !said.has(d.parentTaskId) && !shown.some((t) => t.taskId === d.parentTaskId)) shown.push({ bot: d.fromBotId, taskId: d.parentTaskId });
+  }
+
+  const visible = new Set<string | null | undefined>([...said, ...halted, ...shown.map((t) => t.taskId)]);
+  const consults: RoomWork['consults'] = new Map();
+  const pending: RoomWork['pending'] = new Map();
+  const orphan: BotDelegation[] = [];
+  const add = (map: Map<string, BotDelegation[]>, d: BotDelegation) => map.set(d.parentTaskId, [...(map.get(d.parentTaskId) ?? []), d]);
+  // Por profundidad: lo que pidió un consultado cuelga de la consulta que ya se ha colocado.
+  for (const d of delegations.slice().sort((a, b) => a.depth - b.depth)) {
+    if (d.status === 'pending_confirm' && said.has(d.parentTaskId)) add(pending, d);
+    else if (d.status !== 'pending_confirm' && visible.has(d.parentTaskId)) {
+      add(consults, d);
+      if (d.childTaskId) visible.add(d.childTaskId);
+    } else orphan.push(d);
+  }
+  return { turns: shown, consults, pending, orphan, liveOf, waitingFor };
+}
+
+/**
+ * Respuesta de una consulta, tal como se enseña. La lista de archivos que Duovra añade al final es para el
+ * bot que preguntó (`settle_delegation_if_child`): aquí salen como archivos que se pueden abrir.
+ */
+export const consultAnswer = (d: BotDelegation): string =>
+  withoutReply((d.answer ?? d.resultSummary ?? '').split('\n\nArchivos en tu carpeta de trabajo:\n')[0]).trim();
+
+/** Qué ve un paso propuesto por el asistente. */
+export function planSees({ sees, steps }: Pick<TeamPlanStep, 'sees' | 'steps'>, index: number): string {
+  if (index === 0) return tr('Recibe tu encargo');
+  if (sees === 'original_only') return tr('A ciegas: solo ve tu encargo');
+  if (sees === 'previous_step') return tr('Ve el paso anterior');
+  if (sees === 'all_so_far') return tr('Ve todos los pasos anteriores');
+  if (steps.length < 2) return tr('Ve el paso {n}', { n: steps[0] ?? 1 });
+  return tr('Ve los pasos {list} y {last}', { list: steps.slice(0, -1).join(', '), last: steps.at(-1)! });
+}
+
 /** Línea de progreso de un flujo: en qué paso va, quién lo hace y qué está pasando. */
 export interface WorkflowBar {
   step: number;
@@ -114,7 +223,13 @@ export interface WorkflowBar {
 /** `null` si no hay nada que contar: no hay flujo, ya terminó o el usuario siguió adelante tras el fallo. */
 export function workflowBar(
   run: BotRoomWorkflowRun | null | undefined,
-  { messages, live, summary }: { messages: readonly BotRoomMessage[]; live?: BotLive; summary?: Pick<BotSummary, 'bot' | 'task'> },
+  { messages, live, summary, asks }: {
+    messages: readonly BotRoomMessage[];
+    live?: BotLive;
+    summary?: Pick<BotSummary, 'bot' | 'task'>;
+    /** A quién está consultando el bot del paso, con su turno si ya ha empezado. */
+    asks?: { name: string; live?: BotLive };
+  },
 ): WorkflowBar | null {
   if (!run || !run.steps.length) return null;
   const index = Math.min(run.currentStepIndex, run.steps.length - 1);
@@ -139,6 +254,11 @@ export function workflowBar(
     return Object.keys(live.approvals).length
       ? waiting(tr('Pide permiso'))
       : { ...base, tone: 'running', status: liveLine(live.items), stoppable: true };
+  }
+  if (asks) {
+    return asks.live && Object.keys(asks.live.approvals).length
+      ? waiting(tr('{name} pide permiso', { name: asks.name }))
+      : { ...base, tone: 'running', status: tr('Consultando a {name}…', { name: asks.name }), stoppable: true };
   }
   // El bot está con otro encargo: este paso espera su turno.
   if (task && !own) return waiting(tr('En cola'));
@@ -529,7 +649,7 @@ export function humanError(task: BotTask): string | null {
   return raw ? humanReason(raw) : null;
 }
 
-function humanReason(raw: string): string {
+export function humanReason(raw: string): string {
   const lower = raw.toLowerCase();
   if (/econnrefused|enotfound|etimedout|network|socket|fetch failed|conexi[oó]n|timeout/.test(lower)) {
     return tr('Hubo un problema temporal de conexión con el proveedor. Puedes reintentar ahora.');

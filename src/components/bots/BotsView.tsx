@@ -13,6 +13,7 @@ import { ArtifactViewer } from './ArtifactViewer';
 import { BotCreator, type BotConfigTab } from './BotCreator';
 import { BotDialog } from './BotDialog';
 import { BotInspector, type IdentityView, type InspectorTab } from './BotInspector';
+import { BotRoomAssistant } from './BotRoomAssistant';
 import { BotRoomCreator } from './BotRoomCreator';
 import { BotRoomInspector } from './BotRoomInspector';
 import { AvatarStack, BotRoomThread } from './BotRoomThread';
@@ -38,6 +39,9 @@ export function BotsView() {
   const selected = useBots((s) => s.selected);
   const selectedRoom = useBots((s) => s.selectedRoom);
   const roomThread = useBots((s) => s.roomThread);
+  const assistant = useBots((s) => s.assistant);
+  const openAssistant = useBots((s) => s.openAssistant);
+  const closeAssistant = useBots((s) => s.closeAssistant);
   const select = useBots((s) => s.select);
   const selectRoom = useBots((s) => s.selectRoom);
   const inline = useLayout().vw >= INSPECTOR_INLINE;
@@ -53,6 +57,7 @@ export function BotsView() {
   const [pane, setPane] = useState<'team' | 'thread'>('team');
   const current = bots.find((b) => b.bot.id === selected);
   const currentRoom = rooms.find((r) => r.id === selectedRoom);
+  const assistantRoom = assistant?.roomId ? (rooms.find((r) => r.id === assistant.roomId) ?? null) : null;
   const allBots = useMemo(() => bots.map((b) => b.bot), [bots]);
 
   useEffect(() => {
@@ -88,9 +93,27 @@ export function BotsView() {
     setPane('thread');
   };
   const startCreatingBot = () => {
+    closeAssistant();
     setInspector(false);
     setCreating(true);
     setPane('thread');
+  };
+  const startRoomAssistant = (roomId: string | null) => {
+    setCreating(false);
+    setInspector(false);
+    openAssistant(roomId);
+    setPane('thread');
+  };
+  const openManualRoom = () => {
+    const targetRoomId = assistant?.roomId ?? null;
+    closeAssistant();
+    if (targetRoomId) {
+      selectRoom(targetRoomId);
+      setInspector(true);
+      setPane('thread');
+    } else if (allBots.length >= 2) {
+      setCreatingRoom(true);
+    }
   };
   const editor = editing && (
     <BotCreator
@@ -109,6 +132,18 @@ export function BotsView() {
         </div>
       );
     }
+    if (assistant) {
+      return (
+        <div className="bots" data-pane="thread">
+          <BotRoomAssistant
+            room={null}
+            allBots={allBots}
+            onManual={openManualRoom}
+            onClose={closeAssistant}
+          />
+        </div>
+      );
+    }
     return (
       <div className="bots-none surface-panel">
         {loaded && error && <div className="bt-empty">
@@ -124,21 +159,24 @@ export function BotsView() {
           </div>
           <h1>{tr('Crea tu primer bot')}</h1>
           <p>{tr('Cada bot tiene su memoria, su estilo y su carpeta de trabajo. Charla con él y déjalo avanzar a su ritmo.')}</p>
-          <button type="button" className="btn btn-primary" onClick={startCreatingBot}><Plus size={14} aria-hidden /> {tr('Crear bot')}</button>
+          <div className="bots-empty-actions">
+            <button type="button" className="btn btn-primary" onClick={startCreatingBot}><Plus size={14} aria-hidden /> {tr('Crear bot')}</button>
+            <button type="button" className="btn" onClick={() => startRoomAssistant(null)}><Users size={14} aria-hidden /> {tr('Crear equipo')}</button>
+          </div>
         </div>}
         {editor}
       </div>
     );
   }
 
-  const hasActiveView = !creating && Boolean(current || currentRoom);
+  const hasActiveView = !creating && !assistant && Boolean(current || currentRoom);
 
   return (
     <div className="bots" data-pane={pane}>
       <TeamColumn
-        creating={creating}
+        creating={creating || Boolean(assistant)}
         onCreateBot={startCreatingBot}
-        onCreateRoom={() => setCreatingRoom(true)}
+        onCreateRoom={() => startRoomAssistant(null)}
         onPickBot={(id) => { setCreating(false); select(id); setPane('thread'); }}
         onPickRoom={(id) => { setCreating(false); selectRoom(id); setPane('thread'); }}
       />
@@ -147,6 +185,15 @@ export function BotsView() {
           key="new"
           onBack={() => { setCreating(false); setPane('team'); }}
           onClose={() => setCreating(false)}
+        />
+      ) : assistant ? (
+        <BotRoomAssistant
+          key={assistant.roomId ?? 'new'}
+          room={assistantRoom}
+          allBots={allBots}
+          onManual={openManualRoom}
+          onBack={() => { closeAssistant(); setPane('team'); }}
+          onClose={closeAssistant}
         />
       ) : (
         <>
@@ -222,6 +269,7 @@ export function BotsView() {
                 room={currentRoom}
                 roomThread={roomThread?.room.id === currentRoom.id ? roomThread : null}
                 allBots={allBots}
+                onAssistant={() => startRoomAssistant(currentRoom.id)}
                 onJumpToBot={jumpToBot}
                 onOpenArtifact={openBotArtifact}
                 onDeleted={() => {
@@ -288,7 +336,7 @@ function TeamColumn({
     [bots, live],
   );
   const botById = useMemo(() => new Map(bots.map((b) => [b.bot.id, b.bot])), [bots]);
-  const canCreateRoom = bots.length >= 2;
+  const canCreateRoom = true;
 
   const toggleGlobal = async () => {
     if (pausing) return;

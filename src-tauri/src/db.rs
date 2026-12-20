@@ -831,7 +831,7 @@ impl Db {
                       AND role IN ('user','assistant') AND instr(lower(content),lower(?1))>0
                     ORDER BY seq DESC LIMIT 1
                  )
-                 WHERE NOT EXISTS(SELECT 1 FROM bots b WHERE b.project_id=c.project_id)
+                 WHERE NOT EXISTS(SELECT 1 FROM hidden_projects b WHERE b.project_id=c.project_id)
                  ORDER BY c.updated_at DESC LIMIT 24",
             )?;
             let rows = stmt.query_map([query], |row| {

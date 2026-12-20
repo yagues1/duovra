@@ -221,7 +221,7 @@ impl Db {
               JOIN conversations c ON c.id=r.conversation_id
               JOIN projects p ON p.id=c.project_id
             WHERE r.duplicate=0 AND r.started_at>=?1 AND (?2 IS NULL OR c.id=?2) AND (?3 IS NULL OR p.id=?3)
-              AND NOT EXISTS(SELECT 1 FROM bots b WHERE b.project_id=p.id)
+              AND NOT EXISTS(SELECT 1 FROM hidden_projects b WHERE b.project_id=p.id)
             GROUP BY p.id,c.id,m.agent,m.model
             ORDER BY COUNT(*) DESC,p.name,c.title,m.agent,m.model",
         )?;
@@ -252,7 +252,7 @@ impl Db {
               'estimatedUsd',SUM(r.cost_estimated),'estimatedCount',COUNT(r.cost_estimated)
             ) FROM run_insights r JOIN messages m ON m.id=r.message_id JOIN conversations c ON c.id=r.conversation_id
             WHERE r.duplicate=0 AND r.started_at>=?1
-              AND NOT EXISTS(SELECT 1 FROM bots b WHERE b.project_id=c.project_id)
+              AND NOT EXISTS(SELECT 1 FROM hidden_projects b WHERE b.project_id=c.project_id)
             GROUP BY (r.started_at+?3)/?2, m.agent
             ORDER BY (r.started_at+?3)/?2, m.agent",
         )?;

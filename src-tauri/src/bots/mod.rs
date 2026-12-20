@@ -4,6 +4,7 @@
 //! evento), `launch` (carpetas y perfil de un turno), `State::deny` (rechazo automático en «Autónomo»)
 //! y `finished` (cierre de un turno). Con una conversación del Chat ninguna hace nada.
 
+pub mod assistant;
 pub mod commands;
 mod failover;
 mod home;
@@ -95,6 +96,8 @@ pub struct Launch {
     pub profile: String,
     pub reminder: String,
     pub context_from_seq: i64,
+    /// Turno del asistente de equipos, que no es de ningún bot: cómo está la sala ahora.
+    pub assistant: Option<String>,
 }
 
 impl State {
@@ -141,7 +144,7 @@ impl State {
         }
         let interaction = &payload["interaction"];
         let Some(run) = run.or(interaction["runId"].as_str()).and_then(|id| studio.run(id)) else { return };
-        let Some(launch) = &run.bot else { return };
+        let Some(launch) = run.bot.as_ref().filter(|l| l.assistant.is_none()) else { return };
         let (before, after) = {
             let mut all = self.live.lock();
             let live = all.entry(run.id.clone()).or_default();
@@ -184,6 +187,9 @@ impl State {
         let Some(launch) = run.bot.as_ref() else {
             return ToolDecision::Ask;
         };
+        if launch.assistant.is_some() {
+            return ToolDecision::Deny { message: assistant::NO_TOOLS, notice: None };
+        }
         // Un bot pregunta en su respuesta, como cualquier mensaje: no abre una tarjeta ni se queda esperando.
         if tool == policy::ASK_TOOL {
             return ToolDecision::Deny { message: policy::auto_denial(tool), notice: None };
@@ -226,6 +232,9 @@ impl State {
         let Some(launch) = run.bot.as_ref() else {
             return ToolDecision::Ask;
         };
+        if launch.assistant.is_some() {
+            return ToolDecision::Deny { message: assistant::NO_TOOLS, notice: None };
+        }
         let deny = |message: &'static str, notice: &'static str| self.deny(run, message, notice);
         let autonomous = launch.permission_level == policy::AUTONOMOUS;
         let workspace = launch.permission_level == policy::WORKSPACE;
@@ -323,15 +332,14 @@ fn teammates_for(studio: &Studio, bot: &Bot, room_id: Option<&str>) -> Vec<proto
         return vec![];
     }
     let Ok(all) = studio.db.list_bots() else { return vec![] };
-    let allowed_ids: Option<HashSet<String>> = room_id
-        .and_then(|rid| studio.db.get_bot_room(rid).ok())
-        .map(|room| room.member_ids.into_iter().collect());
+    let room = room_id.and_then(|rid| studio.db.get_bot_room(rid).ok());
     all.into_iter()
         .filter(|other| other.id != bot.id)
-        .filter(|other| allowed_ids.as_ref().is_none_or(|ids| ids.contains(&other.id)))
+        .filter(|other| room.as_ref().is_none_or(|r| r.member_ids.contains(&other.id)))
         .take(12)
         .map(|other| protocol::TeammateBrief {
             summary: teammate_summary(&other),
+            support: room.as_ref().is_some_and(|r| r.support_ids.contains(&other.id)),
             name: other.name,
         })
         .collect()
@@ -346,6 +354,7 @@ fn effective_revision(bot: &Bot, teammates: &[protocol::TeammateBrief]) -> i64 {
     for tm in teammates {
         tm.name.hash(&mut h);
         tm.summary.hash(&mut h);
+        tm.support.hash(&mut h);
     }
     (h.finish() & 0x7FFF_FFFF_FFFF_FFFF) as i64
 }
@@ -355,7 +364,7 @@ pub fn launch(studio: &Studio, conversation_id: &str, agent: &str) -> Result<Opt
     if !studio.bots.owns(conversation_id) {
         return Ok(None);
     }
-    let Some(bot) = studio.db.bot_of_conversation(conversation_id)? else { return Ok(None) };
+    let Some(bot) = studio.db.bot_of_conversation(conversation_id)? else { return assistant::launch(studio, conversation_id) };
     let room_id = studio.db.room_of_conversation(conversation_id)?;
     let work = studio.db.get_project(&bot.project_id)?.path;
     let task = studio.db.active_bot_task(&bot.id)?;
@@ -419,17 +428,22 @@ pub fn launch(studio: &Studio, conversation_id: &str, agent: &str) -> Result<Opt
         reminder: protocol::reminder(turn, bot.limits.max_turns_per_task, bot.capabilities.auto_memory, has_soul, nudge_soul),
         context_from_seq: if room_id.is_some() { 0 } else { bot.context_from_seq },
         bot_id: bot.id,
+        assistant: None,
     }))
 }
 
 impl Launch {
     /// En «Autónomo», Claude Code consulta a Duovra cada herramienta con un hook, como Codex con `untrusted`.
+    /// El asistente de equipos también: se le rechazan todas.
     pub fn reviews_every_tool(&self) -> bool {
-        self.permission_level == policy::AUTONOMOUS
+        self.permission_level == policy::AUTONOMOUS || self.assistant.is_some()
     }
 
     /// Texto que recibe el proveedor: el perfil solo si la sesión no lo tiene ya.
     pub fn wrap(&self, db: &Db, agent: &str, session: Option<&str>, text: &str) -> String {
+        if let Some(now) = &self.assistant {
+            return format!("{}{text}", if session.is_some() { now } else { &self.profile });
+        }
         let known = session.and_then(|s| db.bot_profile_delivered(&self.bot_id, agent, s).ok().flatten()) == Some(self.revision);
         format!("{}{text}{}", if known { "" } else { self.profile.as_str() }, self.reminder)
     }
@@ -438,6 +452,10 @@ impl Launch {
 /// Cierre de un turno de bot, con el resultado ya guardado y `lifecycle` tomado: solo prepara y delega.
 pub fn finished(studio: &Arc<Studio>, run: &Run, status: &str, message: &Message, session: Option<&str>, quota_signal: bool, compacted: bool) {
     let Some(launch) = &run.bot else { return };
+    if launch.assistant.is_some() {
+        studio.bots.emit_global(studio, json!({ "type": "assistantChanged" }));
+        return;
+    }
     let mut live = studio.bots.live.lock().remove(&run.id).unwrap_or_default();
     live.waited_ms += live.since.take().map_or(0, |t| t.elapsed().as_millis() as i64);
     if let Some(session) = session.filter(|_| status == "done") {

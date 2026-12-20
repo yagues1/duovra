@@ -9,10 +9,12 @@ import {
   DEFAULT_BOT_GLOBAL_SETTINGS,
   type BotGlobalSettings,
   type BotLive,
+  type BotModel,
   type BotRoom,
   type BotRoomThread,
   type BotSummary,
   type BotThread,
+  type TeamAssistantState,
 } from '../lib/bots/api';
 import { botMoment, replyRequestsContinue, shouldNotifyBot, shouldNotifyRoom } from '../lib/bots/present';
 import { errorText } from '../lib/ipc';
@@ -35,7 +37,9 @@ export type BotEvent =
   | { type: 'workflow_finished'; roomId: string; runId: string; state: string }
   | { type: 'delegation_proposed'; delegationId: string; fromBotId: string; toBotId: string; roomId?: string | null }
   | { type: 'delegation_started'; delegationId: string; fromBotId: string; toBotId: string; parentTaskId: string; childTaskId?: string | null; roomId?: string | null; depth: number }
-  | { type: 'delegation_finished'; delegationId: string; fromBotId: string; toBotId: string; parentTaskId: string; childTaskId?: string | null; roomId?: string | null; status: string; resultSummary?: string | null; askedUser?: boolean }
+  | { type: 'delegation_finished'; delegationId: string; fromBotId: string; toBotId: string; parentTaskId: string; childTaskId?: string | null; roomId?: string | null; status: string; resultSummary?: string | null; askedUser?: boolean; returnToMe?: boolean }
+  | { type: 'assistantStarted'; roomId: string | null; runId: string; messageId: string }
+  | { type: 'assistantChanged' }
   | (Extract<RunEvent, { type: 'started' }> & { botId: string; taskId: string; roomId?: string | null })
   | Exclude<RunEvent, { type: 'started' }>;
 
@@ -43,6 +47,14 @@ export interface BotSending {
   text: string;
   files: string[];
   at: number;
+}
+
+/** Conversación abierta con el asistente de equipos. `roomId: null`: la de una sala que aún no existe. */
+export interface TeamAssistant extends TeamAssistantState {
+  roomId: string | null;
+  loaded: boolean;
+  /** Mensaje en vuelo: ya se enseña, aunque el turno no haya empezado. */
+  sending: string | null;
 }
 
 export interface RoomDraft {
@@ -73,6 +85,15 @@ interface BotsState {
   lastAckAt: Record<string, number>;
   drafts: Record<string, { text: string; files: string[] }>;
   roomDrafts: Record<string, RoomDraft>;
+  /** Ocupa el panel central mientras está abierto. Elegir un bot o una sala lo cierra. */
+  assistant: TeamAssistant | null;
+  openAssistant: (roomId: string | null) => void;
+  closeAssistant: () => void;
+  loadAssistant: () => Promise<void>;
+  askAssistant: (text: string, model: BotModel) => Promise<boolean>;
+  resetAssistant: () => Promise<boolean>;
+  /** Aplica la propuesta de un mensaje y abre la sala resultante. */
+  applyTeam: (messageId: string, model: BotModel) => Promise<boolean>;
   load: () => Promise<void>;
   select: (botId: string | null) => void;
   selectRoom: (roomId: string | null) => void;
@@ -100,6 +121,19 @@ export const roomDraftOf = (s: BotsState, id: string) => s.roomDrafts[id] ?? EMP
 let listRead = 0;
 let threadRead = 0;
 let roomThreadRead = 0;
+let assistantRead = 0;
+
+/** Estado del asistente que llega del backend, sin perder lo que ya se ha seguido letra a letra. */
+function withAssistant(known: TeamAssistant, fresh: TeamAssistantState): TeamAssistant {
+  const followed = known.live?.runId === fresh.live?.runId ? known.live?.items : undefined;
+  return {
+    ...known,
+    ...fresh,
+    loaded: true,
+    sending: null,
+    live: fresh.live && { ...fresh.live, items: followed?.length ? followed : fresh.live.items.map(sanitizeTimelineItem) },
+  };
+}
 
 function withItem(items: TimelineItem[], raw: TimelineItem): TimelineItem[] {
   const item = sanitizeTimelineItem(raw);
@@ -121,7 +155,7 @@ function mergeById(previous: Message[], next: Message[]): Message[] {
   return [...all.values()].sort((a, b) => a.seq - b.seq);
 }
 
-type Reducible = Pick<BotsState, 'live' | 'sending' | 'roomSending' | 'lastAckAt' | 'thread' | 'selected' | 'selectedRoom' | 'bots' | 'globalPaused' | 'notificationsEnabled' | 'globalSettings'>;
+type Reducible = Pick<BotsState, 'assistant' | 'live' | 'sending' | 'roomSending' | 'lastAckAt' | 'thread' | 'selected' | 'selectedRoom' | 'bots' | 'globalPaused' | 'notificationsEnabled' | 'globalSettings'>;
 
 /** Aplica un evento al turno en curso y al hilo abierto. Los que no son de un turno conocido se ignoran. */
 function reduce(s: Reducible, ev: BotEvent): Partial<BotsState> {
@@ -147,7 +181,19 @@ function reduce(s: Reducible, ev: BotEvent): Partial<BotsState> {
     if (!s.thread || s.thread.summary.bot.conversationId !== ev.conversationId) return {};
     return { thread: { ...s.thread, interactions: [...s.thread.interactions.filter((i) => i.id !== ev.interaction.id), ev.interaction] } };
   }
+  if (ev.type === 'assistantStarted') {
+    if (s.assistant?.roomId !== ev.roomId || s.assistant.live?.runId === ev.runId) return {};
+    return { assistant: { ...s.assistant, live: { runId: ev.runId, messageId: ev.messageId, items: [] } } };
+  }
   if (!('runId' in ev)) return {};
+  if (s.assistant?.live?.runId === ev.runId) {
+    const { assistant } = s;
+    const put = (items: TimelineItem[]) => ({ assistant: { ...assistant, live: { ...assistant.live!, items } } });
+    if (ev.type === 'item') return put(withItem(assistant.live!.items, ev.item));
+    if (ev.type === 'delta' || ev.type === 'output') return put(withDelta(assistant.live!.items, ev));
+    // Al terminar, el texto sigue a la vista hasta que llega la conversación guardada con su propuesta.
+    return {};
+  }
   const found = Object.entries(s.live).find(([, live]) => live.runId === ev.runId);
   if (!found) return {};
   const [botId, live] = found;
@@ -214,6 +260,65 @@ export const useBots = create<BotsState>((set, get) => ({
   lastAckAt: {},
   drafts: {},
   roomDrafts: {},
+  assistant: null,
+
+  openAssistant(roomId) {
+    if (get().assistant?.roomId !== roomId) set({ assistant: { roomId, loaded: false, sending: null, messages: [], live: null, appliedMessageId: null } });
+    void get().loadAssistant();
+  },
+
+  closeAssistant() {
+    assistantRead++;
+    set({ assistant: null });
+  },
+
+  async loadAssistant() {
+    const open = get().assistant;
+    if (!open) return;
+    const read = ++assistantRead;
+    try {
+      const fresh = await botsApi.assistant(open.roomId);
+      if (read === assistantRead) set((s) => (s.assistant ? { assistant: withAssistant(s.assistant, fresh) } : {}));
+    } catch (e) {
+      if (read !== assistantRead) return;
+      set((s) => (s.assistant ? { assistant: { ...s.assistant, loaded: true, live: null } } : {}));
+      useStore.getState().toast(errorText(e), 'error');
+    }
+  },
+
+  async askAssistant(text, model) {
+    const open = get().assistant;
+    if (!open || open.sending) return false;
+    const read = ++assistantRead;
+    set({ assistant: { ...open, sending: text } });
+    const ok = await get().act(async () => {
+      const fresh = await botsApi.askAssistant(open.roomId, text, model);
+      // Si el turno ya ha terminado, su recarga es más reciente que esta respuesta.
+      if (read === assistantRead) set((s) => (s.assistant ? { assistant: withAssistant(s.assistant, fresh) } : {}));
+    });
+    if (!ok && read === assistantRead) set((s) => (s.assistant ? { assistant: { ...s.assistant, sending: null } } : {}));
+    return ok;
+  },
+
+  async resetAssistant() {
+    const open = get().assistant;
+    if (!open) return false;
+    const ok = await get().act(() => botsApi.resetAssistant(open.roomId));
+    await get().loadAssistant();
+    return ok;
+  },
+
+  async applyTeam(messageId, model) {
+    const open = get().assistant;
+    if (!open) return false;
+    return get().act(async () => {
+      const roomId = await botsApi.applyTeam(open.roomId, messageId, model);
+      await get().load();
+      const here = get().selectedRoom === roomId && get().selected === null;
+      get().selectRoom(roomId);
+      if (here) await get().loadRoomThread();
+    });
+  },
 
   async load() {
     const read = ++listRead;
@@ -237,6 +342,7 @@ export const useBots = create<BotsState>((set, get) => ({
         roomSending: Object.fromEntries(Object.entries(s.roomSending).filter(([id]) => roomIds.has(id))),
         ...(s.selected && !ids.has(s.selected) ? { selected: null, thread: null } : {}),
         ...(s.selectedRoom && !roomIds.has(s.selectedRoom) ? { selectedRoom: null, roomThread: null } : {}),
+        ...(s.assistant?.roomId && !roomIds.has(s.assistant.roomId) ? { assistant: null } : {}),
       }));
     } catch (e) {
       if (read === listRead) set({ loaded: true, error: errorText(e) });
@@ -244,6 +350,7 @@ export const useBots = create<BotsState>((set, get) => ({
   },
 
   select(botId) {
+    if (get().assistant) get().closeAssistant();
     if (botId === get().selected && get().selectedRoom === null) return;
     threadRead++;
     roomThreadRead++;
@@ -252,6 +359,7 @@ export const useBots = create<BotsState>((set, get) => ({
   },
 
   selectRoom(roomId) {
+    if (get().assistant) get().closeAssistant();
     if (roomId === get().selectedRoom && get().selected === null) return;
     threadRead++;
     roomThreadRead++;
@@ -365,6 +473,7 @@ export const useBots = create<BotsState>((set, get) => ({
   handle(events) {
     set((s) => {
       let next: Reducible = {
+        assistant: s.assistant,
         live: s.live,
         sending: s.sending,
         roomSending: s.roomSending,
@@ -617,6 +726,9 @@ export async function subscribeBotEvents(): Promise<() => void> {
       changed.add(payload.fromBotId);
       changed.add(payload.toBotId);
       if (payload.roomId) changedRooms.add(payload.roomId);
+      timer ||= window.setTimeout(() => void refresh(), 40);
+      // Una consulta entre bots de la sala es parte del trabajo de quien pregunta: avisa su respuesta, no cada ayuda.
+      if (payload.type === 'delegation_finished' && payload.roomId && payload.returnToMe) return;
       const state = useBots.getState();
       const roomObj = payload.roomId ? state.rooms.find((r) => r.id === payload.roomId) : undefined;
       const roomTarget = roomObj ? { id: roomObj.id, name: roomObj.name } : undefined;
@@ -627,7 +739,11 @@ export async function subscribeBotEvents(): Promise<() => void> {
         const toName = state.bots.find((b) => b.bot.id === payload.toBotId)?.bot.name ?? 'Bot';
         maybeNotifyBot(payload.fromBotId, toName, payload.askedUser ? 'question' : 'delegation_finished', `bot:del:done:${payload.delegationId}`, roomTarget);
       }
-      timer ||= window.setTimeout(() => void refresh(), 40);
+      return;
+    }
+    if (payload.type === 'assistantChanged') {
+      flush();
+      void useBots.getState().loadAssistant();
       return;
     }
     if (payload.type === 'globalPauseChanged' || payload.type === 'notificationsChanged') {
@@ -653,8 +769,13 @@ export async function subscribeBotEvents(): Promise<() => void> {
     }
     queue.push(payload);
     // Los textos llegan muy seguidos: un solo cambio por fotograma.
-    if (payload.type === 'delta' || payload.type === 'output') frame ||= requestAnimationFrame(flush);
-    else flush();
+    if (payload.type === 'delta' || payload.type === 'output') {
+      if (!frame) {
+        frame = -1;
+        const id = requestAnimationFrame(flush);
+        if (frame === -1) frame = id;
+      }
+    } else flush();
   });
   void useBots.getState().load();
   return () => {

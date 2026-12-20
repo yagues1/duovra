@@ -6,10 +6,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::{AppHandle, State};
 
-use super::{home, policy, rooms, scheduler, settings, supervisor};
+use super::{assistant, home, policy, rooms, scheduler, settings, supervisor};
 use crate::agents::{redact_secrets, Studio};
 use crate::db::bots::{
-    Bot, BotDelegation, BotFolder, BotInput, BotRoom, BotRoomConfigInput, BotRoomMessage,
+    Bot, BotDelegation, BotFolder, BotInput, BotModel, BotRoom, BotRoomConfigInput, BotRoomMessage,
     BotRoutine, BotRoutineInput,
 };
 use crate::db::memory::{Memory, MemoryInput};
@@ -24,8 +24,8 @@ type S<'a> = State<'a, Arc<Studio>>;
 #[derive(Default)]
 pub struct BotFolders(pub PathGrants);
 
-const SHAPES: [&str; 8] = ["circle", "capsule", "arch", "pebble", "egg", "clover", "triangle", "wave"];
-const COLORS: [&str; 10] = ["bone", "slate", "pink", "coral", "mustard", "olive", "jade", "lagoon", "indigo", "plum"];
+pub(super) const SHAPES: [&str; 8] = ["circle", "capsule", "arch", "pebble", "egg", "clover", "triangle", "wave"];
+pub(super) const COLORS: [&str; 10] = ["bone", "slate", "pink", "coral", "mustard", "olive", "jade", "lagoon", "indigo", "plum"];
 const DETAILS: [&str; 6] = ["none", "antenna", "ears", "tuft", "freckles", "cheeks"];
 const PAGE: i64 = 50;
 
@@ -33,7 +33,7 @@ fn e(err: anyhow::Error) -> String {
     redact_secrets(&format!("{err:#}"))
 }
 
-fn data_dir(studio: &Studio) -> Result<PathBuf> {
+pub(super) fn data_dir(studio: &Studio) -> Result<PathBuf> {
     studio.db.data_dir().ok_or_else(|| anyhow!("Duovra no tiene carpeta de datos."))
 }
 
@@ -205,9 +205,11 @@ pub fn bot_delete(studio: S<'_>, bot_id: String, remove_files: bool) -> Res<()> 
 pub(super) fn delete(studio: &Arc<Studio>, bot_id: &str, remove_files: bool) -> Result<()> {
     let _gate = studio.bots.gate.lock();
     let bot = studio.db.get_bot(bot_id)?;
-    if studio.bots.busy(studio, &bot) {
+    // Quien espera la respuesta de un compañero también está trabajando, aunque no tenga un turno vivo.
+    if studio.bots.busy(studio, &bot) || studio.db.active_bot_task(bot_id)?.is_some_and(|t| t.state == "running") {
         bail!("Detén el bot antes de eliminarlo.");
     }
+    supervisor::drop_tasks_locked(studio, &bot)?;
     studio.db.delete_project(&bot.project_id)?;
     studio.bots.changed(studio, bot_id);
     if remove_files { home::remove(&data_dir(studio)?, bot_id)?; }
@@ -607,14 +609,10 @@ pub fn bot_rooms_list(studio: S<'_>) -> Res<Vec<BotRoom>> {
 }
 
 #[tauri::command]
-pub fn bot_room_create(studio: S<'_>, name: String, member_ids: Vec<String>) -> Res<BotRoom> {
-    (|| {
-        let (clean_name, unique) = rooms::validate_room(&studio, &name, &member_ids)?;
-        let room = studio.db.create_bot_room(&clean_name, &unique)?;
-        studio.bots.room_changed(&studio, &room.id);
-        Ok(room)
-    })()
-    .map_err(e)
+pub fn bot_room_create(studio: S<'_>, name: String, member_ids: Vec<String>, support_ids: Option<Vec<String>>) -> Res<BotRoom> {
+    rooms::create(&studio, &name, &member_ids, support_ids.unwrap_or_default())
+        .inspect(|room| studio.bots.room_changed(&studio, &room.id))
+        .map_err(e)
 }
 
 #[tauri::command]
@@ -659,23 +657,28 @@ pub async fn bot_room_workflow_stop(studio: S<'_>, room_id: String) -> Res<()> {
     rooms::stop_workflow(&studio, &room_id).await.map_err(e)
 }
 
+/// ¿Hay trabajo en marcha o en cola en esta sala?
+pub(super) fn room_busy(studio: &Studio, room: &BotRoom) -> Result<bool> {
+    for bot_id in &room.member_ids {
+        for conversation in studio.db.bot_room_conversation_ids(bot_id)? {
+            if studio.run_in(&conversation).is_some() && studio.db.room_of_conversation(&conversation)?.as_deref() == Some(room.id.as_str()) {
+                return Ok(true);
+            }
+        }
+    }
+    studio.db.room_is_working(&room.id)
+}
+
 #[tauri::command]
 pub fn bot_room_delete(studio: S<'_>, room_id: String) -> Res<()> {
     (|| {
         let _gate = studio.bots.gate.lock();
         let room = studio.db.get_bot_room(&room_id)?;
-        for bot_id in &room.member_ids {
-            if let Ok(bot) = studio.db.get_bot(bot_id) {
-                if let Ok(convs) = studio.db.bot_room_conversation_ids(&bot.id) {
-                    for cid in convs {
-                        if studio.db.room_of_conversation(&cid).ok().flatten().as_deref() == Some(room_id.as_str())
-                            && studio.run_in(&cid).is_some()
-                        {
-                            bail!("Detén los bots activos en esta sala antes de eliminarla.");
-                        }
-                    }
-                }
-            }
+        if room_busy(&studio, &room)? {
+            bail!("Detén los bots activos en esta sala antes de eliminarla.");
+        }
+        if studio.db.team_draft(&room_id)?.is_some_and(|d| studio.run_in(&d.conversation_id).is_some()) {
+            bail!("Detén el asistente antes de eliminar la sala.");
         }
         studio.bots.room_queues.lock().remove(&room_id);
         studio.db.delete_bot_room(&room_id)?;
@@ -683,6 +686,35 @@ pub fn bot_room_delete(studio: S<'_>, room_id: String) -> Res<()> {
         Ok(())
     })()
     .map_err(e)
+}
+
+// ---------- Asistente de equipos (1.0.36). Sin `room_id`, la sala todavía no existe ----------
+
+#[tauri::command]
+pub fn bot_team_assistant_get(studio: S<'_>, room_id: Option<String>) -> Res<Value> {
+    assistant::state(&studio, room_id.as_deref()).map_err(e)
+}
+
+#[tauri::command]
+pub fn bot_team_assistant_send(studio: S<'_>, room_id: Option<String>, text: String, model: BotModel) -> Res<Value> {
+    assistant::send(&studio, room_id.as_deref(), &text, &model)
+        .and_then(|()| assistant::state(&studio, room_id.as_deref()))
+        .map_err(e)
+}
+
+#[tauri::command]
+pub async fn bot_team_assistant_stop(studio: S<'_>, room_id: Option<String>) -> Res<()> {
+    assistant::stop(&studio, room_id.as_deref()).await.map_err(e)
+}
+
+#[tauri::command]
+pub fn bot_team_assistant_apply(studio: S<'_>, room_id: Option<String>, message_id: String, model: BotModel) -> Res<String> {
+    assistant::apply(&studio, room_id.as_deref(), &message_id, &model).map_err(e)
+}
+
+#[tauri::command]
+pub fn bot_team_assistant_reset(studio: S<'_>, room_id: Option<String>) -> Res<()> {
+    assistant::reset(&studio, room_id.as_deref()).map_err(e)
 }
 
 #[tauri::command]

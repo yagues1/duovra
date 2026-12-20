@@ -1,7 +1,10 @@
 //! Bots de extremo a extremo con CLIs simuladas. No verifican a ningún proveedor real.
+mod team_assistant;
+mod teams;
+
 use super::*;
 use crate::agents::sim_tests::{app, Sim, CLAUDE_PRELUDE, STDIN_READER};
-use crate::db::bots::{tests::input, BotFolder, BotInput, BotTask};
+use crate::db::bots::{tests::input, BotDelegation, BotFolder, BotInput, BotTask};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tauri::Listener;
@@ -979,15 +982,16 @@ fn assert_chat_sees_nothing(studio: &Studio, project: Option<&str>, words: &[&st
 }
 
 #[tokio::test]
-async fn delegar_en_una_sala_devuelve_el_resultado_a_la_sala_sin_tocar_los_hilos_privados_ni_crear_ciclos() {
+async fn delegar_en_una_sala_devuelve_el_resultado_a_quien_lo_pidio_sin_tocar_los_hilos_privados_ni_crear_ciclos() {
     let sim = Sim::new("bot-room-del");
-    let log = claude(&sim, &format!("(turn) => ({{ 1: {}, 2: {}, 3: {}, 4: {} }})[turn]",
+    let log = claude(&sim, &format!("(turn) => ({{ 1: {}, 2: {}, 3: {}, 4: {}, 5: {} }})[turn]",
         json!(format!("Anotado.{}", close("done"))),
         hand_over("Plan listo, se lo paso a Nilo.", "Nilo", "Revisa el plan adjunto"),
         // Nilo intenta devolver la pelota: el ciclo se bloquea aunque Lía sea de la sala.
         hand_over("Plan revisado: correcto.", "Lía", "Revísalo tú otra vez"),
         // Uma existe y está activa, pero no es de la sala.
-        hand_over("Gracias, Nilo.", "Uma", "Opina tú también")));
+        hand_over("Plan cerrado: Nilo lo da por bueno.", "Uma", "Opina tú también"),
+        json!(format!("Dijo que es correcto.{}", close("done")))));
     let events = Events::new();
     let make = |name: &str| bot(&sim, |i| { i.name = name.into(); i.models.truncate(1); i.capabilities.can_delegate = true; });
     let (lia, nilo, uma) = (make("Lía"), make("Nilo"), make("Uma"));
@@ -1004,45 +1008,35 @@ async fn delegar_en_una_sala_devuelve_el_resultado_a_la_sala_sin_tocar_los_hilos
         let free = s.studio.db.list_bots().unwrap().iter().all(|b| !s.studio.bots.busy(&s.studio, b));
         (said.len() == n && free).then_some(said)
     });
-    spoken(2).await;
-    // La propuesta se guarda justo después del mensaje.
-    let pending = sim.until("propuesta de relevo", WAIT, |s| {
-        Some(s.studio.db.list_room_delegations(&room.id).unwrap()).filter(|list| !list.is_empty())
-    }).await;
-    assert_eq!((pending.len(), pending[0].status.as_str(), records(&log).len()), (1, "pending_confirm", 2));
-    supervisor::confirm_delegation(&sim.studio, &pending[0].id).unwrap();
-    let said = spoken(3).await;
-    // El relevo se cierra después de guardar el mensaje: se espera a su evento, que es lo último.
-    sim.until("relevo terminado", WAIT, |_| events.seen.lock().iter()
-        .any(|(c, v)| *c == "bot-event" && v["type"] == "delegation_finished" && v["roomId"] == room.id.as_str()).then_some(())).await;
+    let said = spoken(2).await;
     // Margen para que un retorno o un ciclo indebidos lleguen a dejar rastro.
     tokio::time::sleep(Duration::from_millis(300)).await;
 
-    // El relevo y su resultado quedan en la sala, en orden, y nadie vuelve a despertar.
-    assert_eq!(said.iter().map(|m| m.bot_id.as_deref()).collect::<Vec<_>>(), [None, Some(lia.as_str()), Some(nilo.as_str())]);
-    assert_eq!(said[2].content, "Plan revisado: correcto.");
-    let done = db.get_bot_delegation(&pending[0].id).unwrap();
-    assert_eq!((done.status.as_str(), done.room_id.as_deref(), done.child_task_id.as_deref()), ("done", Some(room.id.as_str()), said[2].task_id.as_deref()));
+    // Sin confirmar nada: Nilo contesta a Lía, que cierra la tarea en la sala, y nadie vuelve a despertar.
+    assert_eq!(said.iter().map(|m| m.bot_id.as_deref()).collect::<Vec<_>>(), [None, Some(lia.as_str())]);
+    assert_eq!(said[1].content, "Plan cerrado: Nilo lo da por bueno.");
+    let done = db.list_room_delegations(&room.id).unwrap().remove(0);
+    assert_eq!((done.status.as_str(), Some(done.parent_task_id.as_str()), done.answer.as_deref()), ("done", said[1].task_id.as_deref(), Some("Plan revisado: correcto.")));
     assert_eq!(done.copied_files, ["recibidos/de-lia/plan.md"]);
     assert_eq!(std::fs::read_to_string(work(&nilo).join("recibidos/de-lia/plan.md")).unwrap(), "# Plan");
-    assert_eq!((records(&log).len(), db.list_room_delegations(&room.id).unwrap().len()), (3, 1), "ni retorno 1-a-1 ni ciclo");
+    assert_eq!((records(&log).len(), db.list_room_delegations(&room.id).unwrap().len()), (4, 1), "ni retorno 1-a-1 ni ciclo");
     for kind in ["delegation_started", "delegation_finished"] {
         assert_eq!(events.seen.lock().iter().filter(|(c, v)| *c == "bot-event" && v["type"] == kind && v["roomId"] == room.id.as_str()).count(), 1, "{kind}");
     }
 
     // Nilo recibe la sala, el encargo y el archivo, nunca el hilo privado de Lía.
     let received = records(&log)[2]["text"].as_str().unwrap().to_owned();
-    assert!(["plansala", "[Lía]: Plan listo", "Revisa el plan adjunto", "recibidos/de-lia/plan.md"].iter().all(|w| received.contains(w)), "{received}");
+    assert!(["plansala", "Revisa el plan adjunto", "recibidos/de-lia/plan.md"].iter().all(|w| received.contains(w)), "{received}");
     assert!(!received.contains("privadosecreto"));
+    assert!(records(&log)[3]["text"].as_str().unwrap().contains("Plan revisado: correcto."), "Lía recibe la respuesta completa");
     // Los hilos 1-a-1 no se enteran: el de Lía sigue con su turno y el de Nilo, que guarda su memoria, vacío.
     let private = db.get_bot(&lia).unwrap().conversation_id.unwrap();
     assert_eq!(db.list_messages(&private).unwrap().len(), 2);
     assert!(db.get_bot(&nilo).unwrap().conversation_id.is_none_or(|id| db.list_messages(&id).unwrap().is_empty()));
 
-    // La sala queda libre y Lía ve el resultado en ella. Delegar fuera de la sala no hace nada.
+    // La sala queda libre. Delegar fuera de ella no hizo nada.
     rooms::send_message(&sim.studio, &room.id, "@Lía ¿qué dijo Nilo?", &[], None, None).unwrap();
-    spoken(5).await;
-    assert!(records(&log)[3]["text"].as_str().unwrap().contains("[Nilo]: Plan revisado: correcto."));
+    spoken(4).await;
     assert!(db.list_room_delegations(&room.id).unwrap().len() == 1 && db.list_bot_tasks(&uma, 9).unwrap().is_empty());
     assert_chat_sees_nothing(&sim.studio, Some(&sim.project), &["plansala", "Plan revisado", "privadosecreto"]);
     // Los eventos son de todo el proceso: se buscan textos que solo escribe esta prueba.
@@ -1052,31 +1046,29 @@ async fn delegar_en_una_sala_devuelve_el_resultado_a_la_sala_sin_tocar_los_hilos
 #[tokio::test]
 async fn si_un_bot_pregunta_en_la_sala_se_ve_en_ella_y_la_respuesta_le_llega() {
     let sim = Sim::new("bot-room-ask");
+    let relay = json!({ "status": "done", "delegate": { "target_bot": "Nilo", "brief": "Traduce el plan", "return_to_me": false } });
     let log = claude(&sim, &format!("(turn) => ({{ 1: {}, 2: {}, 3: {} }})[turn]",
-        hand_over("Se lo paso a Nilo.", "Nilo", "Traduce el plan"),
+        json!(format!("Se lo paso a Nilo.\n```duovra-bot\n{relay}\n```")),
         json!(format!("¿A qué idioma lo traduzco?{}", close("blocked"))),
         json!(format!("Traducido al inglés.{}", close("done")))));
     let lia = bot(&sim, |i| { i.models.truncate(1); i.capabilities.can_delegate = true; });
     let nilo = bot(&sim, |i| { i.name = "Nilo".into(); i.models.truncate(1); });
     let db = &sim.studio.db;
-    std::fs::write(PathBuf::from(db.get_project(&db.get_bot(&lia).unwrap().project_id).unwrap().path).join("entregas/plan.md"), "# Plan").unwrap();
     let room = &db.create_bot_room("Mesa", &[lia.clone(), nilo.clone()]).unwrap();
     let spoken = |n: usize| sim.until("respuestas en la sala", WAIT, move |s| {
         let said = s.studio.db.list_bot_room_messages(&room.id, 50).unwrap();
         (said.len() == n).then_some(said)
     });
     rooms::send_message(&sim.studio, &room.id, "@Lía que Nilo traduzca el plan", &[], None, None).unwrap();
-    spoken(2).await;
-    let pending = sim.until("propuesta", WAIT, |s| s.studio.db.list_room_delegations(&room.id).unwrap().pop()).await;
-    supervisor::confirm_delegation(&sim.studio, &pending.id).unwrap();
     let said = spoken(3).await;
+    let relayed = db.list_room_delegations(&room.id).unwrap().remove(0);
     assert_eq!((said[2].bot_id.as_deref(), said[2].content.as_str()), (Some(nilo.as_str()), "¿A qué idioma lo traduzco?"));
     rooms::send_message(&sim.studio, &room.id, "@Nilo al inglés", &[], None, None).unwrap();
     let said = spoken(5).await;
     assert_eq!(said[4].content, "Traducido al inglés.");
     let answered = records(&log)[2]["text"].as_str().unwrap().to_owned();
     assert!(answered.contains("[Nilo]: ¿A qué idioma lo traduzco?") && answered.contains("@Nilo al inglés"), "{answered}");
-    let closed = db.get_bot_delegation(&pending.id).unwrap();
+    let closed = db.get_bot_delegation(&relayed.id).unwrap();
     assert_eq!((closed.status.as_str(), closed.asked_user), ("done", true), "acabó preguntando, no con el encargo hecho");
 }
 
@@ -1595,31 +1587,24 @@ async fn bloque3_validacion_real_delegacion_en_sala() {
     };
 
     rooms::send_message(&studio, &room.id, "@BotA crea entregas/lema.md con un lema de una línea que contenga la palabra faroverde. Después delega en BotB \
-        la revisión ortográfica de ese archivo: pásaselo y pídele que guarde su veredicto de una línea en entregas/veredicto.md y lo cuente aquí.", &[], None, None).unwrap();
-    real_until("turno de BotA en la sala", said(2)).await;
-    let proposed = db.list_room_delegations(&room.id).unwrap();
-    assert_eq!(proposed.len(), 1, "BotA debe proponer una delegación: {:?}", db.list_bot_room_messages(&room.id, 50).unwrap());
-    let del = &proposed[0];
-    println!("[B3 sala · propuesta] status={} files={:?} brief={:?}", del.status, del.attachments, del.brief);
-    assert_eq!((del.status.as_str(), del.to_bot_id.as_str(), del.room_id.as_deref()), ("pending_confirm", b.as_str(), Some(room.id.as_str())));
-    assert!(db.list_bot_tasks(&b, 9).unwrap().is_empty(), "BotB no arranca sin confirmación");
-    let running = supervisor::confirm_delegation(&studio, &del.id).unwrap();
-    assert_eq!(running.copied_files, ["recibidos/de-bota/lema.md"]);
-    assert_eq!(std::fs::read(work(&b).join(&running.copied_files[0])).unwrap(), std::fs::read(work(&a).join("entregas/lema.md")).unwrap());
-    real_until("resultado de BotB en la sala", said(3)).await;
+        la revisión ortográfica de ese archivo: pásaselo, pídele que guarde su veredicto de una línea en entregas/veredicto.md y cuenta aquí lo que te diga.", &[], None, None).unwrap();
+    real_until("respuesta de BotA con lo que dice BotB", said(2)).await;
     // Margen para que un retorno o un ciclo indebidos lleguen a dejar rastro.
     tokio::time::sleep(Duration::from_secs(3)).await;
 
-    let messages = said(3)().expect("los bots siguen libres");
+    let messages = said(2)().expect("los bots siguen libres");
     for m in &messages { println!("[B3 sala · {}] {}", m.bot_id.as_deref().map_or("usuario", |id| if id == a { "BotA" } else { "BotB" }), m.content); }
-    assert_eq!(messages.iter().map(|m| m.bot_id.as_deref()).collect::<Vec<_>>(), [None, Some(a.as_str()), Some(b.as_str())]);
+    assert_eq!(messages.iter().map(|m| m.bot_id.as_deref()).collect::<Vec<_>>(), [None, Some(a.as_str())]);
     assert!(messages.iter().all(|m| !m.content.contains("duovra-bot")), "el protocolo no se ve en la sala");
-    assert!(messages[2].artifacts.iter().any(|f| f.bot_id == b && f.path == "entregas/veredicto.md"), "{:?}", messages[2].artifacts);
-    let done = db.get_bot_delegation(&del.id).unwrap();
+    let asked = db.list_room_delegations(&room.id).unwrap();
+    assert_eq!(asked.len(), 1, "una consulta y sin ciclos: {asked:?}");
+    let done = &asked[0];
     println!("[B3 sala · resultado] status={} resumen={:?} artefactos={:?}", done.status, done.result_summary, done.result_artifacts);
-    assert_eq!((done.status.as_str(), done.child_task_id.as_deref()), ("done", messages[2].task_id.as_deref()));
-    assert_eq!(db.list_room_delegations(&room.id).unwrap().len(), 1, "sin ciclos");
-    for kind in ["delegation_proposed", "delegation_started", "delegation_finished"] {
+    assert_eq!((done.status.as_str(), done.to_bot_id.as_str(), Some(done.parent_task_id.as_str())), ("done", b.as_str(), messages[1].task_id.as_deref()));
+    assert!(done.result_artifacts.iter().any(|f| f.path == "entregas/veredicto.md"), "{:?}", done.result_artifacts);
+    assert_eq!(done.copied_files, ["recibidos/de-bota/lema.md"]);
+    assert_eq!(std::fs::read(work(&b).join(&done.copied_files[0])).unwrap(), std::fs::read(work(&a).join("entregas/lema.md")).unwrap());
+    for kind in ["delegation_started", "delegation_finished"] {
         let times = events.seen.lock().iter().filter(|(c, v)| *c == "bot-event" && v["type"] == kind && v["roomId"] == room.id.as_str()).count();
         println!("[B3 sala · evento] {kind} ×{times}");
         assert_eq!(times, 1, "{kind}");
@@ -1633,7 +1618,7 @@ async fn bloque3_validacion_real_delegacion_en_sala() {
         models.extend(db.list_messages(&rooms[0]).unwrap().into_iter().filter(|m| m.role == "assistant").map(|m| m.model.unwrap_or_default()));
     }
     println!("[B3 sala · turnos] {models:?}");
-    assert_eq!(models, ["claude-haiku-5-5", "gpt-6-luna"]);
+    assert_eq!(models, ["claude-haiku-5-5", "claude-haiku-5-5", "gpt-6-luna"]);
 
     assert_chat_sees_nothing(&studio, None, &["faroverde", "veredicto", "BotA", "Sala"]);
     let seen = events.seen.lock().clone();
@@ -1973,6 +1958,7 @@ async fn flujo_de_sala_encadenado_aislamiento_antisesgo_y_pausa_por_pregunta() {
     let room = db.create_bot_room_with_config(&crate::db::bots::BotRoomConfigInput {
         name: "Comité Arquitectura".into(),
         member_ids: vec![lia.clone(), nilo.clone(), uma.clone()],
+        support_ids: vec![],
         description: "Objetivo departamento: decisiones técnicas trazables.".into(),
         folders: vec![],
         mode: "workflow".into(),
@@ -2036,6 +2022,7 @@ async fn contexto_y_carpetas_compartidas_de_sala_con_guarda_y_bloqueo_de_doble_p
         let bad_cfg = crate::db::bots::BotRoomConfigInput {
             name: "Dept".into(),
             member_ids: vec![lia.clone(), nilo.clone()],
+            support_ids: vec![],
             description: "Contexto".into(),
             folders: vec![BotFolder { path: bad.clone(), access: "read".into() }],
             mode: "free".into(),
@@ -2050,6 +2037,7 @@ async fn contexto_y_carpetas_compartidas_de_sala_con_guarda_y_bloqueo_de_doble_p
         crate::db::bots::BotRoomConfigInput {
             name: "Dept Producto".into(),
             member_ids: vec![lia.clone(), nilo.clone()],
+            support_ids: vec![],
             description: "Contexto compartido de producto.".into(),
             folders: vec![BotFolder { path: shared_str.clone(), access: "write".into() }],
             mode: "free".into(),
@@ -2118,6 +2106,7 @@ fn workflow_room(sim: &Sim, bots: &[&str]) -> String {
     sim.studio.db.create_bot_room_with_config(&crate::db::bots::BotRoomConfigInput {
         name: "Investigación".into(),
         member_ids: bots.iter().map(|b| b.to_string()).collect(),
+        support_ids: vec![],
         description: String::new(),
         folders: vec![],
         mode: "workflow".into(),

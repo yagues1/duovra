@@ -7,12 +7,11 @@ import {
   FolderSearch,
   Globe,
   ListChecks,
-  MessagesSquare,
   Terminal,
   Wrench,
 } from 'lucide-react';
-import { useState } from 'react';
-import { botsApi, type Bot, type BotDelegation } from '../../lib/bots/api';
+import { useState, type ReactNode } from 'react';
+import { botsApi } from '../../lib/bots/api';
 import { changedFiles, humanizeSteps, isPreviewableArtifact, type HumanStepKind } from '../../lib/bots/present';
 import { activityOperations, operationFailed } from '../../lib/turnActivity';
 import { activityRow } from '../../lib/activityTimeline';
@@ -50,22 +49,20 @@ function stepIcon(kind: HumanStepKind) {
 /**
  * Qué hizo un bot, en pasos humanos y con el detalle técnico a un clic. Lo usan su hilo y las salas.
  * En marcha (`live`) se abre solo y cuenta lo ya hecho: lo que está haciendo lo dice su línea de estado.
- * `consults` son las consultas a otros bots, un paso más con su respuesta.
+ * `consults` son los encargos a otros bots, ya pintados: cada uno cuenta como un paso más.
  */
 export function WorkSteps({
   botId,
   items,
   workDir,
   consults = [],
-  bots = [],
   live = false,
   onOpenArtifact,
 }: {
   botId: string;
   items: readonly TimelineItem[];
   workDir?: string;
-  consults?: readonly BotDelegation[];
-  bots?: readonly Bot[];
+  consults?: readonly ReactNode[];
   live?: boolean;
   onOpenArtifact?: (path: string) => void;
 }) {
@@ -133,9 +130,7 @@ export function WorkSteps({
                     : null}
               </li>
             ))}
-            {consults.map((del) => (
-              <Consult key={del.id} delegation={del} name={bots.find((b) => b.id === del.toBotId)?.name ?? tr('Bot')} />
-            ))}
+            {consults}
           </ul>
         )}
         {operations.length > 0 && (
@@ -155,28 +150,6 @@ export function WorkSteps({
         )}
       </div>
     </details>
-  );
-}
-
-/** Consulta a otro bot: a quién, en qué quedó y, al abrirla, qué se le pidió y qué respondió. */
-function Consult({ delegation: del, name }: { delegation: BotDelegation; name: string }) {
-  const running = del.status === 'running';
-  const flag = del.status === 'failed' ? tr('No completado')
-    : del.status === 'cancelled' || del.status === 'rejected' ? tr('Cancelado')
-      : del.askedUser ? tr('Preguntó en la sala') : null;
-  return (
-    <li className="work-human-step work-consult">
-      <span className="work-human-ico">{running ? <span className="work-pulse" aria-hidden /> : <MessagesSquare size={12} aria-hidden />}</span>
-      <details className="work-consult-body">
-        <summary>
-          <strong>{running ? tr('Consultando a {name}', { name }) : tr('Consultó a {name}', { name })}</strong>
-          <span>{del.resultSummary || del.brief}</span>
-        </summary>
-        <p className="selectable">{del.brief}</p>
-        {del.resultSummary && <p className="work-consult-answer selectable">{del.resultSummary}</p>}
-      </details>
-      {flag && <em className="work-human-flag" data-error={del.status === 'failed' || undefined}>{flag}</em>}
-    </li>
   );
 }
 

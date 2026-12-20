@@ -2,7 +2,7 @@ import { ArrowDown, ArrowUp, ArrowUpRight, ChevronDown, ChevronLeft, FileCode2, 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { botsApi, type Bot, type BotDelegation, type BotLive, type BotRoom, type BotRoomMessage, type BotRoomThread as RoomThreadData, type BotRoomWorkflowRun } from '../../lib/bots/api';
 import { BUDDY_COLORS } from '../../lib/bots/buddy';
-import { canContinue, extractMentionedBots, findMentionQuery, isPreviewableArtifact, isRoomTask, liveLine, roomNeeds, withoutReply, workflowBar, type WorkflowBar } from '../../lib/bots/present';
+import { canContinue, extractMentionedBots, findMentionQuery, isPreviewableArtifact, isRoomTask, liveLine, roomNeeds, roomWork, taskLine, withoutReply, workflowBar, type WorkflowBar } from '../../lib/bots/present';
 import { layoutTurn } from '../../lib/turnActivity';
 import { basename, fmtTime } from '../../lib/format';
 import { api } from '../../lib/ipc';
@@ -14,6 +14,7 @@ import { shouldShowJumpBottom } from './BotThread';
 import { Buddy, type BuddyMood } from './Buddy';
 import { DelegationCard } from './DelegationCard';
 import { filterMentionOptions, MentionAutocomplete, type MentionOption } from './MentionAutocomplete';
+import { RoomConsult } from './RoomConsult';
 import { TaskPause } from './TaskPause';
 import { Approval } from './WorkCard';
 import { WorkSteps } from './WorkSteps';
@@ -88,28 +89,34 @@ export function BotRoomThread({
     () => room.memberIds.map((id) => botById.get(id)).filter((b): b is Bot => !!b),
     [room.memberIds, botById],
   );
+  const principals = useMemo(() => {
+    const support = new Set(room.supportIds ?? []);
+    const list = members.filter((b) => !support.has(b.id));
+    return list.length ? list : members;
+  }, [members, room.supportIds]);
   const messages = roomThread?.messages ?? [];
   const delegations = roomThread?.delegations ?? [];
   const workflowRun = roomThread?.workflowRun ?? null;
   const activeWorkflow = workflowRun && (workflowRun.state === 'running' || workflowRun.state === 'paused') ? workflowRun : null;
   const [stoppingWf, setStoppingWf] = useState(false);
-  const stepBotId = workflowRun?.steps[Math.min(workflowRun.currentStepIndex, workflowRun.steps.length - 1)]?.botId ?? '';
-  const bar = workflowBar(workflowRun, { messages, live: liveMap[stepBotId], summary: summaries.find((b) => b.bot.id === stepBotId) });
-
-  // Bots trabajando ahora mismo dentro de esta sala.
-  const activeLive = useMemo(() => {
-    const out: Array<{ bot: Bot; live: BotLive; taskId: string | undefined }> = [];
-    for (const m of members) {
-      const l = liveMap[m.id];
-      if (l?.roomId !== room.id) continue;
-      // Si la sala se abrió con el turno empezado, la tarea se sabe por la lista de turnos.
-      out.push({ bot: m, live: l, taskId: l.taskId ?? roomThread?.turns?.find((turn) => turn.messageId === l.messageId)?.taskId });
-    }
-    return out;
-  }, [members, liveMap, room.id, roomThread?.turns]);
 
   // Encargos de la sala que se pararon y esperan una decisión: se resuelven aquí mismo.
   const halted = summaries.filter(({ bot, task }) => task && room.memberIds.includes(bot.id) && isRoomTask(task, room.id) && canContinue(task, liveMap[bot.id]));
+  const haltedIds = halted.map(({ task }) => task!.id).join(' ');
+  const flow = useMemo(
+    () => roomWork(room, { live: liveMap, delegations, messages, turns: roomThread?.turns ?? [], halted: haltedIds.split(' ') }),
+    [room, liveMap, delegations, messages, roomThread?.turns, haltedIds],
+  );
+  const nameOf = (botId: string | null | undefined) => (botId && botById.get(botId)?.name) || tr('Bot');
+
+  const stepBotId = workflowRun?.steps[Math.min(workflowRun.currentStepIndex, workflowRun.steps.length - 1)]?.botId ?? '';
+  const stepAsks = flow.waitingFor(flow.turns.find((turn) => turn.bot === stepBotId)?.taskId);
+  const bar = workflowBar(workflowRun, {
+    messages,
+    live: liveMap[stepBotId],
+    summary: summaries.find((b) => b.bot.id === stepBotId),
+    asks: stepAsks && { name: nameOf(stepAsks.toBotId), live: flow.liveOf(stepAsks.childTaskId) },
+  });
 
   const workOf = (taskId: string | null | undefined, live?: BotLive) => [
     ...(roomThread?.turns ?? []).filter((turn) => turn.taskId === taskId && turn.messageId !== live?.messageId).flatMap((turn) => turn.items),
@@ -119,44 +126,57 @@ export function BotRoomThread({
     if (isPreviewableArtifact(path)) onOpenArtifact(botId, path);
     else void act(() => botsApi.reveal(botId, path));
   };
-  /** Lo que hizo un bot en un encargo de la sala: sus pasos y las consultas que hizo a otros. */
-  const work = (bot: Bot, taskId: string | null | undefined, live?: BotLive) => (
+  /** En qué anda el consultado: su turno, lo que consulta él o por qué aún no ha empezado. */
+  const helperStatus = (del: BotDelegation): string => {
+    const turn = flow.liveOf(del.childTaskId);
+    if (turn) return Object.keys(turn.approvals).length ? tr('Pide permiso') : liveLine(turn.items);
+    const next = flow.waitingFor(del.childTaskId);
+    if (next) return tr('Esperando la respuesta de {name}…', { name: nameOf(next.toBotId) });
+    const helper = summaries.find((b) => b.bot.id === del.toBotId);
+    if (!helper?.task) return tr('Pensando…');
+    if (helper.task.id !== del.childTaskId) return tr('En cola');
+    return helper.task.state === 'running' ? tr('Pensando…') : taskLine(helper.task, helper.bot);
+  };
+  const consultsOf = (taskId: string | null | undefined): ReactNode[] => (taskId ? flow.consults.get(taskId) ?? [] : []).map((del) => (
+    <RoomConsult
+      key={del.id}
+      delegation={del}
+      from={botById.get(del.fromBotId)}
+      to={botById.get(del.toBotId)}
+      status={helperStatus(del)}
+      nested={consultsOf(del.childTaskId)}
+      onOpenArtifact={openArtifact}
+    />
+  ));
+  /** Permisos que piden los consultados de una tarea, también si uno consultó a otro. */
+  const helperApprovals = (taskId: string | null | undefined): ReactNode[] => {
+    const del = flow.waitingFor(taskId);
+    if (!del) return [];
+    const own = Object.entries(flow.liveOf(del.childTaskId)?.approvals ?? {})
+      .map(([id, info]) => <Approval key={id} id={id} info={info} botName={nameOf(del.toBotId)} />);
+    return [...own, ...helperApprovals(del.childTaskId)];
+  };
+  /** Lo que hizo un bot en un encargo de la sala: sus pasos y la ayuda que pidió a otros. */
+  const work = (bot: Bot, taskId: string | null | undefined, turn?: BotLive, live = !!turn) => (
     <WorkSteps
       botId={bot.id}
-      items={workOf(taskId, live)}
+      items={workOf(taskId, turn)}
       workDir={summaries.find((b) => b.bot.id === bot.id)?.workDir}
-      consults={taskId ? delegationsByTask.consults.get(taskId) : undefined}
-      bots={allBots}
-      live={!!live}
+      consults={consultsOf(taskId)}
+      live={live}
       onOpenArtifact={(path) => openArtifact(bot.id, path)}
     />
   );
 
   const lastSpeakerId = useMemo(() => {
+    const allowed = new Set(principals.map((b) => b.id));
     for (let i = messages.length - 1; i >= 0; i--) {
-      if (messages[i].senderKind === 'bot' && messages[i].botId && botById.has(messages[i].botId!)) {
+      if (messages[i].senderKind === 'bot' && messages[i].botId && allowed.has(messages[i].botId!)) {
         return messages[i].botId!;
       }
     }
-    return members[0]?.id ?? null;
-  }, [messages, botById, members]);
-
-  // Una consulta es un paso del bot que la hizo. Con tarjeta propia solo queda la que espera confirmación
-  // y la que no tiene aún un turno al que unirse.
-  const delegationsByTask = useMemo(() => {
-    const consults = new Map<string, BotDelegation[]>();
-    const pending = new Map<string, BotDelegation[]>();
-    const orphan: BotDelegation[] = [];
-    const add = (map: Map<string, BotDelegation[]>, del: BotDelegation) => map.set(del.parentTaskId, [...(map.get(del.parentTaskId) ?? []), del]);
-    const said = new Set(messages.map((m) => m.taskId).filter((id): id is string => !!id));
-    const working = new Set(activeLive.map(({ taskId }) => taskId).filter((id): id is string => !!id));
-    for (const del of delegations) {
-      if (del.status === 'pending_confirm' && said.has(del.parentTaskId)) add(pending, del);
-      else if (del.status !== 'pending_confirm' && (said.has(del.parentTaskId) || working.has(del.parentTaskId))) add(consults, del);
-      else orphan.push(del);
-    }
-    return { consults, pending, orphan };
-  }, [delegations, messages, activeLive]);
+    return principals[0]?.id ?? members[0]?.id ?? null;
+  }, [messages, principals, members]);
 
   const scroller = useRef<HTMLDivElement>(null);
   const stuck = useRef(true);
@@ -172,7 +192,7 @@ export function BotRoomThread({
       const next = shouldShowJumpBottom(el);
       setShowJump((prev) => (prev === next ? prev : next));
     }
-  }, [messages.length, delegations.length, activeLive, sending, workflowRun?.state, workflowRun?.currentStepIndex]);
+  }, [messages.length, delegations.length, flow, sending, workflowRun?.state, workflowRun?.currentStepIndex]);
 
   const scrollToBottom = () => {
     const el = scroller.current;
@@ -200,15 +220,15 @@ export function BotRoomThread({
       ? tr('{name} pide permiso', { name: botById.get(needs)?.name ?? tr('Bot') })
       : activeWorkflow
         ? activeWorkflow.state === 'paused' ? tr('Flujo en pausa') : tr('Flujo en marcha')
-        : activeLive.length > 0
-          ? tr('{name} trabajando…', { name: activeLive[0].bot.name })
+        : flow.turns.length > 0
+          ? tr('{name} trabajando…', { name: nameOf(flow.turns[0].bot) })
           : room.mode === 'workflow' && (room.workflow?.length ?? 0) > 0
             ? tr('Flujo de {n} pasos', { n: room.workflow!.length })
             : tr('{n} bots', { n: members.length });
 
   return (
     <section className="bt bt-room surface-panel" aria-label={tr('Sala {name}', { name: room.name })}>
-      <header className="bt-head" data-moment={needs ? 'needs' : activeLive.length ? 'working' : 'free'}>
+      <header className="bt-head" data-moment={needs ? 'needs' : flow.turns.length ? 'working' : 'free'}>
         <div className="bt-head-left">
           <button type="button" className="btn-icon bt-back" aria-label={tr('Volver a bots')} onClick={onBack}>
             <ChevronLeft size={17} aria-hidden />
@@ -274,7 +294,7 @@ export function BotRoomThread({
                   onJumpToBot={onJumpToBot}
                   onOpenArtifact={openArtifact}
                 />
-                {closes && delegationsByTask.pending.get(msg.taskId!)?.map((del) => (
+                {closes && flow.pending.get(msg.taskId!)?.map((del) => (
                   <DelegationCard
                     key={del.id}
                     delegation={del}
@@ -287,7 +307,7 @@ export function BotRoomThread({
             );
           })}
 
-          {delegationsByTask.orphan.map((del) => (
+          {flow.orphan.map((del) => (
             <DelegationCard
               key={del.id}
               delegation={del}
@@ -297,7 +317,7 @@ export function BotRoomThread({
             />
           ))}
 
-          {sending && !activeLive.length && (
+          {sending && !flow.turns.length && (
             <div className="work-flow">
               <div className="work-inline" role="status">
                 <span className="work-pulse" aria-hidden />
@@ -306,10 +326,16 @@ export function BotRoomThread({
             </div>
           )}
 
-          {activeLive.map(({ bot, live, taskId }) => {
-            const answer = live.items.length ? layoutTurn(live.items, true).answer?.text : null;
+          {flow.turns.map(({ bot: botId, live, taskId }) => {
+            const bot = botById.get(botId);
+            if (!bot) return null;
+            const answer = live?.items.length ? layoutTurn(live.items, true).answer?.text : null;
             const text = withoutReply(answer ?? '', true);
-            const approvals = Object.entries(live.approvals);
+            const asks = flow.waitingFor(taskId);
+            const approvals = [
+              ...Object.entries(live?.approvals ?? {}).map(([id, info]) => <Approval key={id} id={id} info={info} botName={bot.name} />),
+              ...helperApprovals(taskId),
+            ];
             return (
               <div
                 key={bot.id}
@@ -317,7 +343,7 @@ export function BotRoomThread({
                 style={{ '--bot': BUDDY_COLORS[bot.avatar.color] } as CSSProperties}
               >
                 <RoomSender bot={bot} mood={approvals.length ? 'waiting' : 'working'} onJumpToBot={onJumpToBot} />
-                {work(bot, taskId, live)}
+                {work(bot, taskId, live, true)}
                 {text.trim() ? (
                   <article className="bt-msg selectable" data-role="bot">
                     <Markdown text={text} streaming basePath="" />
@@ -325,10 +351,12 @@ export function BotRoomThread({
                 ) : !approvals.length && (
                   <div className="work-inline" role="status">
                     <span className="work-pulse" aria-hidden />
-                    <span className="work-inline-text">{liveLine(live.items)}</span>
+                    <span className="work-inline-text">
+                      {live ? liveLine(live.items) : asks ? tr('Esperando la respuesta de {name}…', { name: nameOf(asks.toBotId) }) : tr('Pensando…')}
+                    </span>
                   </div>
                 )}
-                {approvals.map(([id, info]) => <Approval key={id} id={id} info={info} botName={bot.name} />)}
+                {approvals}
               </div>
             );
           })}
@@ -350,6 +378,7 @@ export function BotRoomThread({
       <RoomComposer
         room={room}
         members={members}
+        principals={principals}
         defaultBotId={lastSpeakerId}
         activeWorkflow={activeWorkflow}
         globalPaused={globalPaused}
@@ -475,6 +504,7 @@ function RoomBubble({
 function RoomComposer({
   room,
   members,
+  principals,
   defaultBotId,
   activeWorkflow,
   globalPaused,
@@ -485,6 +515,7 @@ function RoomComposer({
 }: {
   room: BotRoom;
   members: readonly Bot[];
+  principals: readonly Bot[];
   defaultBotId: string | null;
   activeWorkflow: BotRoomWorkflowRun | null;
   globalPaused: boolean;
@@ -523,8 +554,8 @@ function RoomComposer({
 
   const effectiveRecipientId = (recipientBotId && members.some((m) => m.id === recipientBotId))
     ? recipientBotId
-    : (defaultBotId && members.some((m) => m.id === defaultBotId) ? defaultBotId : members[0]?.id ?? null);
-  const effectiveRecipient = members.find((m) => m.id === effectiveRecipientId) ?? members[0];
+    : (defaultBotId && members.some((m) => m.id === defaultBotId) ? defaultBotId : principals[0]?.id ?? members[0]?.id ?? null);
+  const effectiveRecipient = members.find((m) => m.id === effectiveRecipientId) ?? principals[0] ?? members[0];
   const explicitMentions = useMemo(() => extractMentionedBots(text, members), [text, members]);
   const hasExplicitMention = explicitMentions.all || explicitMentions.bots.length > 0;
 
@@ -580,7 +611,7 @@ function RoomComposer({
   });
 
   const targetSummary = explicitMentions.all
-    ? tr('Para: @todos ({n})', { n: explicitMentions.bots.length })
+    ? tr('Para: @todos ({n})', { n: principals.length })
     : explicitMentions.bots.length > 0
       ? tr('Para: {names}', { names: explicitMentions.bots.map((b) => `@${b.name}`).join(', ') })
       : effectiveRecipient
