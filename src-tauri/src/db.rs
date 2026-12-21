@@ -384,6 +384,7 @@ fn init_schema(conn: &mut Connection) -> Result<()> {
     let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
     anyhow::ensure!((0..=SCHEMA_VERSION).contains(&version), "La base de datos requiere una versión compatible de Duovra.");
     bots::lift_turn_limits(conn)?;
+    bots::migrate_cooperative_rooms(conn)?;
     conn.pragma_update(None, "foreign_keys", true)?;
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     tx.execute_batch(SCHEMA)?;

@@ -42,6 +42,44 @@ pub struct ProposedDelegation {
     pub return_to_me: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct ProposedTeamTransfer {
+    #[serde(alias = "toBot", alias = "target_bot", alias = "targetBot", alias = "target", alias = "bot")]
+    pub to_bot: String,
+    #[serde(default, alias = "brief", alias = "reason", alias = "message", alias = "note")]
+    pub instruction: String,
+    #[serde(default)]
+    pub files: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct ProposedTeamAction {
+    #[serde(alias = "type", alias = "kind")]
+    pub action: String,
+    #[serde(default, alias = "toBot", alias = "target_bot", alias = "targetBot", alias = "target", alias = "bot")]
+    pub to_bot: Option<String>,
+    #[serde(default, alias = "brief", alias = "reason", alias = "message", alias = "note")]
+    pub instruction: Option<String>,
+    #[serde(default)]
+    pub files: Vec<String>,
+}
+
+/// Decisión estructurada al terminar un turno en una sala cooperativa (`team`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum TeamDecision {
+    Handoff {
+        to_bot: String,
+        instruction: String,
+        files: Vec<String>,
+    },
+    Consult {
+        to_bot: String,
+        instruction: String,
+        files: Vec<String>,
+    },
+    Complete,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Status {
@@ -125,6 +163,23 @@ pub struct Reply {
     /// Delegación controlada a otro bot del equipo (respetando profundidad, ciclos y permisos en Rust).
     #[serde(default)]
     pub delegate: Option<ProposedDelegation>,
+    /// Acción cooperativa explícita en salas en modo Equipo (`handoff`, `consult` o `complete`).
+    #[serde(default)]
+    pub action: Option<String>,
+    #[serde(default, alias = "toBot")]
+    pub to_bot: Option<String>,
+    #[serde(default)]
+    pub instruction: Option<String>,
+    #[serde(default)]
+    pub files: Vec<String>,
+    #[serde(default)]
+    pub handoff: Option<ProposedTeamTransfer>,
+    #[serde(default)]
+    pub consult: Option<ProposedTeamTransfer>,
+    #[serde(default, alias = "teamAction", alias = "team")]
+    pub team_action: Option<ProposedTeamAction>,
+    #[serde(default)]
+    pub complete: Option<bool>,
 }
 
 impl Reply {
@@ -497,6 +552,21 @@ pub fn accept_routine(proposed: Option<&ProposedRoutine>, folders: &[BotFolder])
     scheduler::validate_input(input, folders).ok()
 }
 
+fn clean_rel_files(raw: &[String]) -> Vec<String> {
+    raw.iter()
+        .take(MAX_DELEGATION_FILES)
+        .filter_map(|f| {
+            let clean = f.trim().replace('\\', "/");
+            let clean = clean.trim_start_matches("./").to_owned();
+            if clean.is_empty() || clean.starts_with('/') || clean.contains(':') || clean.contains("..") || clean.contains('\0') {
+                None
+            } else {
+                Some(clean)
+            }
+        })
+        .collect()
+}
+
 /// Valida una propuesta de delegación: limpia límites, descarta secretos y rechaza rutas inseguras.
 pub fn accept_delegation(proposed: Option<&ProposedDelegation>) -> Option<ProposedDelegation> {
     let raw = proposed?;
@@ -508,26 +578,77 @@ pub fn accept_delegation(proposed: Option<&ProposedDelegation>) -> Option<Propos
     if crate::agents::redact_secrets(&brief) != brief {
         return None;
     }
-    let files: Vec<String> = raw
-        .files
-        .iter()
-        .take(MAX_DELEGATION_FILES)
-        .filter_map(|f| {
-            let clean = f.trim().replace('\\', "/");
-            let clean = clean.trim_start_matches("./").to_owned();
-            if clean.is_empty() || clean.starts_with('/') || clean.contains(':') || clean.contains("..") || clean.contains('\0') {
-                None
-            } else {
-                Some(clean)
-            }
-        })
-        .collect();
+    let files = clean_rel_files(&raw.files);
     Some(ProposedDelegation {
         target_bot,
         brief,
         files,
         return_to_me: raw.return_to_me,
     })
+}
+
+fn clean_transfer(to_bot: &str, instruction: &str, files: &[String]) -> Option<(String, String, Vec<String>)> {
+    let to: String = to_bot.trim().trim_start_matches('@').chars().take(40).collect();
+    if to.is_empty() {
+        return None;
+    }
+    let instr: String = instruction.trim().chars().take(MAX_DELEGATION_BRIEF_CHARS).collect();
+    if crate::agents::redact_secrets(&instr) != instr {
+        return None;
+    }
+    Some((to, instr, clean_rel_files(files)))
+}
+
+/// Interpreta la decisión cooperativa de un turno en una sala en modo Equipo (`handoff`, `consult` o `complete`).
+pub fn accept_team_decision(reply: &Reply) -> Option<TeamDecision> {
+    if let Some(h) = &reply.handoff {
+        let (to_bot, instruction, files) = clean_transfer(&h.to_bot, &h.instruction, &h.files)?;
+        return Some(TeamDecision::Handoff { to_bot, instruction, files });
+    }
+    if let Some(c) = &reply.consult {
+        let (to_bot, instruction, files) = clean_transfer(&c.to_bot, &c.instruction, &c.files)?;
+        return Some(TeamDecision::Consult { to_bot, instruction, files });
+    }
+    if let Some(ta) = &reply.team_action {
+        let kind = ta.action.trim().to_ascii_lowercase();
+        match kind.as_str() {
+            "handoff" | "pass" | "return" => {
+                let (to_bot, instruction, files) = clean_transfer(ta.to_bot.as_deref()?, ta.instruction.as_deref().unwrap_or(""), &ta.files)?;
+                return Some(TeamDecision::Handoff { to_bot, instruction, files });
+            }
+            "consult" | "ask" => {
+                let (to_bot, instruction, files) = clean_transfer(ta.to_bot.as_deref()?, ta.instruction.as_deref().unwrap_or(""), &ta.files)?;
+                return Some(TeamDecision::Consult { to_bot, instruction, files });
+            }
+            "complete" | "finish" | "done" => return Some(TeamDecision::Complete),
+            _ => {}
+        }
+    }
+    if let Some(action) = reply.action.as_deref() {
+        match action.trim().to_ascii_lowercase().as_str() {
+            "handoff" | "pass" | "return" => {
+                let (to_bot, instruction, files) = clean_transfer(reply.to_bot.as_deref()?, reply.instruction.as_deref().unwrap_or(""), &reply.files)?;
+                return Some(TeamDecision::Handoff { to_bot, instruction, files });
+            }
+            "consult" | "ask" => {
+                let (to_bot, instruction, files) = clean_transfer(reply.to_bot.as_deref()?, reply.instruction.as_deref().unwrap_or(""), &reply.files)?;
+                return Some(TeamDecision::Consult { to_bot, instruction, files });
+            }
+            "complete" | "finish" | "done" => return Some(TeamDecision::Complete),
+            _ => {}
+        }
+    }
+    if reply.complete == Some(true) {
+        return Some(TeamDecision::Complete);
+    }
+    if let Some(del) = accept_delegation(reply.delegate.as_ref()) {
+        return Some(if del.return_to_me {
+            TeamDecision::Consult { to_bot: del.target_bot, instruction: del.brief, files: del.files }
+        } else {
+            TeamDecision::Handoff { to_bot: del.target_bot, instruction: del.brief, files: del.files }
+        });
+    }
+    None
 }
 
 /// Duovra revisa cada comando antes de aceptarlo: no puede revisar lo que se escribe después en una shell.
@@ -824,5 +945,44 @@ mod tests {
         assert!(reminder(1, 0, true, false, true).contains("Your SOUL is still empty"));
         assert!(reminder(1, 0, true, false, false).contains("save your SOUL"));
         assert!(!reminder(1, 0, false, false, true).contains("save your SOUL"));
+    }
+
+    #[test]
+    fn valida_decisiones_cooperativas_handoff_consult_y_complete() {
+        let h = parse("Devuelvo a Lía.\n```duovra-bot\n{\"status\":\"done\",\"handoff\":{\"to_bot\":\"@Lía\",\"instruction\":\"Corrige las fuentes\",\"files\":[\"entregas/a.md\",\"../malo.txt\"]}}\n```").unwrap();
+        assert_eq!(
+            accept_team_decision(&h),
+            Some(TeamDecision::Handoff {
+                to_bot: "Lía".into(),
+                instruction: "Corrige las fuentes".into(),
+                files: vec!["entregas/a.md".into()],
+            })
+        );
+
+        let c = parse("Consulto.\n```duovra-bot\n{\"status\":\"done\",\"consult\":{\"to_bot\":\"Nilo\",\"instruction\":\"Verifica el cálculo\"}}\n```").unwrap();
+        assert_eq!(
+            accept_team_decision(&c),
+            Some(TeamDecision::Consult {
+                to_bot: "Nilo".into(),
+                instruction: "Verifica el cálculo".into(),
+                files: vec![],
+            })
+        );
+
+        let flat = parse("Paso.\n```duovra-bot\n{\"action\":\"handoff\",\"to_bot\":\"Juez\",\"instruction\":\"Evalúa la propuesta\"}\n```").unwrap();
+        assert_eq!(
+            accept_team_decision(&flat),
+            Some(TeamDecision::Handoff {
+                to_bot: "Juez".into(),
+                instruction: "Evalúa la propuesta".into(),
+                files: vec![],
+            })
+        );
+
+        let done = parse("Entrega final.\n```duovra-bot\n{\"action\":\"complete\"}\n```").unwrap();
+        assert_eq!(accept_team_decision(&done), Some(TeamDecision::Complete));
+
+        let leaky = parse("Paso.\n```duovra-bot\n{\"handoff\":{\"to_bot\":\"Nilo\",\"instruction\":\"Usa password: hunter2\"}}\n```").unwrap();
+        assert!(accept_team_decision(&leaky).is_none());
     }
 }

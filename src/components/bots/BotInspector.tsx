@@ -1,11 +1,9 @@
 import {
   AlertCircle,
   ArrowLeft,
-  ArrowUpRight,
   Brain,
   CalendarClock,
   Check,
-  ChevronRight,
   Clock,
   FileText,
   Fingerprint,
@@ -711,7 +709,6 @@ function IdentityTab({
           </div>
           <span className="bi-tile-foot">
             <span>{hasSoul ? formatShortDate(bot.updatedAt ?? bot.createdAt) : tr('Pendiente')}</span>
-            <ChevronRight size={13} aria-hidden />
           </span>
         </button>
 
@@ -729,7 +726,6 @@ function IdentityTab({
           </div>
           <span className="bi-tile-foot">
             <span>{latestMemoryAt ? formatShortDate(latestMemoryAt) : tr('Vacía')}</span>
-            <ChevronRight size={13} aria-hidden />
           </span>
         </button>
       </div>
@@ -747,7 +743,6 @@ function IdentityTab({
                   : tr('{n} archivos en work', { n: filesInfo.count })}
             </small>
           </span>
-          <ChevronRight size={14} className="bi-files-chev" aria-hidden />
         </button>
         <button
           type="button"
@@ -755,7 +750,7 @@ function IdentityTab({
           aria-label={tr('Abrir carpeta work')}
           onClick={() => void act(() => botsApi.reveal(bot.id))}
         >
-          <ArrowUpRight size={14} aria-hidden />
+          <FolderOpen size={14} aria-hidden />
         </button>
       </div>
     </div>

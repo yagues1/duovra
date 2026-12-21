@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'motion/react';
-import { Check, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Copy, Ellipsis, MessageCircleQuestion, PenLine, X } from 'lucide-react';
+import { Check, ChevronDown, ChevronLeft, ClipboardList, Copy, Ellipsis, MessageCircleQuestion, PenLine, X } from 'lucide-react';
 import { useId, useRef, useState } from 'react';
 import type { AgentId, Message, TimelineItem } from '../../lib/types';
 import {
@@ -294,7 +294,7 @@ export function QuestionCard({ question, onAnswer, onDismiss }: {
         )}
         {!last ? (
           <button type="button" className="btn approval-primary" disabled={!answerComplete(q, answers[index])} onClick={() => setIndex(index + 1)}>
-            {tr('Siguiente')} <ChevronRight size={14} aria-hidden />
+            {tr('Siguiente')}
           </button>
         ) : (
           <button type="button" className="btn approval-primary" disabled={!complete || busy} onClick={() => void submit()} aria-keyshortcuts="Control+Enter">
@@ -412,7 +412,7 @@ export function AsyncQuestionCard({ item, message }: { item: TimelineItem; messa
         )}
         {!last ? (
           <button type="button" className="btn approval-primary" disabled={!answerComplete(q, answers[index])} onClick={() => setIndex(index + 1)}>
-            {tr('Siguiente')} <ChevronRight size={14} aria-hidden />
+            {tr('Siguiente')}
           </button>
         ) : (
           <button type="button" className="btn approval-primary" disabled={!complete || busy || waiting} onClick={() => void submit()} aria-keyshortcuts="Control+Enter">

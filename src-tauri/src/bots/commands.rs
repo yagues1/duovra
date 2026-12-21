@@ -653,8 +653,8 @@ pub fn bot_room_update_config(
 }
 
 #[tauri::command]
-pub async fn bot_room_workflow_stop(studio: S<'_>, room_id: String) -> Res<()> {
-    rooms::stop_workflow(&studio, &room_id).await.map_err(e)
+pub async fn bot_room_team_stop(studio: S<'_>, room_id: String) -> Res<()> {
+    rooms::stop_team_run(&studio, &room_id).await.map_err(e)
 }
 
 /// ¿Hay trabajo en marcha o en cola en esta sala?
@@ -765,9 +765,9 @@ pub(super) fn room_thread(studio: &Studio, room_id: &str) -> Result<Value> {
             }
         }
     }
-    let workflow_run = db
-        .active_room_workflow_run(room_id)?
-        .or_else(|| db.latest_room_workflow_run(room_id).ok().flatten());
+    let team_run = db
+        .active_room_team_run(room_id)?
+        .or_else(|| db.latest_room_team_run(room_id).ok().flatten());
     let turns: Vec<Value> = db.room_turns(room_id, ROOM_TURNS)?.iter()
         .map(|(task, bot, message, items)| json!({ "taskId": task, "botId": bot, "messageId": message, "items": room_work(items) }))
         .collect();
@@ -776,7 +776,7 @@ pub(super) fn room_thread(studio: &Studio, room_id: &str) -> Result<Value> {
         "messages": messages,
         "delegations": delegations,
         "live": live_by_bot,
-        "workflowRun": workflow_run,
+        "teamRun": team_run,
         "turns": turns,
     }))
 }
@@ -789,13 +789,13 @@ pub fn bot_room_send(
     text: String,
     attachments: Vec<String>,
     recipient_bot_id: Option<String>,
-    run_workflow: Option<bool>,
+    run_team: Option<bool>,
 ) -> Res<BotRoomMessage> {
     (|| {
         if attachments.iter().any(|p| !grants.0.contains(p.as_ref())) {
             bail!("Vuelve a adjuntar los archivos.");
         }
-        rooms::send_message(&studio, &room_id, &text, &attachments, recipient_bot_id.as_deref(), run_workflow)
+        rooms::send_message(&studio, &room_id, &text, &attachments, recipient_bot_id.as_deref(), run_team)
     })()
     .map_err(e)
 }

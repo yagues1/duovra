@@ -436,7 +436,7 @@ impl Db {
                    'stopped', COUNT(*) FILTER(WHERE state='stopped'),
                    'failed', COUNT(*) FILTER(WHERE state='failed'),
                    'running', COUNT(*) FILTER(WHERE state IN ('running','paused'))
-                 ) FROM bot_room_workflow_runs WHERE created_at>=?1 AND created_at<?2",
+                 ) FROM bot_room_team_runs WHERE created_at>=?1 AND created_at<?2",
                 params![since, until],
                 |r| r.get::<_, String>(0),
             )
@@ -653,22 +653,22 @@ mod tests {
         ).unwrap();
         drop(conn);
 
-        // Sala + flujo + delegación + rutina en el mismo periodo.
+        // Sala + encargo cooperativo + delegación + rutina en el mismo periodo.
         let room = db.create_bot_room("Mesa", &[bot_a.id.clone(), bot_b.id.clone()]).unwrap();
         db.add_bot_room_message(&room.id, "user", None, None, "Hola", &[], &[]).unwrap();
-        let wf = db.create_room_workflow_run(&room.id, "Plan", &[], &[]).unwrap();
-        db.update_room_workflow_run(&wf.id, 0, &[], "done", None, None).unwrap();
+        let tr = db.create_room_team_run(&room.id, "Plan", &[], &bot_a.id, 10).unwrap();
+        db.update_room_team_run(&tr.id, &bot_a.id, None, None, 0, 10, &std::collections::HashMap::new(), &[], "done", None, None, None).unwrap();
         db.create_bot_delegation(&bot_a.id, &bot_b.id, &t1.id, Some(&room.id), 1, "Revisa", &[], true, None, &[bot_a.id.clone(), bot_b.id.clone()], "done").unwrap();
         db.create_bot_routine(&bot_b.id, &crate::db::bots::BotRoutineInput {
             name: "Mañana".into(), prompt: "Resumen".into(), kind: "daily".into(),
             schedule_time: Some("09:00".into()), interval_minutes: None, watch_target: None, enabled: true,
         }, None, None).unwrap();
 
-        // Ajustamos timestamps de sala/flujo/delegación/rutina a `today() + 10_000` para el filtro fijo `NOW`.
+        // Ajustamos timestamps de sala/encargo/delegación/rutina a `today() + 10_000` para el filtro fijo `NOW`.
         {
             let conn = db.conn.lock();
             conn.execute("UPDATE bot_room_messages SET created_at=?1", [today() + 10_000]).unwrap();
-            conn.execute("UPDATE bot_room_workflow_runs SET created_at=?1, finished_at=?1", [today() + 10_000]).unwrap();
+            conn.execute("UPDATE bot_room_team_runs SET created_at=?1, finished_at=?1", [today() + 10_000]).unwrap();
             conn.execute("UPDATE bot_delegations SET created_at=?1, finished_at=?1", [today() + 10_000]).unwrap();
             conn.execute("UPDATE bot_tasks SET created_at=?1 WHERE id=?2", params![today() + 10_000, t2.id]).unwrap();
         }

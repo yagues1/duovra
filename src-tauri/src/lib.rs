@@ -235,7 +235,7 @@ pub fn run() {
             bots::commands::bot_team_assistant_apply,
             bots::commands::bot_team_assistant_reset,
             bots::commands::bot_room_send,
-            bots::commands::bot_room_workflow_stop,
+            bots::commands::bot_room_team_stop,
             commands::create_project,
             commands::rename_project,
             commands::delete_project,

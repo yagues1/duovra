@@ -200,22 +200,19 @@ export interface BotRoomMessageSummary {
   content: string;
   createdAt: number;
 }
-export type RoomMode = 'free' | 'workflow';
-export type RoomWorkflowVisibility = 'original_only' | 'previous_step' | 'selected_steps' | 'all_so_far';
+export type RoomMode = 'free' | 'team';
+export const DEFAULT_MAX_HANDOFFS = 10;
+export const MIN_MAX_HANDOFFS = 2;
+export const MAX_MAX_HANDOFFS = 20;
 
-export interface BotRoomWorkflowStep {
-  id: string;
-  botId: string;
-  visibility: RoomWorkflowVisibility;
-  selectedStepIds: string[];
-  note?: string | null;
-}
-
-export interface BotRoomStepOutput {
-  stepId: string;
-  stepIndex: number;
+export interface BotRoomTeamTurn {
+  turnIndex: number;
   botId: string;
   botName: string;
+  fromBotId?: string | null;
+  instruction?: string | null;
+  action: 'handoff' | 'complete' | 'paused';
+  toBotId?: string | null;
   content: string;
   summary?: string | null;
   artifacts: BotRoomArtifact[];
@@ -223,16 +220,21 @@ export interface BotRoomStepOutput {
   completedAt: number;
 }
 
-export interface BotRoomWorkflowRun {
+export interface BotRoomTeamRun {
   id: string;
   roomId: string;
   prompt: string;
   attachments: string[];
-  steps: BotRoomWorkflowStep[];
-  currentStepIndex: number;
-  stepOutputs: BotRoomStepOutput[];
+  currentBotId: string;
+  previousBotId: string | null;
+  currentInstruction: string | null;
+  handoffCount: number;
+  maxHandoffs: number;
+  pairCounts: Record<string, number>;
+  turns: BotRoomTeamTurn[];
   state: 'running' | 'paused' | 'done' | 'stopped' | 'failed';
   pauseReason: string | null;
+  pauseDetail?: string | null;
   /** Por qué falló, si `state` es `failed`. */
   error?: string | null;
   activeTaskId: string | null;
@@ -243,12 +245,16 @@ export interface BotRoomWorkflowRun {
 export interface BotRoomConfigInput {
   name: string;
   memberIds: string[];
-  /** Miembros de apoyo: no tienen pasos propios; los demás les piden ayuda. */
+  /** Miembros de apoyo: ayudan cuando un compañero los consulta. */
   supportIds: string[];
+  /** Miembros sin sesgo: trabajan aislados solo con el encargo original y su instrucción concreta. */
+  blindIds: string[];
   description: string;
   folders: BotFolder[];
   mode: RoomMode;
-  workflow: BotRoomWorkflowStep[];
+  entryBotId: string | null;
+  dynamics: string;
+  maxHandoffs: number;
 }
 
 export interface BotGlobalSettings {
@@ -293,10 +299,13 @@ export interface BotRoom {
   name: string;
   description?: string;
   mode?: RoomMode;
-  workflow?: BotRoomWorkflowStep[];
+  entryBotId?: string | null;
+  dynamics?: string;
+  maxHandoffs?: number;
   folders?: BotFolder[];
   memberIds: string[];
   supportIds?: string[];
+  blindIds?: string[];
   createdAt: number;
   updatedAt: number;
   lastMessage: BotRoomMessageSummary | null;
@@ -308,23 +317,20 @@ export interface TeamPlanBot {
   id: string | null;
   name: string;
   support: boolean;
+  blind: boolean;
   specialty: string;
   soul: string;
   avatar: Avatar;
   action: 'create' | 'update' | 'keep';
 }
-export interface TeamPlanStep {
-  bot: string;
-  sees: RoomWorkflowVisibility;
-  /** Pasos anteriores que ve, contando desde 1. */
-  steps: number[];
-  note: string | null;
-}
 export interface TeamPlan {
   name: string;
   context: string;
+  mode: RoomMode;
+  entryBot: string | null;
+  dynamics: string;
+  maxHandoffs: number;
   bots: TeamPlanBot[];
-  steps: TeamPlanStep[];
   /** Miembros actuales que salen de la sala. */
   leaving: string[];
 }
@@ -353,11 +359,11 @@ export interface BotRoomThread {
   messages: BotRoomMessage[];
   delegations: BotDelegation[];
   live: Record<string, BotLive>;
-  workflowRun?: BotRoomWorkflowRun | null;
+  teamRun?: BotRoomTeamRun | null;
   turns?: BotRoomTurn[];
 }
 export interface BotNativeNotice {
-  kind: 'finished' | 'scheduled_finished' | 'permission' | 'question' | 'attention' | 'delegation_confirm' | 'delegation_finished' | 'room_reply' | 'workflow_finished' | 'workflow_failed';
+  kind: 'finished' | 'scheduled_finished' | 'permission' | 'question' | 'attention' | 'delegation_confirm' | 'delegation_finished' | 'room_reply' | 'team_run_finished' | 'team_run_failed';
   key: string;
   botId: string;
   botName: string;
@@ -445,9 +451,9 @@ export const botsApi = {
   updateRoomConfig: (roomId: string, input: BotRoomConfigInput) => invoke<BotRoom>('bot_room_update_config', { roomId, input }),
   deleteRoom: (roomId: string) => invoke<void>('bot_room_delete', { roomId }),
   roomThread: (roomId: string) => invoke<BotRoomThread>('bot_room_thread', { roomId }),
-  sendRoomMessage: (roomId: string, text: string, attachments: string[], recipientBotId?: string | null, runWorkflow?: boolean | null) =>
-    invoke<BotRoomMessage>('bot_room_send', { roomId, text, attachments, recipientBotId: recipientBotId ?? null, runWorkflow: runWorkflow ?? null }),
-  stopRoomWorkflow: (roomId: string) => invoke<void>('bot_room_workflow_stop', { roomId }),
+  sendRoomMessage: (roomId: string, text: string, attachments: string[], recipientBotId?: string | null, runTeam?: boolean | null) =>
+    invoke<BotRoomMessage>('bot_room_send', { roomId, text, attachments, recipientBotId: recipientBotId ?? null, runTeam: runTeam ?? null }),
+  stopRoomTeamRun: (roomId: string) => invoke<void>('bot_room_team_stop', { roomId }),
   /** Asistente de equipos. `roomId: null` es el de una sala que aún no existe. */
   assistant: (roomId: string | null) => invoke<TeamAssistantState>('bot_team_assistant_get', { roomId }),
   askAssistant: (roomId: string | null, text: string, model: BotModel) => invoke<TeamAssistantState>('bot_team_assistant_send', { roomId, text, model }),

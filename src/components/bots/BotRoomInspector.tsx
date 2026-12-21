@@ -1,15 +1,16 @@
-import { ArrowDown, ArrowUp, ArrowUpRight, Check, FileText, FolderPlus, Pencil, Plus, Sparkles, Trash2, X } from 'lucide-react';
+import { Check, FileText, FolderPlus, Pencil, Plus, Sparkles, Trash2, X } from 'lucide-react';
 import { useEffect, useId, useMemo, useState, type CSSProperties } from 'react';
 import {
   botsApi,
+  DEFAULT_MAX_HANDOFFS,
+  MAX_MAX_HANDOFFS,
+  MIN_MAX_HANDOFFS,
   type Bot,
   type BotFolder,
   type BotRoom,
   type BotRoomConfigInput,
   type BotRoomThread,
-  type BotRoomWorkflowStep,
   type RoomMode,
-  type RoomWorkflowVisibility,
 } from '../../lib/bots/api';
 import { BUDDY_COLORS } from '../../lib/bots/buddy';
 import { isPreviewableArtifact, roomConfig } from '../../lib/bots/present';
@@ -21,18 +22,7 @@ import { confirmDialog } from '../ui/Dialog';
 import { AvatarStack } from './BotRoomThread';
 import { Buddy } from './Buddy';
 
-type RoomInspectorTab = 'members' | 'workflow' | 'files';
-
-const VISIBILITY_OPTIONS: { value: RoomWorkflowVisibility; label: () => string }[] = [
-  { value: 'original_only', label: () => tr('Solo tu encargo original') },
-  { value: 'previous_step', label: () => tr('Tu encargo + paso anterior') },
-  { value: 'selected_steps', label: () => tr('Tu encargo + pasos seleccionados') },
-  { value: 'all_so_far', label: () => tr('Todo el turno acumulado hasta aquí') },
-];
-
-function makeStepId(): string {
-  return `step-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
-}
+type RoomInspectorTab = 'team' | 'files';
 
 export function BotRoomInspector({
   room,
@@ -56,21 +46,21 @@ export function BotRoomInspector({
   useTr();
   const uid = useId();
   const act = useBots((s) => s.act);
-  const [tab, setTab] = useState<RoomInspectorTab>('members');
+  const [tab, setTab] = useState<RoomInspectorTab>('team');
   const [renaming, setRenaming] = useState(false);
   const [nameDraft, setNameDraft] = useState(room.name);
   const [descDraft, setDescDraft] = useState(room.description ?? '');
+  const [dynamicsDraft, setDynamicsDraft] = useState(room.dynamics ?? '');
+  const [maxHandoffsDraft, setMaxHandoffsDraft] = useState(room.maxHandoffs ?? DEFAULT_MAX_HANDOFFS);
   const [foldersDraft, setFoldersDraft] = useState<BotFolder[]>(room.folders ?? []);
-  const [modeDraft, setModeDraft] = useState<RoomMode>(room.mode === 'workflow' ? 'workflow' : 'free');
-  const [stepsDraft, setStepsDraft] = useState<BotRoomWorkflowStep[]>(room.workflow ?? []);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     setNameDraft(room.name);
     setDescDraft(room.description ?? '');
+    setDynamicsDraft(room.dynamics ?? '');
+    setMaxHandoffsDraft(room.maxHandoffs ?? DEFAULT_MAX_HANDOFFS);
     setFoldersDraft(room.folders ?? []);
-    setModeDraft(room.mode === 'workflow' ? 'workflow' : 'free');
-    setStepsDraft(room.workflow ?? []);
   }, [room.id, room.updatedAt]);
 
   const botById = useMemo(() => new Map(allBots.map((b) => [b.id, b])), [allBots]);
@@ -79,6 +69,7 @@ export function BotRoomInspector({
     [room.memberIds, botById],
   );
   const supportSet = useMemo(() => new Set(room.supportIds ?? []), [room.supportIds]);
+  const blindSet = useMemo(() => new Set(room.blindIds ?? []), [room.blindIds]);
   const principals = useMemo(() => members.filter((b) => !supportSet.has(b.id)), [members, supportSet]);
   const available = useMemo(
     () => allBots.filter((b) => !room.memberIds.includes(b.id)),
@@ -104,16 +95,24 @@ export function BotRoomInspector({
     return out.reverse();
   }, [roomThread, botById]);
 
+  const currentMode: RoomMode = room.mode === 'team' ? 'team' : 'free';
+  const effectiveEntryId = (room.entryBotId && principals.some((p) => p.id === room.entryBotId))
+    ? room.entryBotId
+    : (principals[0]?.id ?? '');
+
   const saveConfig = async (overrides?: Partial<BotRoomConfigInput>) => {
     if (busy) return;
     const next = roomConfig(room, {
       name: overrides?.name ?? room.name,
       memberIds: overrides?.memberIds ?? room.memberIds,
       supportIds: overrides?.supportIds ?? room.supportIds ?? [],
+      blindIds: overrides?.blindIds ?? room.blindIds ?? [],
       description: overrides?.description ?? descDraft,
       folders: overrides?.folders ?? foldersDraft,
-      mode: overrides?.mode ?? modeDraft,
-      workflow: overrides?.workflow ?? stepsDraft,
+      mode: overrides?.mode ?? currentMode,
+      entryBotId: overrides?.entryBotId !== undefined ? overrides.entryBotId : (room.entryBotId ?? null),
+      dynamics: overrides?.dynamics ?? dynamicsDraft,
+      maxHandoffs: overrides?.maxHandoffs ?? maxHandoffsDraft,
     });
     setBusy(true);
     await act(async () => {
@@ -144,49 +143,9 @@ export function BotRoomInspector({
     await saveConfig({ folders: next });
   });
 
-  const addStep = () => {
-    if (!principals.length || stepsDraft.length >= 10) return;
-    const nextBot = principals[stepsDraft.length % principals.length];
-    const nextVis: RoomWorkflowVisibility = stepsDraft.length === 0 ? 'original_only' : 'previous_step';
-    setStepsDraft((prev) => [
-      ...prev,
-      { id: makeStepId(), botId: nextBot.id, visibility: nextVis, selectedStepIds: [], note: '' },
-    ]);
-  };
-
-  const moveStep = (index: number, delta: -1 | 1) => {
-    const target = index + delta;
-    if (target < 0 || target >= stepsDraft.length) return;
-    setStepsDraft((prev) => {
-      const next = prev.slice();
-      const [item] = next.splice(index, 1);
-      next.splice(target, 0, item);
-      // Limpia referencias a pasos que ya no sean anteriores tras reordenar.
-      const seen = new Set<string>();
-      return next.map((step) => {
-        const cleaned = step.selectedStepIds.filter((id) => seen.has(id));
-        seen.add(step.id);
-        return { ...step, selectedStepIds: cleaned };
-      });
-    });
-  };
-
-  const updateStep = (index: number, patch: Partial<BotRoomWorkflowStep>) => {
-    setStepsDraft((prev) => prev.with(index, { ...prev[index], ...patch }));
-  };
-
-  const removeStep = (index: number) => {
-    setStepsDraft((prev) => {
-      const removedId = prev[index]?.id;
-      return prev
-        .filter((_, i) => i !== index)
-        .map((s) => ({ ...s, selectedStepIds: s.selectedStepIds.filter((id) => id !== removedId) }));
-    });
-  };
-
   const contextDirty = descDraft !== (room.description ?? '');
-  const workflowDirty = modeDraft !== (room.mode === 'workflow' ? 'workflow' : 'free')
-    || JSON.stringify(stepsDraft) !== JSON.stringify(room.workflow ?? []);
+  const dynamicsDirty = dynamicsDraft !== (room.dynamics ?? '')
+    || maxHandoffsDraft !== (room.maxHandoffs ?? DEFAULT_MAX_HANDOFFS);
 
   const removeRoom = async () => {
     const ok = await confirmDialog({
@@ -246,9 +205,9 @@ export function BotRoomInspector({
           </div>
         )}
         <span className="bi-status" data-tone="online">
-          {room.mode === 'workflow' && (room.workflow?.length ?? 0) > 0
-            ? tr('Flujo de {n} pasos', { n: room.workflow!.length })
-            : tr('{n} bots en la sala', { n: members.length })}
+          {currentMode === 'team'
+            ? tr('Modo equipo · {n} bots', { n: members.length })
+            : tr('Modo libre · {n} bots', { n: members.length })}
         </span>
 
         {onAssistant && (
@@ -260,8 +219,7 @@ export function BotRoomInspector({
 
         <div className="bi-tabs" role="tablist" aria-label={tr('Secciones de la sala')}>
           {([
-            { value: 'members' as const, label: tr('Equipo') },
-            { value: 'workflow' as const, label: tr('Flujo') },
+            { value: 'team' as const, label: tr('Equipo') },
             { value: 'files' as const, label: tr('Archivos') },
           ]).map((opt) => (
             <button
@@ -280,8 +238,198 @@ export function BotRoomInspector({
       </header>
 
       <div className="bi-body">
-        {tab === 'members' && (
+        {tab === 'team' && (
           <div className="bi-stack">
+            <section className="bi-card">
+              <div className="bi-card-head">
+                <span className="bi-card-kicker">{tr('Modo de sala')}</span>
+              </div>
+              <Segmented<RoomMode>
+                id={`rmode-${uid}`}
+                label={tr('Modo de sala')}
+                className="bot-segmented"
+                value={currentMode}
+                onChange={(mode) => void saveConfig({ mode })}
+                options={[
+                  { value: 'team', label: tr('Equipo') },
+                  { value: 'free', label: tr('Libre') },
+                ]}
+              />
+              <p className="bot-hint">
+                {currentMode === 'team'
+                  ? tr('Los bots cooperan entre sí, se devuelven correcciones y entregan el resultado final.')
+                  : tr('Chat normal con menciones @bot o @todos.')}
+              </p>
+
+              {currentMode === 'team' && (
+                <div className="room-team-fields">
+                  <div className="room-field-block">
+                    <span className="room-field-label">{tr('Bot de entrada')}</span>
+                    <Select
+                      label={tr('Bot de entrada')}
+                      align="start"
+                      value={effectiveEntryId}
+                      onChange={(botId) => void saveConfig({ entryBotId: botId })}
+                      options={principals.map((m) => ({ value: m.id, label: m.name }))}
+                    />
+                  </div>
+
+                  <div className="room-field-block">
+                    <span className="room-field-label">{tr('Dinámica del equipo')}</span>
+                    <textarea
+                      className="input bot-textarea room-desc-input"
+                      maxLength={2000}
+                      rows={3}
+                      aria-label={tr('Dinámica del equipo')}
+                      placeholder={tr('Cómo colaboran, quién revisa, cuándo devolver trabajo y quién cierra…')}
+                      value={dynamicsDraft}
+                      onChange={(e) => setDynamicsDraft(e.target.value)}
+                    />
+                  </div>
+
+                  <div className="room-handoff-row">
+                    <label htmlFor={`rhandoffs-${uid}`} className="room-field-label">
+                      {tr('Límite de relevos')}
+                    </label>
+                    <input
+                      id={`rhandoffs-${uid}`}
+                      type="number"
+                      className="input room-handoff-input"
+                      min={MIN_MAX_HANDOFFS}
+                      max={MAX_MAX_HANDOFFS}
+                      value={maxHandoffsDraft}
+                      onChange={(e) => {
+                        const raw = Number(e.target.value);
+                        if (Number.isFinite(raw)) {
+                          setMaxHandoffsDraft(Math.max(MIN_MAX_HANDOFFS, Math.min(MAX_MAX_HANDOFFS, Math.round(raw))));
+                        }
+                      }}
+                    />
+                  </div>
+
+                  {dynamicsDirty && (
+                    <div className="room-card-actions">
+                      <button
+                        type="button"
+                        className="btn btn-primary bot-compact-btn"
+                        disabled={busy}
+                        onClick={() => void saveConfig({ dynamics: dynamicsDraft, maxHandoffs: maxHandoffsDraft })}
+                      >
+                        {tr('Guardar dinámica')}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </section>
+
+            <section className="bi-card">
+              <div className="bi-card-head">
+                <span className="bi-card-kicker">{tr('Miembros ({n}/5)', { n: members.length })}</span>
+              </div>
+              <ul className="room-member-list">
+                {members.map((bot) => {
+                  const isSupport = supportSet.has(bot.id);
+                  const isBlind = blindSet.has(bot.id);
+                  const lastPrincipal = !isSupport && principals.length <= 1;
+                  return (
+                    <li key={bot.id} className="room-member-row room-member-card" style={{ '--bot': BUDDY_COLORS[bot.avatar.color] } as CSSProperties}>
+                      <div className="room-member-top">
+                        <button
+                          type="button"
+                          className="room-member-jump"
+                          onClick={() => onJumpToBot(bot.id)}
+                        >
+                          <span className="room-member-avatar">
+                            <Buddy avatar={bot.avatar} variant="avatar" size={26} mood="idle" still />
+                          </span>
+                          <span className="room-member-copy">
+                            <strong>{bot.name}</strong>
+                            <small>{bot.role || tr('Bot')}</small>
+                          </span>
+                        </button>
+                        {members.length > 2 && (
+                          <button
+                            type="button"
+                            className="btn-icon"
+                            disabled={busy || lastPrincipal}
+                            aria-label={tr('Quitar a {name} de la sala', { name: bot.name })}
+                            onClick={() => void saveConfig({ memberIds: room.memberIds.filter((id) => id !== bot.id) })}
+                          >
+                            <X size={12} aria-hidden />
+                          </button>
+                        )}
+                      </div>
+                      <div className="room-member-controls">
+                        <button
+                          type="button"
+                          className="room-role-btn"
+                          data-role={isSupport ? 'support' : 'principal'}
+                          disabled={busy || lastPrincipal}
+                          aria-label={tr('Papel de {name}', { name: bot.name })}
+                          onClick={() => {
+                            const nextSupport = isSupport
+                              ? (room.supportIds ?? []).filter((id) => id !== bot.id)
+                              : [...(room.supportIds ?? []), bot.id];
+                            void saveConfig({ supportIds: nextSupport });
+                          }}
+                        >
+                          {isSupport ? tr('Apoyo') : tr('Principal')}
+                        </button>
+                        <button
+                          type="button"
+                          className="room-blind-btn"
+                          data-active={isBlind || undefined}
+                          aria-pressed={isBlind}
+                          disabled={busy}
+                          aria-label={tr('Sin sesgo para {name}', { name: bot.name })}
+                          onClick={() => {
+                            const nextBlind = isBlind
+                              ? (room.blindIds ?? []).filter((id) => id !== bot.id)
+                              : [...(room.blindIds ?? []), bot.id];
+                            void saveConfig({ blindIds: nextBlind });
+                          }}
+                        >
+                          {tr('Sin sesgo')}
+                        </button>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+              <p className="bot-hint">{tr('«Sin sesgo» aísla al bot para que evalúe solo con tu encargo y la petición concreta, sin ver opiniones previas.')}</p>
+            </section>
+
+            {available.length > 0 && members.length < 5 && (
+              <section className="bi-card">
+                <div className="bi-card-head">
+                  <span className="bi-card-kicker">{tr('Añadir bot')}</span>
+                </div>
+                <ul className="room-member-list">
+                  {available.map((bot) => (
+                    <li key={bot.id} className="room-member-row" style={{ '--bot': BUDDY_COLORS[bot.avatar.color] } as CSSProperties}>
+                      <span className="room-member-avatar">
+                        <Buddy avatar={bot.avatar} variant="avatar" size={24} mood="idle" still />
+                      </span>
+                      <span className="room-member-copy">
+                        <strong>{bot.name}</strong>
+                        <small>{bot.role || tr('Bot')}</small>
+                      </span>
+                      <button
+                        type="button"
+                        className="btn-icon"
+                        disabled={busy}
+                        aria-label={tr('Añadir a {name} a la sala', { name: bot.name })}
+                        onClick={() => void saveConfig({ memberIds: [...room.memberIds, bot.id] })}
+                      >
+                        <Plus size={13} aria-hidden />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+
             <section className="bi-card">
               <div className="bi-card-head">
                 <span className="bi-card-kicker">{tr('Contexto del departamento')}</span>
@@ -350,234 +498,9 @@ export function BotRoomInspector({
               )}
             </section>
 
-            <section className="bi-card">
-              <div className="bi-card-head">
-                <span className="bi-card-kicker">{tr('Miembros ({n}/5)', { n: members.length })}</span>
-              </div>
-              <ul className="room-member-list">
-                {members.map((bot) => {
-                  const isSupport = supportSet.has(bot.id);
-                  const lastPrincipal = !isSupport && principals.length <= 1;
-                  return (
-                    <li key={bot.id} className="room-member-row" style={{ '--bot': BUDDY_COLORS[bot.avatar.color] } as CSSProperties}>
-                      <button
-                        type="button"
-                        className="room-member-jump"
-                        onClick={() => onJumpToBot(bot.id)}
-                      >
-                        <span className="room-member-avatar">
-                          <Buddy avatar={bot.avatar} variant="avatar" size={26} mood="idle" still />
-                        </span>
-                        <span className="room-member-copy">
-                          <strong>{bot.name}</strong>
-                          <small>{bot.role || tr('Bot')}</small>
-                        </span>
-                        <ArrowUpRight size={12} aria-hidden />
-                      </button>
-                      <button
-                        type="button"
-                        className="room-role-btn"
-                        data-role={isSupport ? 'support' : 'principal'}
-                        disabled={busy || lastPrincipal}
-                        aria-label={tr('Papel de {name}', { name: bot.name })}
-                        onClick={() => {
-                          const nextSupport = isSupport
-                            ? (room.supportIds ?? []).filter((id) => id !== bot.id)
-                            : [...(room.supportIds ?? []), bot.id];
-                          void saveConfig({ supportIds: nextSupport });
-                        }}
-                      >
-                        {isSupport ? tr('Apoyo') : tr('Principal')}
-                      </button>
-                      {members.length > 2 && (
-                        <button
-                          type="button"
-                          className="btn-icon"
-                          disabled={busy || lastPrincipal}
-                          aria-label={tr('Quitar a {name} de la sala', { name: bot.name })}
-                          onClick={() => void saveConfig({ memberIds: room.memberIds.filter((id) => id !== bot.id) })}
-                        >
-                          <X size={12} aria-hidden />
-                        </button>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-              <p className="bot-hint">{tr('Un bot de apoyo no tiene pasos propios: los demás le piden ayuda cuando la necesitan.')}</p>
-            </section>
-
-            {available.length > 0 && members.length < 5 && (
-              <section className="bi-card">
-                <div className="bi-card-head">
-                  <span className="bi-card-kicker">{tr('Añadir bot')}</span>
-                </div>
-                <ul className="room-member-list">
-                  {available.map((bot) => (
-                    <li key={bot.id} className="room-member-row" style={{ '--bot': BUDDY_COLORS[bot.avatar.color] } as CSSProperties}>
-                      <span className="room-member-avatar">
-                        <Buddy avatar={bot.avatar} variant="avatar" size={24} mood="idle" still />
-                      </span>
-                      <span className="room-member-copy">
-                        <strong>{bot.name}</strong>
-                        <small>{bot.role || tr('Bot')}</small>
-                      </span>
-                      <button
-                        type="button"
-                        className="btn-icon"
-                        disabled={busy}
-                        aria-label={tr('Añadir a {name} a la sala', { name: bot.name })}
-                        onClick={() => void saveConfig({ memberIds: [...room.memberIds, bot.id] })}
-                      >
-                        <Plus size={13} aria-hidden />
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            )}
-
             <button type="button" className="btn btn-danger bi-adjust-btn" disabled={busy} onClick={() => void removeRoom()}>
               <Trash2 size={13} aria-hidden /> {tr('Eliminar sala')}
             </button>
-          </div>
-        )}
-
-        {tab === 'workflow' && (
-          <div className="bi-stack">
-            <section className="bi-card">
-              <div className="bi-card-head">
-                <span className="bi-card-kicker">{tr('Modo de trabajo')}</span>
-              </div>
-              <Segmented<RoomMode>
-                id={`rmode-${uid}`}
-                label={tr('Modo de trabajo')}
-                className="bot-segmented"
-                value={modeDraft}
-                onChange={setModeDraft}
-                options={[
-                  { value: 'free', label: tr('Modo libre') },
-                  { value: 'workflow', label: tr('Flujo por pasos') },
-                ]}
-              />
-              <p className="bot-hint">
-                {modeDraft === 'workflow'
-                  ? tr('Cada mensaje ejecuta la cadena de pasos en orden con control de visibilidad anti-sesgo.')
-                  : tr('Responden los bots que menciones con @bot o @todos. Puedes definir pasos y lanzarlos manualmente.')}
-              </p>
-            </section>
-
-            <section className="bi-card">
-              <div className="bi-card-head">
-                <span className="bi-card-kicker">{tr('Pasos del flujo ({n}/10)', { n: stepsDraft.length })}</span>
-                {stepsDraft.length < 10 && (
-                  <button type="button" className="btn bot-compact-btn" onClick={addStep}>
-                    <Plus size={12} aria-hidden /> {tr('Añadir paso')}
-                  </button>
-                )}
-              </div>
-
-              {stepsDraft.length === 0 ? (
-                <p className="bot-hint">{tr('Añade pasos ordenados y decide qué contexto puede ver cada bot para evitar sesgos.')}</p>
-              ) : (
-                <ol className="room-wf-editor-list">
-                  {stepsDraft.map((step, idx) => {
-                    const earlier = stepsDraft.slice(0, idx);
-                    return (
-                      <li key={step.id} className="room-wf-editor-step">
-                        <div className="room-wf-editor-top">
-                          <span className="room-wf-badge">{tr('Paso {n}', { n: idx + 1 })}</span>
-                          <div className="room-wf-editor-ctrls">
-                            <button
-                              type="button"
-                              className="btn-icon"
-                              disabled={idx === 0}
-                              aria-label={tr('Subir paso {n}', { n: idx + 1 })}
-                              onClick={() => moveStep(idx, -1)}
-                            >
-                              <ArrowUp size={12} aria-hidden />
-                            </button>
-                            <button
-                              type="button"
-                              className="btn-icon"
-                              disabled={idx === stepsDraft.length - 1}
-                              aria-label={tr('Bajar paso {n}', { n: idx + 1 })}
-                              onClick={() => moveStep(idx, 1)}
-                            >
-                              <ArrowDown size={12} aria-hidden />
-                            </button>
-                            <button
-                              type="button"
-                              className="btn-icon"
-                              aria-label={tr('Quitar paso {n}', { n: idx + 1 })}
-                              onClick={() => removeStep(idx)}
-                            >
-                              <X size={12} aria-hidden />
-                            </button>
-                          </div>
-                        </div>
-
-                        <Select
-                          label={tr('Bot del paso {n}', { n: idx + 1 })}
-                          align="start"
-                          value={step.botId}
-                          onChange={(botId) => updateStep(idx, { botId })}
-                          options={principals.map((m) => ({ value: m.id, label: m.name }))}
-                        />
-
-                        <Select
-                          label={tr('Visibilidad del paso {n}', { n: idx + 1 })}
-                          align="start"
-                          value={step.visibility}
-                          onChange={(vis) => updateStep(idx, {
-                            visibility: vis as RoomWorkflowVisibility,
-                            selectedStepIds: vis === 'selected_steps' ? step.selectedStepIds : [],
-                          })}
-                          options={VISIBILITY_OPTIONS.map((o) => ({ value: o.value, label: o.label() }))}
-                        />
-
-                        {step.visibility === 'selected_steps' && earlier.length > 0 && (
-                          <div className="room-wf-pick-steps">
-                            {earlier.map((prevStep, pIdx) => {
-                              const prevName = botById.get(prevStep.botId)?.name ?? tr('Bot');
-                              const checked = step.selectedStepIds.includes(prevStep.id);
-                              return (
-                                <label key={prevStep.id} className="bot-check room-wf-check">
-                                  <input
-                                    type="checkbox"
-                                    checked={checked}
-                                    onChange={(e) => {
-                                      const nextIds = e.target.checked
-                                        ? [...step.selectedStepIds, prevStep.id]
-                                        : step.selectedStepIds.filter((id) => id !== prevStep.id);
-                                      updateStep(idx, { selectedStepIds: nextIds });
-                                    }}
-                                  />
-                                  <span>{tr('Paso {n} · {name}', { n: pIdx + 1, name: prevName })}</span>
-                                </label>
-                              );
-                            })}
-                          </div>
-                        )}
-                      </li>
-                    );
-                  })}
-                </ol>
-              )}
-
-              {workflowDirty && (
-                <div className="room-card-actions">
-                  <button
-                    type="button"
-                    className="btn btn-primary bot-compact-btn"
-                    disabled={busy}
-                    onClick={() => void saveConfig({ mode: modeDraft, workflow: stepsDraft })}
-                  >
-                    {tr('Guardar flujo')}
-                  </button>
-                </div>
-              )}
-            </section>
           </div>
         )}
 

@@ -6,7 +6,7 @@ import { AGENT_NAME, basename, fmtTime } from '../format';
 import { layoutTurn, operationKind } from '../turnActivity';
 import type { TimelineItem } from '../types';
 import type { BuddyMood } from '../../components/bots/Buddy';
-import type { Bot, BotAgent, BotDelegation, BotLimits, BotLive, BotRoom, BotRoomConfigInput, BotRoomMessage, BotRoomTurn, BotRoomWorkflowRun, BotRoutine, BotRun, BotSummary, BotTask, BotThread, PermissionLevel, RoutineKind, TeamPlanStep } from './api';
+import { DEFAULT_MAX_HANDOFFS, MAX_MAX_HANDOFFS, MIN_MAX_HANDOFFS, type Bot, type BotAgent, type BotDelegation, type BotLimits, type BotLive, type BotRoom, type BotRoomConfigInput, type BotRoomMessage, type BotRoomTeamRun, type BotRoomTurn, type BotRoutine, type BotRun, type BotSummary, type BotTask, type BotThread, type PermissionLevel, type RoutineKind } from './api';
 
 const FENCE = '```duovra-bot';
 const TEAM_FENCE = '```duovra-team';
@@ -109,20 +109,30 @@ export function roomNeeds(room: Pick<BotRoom, 'id' | 'memberIds'>, summaries: re
   }) ?? null;
 }
 
-/** Configuración de la sala con unos cambios: quien sale o pasa a apoyo deja sus pasos y nadie sigue viéndolos. */
+/** Configuración cooperativa de la sala con unos cambios: mantiene roles, aislamiento y bot de entrada válidos. */
 export function roomConfig(room: BotRoom, patch: Partial<BotRoomConfigInput> = {}): BotRoomConfigInput {
   const memberIds = patch.memberIds ?? room.memberIds;
   const supportIds = (patch.supportIds ?? room.supportIds ?? []).filter((id) => memberIds.includes(id));
-  const kept = (patch.workflow ?? room.workflow ?? []).filter((s) => memberIds.includes(s.botId) && !supportIds.includes(s.botId));
-  const ids = new Set(kept.map((s) => s.id));
+  const blindIds = (patch.blindIds ?? room.blindIds ?? []).filter((id) => memberIds.includes(id));
+  const mode = patch.mode ?? (room.mode === 'team' ? 'team' : 'free');
+  const rawEntry = patch.entryBotId !== undefined ? patch.entryBotId : (room.entryBotId ?? null);
+  const validEntry = rawEntry && memberIds.includes(rawEntry) && !supportIds.includes(rawEntry) ? rawEntry : null;
+  const entryBotId = mode === 'team'
+    ? (validEntry ?? memberIds.find((id) => !supportIds.includes(id)) ?? null)
+    : validEntry;
+  const rawMax = patch.maxHandoffs ?? room.maxHandoffs ?? DEFAULT_MAX_HANDOFFS;
+  const maxHandoffs = Math.max(MIN_MAX_HANDOFFS, Math.min(MAX_MAX_HANDOFFS, Math.round(rawMax || DEFAULT_MAX_HANDOFFS)));
   return {
     name: patch.name?.trim() || room.name,
     description: patch.description ?? room.description ?? '',
     folders: patch.folders ?? room.folders ?? [],
-    mode: patch.mode ?? room.mode ?? 'free',
+    mode,
+    entryBotId,
+    dynamics: patch.dynamics ?? room.dynamics ?? '',
+    maxHandoffs,
     memberIds,
     supportIds,
-    workflow: kept.map((s) => ({ ...s, selectedStepIds: s.selectedStepIds.filter((id) => ids.has(id)) })),
+    blindIds,
   };
 }
 
@@ -199,56 +209,54 @@ export function roomWork(
 export const consultAnswer = (d: BotDelegation): string =>
   withoutReply((d.answer ?? d.resultSummary ?? '').split('\n\nArchivos en tu carpeta de trabajo:\n')[0]).trim();
 
-/** Qué ve un paso propuesto por el asistente. */
-export function planSees({ sees, steps }: Pick<TeamPlanStep, 'sees' | 'steps'>, index: number): string {
-  if (index === 0) return tr('Recibe tu encargo');
-  if (sees === 'original_only') return tr('A ciegas: solo ve tu encargo');
-  if (sees === 'previous_step') return tr('Ve el paso anterior');
-  if (sees === 'all_so_far') return tr('Ve todos los pasos anteriores');
-  if (steps.length < 2) return tr('Ve el paso {n}', { n: steps[0] ?? 1 });
-  return tr('Ve los pasos {list} y {last}', { list: steps.slice(0, -1).join(', '), last: steps.at(-1)! });
-}
-
-/** Línea de progreso de un flujo: en qué paso va, quién lo hace y qué está pasando. */
-export interface WorkflowBar {
-  step: number;
-  total: number;
-  done: number;
+/** Línea única y discreta de estado activo de una sala cooperativa. */
+export interface TeamRunBar {
   botId: string;
+  /** Qué bot trabaja y motivo breve si viene de relevo/devolución, ej. `Comparador (corrigiendo tras revisión de Juez)`. */
+  actor: string;
   tone: 'running' | 'waiting' | 'error';
   status: string;
   stoppable: boolean;
 }
 
-/** `null` si no hay nada que contar: no hay flujo, ya terminó o el usuario siguió adelante tras el fallo. */
-export function workflowBar(
-  run: BotRoomWorkflowRun | null | undefined,
-  { messages, live, summary, asks }: {
+/** `null` si no hay encargo cooperativo activo ni un fallo reciente que enseñar. */
+export function teamRunBar(
+  run: BotRoomTeamRun | null | undefined,
+  { messages, live, summary, asks, nameOf }: {
     messages: readonly BotRoomMessage[];
     live?: BotLive;
     summary?: Pick<BotSummary, 'bot' | 'task'>;
-    /** A quién está consultando el bot del paso, con su turno si ya ha empezado. */
+    /** A quién está consultando el bot activo, con su turno si ya ha empezado. */
     asks?: { name: string; live?: BotLive };
+    nameOf: (botId: string | null | undefined) => string;
   },
-): WorkflowBar | null {
-  if (!run || !run.steps.length) return null;
-  const index = Math.min(run.currentStepIndex, run.steps.length - 1);
-  const base = { step: index + 1, total: run.steps.length, done: run.stepOutputs.length, botId: run.steps[index].botId };
+): TeamRunBar | null {
+  if (!run) return null;
+  const currentName = nameOf(run.currentBotId);
+  const returned = Boolean(run.previousBotId) && run.turns.some((t) => t.botId === run.currentBotId);
+  const actor = run.previousBotId
+    ? returned
+      ? tr('{name} (corrigiendo tras revisión de {from})', { name: currentName, from: nameOf(run.previousBotId) })
+      : tr('{name} (relevo de {from})', { name: currentName, from: nameOf(run.previousBotId) })
+    : currentName;
+  const base = { botId: run.currentBotId, actor };
   const task = summary?.task;
   const own = task && isRoomTask(task, run.roomId) ? task : null;
   if (run.state === 'failed') {
     const dismissed = messages.some((m) => m.senderKind === 'user' && m.createdAt > (run.finishedAt ?? 0));
     if (dismissed) return null;
-    // Si la tarea sigue parada en la sala, ella explica el motivo y cómo continuar.
     const status = own?.state === 'review' || !run.error ? tr('Se ha detenido por un error') : humanReason(trBackend(run.error));
     return { ...base, tone: 'error', status, stoppable: false };
   }
   if (run.state !== 'running' && run.state !== 'paused') return null;
-  const waiting = (status: string): WorkflowBar => ({ ...base, tone: 'waiting', status, stoppable: true });
+  const waiting = (status: string): TeamRunBar => ({ ...base, tone: 'waiting', status, stoppable: true });
   if (run.state === 'paused') {
-    return waiting(run.pauseReason === 'question' ? tr('Espera tu respuesta')
-      : run.pauseReason === 'permission' ? tr('Pide permiso')
-        : tr('Autonomía en pausa'));
+    if (run.pauseReason === 'question') return waiting(tr('Espera tu respuesta'));
+    if (run.pauseReason === 'permission') return waiting(tr('Pide permiso'));
+    if (run.pauseReason === 'pair_loop') return waiting(tr('Pausado para evitar un bucle'));
+    if (run.pauseReason === 'handoff_limit') return waiting(tr('Alcanzó el límite de relevos'));
+    if (run.pauseReason === 'self_handoff' || run.pauseReason === 'invalid_target') return waiting(tr('Espera tus indicaciones'));
+    return waiting(tr('Autonomía en pausa'));
   }
   if (live?.roomId === run.roomId) {
     return Object.keys(live.approvals).length
@@ -260,7 +268,6 @@ export function workflowBar(
       ? waiting(tr('{name} pide permiso', { name: asks.name }))
       : { ...base, tone: 'running', status: tr('Consultando a {name}…', { name: asks.name }), stoppable: true };
   }
-  // El bot está con otro encargo: este paso espera su turno.
   if (task && !own) return waiting(tr('En cola'));
   if (own && own.state !== 'running') return waiting(taskLine(own, summary!.bot));
   return { ...base, tone: 'running', status: tr('Pensando…'), stoppable: true };

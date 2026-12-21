@@ -1,4 +1,4 @@
-//! Asistente de equipos: una conversación guiada que propone una sala completa y la aplica en un paso.
+//! Asistente de equipos: una conversación guiada que propone una sala cooperativa completa y la aplica en un paso.
 //!
 //! Son turnos normales sobre los mismos runners que un bot, pero sin herramientas ni carpetas, y en un
 //! proyecto oculto propio (`bot_team_drafts`): ni el Chat ni la lista de bots lo ven. La propuesta es un
@@ -13,7 +13,10 @@ use std::sync::Arc;
 
 use super::{commands, home, policy, protocol, rooms, settings, supervisor, Launch};
 use crate::agents::{redact_secrets, Permissions, SendRequest, Studio};
-use crate::db::bots::{Bot, BotInput, BotLimits, BotModel, BotRoom, BotRoomConfigInput, BotRoomWorkflowStep, TeamChange, NEW_TEAM};
+use crate::db::bots::{
+    Bot, BotInput, BotLimits, BotModel, BotRoom, BotRoomConfigInput, TeamChange,
+    DEFAULT_MAX_HANDOFFS, MAX_MAX_HANDOFFS, MIN_MAX_HANDOFFS, NEW_TEAM,
+};
 use crate::util::new_id;
 
 const FENCE: &str = "```duovra-team";
@@ -23,28 +26,32 @@ const PAGE: i64 = 60;
 const MAX_SOUL: usize = protocol::MAX_SOUL_INSTRUCTIONS_CHARS;
 const MAX_SPECIALTY: usize = protocol::MAX_SOUL_ROLE_CHARS;
 
-const RULES: &str = r#"You are Duovra's team assistant. You help the user design a team of bots (a "room") by talking with them. You only design the team: never do the team's work, and never try to use tools, files or the web. There are none here.
+const RULES: &str = r#"You are Duovra's team assistant. You help the user design a cooperative team of bots (a "room") by talking with them. You only design the team: never do the team's work, and never try to use tools, files or the web. There are none here.
 
 How to talk:
 - Reply in the user's language: short, warm and direct, with no technical plumbing (never mention JSON, blocks, SOUL or field names; say "instructions").
 - Ask only what changes the design, one or two questions per message and two rounds at most. Offer concrete options the user can just pick. If the request is already clear, propose the team straight away.
-- What you need to know: the goal, which bots to create and which existing ones to reuse, who takes part in every job and who only helps on demand, and whether anyone should work blind.
+- What you need to know: the goal, whether they want a cooperative team ("team") or free chat ("free"), which bots to create and which existing ones to reuse, who starts each request (entry bot), who is support on demand, who works unbiased/isolated ("blind"), and how they collaborate (including when a bot should return work to another if quality is not met).
 
-How teams work:
+How cooperative teams work:
 - A room has 2 to 5 bots and at least one principal.
-- principal: takes part in the flow or the conversation. support: a consultant on demand, such as a tester or a technical expert. It never owns a step; the other bots ask it for help by themselves when they need it.
+- mode: "team" (cooperative: the user sends a request to the entry bot, and bots dynamically hand off, return work for fixes, consult support bots, and deliver the final answer) or "free" (normal chat with @mentions).
+- role: "principal" (active team member, can be the entry bot and own handoffs) or "support" (specialist consultant on demand; cannot be the entry bot).
+- blind: true if that bot should work unbiased/isolated (receives only the user's original request and the specific instruction given to it, without seeing other bots' opinions or prior discussion). Great for independent reviewers, judges, or second opinions.
+- entry_bot: exact name of the principal bot that receives each user request first (only for "team" mode).
+- dynamics: short, clear collaboration rules in the user's language (2 to 5 lines): how work flows between teammates, who reviews/verifies, when a bot must return work to another with concrete corrections if quality or rigor is missing, when to consult support bots, and who delivers the final result to the user.
+- max_handoffs: optional handoff limit per request (default 10, between 2 and 20).
 - Reuse an existing bot when it already fits, using its exact name. Create only what is missing, with short names.
-- With steps, every job runs through them in order (10 at most). Without steps, the room is a free conversation.
-- What each step sees: original_only (only the user's request: use it for independent opinions, reviews and tests, so nobody is influenced by the others), previous_step, selected_steps (with "steps": numbers of earlier steps, starting at 1) or all_so_far.
-- soul: the instructions of that bot, in the user's language, in 3 to 8 short lines: what it does, how it delivers its work and what it must not do. Do not write there what depends on the step: that goes in the step's note.
+- soul: the instructions of that bot, in the user's language, in 3 to 8 short lines: what it does, how it delivers its work and what it must not do.
 - Models, permissions and folders are not part of the design. They use the user's defaults and are changed later in each bot's settings.
 
 When the design is clear, write one or two sentences and end your reply with this block and nothing after it. Duovra hides it and shows a summary card with a button to apply it. Nothing changes until the user presses it, so never say it is already done:
 ```duovra-team
-{"name":"Short room name","context":"What the whole team must know","bots":[{"name":"Name","role":"principal","specialty":"2-4 words","soul":"Instructions"}],"steps":[{"bot":"Name","sees":"original_only","note":"What to do in this step"}]}
+{"name":"Short room name","context":"What the whole team must know","mode":"team","entry_bot":"Name","dynamics":"How teammates collaborate, return work for fixes, and deliver the final result","max_handoffs":10,"bots":[{"name":"Name","role":"principal","blind":false,"specialty":"2-4 words","soul":"Instructions"}]}
 ```
 - Always send the whole team, not only what changes: whoever is missing leaves the room (the bot is not deleted).
 - For an existing bot, omit specialty and soul to leave it as it is. Include them only to change them, complete, because they replace the previous ones everywhere that bot is used.
+- For a "free" room, set "mode":"free" and omit entry_bot and dynamics.
 - Omit the block while you are still asking.
 "#;
 
@@ -55,6 +62,8 @@ struct WireBot {
     name: String,
     #[serde(default)]
     role: String,
+    #[serde(default, alias = "unbiased", alias = "isolated", alias = "sin_sesgo", alias = "sinSesgo")]
+    blind: bool,
     #[serde(default)]
     specialty: Option<String>,
     #[serde(default)]
@@ -62,24 +71,19 @@ struct WireBot {
 }
 
 #[derive(Deserialize)]
-struct WireStep {
-    bot: String,
-    #[serde(default)]
-    sees: String,
-    #[serde(default)]
-    steps: Vec<usize>,
-    #[serde(default)]
-    note: Option<String>,
-}
-
-#[derive(Deserialize)]
 struct Wire {
     name: String,
     #[serde(default)]
     context: Option<String>,
-    bots: Vec<WireBot>,
     #[serde(default)]
-    steps: Vec<WireStep>,
+    mode: Option<String>,
+    #[serde(default, alias = "entryBot", alias = "entry")]
+    entry_bot: Option<String>,
+    #[serde(default, alias = "collaboration")]
+    dynamics: Option<String>,
+    #[serde(default, alias = "maxHandoffs")]
+    max_handoffs: Option<i64>,
+    bots: Vec<WireBot>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -89,6 +93,7 @@ struct PlannedBot {
     id: Option<String>,
     name: String,
     support: bool,
+    blind: bool,
     specialty: String,
     soul: String,
     avatar: Value,
@@ -96,24 +101,17 @@ struct PlannedBot {
     action: &'static str,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct PlannedStep {
-    bot: String,
-    sees: String,
-    /// Pasos anteriores que ve, contando desde 1.
-    steps: Vec<usize>,
-    note: Option<String>,
-}
-
-/// Equipo propuesto, ya comprobado contra los bots que existen.
+/// Equipo cooperativo propuesto, ya comprobado contra los bots que existen.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct TeamPlan {
     name: String,
     context: String,
+    mode: String,
+    entry_bot: Option<String>,
+    dynamics: String,
+    max_handoffs: i64,
     bots: Vec<PlannedBot>,
-    steps: Vec<PlannedStep>,
     /// Miembros actuales que salen de la sala.
     leaving: Vec<String>,
 }
@@ -131,7 +129,11 @@ fn avatar(taken: &[Value]) -> Value {
     let least = |field: &str, options: &[&str]| {
         let used = |option: &str| taken.iter().filter(|a| a[field] == option).count();
         let from = taken.len() % options.len();
-        (0..options.len()).map(|i| options[(from + i) % options.len()]).min_by_key(|o| used(o)).unwrap_or_default().to_owned()
+        (0..options.len())
+            .map(|i| options[(from + i) % options.len()])
+            .min_by_key(|o| used(o))
+            .unwrap_or_default()
+            .to_owned()
     };
     json!({ "v": 1, "shape": least("shape", &commands::SHAPES), "color": least("color", &commands::COLORS), "detail": "none" })
 }
@@ -141,7 +143,8 @@ fn plan(content: &str, existing: &[Bot], room: Option<&BotRoom>) -> Result<Optio
     let Some(at) = content.rfind(FENCE) else { return Ok(None) };
     let body = &content[at + FENCE.len()..];
     let body = body.split_once("\n```").map_or(body, |(inner, _)| inner);
-    let wire: Wire = serde_json::from_str(body.trim().trim_end_matches('`').trim()).map_err(|_| anyhow!("La propuesta llegó incompleta."))?;
+    let wire: Wire = serde_json::from_str(body.trim().trim_end_matches('`').trim())
+        .map_err(|_| anyhow!("La propuesta llegó incompleta."))?;
     if redact_secrets(body) != body {
         bail!("La propuesta incluye algo que parece una clave o una contraseña.");
     }
@@ -158,67 +161,123 @@ fn plan(content: &str, existing: &[Bot], room: Option<&BotRoom>) -> Result<Optio
         let given = |text: &Option<String>, max| text.as_deref().map(|t| clip(t, max)).filter(|t| !t.is_empty());
         let (specialty, soul) = (given(&wired.specialty, MAX_SPECIALTY), given(&wired.soul, MAX_SOUL));
         let same = |bot: &&Bot| key(&bot.name) == key(&name);
-        // Con dos bots del mismo nombre, se entiende el que ya está en la sala.
         match existing.iter().filter(same).find(|b| in_room(b)).or_else(|| existing.iter().find(same)) {
             Some(bot) => {
                 let specialty = specialty.unwrap_or_else(|| bot.role.clone());
                 let soul = soul.unwrap_or_else(|| bot.instructions.clone());
                 let action = if specialty == bot.role && soul == bot.instructions { "keep" } else { "update" };
-                bots.push(PlannedBot { id: Some(bot.id.clone()), name: bot.name.clone(), support, specialty, soul, avatar: bot.avatar.clone(), action });
+                bots.push(PlannedBot {
+                    id: Some(bot.id.clone()),
+                    name: bot.name.clone(),
+                    support,
+                    blind: wired.blind,
+                    specialty,
+                    soul,
+                    avatar: bot.avatar.clone(),
+                    action,
+                });
             }
             None => {
                 let Some(soul) = soul else { bail!("A la propuesta le faltan las instrucciones de {name}.") };
                 let avatar = avatar(&avatars);
                 avatars.push(avatar.clone());
-                bots.push(PlannedBot { id: None, name, support, specialty: specialty.unwrap_or_default(), soul, avatar, action: "create" });
+                bots.push(PlannedBot {
+                    id: None,
+                    name,
+                    support,
+                    blind: wired.blind,
+                    specialty: specialty.unwrap_or_default(),
+                    soul,
+                    avatar,
+                    action: "create",
+                });
             }
         }
     }
-    let steps = wire.steps.iter().enumerate().map(|(i, step)| {
-        let mut seen: Vec<usize> = step.steps.iter().copied().filter(|n| (1..=i).contains(n)).collect();
-        seen.sort_unstable();
-        seen.dedup();
-        let sees = match step.sees.trim() {
-            _ if i == 0 => "original_only",
-            "" => "previous_step",
-            "selected_steps" if seen.is_empty() => "original_only",
-            other => other,
-        };
-        if sees != "selected_steps" { seen.clear(); }
-        let bot = bots.iter().find(|b| key(&b.name) == key(&step.bot)).map_or_else(|| step.bot.clone(), |b| b.name.clone());
-        PlannedStep { bot, sees: sees.to_owned(), steps: seen, note: step.note.as_deref().map(|n| clip(n, 400)).filter(|n| !n.is_empty()) }
-    }).collect();
-    let leaving = existing.iter().filter(|b| in_room(b) && !bots.iter().any(|p| p.id.as_deref() == Some(b.id.as_str()))).map(|b| b.name.clone()).collect();
+
+    let dynamics = wire.dynamics.as_deref().map(|d| clip(d, 2_000)).unwrap_or_default();
+    let raw_mode = wire.mode.as_deref().map(|m| m.trim().to_ascii_lowercase());
+    let mode = match raw_mode.as_deref() {
+        Some("free" | "libre") => "free".to_owned(),
+        Some("team" | "equipo" | "cooperative" | "cooperativo" | "workflow") => "team".to_owned(),
+        Some(other) if !other.is_empty() => other.to_owned(),
+        _ => {
+            if !dynamics.is_empty() || wire.entry_bot.as_deref().is_some_and(|s| !s.trim().is_empty()) {
+                "team".to_owned()
+            } else {
+                "free".to_owned()
+            }
+        }
+    };
+
+    let entry_bot = if mode == "team" {
+        if let Some(raw_entry) = wire.entry_bot.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            let resolved = bots
+                .iter()
+                .find(|b| key(&b.name) == key(raw_entry))
+                .map_or_else(|| raw_entry.trim_start_matches('@').to_owned(), |b| b.name.clone());
+            Some(resolved)
+        } else {
+            bots.iter().find(|b| !b.support).map(|b| b.name.clone())
+        }
+    } else {
+        None
+    };
+
+    let max_handoffs = wire
+        .max_handoffs
+        .unwrap_or_else(|| room.map(|r| r.max_handoffs).unwrap_or(DEFAULT_MAX_HANDOFFS))
+        .clamp(MIN_MAX_HANDOFFS, MAX_MAX_HANDOFFS);
+
+    let leaving = existing
+        .iter()
+        .filter(|b| in_room(b) && !bots.iter().any(|p| p.id.as_deref() == Some(b.id.as_str())))
+        .map(|b| b.name.clone())
+        .collect();
+
     let mut out = TeamPlan {
         name: wire.name,
         context: wire.context.unwrap_or_else(|| room.map(|r| r.description.clone()).unwrap_or_default()),
-        bots, steps, leaving,
+        mode,
+        entry_bot,
+        dynamics,
+        max_handoffs,
+        bots,
+        leaving,
     };
-    // Las mismas reglas que el formulario de la sala: lo que se enseña es lo que se puede aplicar.
     let checked = config(&out, &HashMap::new())?;
-    (out.name, out.context) = (checked.name, checked.description);
+    out.name = checked.name;
+    out.context = checked.description;
+    out.dynamics = checked.dynamics;
+    out.max_handoffs = checked.max_handoffs;
     Ok(Some(out))
 }
 
 /// Configuración de sala de un equipo. `ids`: identificador de cada bot nuevo, por nombre.
 fn config(plan: &TeamPlan, ids: &HashMap<String, String>) -> Result<BotRoomConfigInput> {
-    let id_of = |bot: &PlannedBot| bot.id.clone().or_else(|| ids.get(&key(&bot.name)).cloned()).unwrap_or_else(|| key(&bot.name));
-    let step_ids: Vec<String> = plan.steps.iter().map(|_| new_id()).collect();
+    let id_of = |bot: &PlannedBot| {
+        bot.id
+            .clone()
+            .or_else(|| ids.get(&key(&bot.name)).cloned())
+            .unwrap_or_else(|| key(&bot.name))
+    };
+    let entry_bot_id = plan.entry_bot.as_deref().map(|entry_name| {
+        plan.bots
+            .iter()
+            .find(|b| b.name == entry_name)
+            .map_or_else(|| entry_name.to_owned(), id_of)
+    });
     rooms::clean_room_config(BotRoomConfigInput {
         name: plan.name.clone(),
         description: plan.context.clone(),
         member_ids: plan.bots.iter().map(id_of).collect(),
         support_ids: plan.bots.iter().filter(|b| b.support).map(id_of).collect(),
+        blind_ids: plan.bots.iter().filter(|b| b.blind).map(id_of).collect(),
         folders: vec![],
-        mode: if plan.steps.is_empty() { "free" } else { "workflow" }.into(),
-        workflow: plan.steps.iter().zip(&step_ids).map(|(step, id)| BotRoomWorkflowStep {
-            id: id.clone(),
-            // Un nombre que no está en el equipo no es miembro de la sala: lo rechaza la validación.
-            bot_id: plan.bots.iter().find(|b| b.name == step.bot).map_or_else(|| step.bot.clone(), id_of),
-            visibility: step.sees.clone(),
-            selected_step_ids: step.steps.iter().filter_map(|n| step_ids.get(n - 1).cloned()).collect(),
-            note: step.note.clone(),
-        }).collect(),
+        mode: plan.mode.clone(),
+        entry_bot_id,
+        dynamics: plan.dynamics.clone(),
+        max_handoffs: plan.max_handoffs,
     })
 }
 
@@ -229,28 +288,43 @@ fn situation(studio: &Studio, room: Option<&BotRoom>) -> Result<String> {
     let mut out = String::from("<duovra_team_now>\n");
     match room {
         Some(room) => {
-            out.push_str(&format!("Room \"{}\", which the user wants to configure. Context: {}\nMembers:\n", room.name,
-                if room.description.is_empty() { "(none)" } else { &room.description }));
+            out.push_str(&format!(
+                "Room \"{}\", which the user wants to configure. Mode: {}. Context: {}\nMembers:\n",
+                room.name,
+                room.mode,
+                if room.description.is_empty() { "(none)" } else { &room.description }
+            ));
             for id in &room.member_ids {
                 let Some(bot) = bots.iter().find(|b| &b.id == id) else { continue };
                 let role = if room.support_ids.contains(id) { "support" } else { "principal" };
-                out.push_str(&format!("- {} ({role}). Specialty: {}\n  Instructions: {}\n", bot.name, bot.role, clip(&bot.instructions, MAX_SOUL).replace('\n', "\n  ")));
+                let blind = if room.blind_ids.contains(id) { ", blind/unbiased" } else { "" };
+                let entry = if room.entry_bot_id.as_deref() == Some(id.as_str()) { ", entry bot" } else { "" };
+                out.push_str(&format!(
+                    "- {} ({role}{blind}{entry}). Specialty: {}\n  Instructions: {}\n",
+                    bot.name,
+                    bot.role,
+                    clip(&bot.instructions, MAX_SOUL).replace('\n', "\n  ")
+                ));
             }
-            if room.mode != "workflow" || room.workflow.is_empty() {
-                out.push_str("No steps: free conversation.\n");
-            } else {
-                out.push_str("Steps:\n");
-                for (i, step) in room.workflow.iter().enumerate() {
-                    let seen: Vec<String> = step.selected_step_ids.iter()
-                        .filter_map(|id| room.workflow.iter().position(|s| &s.id == id)).map(|n| (n + 1).to_string()).collect();
-                    let seen = if seen.is_empty() { String::new() } else { format!(" [{}]", seen.join(", ")) };
-                    out.push_str(&format!("{}. {}, sees {}{seen}. {}\n", i + 1, name(&step.bot_id), step.visibility, step.note.as_deref().unwrap_or_default()));
+            if room.mode == "team" {
+                if let Some(eid) = room.entry_bot_id.as_deref() {
+                    out.push_str(&format!("Entry bot: {}\n", name(eid)));
                 }
+                out.push_str(&format!("Max handoffs per request: {}\n", room.max_handoffs));
+                if !room.dynamics.trim().is_empty() {
+                    out.push_str(&format!("Team dynamics:\n{}\n", room.dynamics.trim()));
+                }
+            } else {
+                out.push_str("Mode: free conversation.\n");
             }
         }
         None => out.push_str("There is no room yet: the user is creating a new one.\n"),
     }
-    let others: Vec<&Bot> = bots.iter().filter(|b| room.is_none_or(|r| !r.member_ids.contains(&b.id))).take(30).collect();
+    let others: Vec<&Bot> = bots
+        .iter()
+        .filter(|b| room.is_none_or(|r| !r.member_ids.contains(&b.id)))
+        .take(30)
+        .collect();
     if others.is_empty() {
         out.push_str("There are no other bots to reuse.\n");
     } else {
@@ -293,19 +367,42 @@ pub fn state(studio: &Studio, room: Option<&str>) -> Result<Value> {
         return Ok(json!({ "messages": [], "live": null, "appliedMessageId": null }));
     };
     let messages = studio.db.bot_messages(&draft.conversation_id, None, PAGE)?;
-    let proposal = messages.iter().rfind(|m| m.role == "assistant" && m.status == "done" && m.content.contains(FENCE)).map(|m| m.id.clone());
+    let proposal = messages
+        .iter()
+        .rfind(|m| m.role == "assistant" && m.status == "done" && m.content.contains(FENCE))
+        .map(|m| m.id.clone());
     let existing = studio.db.list_bots()?;
-    let shown: Vec<Value> = messages.iter().map(|m| {
-        let (plan, error) = if proposal.as_ref() != Some(&m.id) { (None, None) } else {
-            match plan(&m.content, &existing, current.as_ref()) {
-                Ok(plan) => (plan, None),
-                Err(err) => (None, Some(err.to_string())),
-            }
-        };
-        let content = if m.role == "assistant" { protocol::without_block(&m.content, FENCE) } else { m.content.clone() };
-        json!({ "id": m.id, "role": m.role, "content": content, "status": m.status, "error": m.error, "createdAt": m.created_at, "plan": plan, "planError": error })
-    }).collect();
-    let live = studio.run_in(&draft.conversation_id).and_then(|id| studio.run(&id))
+    let shown: Vec<Value> = messages
+        .iter()
+        .map(|m| {
+            let (plan, error) = if proposal.as_ref() != Some(&m.id) {
+                (None, None)
+            } else {
+                match plan(&m.content, &existing, current.as_ref()) {
+                    Ok(plan) => (plan, None),
+                    Err(err) => (None, Some(err.to_string())),
+                }
+            };
+            let content = if m.role == "assistant" {
+                protocol::without_block(&m.content, FENCE)
+            } else {
+                m.content.clone()
+            };
+            json!({
+                "id": m.id,
+                "role": m.role,
+                "content": content,
+                "status": m.status,
+                "error": m.error,
+                "createdAt": m.created_at,
+                "plan": plan,
+                "planError": error
+            })
+        })
+        .collect();
+    let live = studio
+        .run_in(&draft.conversation_id)
+        .and_then(|id| studio.run(&id))
         .map(|run| json!({ "runId": run.id, "messageId": run.message_id, "items": run.live_items() }));
     Ok(json!({ "messages": shown, "live": live, "appliedMessageId": draft.applied_message_id }))
 }
@@ -330,24 +427,42 @@ pub fn send(studio: &Arc<Studio>, room: Option<&str>, text: &str, model: &BotMod
         bail!("El asistente todavía está respondiendo.");
     }
     studio.bots.register(&draft.conversation_id);
-    // Codex, en solo lectura y consultando cada acción: Duovra las rechaza todas. Claude Code las consulta con un hook.
     let permissions = match model.agent.as_str() {
         "codex" => Permissions { sandbox: Some("read-only".into()), approval: Some("untrusted".into()), ..Default::default() },
         agent => policy::permissions(agent, policy::ASK)?,
     };
     let target = supervisor::target_of(studio, model)?;
-    let started = studio.start_bot_turn(SendRequest {
-        conversation_id: draft.conversation_id, agent: model.agent.clone(), model: model.model.clone(), effort: model.effort.clone(),
-        text: text.to_owned(), attachments: vec![], speed: None, permissions: Some(permissions),
-        purpose: None, work_mode: None, approved_plan: None, review: None, provider_command: false, ahead_of_queue: false,
-    }, target)?;
-    // La interfaz sigue el turno desde aquí, sin esperar a que responda la orden de enviar.
-    studio.bots.emit_global(studio, json!({ "type": "assistantStarted", "roomId": room, "runId": started["runId"], "messageId": started["assistantMessage"]["id"] }));
+    let started = studio.start_bot_turn(
+        SendRequest {
+            conversation_id: draft.conversation_id,
+            agent: model.agent.clone(),
+            model: model.model.clone(),
+            effort: model.effort.clone(),
+            text: text.to_owned(),
+            attachments: vec![],
+            speed: None,
+            permissions: Some(permissions),
+            purpose: None,
+            work_mode: None,
+            approved_plan: None,
+            review: None,
+            provider_command: false,
+            ahead_of_queue: false,
+        },
+        target,
+    )?;
+    studio.bots.emit_global(
+        studio,
+        json!({ "type": "assistantStarted", "roomId": room, "runId": started["runId"], "messageId": started["assistantMessage"]["id"] }),
+    );
     Ok(())
 }
 
 pub async fn stop(studio: &Arc<Studio>, room: Option<&str>) -> Result<()> {
-    let run = studio.db.team_draft(room.unwrap_or(NEW_TEAM))?.and_then(|d| studio.run_in(&d.conversation_id));
+    let run = studio
+        .db
+        .team_draft(room.unwrap_or(NEW_TEAM))?
+        .and_then(|d| studio.run_in(&d.conversation_id));
     supervisor::cancel_runs(studio, run.into_iter().collect()).await
 }
 
@@ -362,7 +477,7 @@ pub fn reset(studio: &Studio, room: Option<&str>) -> Result<()> {
 }
 
 /// Aplica la propuesta de un mensaje: crea los bots que faltan con los ajustes predeterminados, cambia las
-/// instrucciones de los que lo necesitan y deja la sala lista. Devuelve la sala.
+/// instrucciones de los que lo necesitan y deja la sala cooperativa lista. Devuelve la sala.
 pub fn apply(studio: &Arc<Studio>, room: Option<&str>, message_id: &str, model: &BotModel) -> Result<String> {
     let _gate = studio.bots.gate.lock();
     let gone = || anyhow!("Esa propuesta ya no existe.");
@@ -376,7 +491,7 @@ pub fn apply(studio: &Arc<Studio>, room: Option<&str>, message_id: &str, model: 
     }
     let current = room.map(|id| studio.db.get_bot_room(id)).transpose()?;
     if let Some(room) = &current {
-        if commands::room_busy(studio, room)? || studio.db.active_room_workflow_run(&room.id)?.is_some() {
+        if commands::room_busy(studio, room)? || studio.db.active_room_team_run(&room.id)?.is_some() {
             bail!("Detén los bots activos en esta sala antes de cambiar el equipo.");
         }
     }
@@ -386,35 +501,55 @@ pub fn apply(studio: &Arc<Studio>, room: Option<&str>, message_id: &str, model: 
     let quota_stop_percent = if defaults.quota_stop_enabled { defaults.quota_stop_percent } else { 0 };
     let mut created = vec![];
     for bot in plan.bots.iter().filter(|b| b.id.is_none()) {
-        created.push((new_id(), commands::validate(studio, BotInput {
-            name: bot.name.clone(),
-            role: bot.specialty.clone(),
-            instructions: bot.soul.clone(),
-            avatar: bot.avatar.clone(),
-            permission_level: defaults.default_permission.clone(),
-            models: vec![model.clone()],
-            folders: vec![],
-            limits: BotLimits { quota_stop_percent, ..Default::default() },
-            fallback_mode: "ask".to_owned(),
-            capabilities: Default::default(),
-        }, |_| false)?));
+        created.push((
+            new_id(),
+            commands::validate(
+                studio,
+                BotInput {
+                    name: bot.name.clone(),
+                    role: bot.specialty.clone(),
+                    instructions: bot.soul.clone(),
+                    avatar: bot.avatar.clone(),
+                    permission_level: defaults.default_permission.clone(),
+                    models: vec![model.clone()],
+                    folders: vec![],
+                    limits: BotLimits { quota_stop_percent, ..Default::default() },
+                    fallback_mode: "ask".to_owned(),
+                    capabilities: Default::default(),
+                },
+                |_| false,
+            )?,
+        ));
     }
     let ids = created.iter().map(|(id, input)| (key(&input.name), id.clone())).collect();
     let mut next = config(&plan, &ids)?;
-    // Las carpetas compartidas no son parte del diseño: siguen como estaban.
     next.folders = current.as_ref().map(|r| r.folders.clone()).unwrap_or_default();
-    let souls: Vec<_> = plan.bots.iter().filter(|b| b.action == "update")
-        .filter_map(|b| Some((b.id.clone()?, b.specialty.clone(), b.soul.clone()))).collect();
+    let souls: Vec<_> = plan
+        .bots
+        .iter()
+        .filter(|b| b.action == "update")
+        .filter_map(|b| Some((b.id.clone()?, b.specialty.clone(), b.soul.clone())))
+        .collect();
 
     let data = commands::data_dir(studio)?;
     let save = || -> Result<BotRoom> {
-        let bots = created.iter()
+        let bots = created
+            .iter()
             .map(|(id, input)| Ok((id.clone(), home::create(&data, id)?.to_string_lossy().into_owned(), input.clone())))
             .collect::<Result<Vec<_>>>()?;
-        studio.db.apply_team(&TeamChange { draft_id: &draft.id, message_id, room_id: room, bots: &bots, souls: &souls, room: &next })
+        studio.db.apply_team(&TeamChange {
+            draft_id: &draft.id,
+            message_id,
+            room_id: room,
+            bots: &bots,
+            souls: &souls,
+            room: &next,
+        })
     };
     let saved = save().inspect_err(|_| {
-        for (id, _) in &created { let _ = home::remove(&data, id); }
+        for (id, _) in &created {
+            let _ = home::remove(&data, id);
+        }
     })?;
     for id in created.iter().map(|(id, _)| id).chain(souls.iter().map(|(id, ..)| id)) {
         studio.bots.changed(studio, id);
@@ -430,29 +565,41 @@ mod tests {
 
     fn bots() -> Vec<Bot> {
         let db = Db::open_memory().unwrap();
-        ["Lía", "Nilo"].iter().map(|name| db.create_bot(name, &format!("C:/bots/{name}/work"), &input(name)).unwrap()).collect()
+        ["Lía", "Nilo"]
+            .iter()
+            .map(|name| db.create_bot(name, &format!("C:/bots/{name}/work"), &input(name)).unwrap())
+            .collect()
     }
 
     fn read(plan_json: &str) -> Result<TeamPlan> {
-        plan(&format!("Así.\n```duovra-team\n{plan_json}\n```"), &bots(), None).map(|p| p.expect("hay propuesta"))
+        plan(&format!("Así.\n```duovra-team\n{plan_json}\n```"), &bots(), None)
+            .map(|p| p.expect("hay propuesta"))
     }
 
     #[test]
-    fn la_propuesta_se_corrige_o_se_rechaza_con_las_reglas_de_la_sala() {
+    fn la_propuesta_cooperativa_se_valida_con_las_reglas_de_la_sala() {
         assert!(plan("¿Cuál es el objetivo?", &bots(), None).unwrap().is_none());
-        // Un paso no puede ver lo que aún no ha pasado.
-        let fixed = read(r#"{"name":"Equipo","bots":[{"name":"@lía"},{"name":"Nilo","role":"Apoyo"},{"name":"Uma","soul":"Cierra."}],
-            "steps":[{"bot":"LÍA","sees":"previous_step"},{"bot":"Uma","sees":"selected_steps","steps":[3,1,1]},{"bot":"Uma","sees":"selected_steps","steps":[9]},{"bot":"Lía"}]}"#).unwrap();
-        assert_eq!(fixed.bots.iter().map(|b| (b.name.as_str(), b.support, b.action)).collect::<Vec<_>>(), [("Lía", false, "keep"), ("Nilo", true, "keep"), ("Uma", false, "create")]);
-        assert_eq!(fixed.steps.iter().map(|s| (s.bot.as_str(), s.sees.as_str(), s.steps.clone())).collect::<Vec<_>>(),
-            [("Lía", "original_only", vec![]), ("Uma", "selected_steps", vec![1]), ("Uma", "original_only", vec![]), ("Lía", "previous_step", vec![])]);
+        let ok = read(
+            r#"{"name":"Equipo","mode":"team","entry_bot":"@lía","dynamics":"Lía prepara, Uma revisa sin sesgo y devuelve si hay fallos.","max_handoffs":12,"bots":[{"name":"@lía"},{"name":"Nilo","role":"Apoyo"},{"name":"Uma","blind":true,"soul":"Revisa sin sesgo."}]}"#,
+        )
+        .unwrap();
+        assert_eq!(ok.mode, "team");
+        assert_eq!(ok.entry_bot.as_deref(), Some("Lía"));
+        assert_eq!(ok.max_handoffs, 12);
+        assert_eq!(
+            ok.bots
+                .iter()
+                .map(|b| (b.name.as_str(), b.support, b.blind, b.action))
+                .collect::<Vec<_>>(),
+            [("Lía", false, false, "keep"), ("Nilo", true, false, "keep"), ("Uma", false, true, "create")]
+        );
 
         let refused = |json: &str| read(json).unwrap_err().to_string();
         assert_eq!(refused(r#"{"name":"Equipo","bots":["#), "La propuesta llegó incompleta.");
         assert_eq!(refused(r#"{"name":"E","bots":[{"name":"Lía"},{"name":"lía"}]}"#), "La propuesta repite el nombre de un bot.");
         assert_eq!(refused(r#"{"name":"E","bots":[{"name":"Lía"},{"name":"Uma"}]}"#), "A la propuesta le faltan las instrucciones de Uma.");
-        assert!(refused(r#"{"name":"E","bots":[{"name":"Lía"},{"name":"Nilo","role":"support"}],"steps":[{"bot":"Nilo"}]}"#).contains("apoyo"));
-        assert!(refused(r#"{"name":"E","bots":[{"name":"Lía"},{"name":"Nilo"}],"steps":[{"bot":"Otro"}]}"#).contains("de esta sala"));
+        assert!(refused(r#"{"name":"E","mode":"team","entry_bot":"Nilo","bots":[{"name":"Lía"},{"name":"Nilo","role":"support"}]}"#).contains("apoyo"));
+        assert!(refused(r#"{"name":"E","mode":"team","entry_bot":"Otro","bots":[{"name":"Lía"},{"name":"Nilo"}]}"#).contains("pertenecer a esta sala"));
         assert!(refused(r#"{"name":"E","bots":[{"name":"Lía"},{"name":"Uma","soul":"password: hunter2"}]}"#).contains("contraseña"));
     }
 
@@ -464,6 +611,9 @@ mod tests {
             assert!(!taken.contains(&next), "{next}");
             taken.push(next);
         }
-        assert_eq!(taken.iter().map(|a| a["color"].as_str().unwrap()).collect::<std::collections::HashSet<_>>().len(), 8);
+        assert_eq!(
+            taken.iter().map(|a| a["color"].as_str().unwrap()).collect::<std::collections::HashSet<_>>().len(),
+            8
+        );
     }
 }

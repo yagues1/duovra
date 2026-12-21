@@ -233,20 +233,27 @@ function roomScene() {
   delegations.find((d) => d.id === 'del-demo-room')!.askedUser = true;
 }
 
-/** Un flujo de tres pasos por el segundo: Lía ya respondió y Uma trabaja (o se ha parado, con `fallo`). */
-const flows: Record<string, Row> = {};
+/** Un equipo cooperativo en marcha: Lía pasó el relevo a Uma (o se ha parado, con `fallo`). */
+const teamRuns: Record<string, Row> = {};
 const roomTurns: Record<string, Row[]> = {};
 function flowScene(failed: boolean) {
   const room = rooms[0];
-  if (flows[room.id]) return;
-  const steps = [['lia', 'original_only'], ['uma', 'original_only'], ['nilo', 'all_so_far']].map(([botId, visibility], i) => ({ id: `s${i + 1}`, botId, visibility, selectedStepIds: [] }));
-  Object.assign(room, { mode: 'workflow', workflow: steps });
+  if (teamRuns[room.id]) return;
+  Object.assign(room, {
+    mode: 'team',
+    entryBotId: 'lia',
+    dynamics: 'Lía prepara la propuesta, Uma revisa sin sesgo y devuelve fallos, Nilo entrega el cierre.',
+    maxHandoffs: 10,
+    blindIds: ['uma'],
+  });
   const t = active('uma')!;
-  Object.assign(t, { source: `room:${room.id}:workflow:wf-demo:step:1` });
-  flows[room.id] = {
-    id: 'wf-demo', roomId: room.id, prompt: 'Compara', attachments: [], steps, currentStepIndex: 1,
-    stepOutputs: [{ stepId: 's1', stepIndex: 0, botId: 'lia', botName: 'Lía', content: '', artifacts: [], completedAt: now }],
-    state: 'running', pauseReason: null, activeTaskId: t.id, createdAt: now - 5e5, finishedAt: null,
+  Object.assign(t, { source: `room:${room.id}:team:tr-demo:turn:1` });
+  teamRuns[room.id] = {
+    id: 'tr-demo', roomId: room.id, prompt: 'Compara', attachments: [],
+    currentBotId: 'uma', previousBotId: 'lia', currentInstruction: 'Revisa los números y valida la licencia',
+    handoffCount: 1, maxHandoffs: 10, pairCounts: { 'lia:uma': 1 },
+    turns: [{ turnIndex: 0, botId: 'lia', botName: 'Lía', action: 'handoff', toBotId: 'uma', content: '', artifacts: [], completedAt: now }],
+    state: 'running', pauseReason: null, pauseDetail: null, activeTaskId: t.id, createdAt: now - 5e5, finishedAt: null,
   };
   const ask = { id: uid('i'), kind: 'tool', tool: 'Task', status: 'completed', input: { description: 'Comparar el tamaño de cada librería' } };
   const web = { id: uid('i'), kind: 'web_search', status: 'completed', query: 'uplot bundle size' };
@@ -259,7 +266,7 @@ function flowScene(failed: boolean) {
   if (failed) {
     delete lives.uma;
     Object.assign(t, { state: 'review', error: 'Duovra no pudo cerrar este turno. No queda espacio en el disco.' });
-    Object.assign(flows[room.id], { state: 'failed', pauseReason: 'error', error: t.error, finishedAt: Date.now() });
+    Object.assign(teamRuns[room.id], { state: 'failed', pauseReason: 'error', error: t.error, finishedAt: Date.now() });
     return;
   }
   Object.assign(lives.uma, { roomId: room.id, items: [...done, { ...read('entregas/graficos.md'), status: 'running' }] });
@@ -380,9 +387,9 @@ export function mockBots(cmd: string, a: Row, query: URLSearchParams): unknown {
       }
       return structuredClone(r ?? null);
     }
-    case 'bot_room_workflow_stop': {
+    case 'bot_room_team_stop': {
       const live = Object.entries(lives).find(([, l]) => l.roomId === a.roomId);
-      if (flows[a.roomId]) Object.assign(flows[a.roomId], { state: 'stopped', finishedAt: Date.now() });
+      if (teamRuns[a.roomId]) Object.assign(teamRuns[a.roomId], { state: 'stopped', finishedAt: Date.now() });
       if (live) {
         Object.assign(active(live[0])!, { state: 'cancelled', finishedAt: Date.now() });
         delete lives[live[0]];
@@ -405,7 +412,7 @@ export function mockBots(cmd: string, a: Row, query: URLSearchParams): unknown {
         messages: roomMessages[a.roomId] ?? [],
         delegations: delegations.filter((d) => d.roomId === a.roomId),
         live: Object.fromEntries(Object.entries(lives).filter(([, l]) => l.roomId === a.roomId)),
-        workflowRun: flows[a.roomId] ?? null,
+        teamRun: teamRuns[a.roomId] ?? null,
         turns: [...(roomTurns[a.roomId] ?? []), ...Object.entries(lives).filter(([, l]) => l.roomId === a.roomId)
           .map(([botId, l]) => ({ taskId: active(botId)?.id, botId, messageId: l.messageId, items: [] }))],
       });

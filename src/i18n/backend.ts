@@ -24,6 +24,11 @@ const BACKEND_EN: Record<string, string> = {
   'La tarea ya no está esperando.': 'The task is no longer waiting.',
   'El bot no tiene modelo.': 'The bot has no model.',
   'La ruta de la carpeta no puede contener «..».': 'The folder path cannot contain “..”.',
+  // Bots · Sala cooperativa y errores nuevos
+  'El bot de entrada debe pertenecer a esta sala.': 'The entry bot must belong to this room.',
+  'Un bot de apoyo no puede ser el bot de entrada. Elige un bot principal.': 'A support bot cannot be the entry bot. Choose a principal bot.',
+  'Ya hay un encargo de equipo en marcha en esta sala. Detenlo o espera a que termine.': 'A team request is already running in this room. Stop it or wait for it to finish.',
+  'El encargo del equipo ya no existe.': 'The team request no longer exists.',
   'Modo de sala no admitido.': 'Unsupported room mode.',
   'Una sala admite hasta 8 carpetas compartidas.': 'A room can have up to 8 shared folders.',
   'Todos los pasos del flujo deben asignarse a bots de esta sala.': 'Every workflow step must be assigned to a bot in this room.',
@@ -448,7 +453,13 @@ const BACKEND_PATTERNS: ReadonlyArray<readonly [RegExp, string | ((match: string
   [/^«([\s\S]+)» supera 100 MB\. Añade su carpeta en el perfil del bot\.$/, '“$1” is larger than 100 MB. Add its folder in the bot’s profile.'],
   // Bots · Un turno o un flujo que no se pudo cerrar: el motivo se traduce aparte.
   [/^Duovra no pudo cerrar este turno\.(?: ([\s\S]+))?$/, (_match, reason) => ['Duovra could not finish this turn.', reason && trBackend(reason)].filter(Boolean).join(' ')],
+  [/^No se pudo continuar el encargo del equipo\.(?: ([\s\S]+))?$/, (_match, reason) => ['The team request could not continue.', reason && trBackend(reason)].filter(Boolean).join(' ')],
   [/^No se pudo continuar el flujo\.(?: ([\s\S]+))?$/, (_match, reason) => ['The workflow could not continue.', reason && trBackend(reason)].filter(Boolean).join(' ')],
+  [/^El límite de relevos debe estar entre (\d+) y (\d+)\.$/, 'The handoff limit must be between $1 and $2.'],
+  [/^El equipo se ha pausado: ([\s\S]+) intentó pasar la tarea a «([\s\S]+)», que no forma parte de esta sala\. Responde para indicar cómo seguir o detén el encargo\.$/, 'The team paused: $1 tried to hand off the task to “$2”, who is not in this room. Reply with how to proceed or stop the request.'],
+  [/^El equipo se ha pausado: ([\s\S]+) intentó pasarse la tarea a sí mismo\. Responde para continuar o detén el encargo\.$/, 'The team paused: $1 tried to hand off the task to itself. Reply to continue or stop the request.'],
+  [/^El equipo se ha pausado al alcanzar el límite de (\d+) relevos en este encargo\. Responde para continuar con más relevos o detén el encargo\.$/, 'The team paused after reaching the limit of $1 handoffs for this request. Reply to continue with more handoffs or stop the request.'],
+  [/^El equipo se ha pausado tras (\d+) devoluciones entre ([\s\S]+) y ([\s\S]+) para evitar un bucle\. Responde para continuar o detén el encargo\.$/, 'The team paused after $1 returns between $2 and $3 to avoid a loop. Reply to continue or stop the request.'],
   // Bots · Rutinas, salas, delegaciones y archivos. Un contexto de Rust llega como «mensaje: causa».
   [/^La carpeta compartida ([\s\S]+) apunta ahora a otro sitio\. Vuelve a añadirla en la configuración de la sala\.$/, 'The shared folder $1 now points somewhere else. Add it again in the room settings.'],
   [/^Revisa la carpeta compartida ([\s\S]+?) en la configuración de la sala([\s\S]*)$/, 'Check the shared folder $1 in the room settings$2'],

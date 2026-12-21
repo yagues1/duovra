@@ -30,11 +30,11 @@ export type BotEvent =
   | { type: 'globalPauseChanged'; paused: boolean }
   | { type: 'notificationsChanged'; enabled: boolean }
   | { type: 'settingsChanged'; settings: BotGlobalSettings }
-  | { type: 'workflow_started'; roomId: string; runId: string; totalSteps: number; stepIndex: number; botId: string }
-  | { type: 'workflow_step_started'; roomId: string; runId: string; stepIndex: number; totalSteps: number; botId: string; visibility: string }
-  | { type: 'workflow_step_finished'; roomId: string; runId: string; stepIndex: number; totalSteps: number; botId: string }
-  | { type: 'workflow_paused'; roomId: string; runId: string; stepIndex: number; reason: string }
-  | { type: 'workflow_finished'; roomId: string; runId: string; state: string }
+  | { type: 'team_run_started'; roomId: string; runId: string; botId: string; maxHandoffs: number }
+  | { type: 'team_run_turn_started'; roomId: string; runId: string; turnIndex: number; botId: string; fromBotId?: string | null; handoffCount: number }
+  | { type: 'team_run_handoff'; roomId: string; runId: string; fromBotId: string; toBotId: string; handoffCount: number }
+  | { type: 'team_run_paused'; roomId: string; runId: string; reason: string; detail?: string | null }
+  | { type: 'team_run_finished'; roomId: string; runId: string; state: string }
   | { type: 'delegation_proposed'; delegationId: string; fromBotId: string; toBotId: string; roomId?: string | null }
   | { type: 'delegation_started'; delegationId: string; fromBotId: string; toBotId: string; parentTaskId: string; childTaskId?: string | null; roomId?: string | null; depth: number }
   | { type: 'delegation_finished'; delegationId: string; fromBotId: string; toBotId: string; parentTaskId: string; childTaskId?: string | null; roomId?: string | null; status: string; resultSummary?: string | null; askedUser?: boolean; returnToMe?: boolean }
@@ -587,7 +587,7 @@ function maybeNotifyRoom(
   roomId: string,
   roomName: string,
   key: string,
-  kind: 'room_reply' | 'workflow_finished' | 'workflow_failed' = 'room_reply',
+  kind: 'room_reply' | 'team_run_finished' | 'team_run_failed' = 'room_reply',
 ) {
   const botsState = useBots.getState();
   const view = useStore.getState().view;
@@ -694,22 +694,22 @@ export async function subscribeBotEvents(): Promise<() => void> {
       return;
     }
     if (
-      payload.type === 'workflow_started'
-      || payload.type === 'workflow_step_started'
-      || payload.type === 'workflow_step_finished'
-      || payload.type === 'workflow_paused'
-      || payload.type === 'workflow_finished'
+      payload.type === 'team_run_started'
+      || payload.type === 'team_run_turn_started'
+      || payload.type === 'team_run_handoff'
+      || payload.type === 'team_run_paused'
+      || payload.type === 'team_run_finished'
     ) {
       flush();
       changedRooms.add(payload.roomId);
-      if (payload.type === 'workflow_finished' && (payload.state === 'done' || payload.state === 'failed')) {
+      if (payload.type === 'team_run_finished' && (payload.state === 'done' || payload.state === 'failed')) {
         const roomObj = useBots.getState().rooms.find((r) => r.id === payload.roomId);
         if (roomObj) {
           maybeNotifyRoom(
             roomObj.id,
             roomObj.name,
-            `room:wf:${payload.runId}:${payload.state}`,
-            payload.state === 'done' ? 'workflow_finished' : 'workflow_failed',
+            `room:team:${payload.runId}:${payload.state}`,
+            payload.state === 'done' ? 'team_run_finished' : 'team_run_failed',
           );
         }
       }

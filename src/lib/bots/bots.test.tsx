@@ -34,7 +34,7 @@ import { botsNeedingYou, subscribeBotEvents, useBots, type TeamAssistant } from 
 import { useStore } from '../../state/store';
 import { api } from '../ipc';
 import type { ApprovalInfo } from '../types';
-import { DEFAULT_CAPABILITIES, botsApi, type Bot, type BotDelegation, type BotLive, type BotRoom, type BotRoomMessage, type BotRoomThread as BotRoomThreadData, type BotRoomWorkflowRun, type BotRoutine, type BotRoutineProposal, type BotRun, type BotSummary, type BotTask, type BotThread, type TeamMessage, type TeamPlan } from './api';
+import { DEFAULT_CAPABILITIES, botsApi, type Bot, type BotDelegation, type BotLive, type BotRoom, type BotRoomMessage, type BotRoomTeamRun, type BotRoomThread as BotRoomThreadData, type BotRoutine, type BotRoutineProposal, type BotRun, type BotSummary, type BotTask, type BotThread, type TeamMessage, type TeamPlan } from './api';
 import { BUDDY_COLORS, BUDDY_DETAILS, BUDDY_FEET, BUDDY_SHAPES, BUDDY_TONES, buddyScarfPalette, buddyShape, randomAvatar, type Avatar } from './buddy';
 import {
   botLine,
@@ -58,10 +58,10 @@ import {
   shouldNotifyBot,
   shouldNotifyRoom,
   taskLine,
+  teamRunBar,
   teamSubtitle,
   threadEntries,
   withoutReply,
-  workflowBar,
 } from './present';
 
 const LIMITS = { maxTurnsPerTask: 0, maxTurnsPerDay: 0, maxTaskMinutes: 0, quotaStopPercent: 85 };
@@ -743,7 +743,9 @@ describe('componentes de Bots', () => {
     );
     expect(doneHtml).toContain('Completado');
     expect(doneHtml).toContain('guia.md');
-    expect(doneHtml).toContain('Ver en Nilo');
+    expect(doneHtml).toContain('Ir a la conversación de Nilo');
+    expect(doneHtml).not.toContain('Ver en Nilo');
+    expect(doneHtml).not.toContain('→');
 
     // 3) Vista de sala + ficha de sala + selector explícito «Para: @Bot».
     const room: BotRoom = {
@@ -993,7 +995,7 @@ describe('mejoras visuales y de UX en Bots (pasos humanos, subtítulo y creador 
     expect(joined).not.toMatch(/\$roots|Get-ChildItem|foreach|select:WebSearch|\*\*\/\*\.md/i);
   });
 
-  it('WorkCard muestra pasos entendibles por defecto y esconde los comandos técnicos tras «Ver detalle técnico»', () => {
+  it('WorkCard muestra pasos entendibles por defecto sin exponer comandos técnicos ni enlaces redundantes', () => {
     const bot = makeBot();
     const task = makeTask({ state: 'done', summary: 'Completado' });
     const run: BotRun = {
@@ -1022,7 +1024,8 @@ describe('mejoras visuales y de UX en Bots (pasos humanos, subtítulo y creador 
     expect(html).toContain('2 pasos');
     expect(html).toContain('Exploró archivos del proyecto');
     expect(html).toContain('Leyó bots-architecture.md');
-    expect(html).toContain('Ver detalle técnico');
+    expect(html).not.toContain('Ver detalle técnico');
+    expect(html).not.toContain('Ver informe detallado');
     expect(html).not.toContain('$roots');
     expect(html).not.toContain('Get-ChildItem');
   });
@@ -1129,35 +1132,39 @@ describe('mejoras visuales y de UX en Bots (pasos humanos, subtítulo y creador 
     expect(shouldShowJumpBottom({ scrollHeight: 1500, clientHeight: 600, scrollTop: 700 })).toBe(true);
   });
 
-  it('1.0.35: Sala con flujo por pasos, contexto/carpetas y progreso en vivo con botón Detener flujo', () => {
+  it('1.0.36: Sala en modo Equipo cooperativo, dinámica, sin sesgo, carpetas y barra discreta con Detener', () => {
     const lia = makeBot({ id: 'lia', name: 'Lía' });
     const nilo = makeBot({ id: 'nilo', name: 'Nilo' });
     const room: BotRoom = {
-      id: 'room-wf',
+      id: 'room-team',
       name: 'Comité Técnico',
       description: 'Evaluar arquitectura con rigor.',
-      mode: 'workflow',
+      mode: 'team',
+      entryBotId: 'lia',
+      dynamics: 'Lía redacta el análisis y lo pasa a Nilo; si faltan pruebas, Nilo devuelve a Lía para corregir.',
+      maxHandoffs: 10,
+      blindIds: ['nilo'],
       folders: [{ path: 'C:/proyecto/docs', access: 'read' }],
-      workflow: [
-        { id: 's1', botId: 'lia', visibility: 'original_only', selectedStepIds: [] },
-        { id: 's2', botId: 'nilo', visibility: 'previous_step', selectedStepIds: [] },
-      ],
       memberIds: ['lia', 'nilo'],
       createdAt: 1,
       updatedAt: 2,
       lastMessage: null,
     };
-    const wfRun = {
-      id: 'wf-1',
+    const teamRun: BotRoomTeamRun = {
+      id: 'tr-1',
       roomId: room.id,
       prompt: 'Revisa el RFC',
       attachments: [],
-      steps: room.workflow!,
-      currentStepIndex: 1,
-      stepOutputs: [
-        { stepId: 's1', stepIndex: 0, botId: 'lia', botName: 'Lía', content: 'Ok paso 1', artifacts: [], completedAt: 10 },
+      currentBotId: 'nilo',
+      previousBotId: 'lia',
+      currentInstruction: 'Revisa el RFC sin sesgo',
+      handoffCount: 1,
+      maxHandoffs: 10,
+      pairCounts: { 'lia:nilo': 1 },
+      turns: [
+        { turnIndex: 0, botId: 'lia', botName: 'Lía', content: 'Ok análisis inicial', artifacts: [], instruction: null, fromBotId: null, action: 'handoff', toBotId: 'nilo', completedAt: 10 },
       ],
-      state: 'paused' as const,
+      state: 'paused',
       pauseReason: 'question',
       activeTaskId: null,
       createdAt: 1,
@@ -1166,7 +1173,7 @@ describe('mejoras visuales y de UX en Bots (pasos humanos, subtítulo y creador 
     const roomHtml = renderToStaticMarkup(
       <BotRoomThread
         room={room}
-        roomThread={{ room, messages: [], delegations: [], live: {}, workflowRun: wfRun }}
+        roomThread={{ room, messages: [], delegations: [], live: {}, teamRun }}
         allBots={[lia, nilo]}
         liveMap={{}}
         inspector={false}
@@ -1176,15 +1183,16 @@ describe('mejoras visuales y de UX en Bots (pasos humanos, subtítulo y creador 
         onBack={() => undefined}
       />,
     );
-    expect(roomHtml).toContain('Detener flujo');
-    expect(roomHtml).toContain('Paso 2/2 · Nilo');
+    expect(roomHtml).toContain('Detener');
+    expect(roomHtml).toContain('Nilo (relevo de Lía)');
     expect(roomHtml).toContain('Espera tu respuesta');
-    expect(roomHtml).toContain('Responde para continuar el flujo…');
+    expect(roomHtml).toContain('Responde para continuar el encargo…');
+    expect(roomHtml).not.toContain('Ejecutar flujo');
 
     const inspectorHtml = renderToStaticMarkup(
       <BotRoomInspector
         room={room}
-        roomThread={{ room, messages: [], delegations: [], live: {}, workflowRun: wfRun }}
+        roomThread={{ room, messages: [], delegations: [], live: {}, teamRun }}
         allBots={[lia, nilo]}
         onJumpToBot={() => undefined}
         onOpenArtifact={() => undefined}
@@ -1194,9 +1202,13 @@ describe('mejoras visuales y de UX en Bots (pasos humanos, subtítulo y creador 
     );
     expect(inspectorHtml).toContain('Contexto del departamento');
     expect(inspectorHtml).toContain('Evaluar arquitectura con rigor.');
+    expect(inspectorHtml).toContain('Dinámica del equipo');
+    expect(inspectorHtml).toContain('Bot de entrada');
+    expect(inspectorHtml).toContain('Límite de relevos');
+    expect(inspectorHtml).toContain('Sin sesgo');
     expect(inspectorHtml).toContain('Carpetas compartidas');
     expect(inspectorHtml).toContain('C:/proyecto/docs');
-    expect(inspectorHtml).toContain('Flujo de 2 pasos');
+    expect(inspectorHtml).not.toContain('Flujo de pasos');
   });
 
   it('1.0.35: <Buddy> genera IDs únicos en <defs> por instancia y no usa filtros feGaussianBlur', () => {
@@ -1264,19 +1276,41 @@ describe('mejoras visuales y de UX en Bots (pasos humanos, subtítulo y creador 
   });
 });
 
-describe('salas en vivo: pasos, barra del flujo y errores', () => {
-  const lia = makeBot({ id: 'lia', conversationId: 'conv-lia', name: 'Lía' });
-  const nilo = makeBot({ id: 'nilo', conversationId: 'conv-nilo', name: 'Nilo' });
-  const steps = [
-    { id: 's1', botId: 'lia', visibility: 'original_only' as const, selectedStepIds: [] },
-    { id: 's2', botId: 'nilo', visibility: 'previous_step' as const, selectedStepIds: [] },
-  ];
-  const room: BotRoom = { id: 'room-1', name: 'Equipo', mode: 'workflow', workflow: steps, memberIds: ['lia', 'nilo'], createdAt: 1, updatedAt: 1, lastMessage: null };
-  const makeRun = (patch: Partial<BotRoomWorkflowRun> = {}): BotRoomWorkflowRun => ({
-    id: 'wf', roomId: room.id, prompt: 'Compara', attachments: [], steps, currentStepIndex: 1,
-    stepOutputs: [{ stepId: 's1', stepIndex: 0, botId: 'lia', botName: 'Lía', content: 'Listo', artifacts: [], completedAt: 10 }],
-    state: 'running', pauseReason: null, activeTaskId: 't-nilo', createdAt: 1, finishedAt: null, ...patch,
+describe('salas en vivo: pasos, barra cooperativa y errores', () => {
+  const lia = makeBot({ id: 'lia', conversationId: 'conv-lia', name: 'Comparador' });
+  const nilo = makeBot({ id: 'nilo', conversationId: 'conv-nilo', name: 'Juez' });
+  const room: BotRoom = {
+    id: 'room-1',
+    name: 'Equipo',
+    mode: 'team',
+    entryBotId: 'lia',
+    dynamics: 'Comparador analiza y pasa a Juez; Juez devuelve si falta rigor.',
+    maxHandoffs: 10,
+    memberIds: ['lia', 'nilo'],
+    createdAt: 1,
+    updatedAt: 1,
+    lastMessage: null,
+  };
+  const makeRun = (patch: Partial<BotRoomTeamRun> = {}): BotRoomTeamRun => ({
+    id: 'tr',
+    roomId: room.id,
+    prompt: 'Compara',
+    attachments: [],
+    currentBotId: 'nilo',
+    previousBotId: 'lia',
+    currentInstruction: 'Revisa el análisis',
+    handoffCount: 1,
+    maxHandoffs: 10,
+    pairCounts: { 'lia:nilo': 1 },
+    turns: [{ turnIndex: 0, botId: 'lia', botName: 'Comparador', content: 'Listo', artifacts: [], instruction: null, fromBotId: null, action: 'handoff', toBotId: 'nilo', completedAt: 10 }],
+    state: 'running',
+    pauseReason: null,
+    activeTaskId: 't-nilo',
+    createdAt: 1,
+    finishedAt: null,
+    ...patch,
   });
+  const nameOf = (id: string | null | undefined) => (id === 'lia' ? 'Comparador' : id === 'nilo' ? 'Juez' : 'Bot');
   const read = { id: 'r1', kind: 'tool' as const, tool: 'Read', status: 'completed' as const, input: { file_path: 'C:/p/notas.md' } };
   const live = (patch: Partial<BotLive> = {}): BotLive => ({ runId: 'run-1', messageId: 'a2', taskId: 't-nilo', roomId: room.id, items: [], approvals: {}, ...patch });
   const message = (patch: Partial<BotRoomMessage>): BotRoomMessage => ({ id: 'm', roomId: room.id, senderKind: 'bot', botId: 'lia', taskId: 't-lia', content: 'Primera opinión', mentions: [], artifacts: [], createdAt: 5, ...patch });
@@ -1319,7 +1353,7 @@ describe('salas en vivo: pasos, barra del flujo y errores', () => {
     expect(out).toContain('Consultando la web…');
     // Lo que aún está en marcha se dice en presente, no como un paso ya hecho.
     expect(out).not.toContain('Buscó información en internet');
-    expect(out).toContain('Ir a la conversación de Nilo');
+    expect(out).toContain('Ir a la conversación de Juez');
   });
 
   it('los pasos siguen a la vista mientras escribe la respuesta, incluidos los de turnos anteriores de la misma tarea', () => {
@@ -1329,27 +1363,28 @@ describe('salas en vivo: pasos, barra del flujo y errores', () => {
     expect(out).toContain('Leyó antes.md y notas.md');
   });
 
-  it('un mensaje terminado conserva su trabajo plegado para inspeccionarlo', () => {
+  it('un mensaje terminado conserva su trabajo plegado para inspeccionarlo sin relleno ni detalle técnico', () => {
     const out = html({ messages: [message({})], turns: [{ taskId: 't-lia', botId: 'lia', messageId: 'a1', items: [read, { id: 'c', kind: 'command', status: 'completed', command: 'npm test', exitCode: 0 }] }] });
     expect(out).toContain('2 pasos');
     expect(out).toContain('Ejecutó pruebas');
-    expect(out).toContain('Ver detalle técnico');
+    expect(out).not.toContain('Ver detalle técnico');
+    expect(out).not.toContain('Ver informe detallado');
     expect(out).not.toMatch(/<details class="work-steps"[^>]* open/);
   });
 
   it('una consulta a otro bot es un paso más, con su resultado; solo la que espera confirmación lleva tarjeta', () => {
     const out = html({ messages: [message({})], delegations: [delegation()] });
     expect(out).toContain('1 paso');
-    expect(out).toContain('Lía consultó a Nilo');
+    expect(out).toContain('Comparador consultó a Juez');
     expect(out).toContain('Todas son MIT');
     expect(out).not.toContain('del-card');
 
     const pending = html({ messages: [message({})], delegations: [delegation({ status: 'pending_confirm', resultSummary: null })] });
-    expect(pending).toContain('Lía propone pasárselo a Nilo');
-    expect(pending).not.toContain('Lía consultó a Nilo');
+    expect(pending).toContain('Comparador propone pasárselo a Juez');
+    expect(pending).not.toContain('Comparador consultó a Juez');
 
     const running = html({ delegations: [delegation({ status: 'running', resultSummary: null })] }, { lia: live({ taskId: 't-lia', items: [read] }) });
-    expect(running).toContain('Lía consulta a Nilo');
+    expect(running).toContain('Comparador consulta a Juez');
     expect(running).toContain('Revisa las licencias');
 
     // Al abrir la sala con el turno empezado, la tarea se sabe por la lista de turnos.
@@ -1357,43 +1392,56 @@ describe('salas en vivo: pasos, barra del flujo y errores', () => {
       { delegations: [delegation({ status: 'running', resultSummary: null })], turns: [{ taskId: 't-lia', botId: 'lia', messageId: 'a2', items: [] }] },
       { lia: live({ taskId: undefined, items: [read] }) },
     );
-    expect(opened).toContain('Lía consulta a Nilo');
+    expect(opened).toContain('Comparador consulta a Juez');
     expect(opened).not.toContain('del-card');
   });
 
-  it('el flujo ocupa una sola línea: paso, bot, estado en vivo y un único botón para detenerlo', () => {
-    const out = html({ workflowRun: makeRun() }, { nilo: live({ items: [{ ...read, status: 'running' }] }) });
-    expect(out).toContain('Paso 2/2 · Nilo');
+  it('la barra cooperativa ocupa una sola línea discreta con bot, motivo de devolución/relevo y único botón Detener', () => {
+    const returned = makeRun({
+      currentBotId: 'lia',
+      previousBotId: 'nilo',
+      handoffCount: 2,
+      turns: [
+        { turnIndex: 0, botId: 'lia', botName: 'Comparador', content: 'v1', artifacts: [], instruction: null, fromBotId: null, action: 'handoff', toBotId: 'nilo', completedAt: 10 },
+        { turnIndex: 1, botId: 'nilo', botName: 'Juez', content: 'Falta detalle', artifacts: [], instruction: 'Corrige', fromBotId: 'lia', action: 'handoff', toBotId: 'lia', completedAt: 20 },
+      ],
+    });
+    const out = html({ teamRun: returned }, { lia: live({ taskId: 't-lia', items: [{ ...read, status: 'running' }] }) });
+    expect(out).toContain('Comparador (corrigiendo tras revisión de Juez)');
     expect(out).toContain('Leyendo notas.md');
-    expect(out.match(/Detener flujo/g)).toHaveLength(1);
+    expect(out.match(/Detener<\/button>/g)).toHaveLength(1);
     expect(out).not.toContain('room-wf-banner');
     expect(out).not.toContain('Solo encargo original');
   });
 
-  it('la barra dice por qué espera el flujo', () => {
-    const bar = (patch: Partial<BotRoomWorkflowRun>, ctx: Partial<Parameters<typeof workflowBar>[1]> = {}) => workflowBar(makeRun(patch), { messages: [], ...ctx });
-    expect(bar({})).toMatchObject({ step: 2, total: 2, done: 1, botId: 'nilo', tone: 'running', status: 'Pensando…', stoppable: true });
+  it('la barra dice por qué espera o se pausa el equipo cooperativo', () => {
+    const bar = (patch: Partial<BotRoomTeamRun>, ctx: Partial<Parameters<typeof teamRunBar>[1]> = {}) => teamRunBar(makeRun(patch), { messages: [], nameOf, ...ctx });
+    expect(bar({})).toMatchObject({ botId: 'nilo', actor: 'Juez (relevo de Comparador)', tone: 'running', status: 'Pensando…', stoppable: true });
     expect(bar({ state: 'paused', pauseReason: 'question' })).toMatchObject({ tone: 'waiting', status: 'Espera tu respuesta' });
     expect(bar({ state: 'paused', pauseReason: 'permission' })).toMatchObject({ tone: 'waiting', status: 'Pide permiso' });
     expect(bar({ state: 'paused', pauseReason: 'paused' })).toMatchObject({ tone: 'waiting', status: 'Autonomía en pausa' });
-    const summary = (task: Partial<BotTask>) => makeSummary({ bot: nilo, task: makeTask({ botId: 'nilo', source: 'room:room-1:workflow:wf:step:1', ...task }) });
+    expect(bar({ state: 'paused', pauseReason: 'pair_loop' })).toMatchObject({ tone: 'waiting', status: 'Pausado para evitar un bucle' });
+    expect(bar({ state: 'paused', pauseReason: 'handoff_limit' })).toMatchObject({ tone: 'waiting', status: 'Alcanzó el límite de relevos' });
+    expect(bar({ state: 'paused', pauseReason: 'self_handoff' })).toMatchObject({ tone: 'waiting', status: 'Espera tus indicaciones' });
+    const summary = (task: Partial<BotTask>) => makeSummary({ bot: nilo, task: makeTask({ botId: 'nilo', source: 'room:room-1:team:tr:turn:1', ...task }) });
     expect(bar({}, { summary: summary({ state: 'queued' }) })).toMatchObject({ tone: 'waiting', status: 'En cola' });
     expect(bar({}, { summary: summary({ state: 'waiting', waitReason: 'limit' }) })).toMatchObject({ tone: 'waiting', status: 'Ha llegado al límite de la tarea' });
-    // El bot está con otra cosa: el paso aún no ha empezado.
+    // El bot está con otra cosa: el turno aún no ha empezado.
     expect(bar({}, { summary: summary({ source: 'user' }) })).toMatchObject({ tone: 'waiting', status: 'En cola' });
     expect(bar({ state: 'done' })).toBeNull();
     expect(bar({ state: 'stopped' })).toBeNull();
   });
 
-  it('un flujo que falla lo dice en la barra, sin botón de detener, hasta que el usuario sigue adelante', () => {
-    const failed = makeRun({ state: 'failed', pauseReason: 'error', error: 'No se pudo continuar el flujo. El bot ya no existe.', finishedAt: 100 });
-    const out = html({ workflowRun: failed });
-    expect(out).toContain('No se pudo continuar el flujo. El bot ya no existe.');
-    expect(out).not.toContain('Detener flujo');
-    expect(workflowBar(failed, { messages: [message({ senderKind: 'user', createdAt: 50 })] })).toMatchObject({ tone: 'error', stoppable: false });
-    expect(workflowBar(failed, { messages: [message({ senderKind: 'user', createdAt: 150 })] })).toBeNull();
+  it('un encargo que falla lo dice en la barra, sin botón de detener, hasta que el usuario sigue adelante', () => {
+    const failed = makeRun({ state: 'failed', pauseReason: 'error', error: 'No se pudo continuar el encargo del equipo. El bot ya no existe.', finishedAt: 100 });
+    const out = html({ teamRun: failed });
+    expect(out).toContain('No se pudo continuar el encargo del equipo. El bot ya no existe.');
+    expect(out).not.toContain('Detener</button>');
+    expect(teamRunBar(failed, { messages: [message({ senderKind: 'user', createdAt: 50 })], nameOf })).toMatchObject({ tone: 'error', stoppable: false });
+    expect(teamRunBar(failed, { messages: [message({ senderKind: 'user', createdAt: 150 })], nameOf })).toBeNull();
     setLocale('en');
-    expect(workflowBar(failed, { messages: [] })?.status).toBe('The workflow could not continue. The bot no longer exists.');
+    expect(teamRunBar(failed, { messages: [], nameOf })?.status).toBe('The team request could not continue. The bot no longer exists.');
+    setLocale('es');
   });
 
   it('una tarea de la sala que se para enseña su motivo y cómo seguir, sin quedarse en «Pensando…»', () => {
@@ -1408,12 +1456,12 @@ describe('salas en vivo: pasos, barra del flujo y errores', () => {
     expect(elsewhere).not.toContain('Reintentar');
   });
 
-  it('la ficha tiene una fila de pestañas con texto: Equipo, Flujo y Archivos', () => {
+  it('la ficha tiene dos pestañas limpias: Equipo y Archivos (sin Flujo rígido ni Actividad)', () => {
     const out = renderToStaticMarkup(
       <BotRoomInspector room={room} roomThread={null} allBots={[lia, nilo]} onJumpToBot={() => undefined} onOpenArtifact={() => undefined} onDeleted={() => undefined} onClose={() => undefined} />,
     );
     const tabs = [...out.matchAll(/role="tab"[^>]*>(.*?)<\/button>/g)].map((m) => m[1].replace(/<[^>]+>/g, ''));
-    expect(tabs).toEqual(['Equipo', 'Flujo', 'Archivos']);
+    expect(tabs).toEqual(['Equipo', 'Archivos']);
     expect(out).not.toContain('Actividad');
   });
 
@@ -1440,12 +1488,40 @@ describe('equipos: consultas en vivo, papeles y asistente', () => {
   const lia = makeBot({ id: 'lia', conversationId: 'conv-lia', name: 'Lía', role: 'Redacción' });
   const nilo = makeBot({ id: 'nilo', conversationId: 'conv-nilo', name: 'Nilo', role: 'Pruebas técnicas' });
   const uma = makeBot({ id: 'uma', conversationId: 'conv-uma', name: 'Uma' });
-  const steps = [
-    { id: 's1', botId: 'lia', visibility: 'original_only' as const, selectedStepIds: [], note: 'Redacta' },
-    { id: 's2', botId: 'uma', visibility: 'selected_steps' as const, selectedStepIds: ['s1'] },
-  ];
-  const room: BotRoom = { id: 'room-1', name: 'Equipo', description: 'Informes breves', mode: 'workflow', workflow: steps, memberIds: ['lia', 'uma', 'nilo'], supportIds: ['nilo'], createdAt: 1, updatedAt: 1, lastMessage: null };
-  const run: BotRoomWorkflowRun = { id: 'wf', roomId: room.id, prompt: 'Compara', attachments: [], steps, currentStepIndex: 0, stepOutputs: [], state: 'running', pauseReason: null, activeTaskId: 't-lia', createdAt: 1, finishedAt: null };
+  const room: BotRoom = {
+    id: 'room-1',
+    name: 'Equipo',
+    description: 'Informes breves',
+    mode: 'team',
+    entryBotId: 'lia',
+    dynamics: 'Lía redacta y pasa a Uma; si falta rigor, Uma devuelve a Lía.',
+    maxHandoffs: 10,
+    memberIds: ['lia', 'uma', 'nilo'],
+    supportIds: ['nilo'],
+    blindIds: ['uma'],
+    createdAt: 1,
+    updatedAt: 1,
+    lastMessage: null,
+  };
+  const run: BotRoomTeamRun = {
+    id: 'tr',
+    roomId: room.id,
+    prompt: 'Compara',
+    attachments: [],
+    currentBotId: 'lia',
+    previousBotId: null,
+    currentInstruction: null,
+    handoffCount: 0,
+    maxHandoffs: 10,
+    pairCounts: {},
+    turns: [],
+    state: 'running',
+    pauseReason: null,
+    activeTaskId: 't-lia',
+    createdAt: 1,
+    finishedAt: null,
+  };
+  const nameOf = (id: string | null | undefined) => (id === 'lia' ? 'Lía' : id === 'nilo' ? 'Nilo' : id === 'uma' ? 'Uma' : 'Bot');
   const asked = (patch: Partial<BotDelegation> = {}): BotDelegation => ({
     id: 'd1', fromBotId: 'lia', toBotId: 'nilo', parentTaskId: 't-lia', childTaskId: 't-nilo', roomId: room.id, depth: 1, brief: 'Comprueba el cálculo', attachments: [], copiedFiles: [],
     returnToMe: true, sourceMessageId: null, originChain: ['lia', 'nilo'], status: 'running', resultSummary: null, resultArtifacts: [], createdAt: 1, finishedAt: null, ...patch,
@@ -1467,7 +1543,7 @@ describe('equipos: consultas en vivo, papeles y asistente', () => {
 
   describe('consultas dentro del trabajo de quien pregunta', () => {
     it('en vivo se ve quién pide ayuda, a quién y qué hace, sin abrirle un turno aparte', () => {
-      const out = roomHtml({ delegations: [asked()], workflowRun: run }, { nilo: live('t-nilo', { items: [reading] }) });
+      const out = roomHtml({ delegations: [asked()], teamRun: run }, { nilo: live('t-nilo', { items: [reading] }) });
       expect(out).toContain('Lía consulta a Nilo');
       expect(out).toContain('Comprueba el cálculo');
       expect(out).toContain('Leyendo notas.md');
@@ -1476,7 +1552,6 @@ describe('equipos: consultas en vivo, papeles y asistente', () => {
       expect(out).toContain('Esperando la respuesta de Nilo…');
       expect(out).not.toContain('Ir a la conversación de Nilo');
       expect(out).not.toContain('del-card');
-      expect(out).toContain('Paso 1/2 · Lía');
       expect(out).toContain('Consultando a Nilo…');
       expect(out).not.toContain('En cola');
     });
@@ -1497,10 +1572,10 @@ describe('equipos: consultas en vivo, papeles y asistente', () => {
 
     it('el permiso que pide el consultado queda a la vista, fuera de lo plegable', () => {
       const approval: ApprovalInfo = { agent: 'claude', kind: 'command', command: 'npm audit', reason: null, options: ['accept', 'decline'] };
-      const out = roomHtml({ delegations: [asked()], workflowRun: run }, { nilo: live('t-nilo', { approvals: { 'ap-1': approval } }) });
+      const out = roomHtml({ delegations: [asked()], teamRun: run }, { nilo: live('t-nilo', { approvals: { 'ap-1': approval } }) });
       expect(out).toContain('Solicitud de permiso de Nilo');
       expect(out.indexOf('npm audit')).toBeGreaterThan(out.lastIndexOf('</details>'));
-      expect(workflowBar(run, { messages: [], asks: { name: 'Nilo', live: live('t-nilo', { approvals: { 'ap-1': approval } }) } })).toMatchObject({ tone: 'waiting', status: 'Nilo pide permiso' });
+      expect(teamRunBar(run, { messages: [], nameOf, asks: { name: 'Nilo', live: live('t-nilo', { approvals: { 'ap-1': approval } }) } })).toMatchObject({ tone: 'waiting', status: 'Nilo pide permiso' });
     });
 
     it('una consulta dentro de otra se anida y no deja tarjetas sueltas, ni en marcha ni al acabar', () => {
@@ -1541,26 +1616,41 @@ describe('equipos: consultas en vivo, papeles y asistente', () => {
     });
   });
 
-  describe('papeles', () => {
-    it('la ficha enseña el papel de cada miembro y ofrece configurar con el asistente', () => {
+  describe('papeles y configuración cooperativa', () => {
+    it('la ficha enseña el papel y el toggle Sin sesgo de cada miembro, y ofrece configurar con el asistente', () => {
       const out = renderToStaticMarkup(
         <BotRoomInspector room={room} roomThread={null} allBots={[lia, nilo, uma]} onAssistant={() => undefined} onJumpToBot={() => undefined} onOpenArtifact={() => undefined} onDeleted={() => undefined} onClose={() => undefined} />,
       );
       expect(out).toContain('Configurar con asistente');
       const role = (name: string) => out.match(new RegExp(`aria-label="Papel de ${name}"[^>]*>(.*?)</button>`))?.[1].replace(/<[^>]+>/g, '');
       expect([role('Lía'), role('Uma'), role('Nilo')]).toEqual(['Principal', 'Principal', 'Apoyo']);
-      expect(out).toContain('le piden ayuda');
+      expect(out).toContain('aria-pressed="true" aria-label="Sin sesgo para Uma"');
+      expect(out).toContain('aria-pressed="false" aria-label="Sin sesgo para Lía"');
+      expect(out).toContain('«Sin sesgo» aísla al bot');
     });
 
-    it('quien pasa a apoyo o sale de la sala deja sus pasos, y nadie sigue viendo un paso que ya no existe', () => {
-      expect(roomConfig(room, { name: 'Otro nombre' })).toEqual({ name: 'Otro nombre', description: 'Informes breves', folders: [], mode: 'workflow', memberIds: ['lia', 'uma', 'nilo'], supportIds: ['nilo'], workflow: steps });
-      expect(roomConfig(room, { supportIds: ['nilo', 'lia'] }).workflow).toEqual([{ ...steps[1], selectedStepIds: [] }]);
-      expect(roomConfig(room, { memberIds: ['lia', 'uma'] })).toMatchObject({ memberIds: ['lia', 'uma'], supportIds: [], workflow: steps });
+    it('quien pasa a apoyo o sale de la sala cede el bot de entrada al primer principal válido y limpia blindIds', () => {
+      expect(roomConfig(room, { name: 'Otro nombre' })).toEqual({
+        name: 'Otro nombre',
+        description: 'Informes breves',
+        folders: [],
+        mode: 'team',
+        memberIds: ['lia', 'uma', 'nilo'],
+        supportIds: ['nilo'],
+        blindIds: ['uma'],
+        entryBotId: 'lia',
+        dynamics: 'Lía redacta y pasa a Uma; si falta rigor, Uma devuelve a Lía.',
+        maxHandoffs: 10,
+      });
+      expect(roomConfig(room, { supportIds: ['nilo', 'lia'] })).toMatchObject({ entryBotId: 'uma', supportIds: ['nilo', 'lia'] });
+      expect(roomConfig(room, { memberIds: ['lia', 'nilo'] })).toMatchObject({ memberIds: ['lia', 'nilo'], supportIds: ['nilo'], blindIds: [], entryBotId: 'lia' });
+      expect(roomConfig(room, { maxHandoffs: 99 }).maxHandoffs).toBe(20);
+      expect(roomConfig(room, { maxHandoffs: 1 }).maxHandoffs).toBe(2);
       expect(roomConfig(room, { name: '  ' }).name).toBe('Equipo');
     });
 
     it('en el modo libre, los de apoyo no responden por omisión ni a @todos', () => {
-      const free: BotRoom = { ...room, mode: 'free', workflow: [], memberIds: ['nilo', 'lia', 'uma'] };
+      const free: BotRoom = { ...room, mode: 'free', memberIds: ['nilo', 'lia', 'uma'] };
       const composer = (text = '') => withState({ roomDrafts: { [room.id]: { text, files: [], recipientBotId: null } } }, () => renderToStaticMarkup(
         <BotRoomThread room={free} roomThread={{ room: free, messages: [said({ botId: 'nilo', taskId: 't-nilo' })], delegations: [], live: {} }} allBots={[lia, nilo, uma]} liveMap={{}} inspector={false}
           onInspector={() => undefined} onJumpToBot={() => undefined} onOpenArtifact={() => undefined} onBack={() => undefined} />,
@@ -1573,16 +1663,16 @@ describe('equipos: consultas en vivo, papeles y asistente', () => {
 
   describe('asistente de equipos', () => {
     const plan: TeamPlan = {
-      name: 'Investigación', context: 'Informes breves con fuentes.',
+      name: 'Investigación',
+      context: 'Informes breves con fuentes.',
+      mode: 'team',
+      entryBot: 'Lía',
+      dynamics: 'Lía redacta la propuesta y la pasa a Contraste; si faltan pruebas, Contraste la devuelve a Lía para corregir.',
+      maxHandoffs: 10,
       bots: [
-        { id: 'lia', name: 'Lía', support: false, specialty: 'Redacción', soul: 'Escribe claro.', avatar: lia.avatar, action: 'keep' },
-        { id: null, name: 'Contraste', support: false, specialty: 'Verificación', soul: 'Busca fallos.', avatar: nilo.avatar, action: 'create' },
-        { id: 'nilo', name: 'Nilo', support: true, specialty: 'Pruebas', soul: 'Comprueba cálculos.', avatar: nilo.avatar, action: 'update' },
-      ],
-      steps: [
-        { bot: 'Lía', sees: 'original_only', steps: [], note: 'Redacta el informe' },
-        { bot: 'Contraste', sees: 'original_only', steps: [], note: null },
-        { bot: 'Lía', sees: 'selected_steps', steps: [1, 2], note: 'Une las dos versiones' },
+        { id: 'lia', name: 'Lía', support: false, blind: false, specialty: 'Redacción', soul: 'Escribe claro.', avatar: lia.avatar, action: 'keep' },
+        { id: null, name: 'Contraste', support: false, blind: true, specialty: 'Verificación', soul: 'Busca fallos.', avatar: nilo.avatar, action: 'create' },
+        { id: 'nilo', name: 'Nilo', support: true, blind: false, specialty: 'Pruebas', soul: 'Comprueba cálculos.', avatar: nilo.avatar, action: 'update' },
       ],
       leaving: ['Uma'],
     };
@@ -1616,7 +1706,7 @@ describe('equipos: consultas en vivo, papeles y asistente', () => {
       expect(editing).toContain('Configurar manualmente');
     });
 
-    it('la propuesta se enseña entera antes de aplicarla: bots, papeles, instrucciones, pasos y quién sale', () => {
+    it('la propuesta cooperativa se enseña entera antes de aplicarla: bots, entrada, apoyo, sin sesgo, dinámica y quién sale', () => {
       const out = view(chat({ messages: [mine, note({ plan })] }));
       const text = out.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
       expect(text).toContain('Un equipo de investigación');
@@ -1626,11 +1716,13 @@ describe('equipos: consultas en vivo, papeles y asistente', () => {
       expect(out.match(/data-action="(\w+)"/g)).toEqual(['data-action="keep"', 'data-action="create"', 'data-action="update"']);
       expect(text).toMatch(/Contraste Nuevo/);
       expect(text).toMatch(/Nilo Cambia/);
+      expect(text).toContain('Entrada');
+      expect(text).toContain('Sin sesgo');
       expect(text.match(/Apoyo/g)).toHaveLength(1);
       expect(text).toContain('Busca fallos.');
-      expect(text).toContain('Redacta el informe');
-      expect(text).toContain('A ciegas: solo ve tu encargo');
-      expect(text).toContain('Ve los pasos 1 y 2');
+      expect(text).toContain('Dinámica del equipo');
+      expect(text).toContain('Contraste la devuelve a Lía');
+      expect(text).toContain('Hasta 10 relevos por encargo');
       expect(text).toContain('Uma sale de la sala. El bot no se borra.');
       expect(text).toContain('Sus instrucciones cambian también fuera de esta sala');
       expect(text).toContain('Aplicar equipo');

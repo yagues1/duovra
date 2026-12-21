@@ -1,4 +1,4 @@
-import { ArrowUpRight, ChevronRight, CircleAlert, GitFork, ListChecks, ShieldAlert } from 'lucide-react';
+import { ChevronRight, CircleAlert, GitFork, ListChecks, MessageSquare, ShieldAlert } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AGENT_NAME, effortLabel, fmtDuration } from '../../lib/format';
 import { groupBy, insightCost, insightNumber, type InsightStatus, type PlanSnapshot, type RunInsights } from '../../lib/insights';
@@ -137,7 +137,7 @@ function TurnSummary({ turn, messages }: { turn: Message; messages: Message[] })
             </p>
           </div>
           <button type="button" className="btn-icon" aria-label={tr('Ir al turno en la conversación')}
-            onClick={() => goToTurn(turn.id)}><ArrowUpRight size={15} aria-hidden /></button>
+            onClick={() => goToTurn(turn.id)}><MessageSquare size={14} aria-hidden /></button>
         </div>
         {/* 1.0.22: una sola fila de datos que nunca se parte; la barra desglosada va debajo, con
             leyenda compacta (número + tipo) que se reduce a número + color en anchos estrechos. */}
@@ -223,7 +223,7 @@ function TurnSummary({ turn, messages }: { turn: Message; messages: Message[] })
           const store = useStore.getState();
           store.closePanel();
           store.setView('stats');
-        }}><ArrowUpRight size={13} aria-hidden /> {tr('Estadísticas de uso')}</button>
+        }}>{tr('Estadísticas de uso')}</button>
       </details>
       </div>
     </>

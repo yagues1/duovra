@@ -175,7 +175,7 @@ impl State {
         // Lo pendiente en una sala se responde en ella, no en el hilo 1-a-1.
         if let Ok(Some(room)) = studio.db.room_of_conversation(&run.conversation_id) {
             if before != after {
-                rooms::on_workflow_permission_changed(studio, &room, after);
+                rooms::on_team_permission_changed(studio, &room, after);
             }
             self.room_changed(studio, &room);
         }

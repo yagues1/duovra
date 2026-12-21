@@ -1,4 +1,4 @@
-import { ArrowRight, Check, ChevronRight, FileCode2, FileSpreadsheet, FileText, Paperclip, X } from 'lucide-react';
+import { Check, ChevronRight, FileCode2, FileSpreadsheet, FileText, Paperclip, X } from 'lucide-react';
 import { useState, type CSSProperties } from 'react';
 import { botsApi, type Bot, type BotDelegation } from '../../lib/bots/api';
 import { BUDDY_COLORS } from '../../lib/bots/buddy';
@@ -69,7 +69,6 @@ export function DelegationCard({
         <div className="del-head">
           <span className="del-pair">
             <MiniAvatar bot={fromBot} />
-            <ArrowRight size={11} className="del-arrow" aria-hidden />
             <MiniAvatar bot={toBot} />
           </span>
           <span className="del-title">
@@ -115,27 +114,28 @@ export function DelegationCard({
       <div className="del-row-main">
         <span className="del-pair">
           <MiniAvatar bot={fromBot} />
-          <ArrowRight size={11} className="del-arrow" aria-hidden />
           <MiniAvatar bot={toBot} />
         </span>
         <span className="del-names">
           <strong>{fromName}</strong>
-          <span aria-hidden>→</span>
-          <strong>{toName}</strong>
+          <span aria-hidden>·</span>
+          {onJumpToBot && toBot ? (
+            <button
+              type="button"
+              className="btn-link"
+              aria-label={tr('Ir a la conversación de {name}', { name: toName })}
+              onClick={() => onJumpToBot(toBot.id)}
+            >
+              <strong>{toName}</strong>
+            </button>
+          ) : (
+            <strong>{toName}</strong>
+          )}
         </span>
         <span className="del-status" data-status={status}>
           {delegation.status === 'running' && <span className="work-pulse" aria-hidden />}
           {statusText}
         </span>
-        {onJumpToBot && toBot && (
-          <button
-            type="button"
-            className="btn-link del-jump"
-            onClick={() => onJumpToBot(toBot.id)}
-          >
-            {tr('Ver en {name}', { name: toName })}
-          </button>
-        )}
       </div>
 
       {hasBody && (

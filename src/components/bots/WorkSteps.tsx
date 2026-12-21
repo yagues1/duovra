@@ -13,15 +13,12 @@ import {
 import { useState, type ReactNode } from 'react';
 import { botsApi } from '../../lib/bots/api';
 import { changedFiles, humanizeSteps, isPreviewableArtifact, type HumanStepKind } from '../../lib/bots/present';
-import { activityOperations, operationFailed } from '../../lib/turnActivity';
-import { activityRow } from '../../lib/activityTimeline';
-import { basename, fmtDuration } from '../../lib/format';
+import { activityOperations } from '../../lib/turnActivity';
+import { basename } from '../../lib/format';
 import type { TimelineItem } from '../../lib/types';
 import { useBots } from '../../state/bots';
 import { tr } from '../../i18n';
 
-/** Salida que se enseña de cada operación: basta para entenderla sin cargar el hilo. */
-const MAX_OUTPUT = 4_000;
 const MAX_FILE_CHIPS = 4;
 /** Pasos a la vista de un turno en marcha; los anteriores quedan a un clic. */
 const LIVE_STEPS = 6;
@@ -47,7 +44,7 @@ function stepIcon(kind: HumanStepKind) {
 }
 
 /**
- * Qué hizo un bot, en pasos humanos y con el detalle técnico a un clic. Lo usan su hilo y las salas.
+ * Qué hizo un bot, en pasos humanos y limpios. Lo usan su hilo y las salas.
  * En marcha (`live`) se abre solo y cuenta lo ya hecho: lo que está haciendo lo dice su línea de estado.
  * `consults` son los encargos a otros bots, ya pintados: cada uno cuenta como un paso más.
  */
@@ -67,7 +64,6 @@ export function WorkSteps({
   onOpenArtifact?: (path: string) => void;
 }) {
   const act = useBots((s) => s.act);
-  const [showTech, setShowTech] = useState(false);
   const [showAll, setShowAll] = useState(false);
   const { operations: all } = activityOperations(items);
   const operations = live ? all.filter((item) => item.status !== 'running') : all;
@@ -133,41 +129,7 @@ export function WorkSteps({
             {consults}
           </ul>
         )}
-        {operations.length > 0 && (
-          <div className="work-tech-foot">
-            <button
-              type="button"
-              className="btn-link work-tech-toggle"
-              aria-expanded={showTech}
-              onClick={() => setShowTech((v) => !v)}
-            >
-              {showTech ? tr('Ocultar detalle técnico') : tr('Ver detalle técnico')}
-            </button>
-            {showTech && (
-              <ul className="work-ops">{operations.map((item) => <Operation key={item.id} item={item} />)}</ul>
-            )}
-          </div>
-        )}
       </div>
     </details>
   );
-}
-
-const VERB = {
-  command: () => tr('Ejecutó'), read: () => tr('Leyó'), search: () => tr('Buscó'), edit: () => tr('Editó'),
-  web: () => tr('Consultó'), plan: () => tr('Organizó'), tool: () => tr('Usó'),
-};
-
-function Operation({ item }: { item: TimelineItem }) {
-  const row = activityRow(item);
-  if (!row) return null;
-  const body = (item.changes ?? []).map((c) => c.diff || c.newText || '').filter(Boolean).join('\n') || item.output || '';
-  const line = <>
-    <span className="work-verb">{VERB[row.kind]()}</span>
-    <code>{row.target}</code>
-    {item.status === 'declined' ? <em>{tr('Rechazado')}</em> : operationFailed(item) ? <em data-error>{tr('Falló')}</em> : row.durationMs ? <small>{fmtDuration(row.durationMs)}</small> : null}
-  </>;
-  return <li>{body
-    ? <details><summary>{line}</summary><pre className="selectable">{body.length > MAX_OUTPUT ? body.slice(0, MAX_OUTPUT) + '\n…' : body}</pre></details>
-    : <div>{line}</div>}</li>;
 }

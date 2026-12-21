@@ -1934,20 +1934,20 @@ async fn codex_sin_ejecutar_comandos_los_rechaza_pero_sigue_editando_sus_archivo
 }
 
 #[tokio::test]
-async fn flujo_de_sala_encadenado_aislamiento_antisesgo_y_pausa_por_pregunta() {
-    let sim = Sim::new("bot-room-workflow");
-    // Turno 1 (Lía, original_only): produce HALLAZGO_CIEGO_1.
-    // Turno 2 (Nilo, original_only): evaluación ciega -> pregunta al usuario (pausa el flujo).
-    // Turno 3 (Nilo, tras respuesta del usuario): produce HALLAZGO_CIEGO_2.
-    // Turno 4 (Uma, all_so_far): sintetiza viendo ambos hallazgos.
+async fn sala_cooperativa_con_sin_sesgo_y_pausa_por_pregunta() {
+    let sim = Sim::new("bot-room-team-basic");
+    // Turno 1 (Lía, entrada): produce HALLAZGO_CIEGO_1 y pasa a Nilo (Sin sesgo).
+    // Turno 2 (Nilo, Sin sesgo): pregunta al usuario -> pausa el encargo.
+    // Turno 3 (Nilo, tras respuesta del usuario): produce HALLAZGO_CIEGO_2 y pasa a Uma.
+    // Turno 4 (Uma, normal): sintetiza viendo ambos hallazgos y cierra el encargo.
     let log = claude(
         &sim,
         &format!(
             "(turn) => ({{ 1: {}, 2: {}, 3: {}, 4: {} }})[turn] || {}",
-            json!(format!("Dictamen inicial: HALLAZGO_CIEGO_1.{}", close("done"))),
+            json!("Dictamen inicial: HALLAZGO_CIEGO_1.\n```duovra-bot\n{\"status\":\"done\",\"handoff\":{\"to_bot\":\"Nilo\",\"instruction\":\"Evalúa la migración de caché con criterio propio.\"}}\n```"),
             json!(format!("¿Priorizo coste o latencia?{}", close("blocked"))),
-            json!(format!("Dictamen independiente: HALLAZGO_CIEGO_2.{}", close("done"))),
-            json!(format!("Síntesis final completada.{}", close("done"))),
+            json!("Dictamen independiente: HALLAZGO_CIEGO_2.\n```duovra-bot\n{\"status\":\"done\",\"handoff\":{\"to_bot\":\"Uma\",\"instruction\":\"Sintetiza las conclusiones.\"}}\n```"),
+            json!("Síntesis final completada.\n```duovra-bot\n{\"status\":\"done\",\"action\":\"complete\"}\n```"),
             json!(close("done")),
         ),
     );
@@ -1959,43 +1959,43 @@ async fn flujo_de_sala_encadenado_aislamiento_antisesgo_y_pausa_por_pregunta() {
         name: "Comité Arquitectura".into(),
         member_ids: vec![lia.clone(), nilo.clone(), uma.clone()],
         support_ids: vec![],
+        blind_ids: vec![nilo.clone()],
         description: "Objetivo departamento: decisiones técnicas trazables.".into(),
         folders: vec![],
-        mode: "workflow".into(),
-        workflow: vec![
-            crate::db::bots::BotRoomWorkflowStep { id: "s1".into(), bot_id: lia.clone(), visibility: "original_only".into(), selected_step_ids: vec![], note: None },
-            crate::db::bots::BotRoomWorkflowStep { id: "s2".into(), bot_id: nilo.clone(), visibility: "original_only".into(), selected_step_ids: vec![], note: None },
-            crate::db::bots::BotRoomWorkflowStep { id: "s3".into(), bot_id: uma.clone(), visibility: "all_so_far".into(), selected_step_ids: vec![], note: None },
-        ],
+        mode: "team".into(),
+        entry_bot_id: Some(lia.clone()),
+        dynamics: "Lía abre, Nilo contrasta sin sesgo, Uma entrega el cierre.".into(),
+        max_handoffs: 10,
     }).unwrap();
 
     rooms::send_message(&sim.studio, &room.id, "Evalúa migrar la caché", &[], None, None).unwrap();
 
-    // Debe pausar en el paso 2 tras la pregunta de Nilo, conservando el paso 1 ya completado.
-    let paused = sim.until("flujo pausado por pregunta", WAIT, |s| {
-        let wf = s.studio.db.active_room_workflow_run(&room.id).unwrap()?;
-        (wf.state == "paused" && wf.pause_reason.as_deref() == Some("question")).then_some(wf)
+    // Debe pausar en el turno de Nilo tras su pregunta, conservando el turno 1 ya completado.
+    let paused = sim.until("equipo pausado por pregunta", WAIT, |s| {
+        let run = s.studio.db.active_room_team_run(&room.id).unwrap()?;
+        (run.state == "paused" && run.pause_reason.as_deref() == Some("question")).then_some(run)
     }).await;
-    assert_eq!((paused.current_step_index, paused.step_outputs.len()), (1, 1));
-    assert!(paused.step_outputs[0].content.contains("HALLAZGO_CIEGO_1"));
+    assert_eq!((paused.current_bot_id.as_str(), paused.turns.len()), (nilo.as_str(), 1));
+    assert!(paused.turns[0].content.contains("HALLAZGO_CIEGO_1"));
 
-    // Nilo (paso 2, original_only) recibió el encargo y el contexto del departamento, pero NUNCA vio HALLAZGO_CIEGO_1.
+    // Nilo («Sin sesgo») recibió el encargo, la instrucción y el contexto del departamento, pero NUNCA vio HALLAZGO_CIEGO_1.
     let recs_paused = records(&log);
     assert_eq!(recs_paused.len(), 2);
     let nilo_prompt = recs_paused[1]["text"].as_str().unwrap();
     assert!(nilo_prompt.contains("Evalúa migrar la caché"));
     assert!(nilo_prompt.contains("Objetivo departamento: decisiones técnicas trazables."));
-    assert!(!nilo_prompt.contains("HALLAZGO_CIEGO_1"), "paso ciego no debe leer al paso anterior");
+    assert!(nilo_prompt.contains("Evalúa la migración de caché con criterio propio."));
+    assert!(!nilo_prompt.contains("HALLAZGO_CIEGO_1"), "miembro Sin sesgo no debe leer opiniones previas");
 
-    // Responder en la sala reanuda el flujo desde el paso 2 sin perder el paso 1.
+    // Responder en la sala reanuda el encargo desde Nilo sin perder el turno 1.
     rooms::send_message(&sim.studio, &room.id, "Prioriza latencia", &[], None, None).unwrap();
-    let finished = sim.until("flujo completado", WAIT, |s| {
-        let wf = s.studio.db.latest_room_workflow_run(&room.id).unwrap()?;
-        (wf.state == "done").then_some(wf)
+    let finished = sim.until("encargo completado", WAIT, |s| {
+        let run = s.studio.db.latest_room_team_run(&room.id).unwrap()?;
+        (run.state == "done").then_some(run)
     }).await;
-    assert_eq!(finished.step_outputs.len(), 3);
+    assert_eq!(finished.turns.len(), 3);
 
-    // Uma (paso 3, all_so_far) vio tanto HALLAZGO_CIEGO_1 como HALLAZGO_CIEGO_2.
+    // Uma (normal) vio tanto HALLAZGO_CIEGO_1 como HALLAZGO_CIEGO_2.
     let recs_all = records(&log);
     assert_eq!(recs_all.len(), 4);
     let uma_prompt = recs_all[3]["text"].as_str().unwrap();
@@ -2022,11 +2022,9 @@ async fn contexto_y_carpetas_compartidas_de_sala_con_guarda_y_bloqueo_de_doble_p
         let bad_cfg = crate::db::bots::BotRoomConfigInput {
             name: "Dept".into(),
             member_ids: vec![lia.clone(), nilo.clone()],
-            support_ids: vec![],
             description: "Contexto".into(),
             folders: vec![BotFolder { path: bad.clone(), access: "read".into() }],
-            mode: "free".into(),
-            workflow: vec![],
+            ..Default::default()
         };
         assert!(rooms::validate_room_config(&sim.studio, bad_cfg, |_| true).is_err(), "debe rechazar: {bad}");
     }
@@ -2037,11 +2035,9 @@ async fn contexto_y_carpetas_compartidas_de_sala_con_guarda_y_bloqueo_de_doble_p
         crate::db::bots::BotRoomConfigInput {
             name: "Dept Producto".into(),
             member_ids: vec![lia.clone(), nilo.clone()],
-            support_ids: vec![],
             description: "Contexto compartido de producto.".into(),
             folders: vec![BotFolder { path: shared_str.clone(), access: "write".into() }],
-            mode: "free".into(),
-            workflow: vec![],
+            ..Default::default()
         },
         |_| true,
     ).unwrap();
@@ -2054,7 +2050,6 @@ async fn contexto_y_carpetas_compartidas_de_sala_con_guarda_y_bloqueo_de_doble_p
     assert_eq!(launched.permission_level, "workspace", "la sala nunca altera la política de permisos del bot");
     assert!(launched.write_dirs.contains(&valid_cfg.folders[0].path), "carpeta compartida inyectada en write_dirs");
     assert!(!launched.protected_paths.is_empty(), "la guarda mínima de rutas críticas sigue activa");
-    // La guarda sobre rutas con `..` sigue bloqueando escrituras fuera de la carpeta compartida.
     assert!(!policy::is_safe_workspace_claude_tool(
         "Edit",
         &json!({ "file_path": format!("{}/../fuera.txt", valid_cfg.folders[0].path) }),
@@ -2101,25 +2096,26 @@ async fn delegacion_profundidad_cuatro_por_defecto_y_bloqueo_de_ciclos() {
     assert_eq!(records(&log).len(), 5);
 }
 
-/// Sala en modo flujo con un paso por bot, todos a ciegas.
-fn workflow_room(sim: &Sim, bots: &[&str]) -> String {
+/// Sala en modo equipo cooperativo con el primer bot como entrada.
+fn team_room(sim: &Sim, bots: &[&str]) -> String {
     sim.studio.db.create_bot_room_with_config(&crate::db::bots::BotRoomConfigInput {
         name: "Investigación".into(),
         member_ids: bots.iter().map(|b| b.to_string()).collect(),
         support_ids: vec![],
+        blind_ids: vec![],
         description: String::new(),
         folders: vec![],
-        mode: "workflow".into(),
-        workflow: bots.iter().enumerate().map(|(i, b)| crate::db::bots::BotRoomWorkflowStep {
-            id: format!("s{}", i + 1), bot_id: b.to_string(), visibility: "original_only".into(), selected_step_ids: vec![], note: None,
-        }).collect(),
+        mode: "team".into(),
+        entry_bot_id: bots.first().map(|b| b.to_string()),
+        dynamics: "El primero prepara el trabajo y lo pasa al siguiente para revisar y cerrar.".into(),
+        max_handoffs: 10,
     }).unwrap().id
 }
 
-/// El flujo de la sala cuando ya no está en marcha.
-async fn ended_workflow(sim: &Sim, room: &str) -> crate::db::bots::BotRoomWorkflowRun {
-    sim.until("fin del flujo", WAIT, |s| {
-        s.studio.db.latest_room_workflow_run(room).unwrap().filter(|wf| wf.state != "running")
+/// El encargo cooperativo de la sala cuando ya no está en marcha.
+async fn ended_team_run(sim: &Sim, room: &str) -> crate::db::bots::BotRoomTeamRun {
+    sim.until("fin del encargo cooperativo", WAIT, |s| {
+        s.studio.db.latest_room_team_run(room).unwrap().filter(|run| run.state != "running")
     }).await
 }
 
@@ -2127,19 +2123,27 @@ fn named(sim: &Sim, name: &str) -> String {
     bot(sim, |i| { i.name = name.into(); i.models.truncate(1); })
 }
 
-const REMEMBERS: &str = "Tres opciones comparadas.\n```duovra-bot\n{\"status\":\"done\",\"summary\":\"comparativa\",\"remember\":[\"El usuario prefiere tablas cortas\",{\"category\":\"constraint\",\"content\":\"Citar siempre la fuente\"}],\"soul\":{\"role\":\"Comparador\",\"instructions\":\"Compara con criterios fijos.\"}}\n```";
+const REMEMBERS_HANDOFF: &str = r#"Tres opciones comparadas.
+```duovra-bot
+{"status":"done","summary":"comparativa","handoff":{"to_bot":"Nilo","instruction":"Revisa y cierra la comparativa"},"remember":["El usuario prefiere tablas cortas",{"category":"constraint","content":"Citar siempre la fuente"}],"soul":{"role":"Comparador","instructions":"Compara con criterios fijos."}}
+```"#;
+
+const HANDOFF_TO_NILO: &str = r#"Hecho.
+```duovra-bot
+{"status":"done","handoff":{"to_bot":"Nilo","instruction":"Revisa y entrega la versión final"}}
+```"#;
 
 #[tokio::test]
-async fn un_paso_de_flujo_que_recuerda_algo_avanza_al_siguiente_y_guarda_el_recuerdo() {
-    let sim = Sim::new("bot-wf-remember");
-    let log = claude(&sim, &format!("(turn) => turn === 1 ? {} : {}", json!(REMEMBERS), json!(format!("Revisado.{}", close("done")))));
+async fn un_turno_cooperativo_que_recuerda_algo_pasa_al_siguiente_y_guarda_el_recuerdo() {
+    let sim = Sim::new("bot-team-remember");
+    let log = claude(&sim, &format!("(turn) => turn === 1 ? {} : {}", json!(REMEMBERS_HANDOFF), json!(format!("Revisado.{}", close("done")))));
     let (lia, nilo) = (named(&sim, "Lía"), named(&sim, "Nilo"));
-    let room = workflow_room(&sim, &[&lia, &nilo]);
+    let room = team_room(&sim, &[&lia, &nilo]);
 
     rooms::send_message(&sim.studio, &room, "Compara tres opciones", &[], None, None).unwrap();
 
-    let wf = ended_workflow(&sim, &room).await;
-    assert_eq!((wf.state.as_str(), wf.step_outputs.len(), records(&log).len()), ("done", 2, 2));
+    let run = ended_team_run(&sim, &room).await;
+    assert_eq!((run.state.as_str(), run.turns.len(), records(&log).len()), ("done", 2, 2));
     let replies: Vec<String> = sim.studio.db.list_bot_room_messages(&room, 10).unwrap().into_iter()
         .filter(|m| m.sender_kind == "bot").map(|m| m.content).collect();
     assert_eq!(replies, ["Tres opciones comparadas.", "Revisado."]);
@@ -2152,75 +2156,75 @@ async fn un_paso_de_flujo_que_recuerda_algo_avanza_al_siguiente_y_guarda_el_recu
 }
 
 #[tokio::test]
-async fn si_no_se_puede_guardar_lo_aprendido_el_paso_se_cierra_y_el_flujo_sigue() {
-    let sim = Sim::new("bot-wf-learn-fails");
-    claude(&sim, &format!("(turn) => turn === 1 ? {} : {}", json!(REMEMBERS), json!(format!("Revisado.{}", close("done")))));
+async fn si_no_se_puede_guardar_lo_aprendido_el_turno_se_cierra_y_el_equipo_sigue() {
+    let sim = Sim::new("bot-team-learn-fails");
+    claude(&sim, &format!("(turn) => turn === 1 ? {} : {}", json!(REMEMBERS_HANDOFF), json!(format!("Revisado.{}", close("done")))));
     let (lia, nilo) = (named(&sim, "Lía"), named(&sim, "Nilo"));
-    let room = workflow_room(&sim, &[&lia, &nilo]);
+    let room = team_room(&sim, &[&lia, &nilo]);
     sim.studio.db.exec_for_tests("CREATE TEMP TRIGGER sin_memoria BEFORE INSERT ON memories BEGIN SELECT RAISE(ABORT, 'disco lleno'); END;").unwrap();
 
     rooms::send_message(&sim.studio, &room, "Compara tres opciones", &[], None, None).unwrap();
 
-    let wf = ended_workflow(&sim, &room).await;
-    assert_eq!((wf.state.as_str(), wf.step_outputs.len()), ("done", 2));
+    let run = ended_team_run(&sim, &room).await;
+    assert_eq!((run.state.as_str(), run.turns.len()), ("done", 2));
     // Cada cosa aprendida va por su cuenta: fallar en la memoria no pierde el cambio de especialidad.
     assert_eq!(sim.studio.db.get_bot(&lia).unwrap().role, "Comparador");
 }
 
 #[tokio::test]
-async fn si_un_paso_no_se_puede_cerrar_el_flujo_falla_con_su_error_y_el_bot_queda_en_revision() {
-    let sim = Sim::new("bot-wf-settle-fails");
-    claude(&sim, &always(&format!("Hecho.{}", close("done"))));
+async fn si_un_turno_no_se_puede_cerrar_el_encargo_falla_con_su_error_y_el_bot_queda_en_revision() {
+    let sim = Sim::new("bot-team-settle-fails");
+    claude(&sim, &always(HANDOFF_TO_NILO));
     let (lia, nilo) = (named(&sim, "Lía"), named(&sim, "Nilo"));
-    let room = workflow_room(&sim, &[&lia, &nilo]);
+    let room = team_room(&sim, &[&lia, &nilo]);
     sim.studio.db.exec_for_tests("CREATE TEMP TRIGGER sin_cierre BEFORE UPDATE OF state ON bot_tasks WHEN NEW.state='done' BEGIN SELECT RAISE(ABORT, 'disco lleno'); END;").unwrap();
 
     rooms::send_message(&sim.studio, &room, "Compara tres opciones", &[], None, None).unwrap();
 
-    let wf = ended_workflow(&sim, &room).await;
-    assert_eq!((wf.state.as_str(), wf.pause_reason.as_deref()), ("failed", Some("error")));
-    assert!(wf.error.as_deref().is_some_and(|e| e.contains("disco lleno")), "{:?}", wf.error);
+    let run = ended_team_run(&sim, &room).await;
+    assert_eq!((run.state.as_str(), run.pause_reason.as_deref()), ("failed", Some("error")));
+    assert!(run.error.as_deref().is_some_and(|e| e.contains("disco lleno")), "{:?}", run.error);
     let task = settled(&sim, &lia, "review").await;
     assert!(task.error.is_some_and(|e| e.contains("disco lleno")));
-    assert!(sim.studio.db.list_bot_tasks(&nilo, 5).unwrap().is_empty(), "el paso 2 no empieza");
+    assert!(sim.studio.db.list_bot_tasks(&nilo, 5).unwrap().is_empty(), "el relevo a Nilo no empieza");
 }
 
 #[tokio::test]
-async fn si_no_se_puede_pasar_al_siguiente_paso_el_flujo_falla_en_vez_de_quedarse_en_marcha() {
-    let sim = Sim::new("bot-wf-advance-fails");
-    claude(&sim, &always(&format!("Hecho.{}", close("done"))));
+async fn si_no_se_puede_pasar_al_siguiente_turno_el_encargo_falla_en_vez_de_quedarse_en_marcha() {
+    let sim = Sim::new("bot-team-advance-fails");
+    claude(&sim, &always(HANDOFF_TO_NILO));
     let (lia, nilo) = (named(&sim, "Lía"), named(&sim, "Nilo"));
-    let room = workflow_room(&sim, &[&lia, &nilo]);
-    sim.studio.db.exec_for_tests("CREATE TEMP TRIGGER sin_paso BEFORE INSERT ON bot_tasks WHEN NEW.source LIKE '%:step:1' BEGIN SELECT RAISE(ABORT, 'disco lleno'); END;").unwrap();
+    let room = team_room(&sim, &[&lia, &nilo]);
+    sim.studio.db.exec_for_tests("CREATE TEMP TRIGGER sin_turno BEFORE INSERT ON bot_tasks WHEN NEW.source LIKE '%:turn:1' BEGIN SELECT RAISE(ABORT, 'disco lleno'); END;").unwrap();
 
     rooms::send_message(&sim.studio, &room, "Compara tres opciones", &[], None, None).unwrap();
 
-    let wf = ended_workflow(&sim, &room).await;
-    assert_eq!((wf.state.as_str(), wf.step_outputs.len(), wf.current_step_index), ("failed", 1, 1), "conserva lo ya hecho");
-    assert!(wf.error.is_some_and(|e| e.contains("disco lleno")));
+    let run = ended_team_run(&sim, &room).await;
+    assert_eq!((run.state.as_str(), run.turns.len(), run.handoff_count), ("failed", 1, 1), "conserva lo ya hecho");
+    assert!(run.error.as_deref().is_some_and(|e| e.contains("disco lleno")));
 }
 
 #[tokio::test]
-async fn si_el_bot_del_siguiente_paso_no_puede_arrancar_el_flujo_falla_con_el_motivo() {
-    let sim = Sim::new("bot-wf-start-fails");
-    claude(&sim, &always(&format!("Hecho.{}", close("done"))));
+async fn si_el_bot_del_relevo_no_puede_arrancar_el_encargo_falla_con_el_motivo() {
+    let sim = Sim::new("bot-team-start-fails");
+    claude(&sim, &format!("(turn) => turn === 1 ? {} : {}", json!(HANDOFF_TO_NILO), json!(format!("Hecho.{}", close("done")))));
     let (lia, nilo) = (named(&sim, "Lía"), named(&sim, "Nilo"));
-    let room = workflow_room(&sim, &[&lia, &nilo]);
+    let room = team_room(&sim, &[&lia, &nilo]);
     let work = sim.studio.db.get_project(&sim.studio.db.get_bot(&nilo).unwrap().project_id).unwrap().path;
     std::fs::remove_dir_all(&work).unwrap();
 
     rooms::send_message(&sim.studio, &room, "Compara tres opciones", &[], None, None).unwrap();
 
-    let wf = ended_workflow(&sim, &room).await;
-    assert_eq!((wf.state.as_str(), wf.current_step_index), ("failed", 1));
-    assert!(wf.error.is_some_and(|e| e.contains("no existe")));
+    let run = ended_team_run(&sim, &room).await;
+    assert_eq!((run.state.as_str(), run.handoff_count), ("failed", 1));
+    assert!(run.error.as_deref().is_some_and(|e| e.contains("no existe")));
     settled(&sim, &nilo, "review").await;
 
-    // Reintentar ese paso retoma el flujo donde estaba, sin repetir lo ya hecho.
+    // Reintentar ese turno retoma el encargo donde estaba, sin repetir lo ya hecho.
     std::fs::create_dir_all(&work).unwrap();
     supervisor::proceed(&sim.studio, &nilo).unwrap();
-    let wf = ended_workflow(&sim, &room).await;
-    assert_eq!((wf.state.as_str(), wf.step_outputs.len(), wf.error), ("done", 2, None));
+    let run = ended_team_run(&sim, &room).await;
+    assert_eq!((run.state.as_str(), run.turns.len(), run.error), ("done", 2, None));
     assert_eq!(sim.studio.db.list_bot_tasks(&lia, 5).unwrap().len(), 1);
 }
 

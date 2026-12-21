@@ -1,5 +1,5 @@
 import { rememberedEffort } from '../../lib/habitualPreferences';
-import { Check, ChevronLeft, ChevronRight, RefreshCw, Search, TriangleAlert } from 'lucide-react';
+import { Check, ChevronLeft, RefreshCw, Search, TriangleAlert } from 'lucide-react';
 import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { catalogModels, useStore } from '../../state/store';
 import type { Conversation, ModelInfo } from '../../lib/types';
@@ -190,7 +190,6 @@ export function ModelPicker({ conv, onDone }: { conv: Conversation; onDone: () =
               <button className="mp-more" onClick={() => showMore(true)}>
                 <span>{tr('Más modelos')}</span>
                 <span className="mp-count">{groups.more.length}</span>
-                <ChevronRight size={14} aria-hidden />
               </button>
             )}
             <div className="mp-source" data-stale={catalog.stale || undefined}>

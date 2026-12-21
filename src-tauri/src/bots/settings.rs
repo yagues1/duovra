@@ -227,11 +227,11 @@ pub fn notification_allowed(db: &Db, kind: &str) -> bool {
         return false;
     }
     match kind {
-        "finished" | "scheduled_finished" | "delegation_finished" | "room_reply" | "workflow_finished" => {
+        "finished" | "scheduled_finished" | "delegation_finished" | "room_reply" | "team_run_finished" | "workflow_finished" => {
             read_bool(db, NOTIFY_COMPLETED_KEY, true)
         }
         "permission" | "question" | "delegation_confirm" => read_bool(db, NOTIFY_PENDING_KEY, true),
-        "attention" | "workflow_failed" => read_bool(db, NOTIFY_ERRORS_KEY, true),
+        "attention" | "team_run_failed" | "workflow_failed" => read_bool(db, NOTIFY_ERRORS_KEY, true),
         _ => true,
     }
 }

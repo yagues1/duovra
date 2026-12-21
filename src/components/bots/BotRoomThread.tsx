@@ -1,13 +1,14 @@
-import { ArrowDown, ArrowUp, ArrowUpRight, ChevronDown, ChevronLeft, FileCode2, FileSpreadsheet, FileText, Paperclip, Play, Square, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronDown, ChevronLeft, FileCode2, FileSpreadsheet, FileText, Paperclip, Square, X } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { botsApi, type Bot, type BotDelegation, type BotLive, type BotRoom, type BotRoomMessage, type BotRoomThread as RoomThreadData, type BotRoomWorkflowRun } from '../../lib/bots/api';
+import { botsApi, type Bot, type BotDelegation, type BotLive, type BotRoom, type BotRoomMessage, type BotRoomTeamRun, type BotRoomThread as RoomThreadData } from '../../lib/bots/api';
 import { BUDDY_COLORS } from '../../lib/bots/buddy';
-import { canContinue, extractMentionedBots, findMentionQuery, isPreviewableArtifact, isRoomTask, liveLine, roomNeeds, roomWork, taskLine, withoutReply, workflowBar, type WorkflowBar } from '../../lib/bots/present';
+import { canContinue, extractMentionedBots, findMentionQuery, isPreviewableArtifact, isRoomTask, liveLine, roomNeeds, roomWork, taskLine, teamRunBar, withoutReply, type TeamRunBar } from '../../lib/bots/present';
 import { layoutTurn } from '../../lib/turnActivity';
 import { basename, fmtTime } from '../../lib/format';
 import { api } from '../../lib/ipc';
 import { roomDraftOf, useBots } from '../../state/bots';
 import { tr, useTr } from '../../i18n';
+import { trBackend } from '../../i18n/backend';
 import { Markdown } from '../chat/Markdown';
 import { MenuItem, Popover } from '../ui/Popover';
 import { shouldShowJumpBottom } from './BotThread';
@@ -96,9 +97,9 @@ export function BotRoomThread({
   }, [members, room.supportIds]);
   const messages = roomThread?.messages ?? [];
   const delegations = roomThread?.delegations ?? [];
-  const workflowRun = roomThread?.workflowRun ?? null;
-  const activeWorkflow = workflowRun && (workflowRun.state === 'running' || workflowRun.state === 'paused') ? workflowRun : null;
-  const [stoppingWf, setStoppingWf] = useState(false);
+  const teamRun = roomThread?.teamRun ?? null;
+  const activeRun = teamRun && (teamRun.state === 'running' || teamRun.state === 'paused') ? teamRun : null;
+  const [stoppingRun, setStoppingRun] = useState(false);
 
   // Encargos de la sala que se pararon y esperan una decisión: se resuelven aquí mismo.
   const halted = summaries.filter(({ bot, task }) => task && room.memberIds.includes(bot.id) && isRoomTask(task, room.id) && canContinue(task, liveMap[bot.id]));
@@ -109,13 +110,14 @@ export function BotRoomThread({
   );
   const nameOf = (botId: string | null | undefined) => (botId && botById.get(botId)?.name) || tr('Bot');
 
-  const stepBotId = workflowRun?.steps[Math.min(workflowRun.currentStepIndex, workflowRun.steps.length - 1)]?.botId ?? '';
-  const stepAsks = flow.waitingFor(flow.turns.find((turn) => turn.bot === stepBotId)?.taskId);
-  const bar = workflowBar(workflowRun, {
+  const activeBotId = teamRun?.currentBotId ?? '';
+  const activeAsks = flow.waitingFor(flow.turns.find((turn) => turn.bot === activeBotId)?.taskId);
+  const bar = teamRunBar(teamRun, {
     messages,
-    live: liveMap[stepBotId],
-    summary: summaries.find((b) => b.bot.id === stepBotId),
-    asks: stepAsks && { name: nameOf(stepAsks.toBotId), live: flow.liveOf(stepAsks.childTaskId) },
+    live: liveMap[activeBotId],
+    summary: summaries.find((b) => b.bot.id === activeBotId),
+    asks: activeAsks && { name: nameOf(activeAsks.toBotId), live: flow.liveOf(activeAsks.childTaskId) },
+    nameOf,
   });
 
   const workOf = (taskId: string | null | undefined, live?: BotLive) => [
@@ -192,7 +194,7 @@ export function BotRoomThread({
       const next = shouldShowJumpBottom(el);
       setShowJump((prev) => (prev === next ? prev : next));
     }
-  }, [messages.length, delegations.length, flow, sending, workflowRun?.state, workflowRun?.currentStepIndex]);
+  }, [messages.length, delegations.length, flow, sending, teamRun?.state, teamRun?.handoffCount]);
 
   const scrollToBottom = () => {
     const el = scroller.current;
@@ -203,32 +205,32 @@ export function BotRoomThread({
     el.scrollTo({ top: el.scrollHeight, behavior: reduced ? 'auto' : 'smooth' });
   };
 
-  const stopWorkflow = async () => {
-    if (stoppingWf) return;
-    setStoppingWf(true);
+  const stopTeamRun = async () => {
+    if (stoppingRun) return;
+    setStoppingRun(true);
     await act(async () => {
-      await botsApi.stopRoomWorkflow(room.id);
+      await botsApi.stopRoomTeamRun(room.id);
       await useBots.getState().loadRoomThread();
       await useBots.getState().load();
     });
-    setStoppingWf(false);
+    setStoppingRun(false);
   };
 
   const statusLine = globalPaused
     ? tr('Autonomía en pausa')
     : needs
       ? tr('{name} pide permiso', { name: botById.get(needs)?.name ?? tr('Bot') })
-      : activeWorkflow
-        ? activeWorkflow.state === 'paused' ? tr('Flujo en pausa') : tr('Flujo en marcha')
+      : activeRun
+        ? activeRun.state === 'paused' ? tr('Equipo en pausa') : tr('Equipo trabajando')
         : flow.turns.length > 0
           ? tr('{name} trabajando…', { name: nameOf(flow.turns[0].bot) })
-          : room.mode === 'workflow' && (room.workflow?.length ?? 0) > 0
-            ? tr('Flujo de {n} pasos', { n: room.workflow!.length })
+          : room.mode === 'team'
+            ? tr('Modo equipo · {n} bots', { n: members.length })
             : tr('{n} bots', { n: members.length });
 
   return (
     <section className="bt bt-room surface-panel" aria-label={tr('Sala {name}', { name: room.name })}>
-      <header className="bt-head" data-moment={needs ? 'needs' : flow.turns.length ? 'working' : 'free'}>
+      <header className="bt-head" data-moment={needs ? 'needs' : flow.turns.length || activeRun ? 'working' : 'free'}>
         <div className="bt-head-left">
           <button type="button" className="btn-icon bt-back" aria-label={tr('Volver a bots')} onClick={onBack}>
             <ChevronLeft size={17} aria-hidden />
@@ -273,15 +275,18 @@ export function BotRoomThread({
           {!messages.length && !sending && (
             <article className="bt-msg bt-welcome selectable" data-role="bot">
               <p>
-                {tr('Sala lista con {names}. Menciona @NombreBot o @todos, o elige quién responde abajo.', {
-                  names: members.map((m) => m.name).join(', '),
-                })}
+                {room.mode === 'team'
+                  ? tr('Equipo listo con {names}. Lanza un encargo y cooperarán entre sí hasta resolverlo.', {
+                      names: members.map((m) => m.name).join(', '),
+                    })
+                  : tr('Sala lista con {names}. Menciona @NombreBot o @todos, o elige quién responde abajo.', {
+                      names: members.map((m) => m.name).join(', '),
+                    })}
               </p>
             </article>
           )}
 
           {messages.map((msg, idx) => {
-            // Lo que hizo va con su último mensaje: un encargo publica una respuesta.
             const author = msg.botId ? botById.get(msg.botId) : undefined;
             const closes = !!msg.taskId && messages.findLastIndex((m) => m.taskId === msg.taskId) === idx;
             return (
@@ -380,9 +385,9 @@ export function BotRoomThread({
         members={members}
         principals={principals}
         defaultBotId={lastSpeakerId}
-        activeWorkflow={activeWorkflow}
+        activeRun={activeRun}
         globalPaused={globalPaused}
-        bar={bar && <WorkflowLine bar={bar} name={botById.get(bar.botId)?.name ?? tr('Bot')} stopping={stoppingWf} onStop={() => void stopWorkflow()} />}
+        bar={bar && <TeamLine bar={bar} stopping={stoppingRun} onStop={() => void stopTeamRun()} />}
         showJumpBottom={showJump}
         onJumpBottom={scrollToBottom}
         onSent={() => {
@@ -398,20 +403,16 @@ export function BotRoomThread({
   );
 }
 
-/** Progreso del flujo en una línea: en qué paso va, quién lo hace, qué está pasando y cómo detenerlo. */
-function WorkflowLine({ bar, name, stopping, onStop }: { bar: WorkflowBar; name: string; stopping: boolean; onStop: () => void }) {
+/** Barra de estado activa en una sola línea discreta: bot activo (y motivo si viene de relevo) + botón Detener. */
+function TeamLine({ bar, stopping, onStop }: { bar: TeamRunBar; stopping: boolean; onStop: () => void }) {
   return (
-    <section className="wf-line" data-tone={bar.tone} aria-label={tr('Progreso del flujo')}>
-      <span className="wf-track" aria-hidden>
-        {Array.from({ length: bar.total }, (_, i) => (
-          <i key={i} data-state={i < bar.done ? 'done' : i === bar.step - 1 ? 'current' : undefined} />
-        ))}
-      </span>
-      <strong>{tr('Paso {step}/{total} · {name}', { step: bar.step, total: bar.total, name })}</strong>
+    <section className="wf-line" data-tone={bar.tone} aria-label={tr('Estado del equipo')}>
+      <span className="wf-dot" aria-hidden />
+      <strong>{bar.actor}</strong>
       <span className="wf-status" role="status">{bar.status}</span>
       {bar.stoppable && (
         <button type="button" className="btn-link wf-stop" disabled={stopping} onClick={onStop}>
-          <Square size={10} aria-hidden /> {tr('Detener flujo')}
+          <Square size={10} aria-hidden /> {tr('Detener')}
         </button>
       )}
     </section>
@@ -432,7 +433,6 @@ function RoomSender({ bot, at, mood = 'idle', onJumpToBot }: { bot: Bot; at?: nu
           <Buddy avatar={bot.avatar} variant="avatar" size={20} mood={mood} still />
         </span>
         <span className="room-sender-name">{bot.name}</span>
-        <ArrowUpRight size={11} className="room-sender-open" aria-hidden />
       </button>
       {at !== undefined && <time className="room-sender-time">{fmtTime(at)}</time>}
     </div>
@@ -465,7 +465,7 @@ function RoomBubble({
   if (message.senderKind === 'system') {
     return (
       <p className="room-system-note" role="status">
-        {message.content}
+        {trBackend(message.content)}
       </p>
     );
   }
@@ -506,7 +506,7 @@ function RoomComposer({
   members,
   principals,
   defaultBotId,
-  activeWorkflow,
+  activeRun,
   globalPaused,
   bar,
   showJumpBottom,
@@ -517,7 +517,7 @@ function RoomComposer({
   members: readonly Bot[];
   principals: readonly Bot[];
   defaultBotId: string | null;
-  activeWorkflow: BotRoomWorkflowRun | null;
+  activeRun: BotRoomTeamRun | null;
   globalPaused: boolean;
   bar: ReactNode;
   showJumpBottom: boolean;
@@ -535,15 +535,15 @@ function RoomComposer({
   const [cursor, setCursor] = useState(0);
   const [mentionIdx, setMentionIdx] = useState(0);
   const [busy, setBusy] = useState(false);
-  const hasWorkflowSteps = (room.workflow?.length ?? 0) > 0;
-  const [workflowToggle, setWorkflowToggle] = useState<boolean>(room.mode === 'workflow' && hasWorkflowSteps);
-  useEffect(() => {
-    setWorkflowToggle(room.mode === 'workflow' && hasWorkflowSteps);
-  }, [room.id, room.mode, hasWorkflowSteps]);
 
-  const pausedForQuestion = activeWorkflow?.state === 'paused' && activeWorkflow.pauseReason === 'question';
-  const workflowRunning = !!activeWorkflow && !pausedForQuestion;
-  const useWorkflow = hasWorkflowSteps && workflowToggle && !pausedForQuestion;
+  const isTeamRoom = room.mode === 'team';
+  const pausedForUser = activeRun?.state === 'paused'
+    && (activeRun.pauseReason === 'question'
+      || activeRun.pauseReason === 'pair_loop'
+      || activeRun.pauseReason === 'handoff_limit'
+      || activeRun.pauseReason === 'self_handoff'
+      || activeRun.pauseReason === 'invalid_target');
+  const teamRunning = !!activeRun && !pausedForUser;
 
   const mentionMatch = useMemo(() => findMentionQuery(text, cursor), [text, cursor]);
   const mentionOptions = useMemo(
@@ -574,7 +574,7 @@ function RoomComposer({
     });
   };
 
-  const ready = !busy && !workflowRunning && (!!text.trim() || files.length > 0) && members.length > 0;
+  const ready = !busy && !teamRunning && (!!text.trim() || files.length > 0) && members.length > 0;
 
   const send = async () => {
     if (!ready) return;
@@ -591,7 +591,7 @@ function RoomComposer({
         trimmed,
         attached,
         effectiveRecipientId,
-        pausedForQuestion ? null : useWorkflow,
+        pausedForUser ? null : isTeamRoom,
       );
       await useBots.getState().loadRoomThread();
       await useBots.getState().load();
@@ -669,10 +669,10 @@ function RoomComposer({
               value={text}
               aria-label={tr('Mensaje para la sala {name}', { name: room.name })}
               placeholder={
-                pausedForQuestion
-                  ? tr('Responde para continuar el flujo…')
-                  : useWorkflow
-                    ? tr('Escribe el encargo para ejecutar el flujo de {n} pasos…', { n: room.workflow?.length ?? 0 })
+                pausedForUser
+                  ? tr('Responde para continuar el encargo…')
+                  : isTeamRoom
+                    ? tr('Escribe el encargo para el equipo…')
                     : tr('Escribe en {room} o menciona @bot / @todos…', { room: room.name })
               }
               onChange={(event) => {
@@ -714,19 +714,7 @@ function RoomComposer({
                 <button type="button" className="btn-icon composer-attach" aria-label={tr('Adjuntar archivos')} onClick={attach}>
                   <Paperclip size={16} aria-hidden />
                 </button>
-                {hasWorkflowSteps && !pausedForQuestion && (
-                  <button
-                    type="button"
-                    className="room-target-pill"
-                    data-explicit={useWorkflow ? 'true' : undefined}
-                    aria-pressed={useWorkflow}
-                    onClick={() => setWorkflowToggle((v) => !v)}
-                  >
-                    <Play size={11} aria-hidden />
-                    <span>{useWorkflow ? tr('Ejecutar flujo ({n})', { n: room.workflow!.length }) : tr('Ejecutar flujo')}</span>
-                  </button>
-                )}
-                {!useWorkflow && !pausedForQuestion && (hasExplicitMention ? (
+                {!isTeamRoom && !pausedForUser && (hasExplicitMention ? (
                   <span className="room-target-pill" data-explicit="true">{targetSummary}</span>
                 ) : effectiveRecipient && (
                   <>

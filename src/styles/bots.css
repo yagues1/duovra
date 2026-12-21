@@ -2446,57 +2446,41 @@ button.work-file-chip:hover { border-color: var(--border-strong); background: va
 .bi-del-mode-btns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
 .bi-del-mode-btns .btn { justify-content: center; padding-inline: 8px; font-size: 11.5px; }
 
-/* ---------- Flujos de Sala, contexto y carpetas compartidas (1.0.35) ---------- */
+/* ---------- Salas cooperativas, contexto y carpetas compartidas (1.0.36) ---------- */
 .room-desc-input { min-height: 70px; font-size: var(--fs-xs); }
 .room-card-actions { display: flex; justify-content: flex-end; margin-top: 6px; }
 .room-folder-list { display: grid; gap: 6px; }
 .room-folder-row { padding: 4px 6px; border: 1px solid var(--hairline); border-radius: 9px; background: color-mix(in srgb, var(--surface-sunken) 52%, transparent); }
 
-.room-wf-editor-list {
-  display: grid;
-  gap: 8px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.room-wf-editor-step {
-  display: grid;
-  gap: 6px;
-  padding: 9px 10px;
-  border: 1px solid var(--hairline);
-  border-radius: 11px;
-  background: color-mix(in srgb, var(--surface-sunken) 58%, transparent);
-}
-.room-wf-editor-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-}
-.room-wf-badge {
-  color: var(--text-strong);
-  font-size: 11.5px;
-  font-weight: 600;
-}
-.room-wf-editor-ctrls {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-}
-.room-wf-pick-steps {
-  display: grid;
-  gap: 4px;
-  padding: 6px 8px;
-  border: 1px solid var(--hairline);
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--surface-panel) 60%, transparent);
-}
-.room-wf-check {
-  font-size: 11.5px;
-  color: var(--text-secondary);
-}
+.room-team-fields { display: grid; gap: 10px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--hairline); }
+.room-field-block { display: grid; gap: 5px; }
+.room-field-label { color: var(--text-tertiary); font-size: 11px; font-weight: 580; }
+.room-handoff-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.room-handoff-input { width: 72px; text-align: center; font-variant-numeric: tabular-nums; }
 
-/* Progreso del flujo: una línea sobre el compositor, del mismo material */
+.room-member-card { flex-direction: column; align-items: stretch; gap: 6px; padding: 6px; border: 1px solid var(--hairline); border-radius: 10px; background: color-mix(in srgb, var(--surface-sunken) 48%, transparent); }
+.room-member-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.room-member-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding-left: 34px; }
+.room-blind-btn {
+  flex: none;
+  padding: 2px 8px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--p-radius-pill);
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: 11px;
+  font-weight: 540;
+  transition: background var(--motion-quick) var(--motion-ease), border-color var(--motion-quick) var(--motion-ease), color var(--motion-quick) var(--motion-ease);
+}
+.room-blind-btn:hover:not(:disabled) { border-color: var(--border-strong); color: var(--text-primary); }
+.room-blind-btn[data-active] {
+  border-color: color-mix(in srgb, var(--warning) 42%, var(--hairline));
+  background: color-mix(in srgb, var(--warning) 14%, transparent);
+  color: var(--warning);
+}
+.room-blind-btn:disabled { opacity: .55; cursor: default; }
+
+/* Estado activo de la sala cooperativa: una línea discreta sobre el compositor */
 .wf-line {
   display: flex;
   align-items: center;
@@ -2511,19 +2495,16 @@ button.work-file-chip:hover { border-color: var(--border-strong); background: va
   color: var(--text-secondary);
   font-size: var(--fs-xs);
 }
-.wf-track { display: inline-flex; flex: none; gap: 3px; }
-.wf-track i {
-  width: 12px;
-  height: 3px;
-  border-radius: 2px;
-  background: color-mix(in srgb, var(--text-tertiary) 34%, transparent);
-  transition: background var(--motion-quick) var(--motion-ease);
+.wf-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
 }
-.wf-track i[data-state='done'] { background: var(--text-secondary); }
-.wf-track i[data-state='current'] { background: var(--accent); }
-.wf-line[data-tone='waiting'] .wf-track i[data-state='current'] { background: var(--warning); }
-.wf-line[data-tone='error'] .wf-track i[data-state='current'] { background: var(--danger); }
-.wf-line strong { flex: none; max-width: 45%; overflow: hidden; color: var(--text-primary); font-weight: 560; text-overflow: ellipsis; white-space: nowrap; }
+.wf-line[data-tone='waiting'] .wf-dot { background: var(--warning); }
+.wf-line[data-tone='error'] .wf-dot { background: var(--danger); }
+.wf-line strong { flex: none; max-width: 56%; overflow: hidden; color: var(--text-primary); font-weight: 560; text-overflow: ellipsis; white-space: nowrap; }
 .wf-status { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wf-line[data-tone='waiting'] .wf-status { color: var(--warning); }
 .wf-line[data-tone='error'] .wf-status { color: var(--danger); white-space: normal; overflow-wrap: anywhere; }
@@ -2678,6 +2659,7 @@ button.work-file-chip:hover { border-color: var(--border-strong); background: va
   box-shadow: inset 0 1px 0 rgb(255 255 255 / .04);
 }
 .ba-plan-head { display: grid; gap: 4px; }
+.ba-plan-head-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .ba-plan-head h3 { color: var(--text-strong); font: 600 15px/1.25 var(--font-display); }
 .ba-plan-head p { color: var(--text-secondary); font-size: var(--fs-xs); line-height: 1.45; }
 
@@ -2706,6 +2688,10 @@ button.work-file-chip:hover { border-color: var(--border-strong); background: va
 .ba-tag[data-tone='new'] { background: color-mix(in srgb, var(--success) 15%, transparent); color: var(--success); }
 .ba-tag[data-tone='edit'] { background: color-mix(in srgb, var(--warning) 16%, transparent); color: var(--warning); }
 .ba-tag[data-tone='support'] { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent-strong); }
+.ba-tag[data-tone='entry'] { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent-strong); }
+.ba-tag[data-tone='blind'] { background: color-mix(in srgb, var(--warning) 16%, transparent); color: var(--warning); }
+.ba-plan-dynamics { margin: 0; color: var(--text-secondary); font-size: var(--fs-xs); line-height: 1.45; white-space: pre-wrap; }
+.ba-plan-meta { margin: 0; color: var(--text-tertiary); font-size: 11.5px; }
 
 .ba-plan-soul { font-size: var(--fs-xs); color: var(--text-secondary); }
 .ba-plan-soul > summary { cursor: pointer; color: var(--text-tertiary); font-size: 11px; }

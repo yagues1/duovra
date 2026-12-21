@@ -154,8 +154,8 @@ pub fn compose_bot_in(kind: &str, label_raw: &str, english: bool) -> Option<(Str
             "delegation_confirm" => (format!("{label} wants to delegate a task"), "Open Duovra to confirm or cancel.".to_string()),
             "delegation_finished" => (format!("{label} completed a handoff"), "Open Duovra to review the result.".to_string()),
             "room_reply" => (format!("New reply in {label}"), "Open Duovra to continue the conversation.".to_string()),
-            "workflow_finished" => (format!("Workflow finished in {label}"), "Open Duovra to review the room results.".to_string()),
-            "workflow_failed" => (format!("Workflow stopped in {label}"), "Open Duovra to review the error.".to_string()),
+            "team_run_finished" | "workflow_finished" => (format!("Team finished in {label}"), "Open Duovra to review the room results.".to_string()),
+            "team_run_failed" | "workflow_failed" => (format!("Team paused in {label}"), "Open Duovra to review the error.".to_string()),
             _ => return None,
         };
         return Some((head, body));
@@ -169,8 +169,8 @@ pub fn compose_bot_in(kind: &str, label_raw: &str, english: bool) -> Option<(Str
         "delegation_confirm" => (format!("{label} propone delegar una tarea"), "Abre Duovra para confirmar o cancelar.".to_string()),
         "delegation_finished" => (format!("{label} completó un relevo"), "Abre Duovra para revisar el resultado.".to_string()),
         "room_reply" => (format!("Nueva respuesta en {label}"), "Abre Duovra para ver la sala.".to_string()),
-        "workflow_finished" => (format!("Flujo completado en {label}"), "Abre Duovra para revisar el resultado de la sala.".to_string()),
-        "workflow_failed" => (format!("El flujo de {label} se detuvo"), "Abre Duovra para revisar el error.".to_string()),
+        "team_run_finished" | "workflow_finished" => (format!("Encargo completado en {label}"), "Abre Duovra para revisar el resultado de la sala.".to_string()),
+        "team_run_failed" | "workflow_failed" => (format!("El equipo de {label} se detuvo"), "Abre Duovra para revisar el error.".to_string()),
         _ => return None,
     };
     Some((head, body))
@@ -183,7 +183,7 @@ pub fn notify_bot_native(app: AppHandle, studio: State<'_, Arc<Studio>>, deliver
         return Ok(false);
     }
     let english = notice.locale.as_deref() == Some("en");
-    let label = if matches!(notice.kind.as_str(), "room_reply" | "workflow_finished" | "workflow_failed") {
+    let label = if matches!(notice.kind.as_str(), "room_reply" | "team_run_finished" | "team_run_failed" | "workflow_finished" | "workflow_failed") {
         notice.room_name.as_deref().unwrap_or(&notice.bot_name)
     } else {
         &notice.bot_name

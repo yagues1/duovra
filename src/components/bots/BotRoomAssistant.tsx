@@ -2,7 +2,7 @@ import { ArrowUp, Check, ChevronLeft, RotateCcw, Sparkles, Square, X } from 'luc
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { botsApi, type Bot, type BotRoom, type TeamMessage, type TeamPlan } from '../../lib/bots/api';
 import { BUDDY_COLORS } from '../../lib/bots/buddy';
-import { assistantDraft, humanReason, levelName, planSees } from '../../lib/bots/present';
+import { assistantDraft, humanReason, levelName } from '../../lib/bots/present';
 import { useBots } from '../../state/bots';
 import { tr, useTr } from '../../i18n';
 import { trBackend } from '../../i18n/backend';
@@ -11,8 +11,9 @@ import { Buddy } from './Buddy';
 import { defaultModelFromSettings, modelLabel, useBotModels } from './fields';
 
 /**
- * Asistente conversacional para diseñar o ajustar una sala de bots: charla en pocas rondas,
- * enseña una tarjeta resumen con los bots, roles, instrucciones y pasos, y lo aplica en un clic.
+ * Asistente conversacional para diseñar o ajustar un equipo cooperativo de bots: charla en pocas
+ * rondas, enseña una tarjeta resumen con bots, roles, aislamiento «Sin sesgo», bot de entrada y
+ * dinámica de colaboración, y lo aplica en un clic.
  */
 export function BotRoomAssistant({
   room,
@@ -91,12 +92,12 @@ export function BotRoomAssistant({
   const ideas = room
     ? [
         tr('Añade un bot de apoyo técnico para consultas difíciles'),
-        tr('Haz que el segundo paso trabaje a ciegas para evitar sesgos'),
-        tr('Reorganiza los pasos y ajusta las instrucciones del equipo'),
+        tr('Haz que el revisor trabaje sin sesgo y devuelva el trabajo si faltan pruebas'),
+        tr('Ajusta la dinámica de colaboración y las instrucciones del equipo'),
       ]
     : [
-        tr('Un equipo de investigación con redactor, verificador a ciegas y apoyo técnico'),
-        tr('Un equipo de producto que analice ideas, revise riesgos y cierre el plan'),
+        tr('Un equipo de investigación con redactor, juez sin sesgo que devuelva fallos y apoyo técnico'),
+        tr('Un equipo de producto que analice ideas, revise riesgos entre sí y cierre el plan'),
         tr('Una sala libre con dos especialistas para contrastar enfoques'),
       ];
 
@@ -145,8 +146,8 @@ export function BotRoomAssistant({
               <h2>{room ? tr('¿Qué quieres cambiar de «{name}»?', { name: room.name }) : tr('¿Qué equipo necesitas?')}</h2>
               <p>
                 {room
-                  ? tr('Cuéntame qué quieres ajustar: añadir o quitar bots, asignar roles o cambiar cómo se pasan el trabajo.')
-                  : tr('Dime el objetivo en una frase. Te ayudo a elegir bots, repartir roles y dejar el flujo listo.')}
+                  ? tr('Cuéntame qué quieres ajustar: añadir o quitar bots, asignar roles, marcar quién trabaja sin sesgo o cambiar cómo colaboran.')
+                  : tr('Dime el objetivo en una frase. Te ayudo a elegir bots, repartir roles y definir cómo cooperan entre sí.')}
               </p>
               <div className="ba-ideas">
                 {ideas.map((idea) => (
@@ -226,7 +227,7 @@ export function BotRoomAssistant({
             <div className="composer-bar bt-bar">
               <div className="bt-bar-left">
                 {!model && !list.loading && (
-                  <span className="ba-no-model">{tr('Configura un modelo en Ajustes → Bots')}</span>
+                  <span className="ba-no-model">{tr('Configura un modelo en Ajustes de Bots')}</span>
                 )}
               </div>
               {live ? (
@@ -356,66 +357,69 @@ function TeamPlanCard({
 }) {
   const hasUpdates = plan.bots.some((b) => b.action === 'update');
   const hasNew = plan.bots.some((b) => b.action === 'create');
+  const isTeam = plan.mode === 'team';
   return (
     <section className="ba-plan" aria-label={tr('Propuesta de equipo')}>
       <header className="ba-plan-head">
-        <h3>{plan.name}</h3>
+        <div className="ba-plan-head-row">
+          <h3>{plan.name}</h3>
+          <span className="ba-tag" data-tone={isTeam ? 'entry' : undefined}>
+            {isTeam ? tr('Modo equipo') : tr('Modo libre')}
+          </span>
+        </div>
         {plan.context && <p className="selectable">{plan.context}</p>}
       </header>
 
       <ul className="ba-plan-bots">
-        {plan.bots.map((bot) => (
-          <li
-            key={bot.name}
-            className="ba-plan-bot"
-            data-action={bot.action}
-            style={{ '--bot': BUDDY_COLORS[bot.avatar.color] } as CSSProperties}
-          >
-            <div className="ba-plan-bot-top">
-              <span className="room-member-avatar" aria-hidden>
-                <Buddy avatar={bot.avatar} variant="avatar" size={26} mood="idle" still />
-              </span>
-              <div className="ba-plan-bot-info">
-                <div className="ba-plan-bot-name">
-                  <strong>{bot.name}</strong>
-                  {bot.action === 'create' && <span className="ba-tag" data-tone="new">{tr('Nuevo')}</span>}
-                  {bot.action === 'update' && <span className="ba-tag" data-tone="edit">{tr('Cambia')}</span>}
-                  {bot.support && <span className="ba-tag" data-tone="support">{tr('Apoyo')}</span>}
+        {plan.bots.map((bot) => {
+          const isEntry = isTeam && plan.entryBot === bot.name;
+          return (
+            <li
+              key={bot.name}
+              className="ba-plan-bot"
+              data-action={bot.action}
+              style={{ '--bot': BUDDY_COLORS[bot.avatar.color] } as CSSProperties}
+            >
+              <div className="ba-plan-bot-top">
+                <span className="room-member-avatar" aria-hidden>
+                  <Buddy avatar={bot.avatar} variant="avatar" size={26} mood="idle" still />
+                </span>
+                <div className="ba-plan-bot-info">
+                  <div className="ba-plan-bot-name">
+                    <strong>{bot.name}</strong>
+                    {bot.action === 'create' && <span className="ba-tag" data-tone="new">{tr('Nuevo')}</span>}
+                    {bot.action === 'update' && <span className="ba-tag" data-tone="edit">{tr('Cambia')}</span>}
+                    {isEntry && <span className="ba-tag" data-tone="entry">{tr('Entrada')}</span>}
+                    {bot.support && <span className="ba-tag" data-tone="support">{tr('Apoyo')}</span>}
+                    {bot.blind && <span className="ba-tag" data-tone="blind">{tr('Sin sesgo')}</span>}
+                  </div>
+                  {bot.specialty && <small className="ba-plan-spec">{bot.specialty}</small>}
                 </div>
-                {bot.specialty && <small className="ba-plan-spec">{bot.specialty}</small>}
               </div>
-            </div>
-            {bot.soul && (
-              <details className="ba-plan-soul" open={bot.action !== 'keep' || undefined}>
-                <summary>{tr('Instrucciones')}</summary>
-                <p className="selectable">{bot.soul}</p>
-              </details>
-            )}
-          </li>
-        ))}
+              {bot.soul && (
+                <details className="ba-plan-soul" open={bot.action !== 'keep' || undefined}>
+                  <summary>{tr('Instrucciones')}</summary>
+                  <p className="selectable">{bot.soul}</p>
+                </details>
+              )}
+            </li>
+          );
+        })}
       </ul>
 
       {hasUpdates && (
         <p className="ba-plan-note">{tr('Sus instrucciones cambian también fuera de esta sala.')}</p>
       )}
 
-      {plan.steps.length > 0 ? (
+      {isTeam ? (
         <div className="ba-plan-section">
-          <span className="ba-plan-kicker">{tr('Pasos del flujo')}</span>
-          <ol className="ba-plan-steps">
-            {plan.steps.map((step, idx) => (
-              <li key={`${idx}-${step.bot}`} className="ba-plan-step">
-                <span className="ba-plan-step-num">{idx + 1}</span>
-                <div className="ba-plan-step-body">
-                  <div className="ba-plan-step-top">
-                    <strong>{step.bot}</strong>
-                    <span className="ba-plan-sees">{planSees(step, idx)}</span>
-                  </div>
-                  {step.note && <p className="selectable">{step.note}</p>}
-                </div>
-              </li>
-            ))}
-          </ol>
+          <span className="ba-plan-kicker">{tr('Dinámica del equipo')}</span>
+          {plan.dynamics && <p className="ba-plan-dynamics selectable">{plan.dynamics}</p>}
+          <p className="ba-plan-meta">
+            {plan.entryBot
+              ? tr('Bot de entrada: {name} · Hasta {n} relevos por encargo', { name: plan.entryBot, n: plan.maxHandoffs })
+              : tr('Hasta {n} relevos por encargo', { n: plan.maxHandoffs })}
+          </p>
         </div>
       ) : (
         <p className="ba-plan-note">{tr('Modo libre: conversación directa con menciones.')}</p>

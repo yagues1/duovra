@@ -1,4 +1,4 @@
-import { ArrowRight, Sparkles } from 'lucide-react';
+import { Sparkles } from 'lucide-react';
 import { useMemo } from 'react';
 import { tr, useLocale, useTr, type Locale } from '../../i18n';
 import { RELEASES, compareVersions, itemMarkdown, local, localizedNotes, notesTitle, releaseEntry, type ReleaseEntry } from '../../lib/releaseNotes';
@@ -57,7 +57,7 @@ export function UpdateNotes({ version, raw, onShowAll }: { version: string; raw?
       ) : <p className="studio-dialog-note">{tr('Esta versión no incluye notas de publicación.')}</p>}
       {onShowAll && (
         <button type="button" className="btn release-all" onClick={onShowAll}>
-          {tr('Ver todas las novedades')} <ArrowRight size={13} aria-hidden />
+          {tr('Ver todas las novedades')}
         </button>
       )}
     </div>
