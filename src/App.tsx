@@ -12,10 +12,8 @@ import { Dock } from './components/shell/Dock';
 import { RightPanel } from './components/panel/RightPanel';
 import { ChatView } from './components/chat/ChatView';
 import { NewsPage } from './components/distribution/Distribution';
-import { DialogHost } from './components/ui/Dialog';
-import { WorktreeDialogHost } from './components/worktrees/WorktreeDialogHost';
-import { MessageMenuHost } from './components/context/MessageMenu';
-import { SessionDialogHost } from './components/sessions/SessionDialogHost';
+import { OverlayHosts } from './components/shell/OverlayHosts';
+import { ViewBoundary } from './components/shell/ViewBoundary';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { Intro } from './components/shell/Intro';
 import { DistributionProvider } from './components/distribution/Distribution';
@@ -25,9 +23,8 @@ import { tr, useLocale } from './i18n';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { handleWindowClose, reportCloseError, requestWindowClose } from './state/windowClose';
 import { listen } from '@tauri-apps/api/event';
-import { initTelemetry, recordTelemetryFeature, recordTelemetryLanguage, telemetryCollecting, useTelemetryNoticeVisible, useTelemetryStatus } from './lib/telemetry';
+import { initTelemetry, recordTelemetryFeature, recordTelemetryLanguage, telemetryCollecting, useTelemetryStatus } from './lib/telemetry';
 import { useActivityCenter } from './state/activityCenter';
-import { ActivityCenterHost } from './components/activity/ActivityCenter';
 import { AttentionBadge } from './hooks/useAttentionBadge';
 
 const viewName = (view: View) => (view === 'chat' ? tr('la conversación') : view === 'news' ? tr('Novedades') : view === 'stats' ? tr('Estadísticas') : view === 'bots' ? tr('Bots') : tr('Proyectos y conversaciones'));
@@ -36,8 +33,6 @@ const SettingsDialog = lazy(() => import('./components/settings/SettingsView').t
 const ProjectsView = lazy(() => import('./components/projects/ProjectsView').then((m) => ({ default: m.ProjectsView })));
 const StatsView = lazy(() => import('./components/stats/StatsView').then((m) => ({ default: m.StatsView })));
 const BotsView = lazy(() => import('./components/bots/BotsView').then((m) => ({ default: m.BotsView })));
-const CommandPalette = lazy(() => import('./components/ui/CommandPalette').then((m) => ({ default: m.CommandPalette })));
-const TelemetryNotice = lazy(() => import('./components/settings/TelemetryPrivacy').then((m) => ({ default: m.TelemetryNotice })));
 
 
 export default function App() {
@@ -187,7 +182,7 @@ export default function App() {
                       exit={{ opacity: 0, y: -4 }}
                       transition={{ type: 'spring', bounce: 0, duration: 0.28 }}
                     >
-                      <ErrorBoundary area={viewName(view)} resetKey={view}>
+                      <ViewBoundary area={viewName(view)} view={view}>
                         {view === 'chat' && <ChatView intensity={effective} />}
                         <Suspense fallback={null}>
                           {view === 'projects' && <ProjectsView />}
@@ -195,7 +190,7 @@ export default function App() {
                           {view === 'stats' && <StatsView />}
                           {view === 'bots' && <BotsView />}
                         </Suspense>
-                      </ErrorBoundary>
+                      </ViewBoundary>
                     </motion.div>
                   </AnimatePresence>
                 </main>
@@ -214,15 +209,9 @@ export default function App() {
           </ErrorBoundary>
         )}
         <Toasts />
-        <DialogHost />
-        <WorktreeDialogHost />
-        {ready && <MessageMenuHost />}
-        {ready && <SessionDialogHost />}
-        {ready && palette && <Suspense fallback={null}><CommandPalette close={() => setPalette(false)} /></Suspense>}
-        {ready && <ActivityCenterHost />}
+        <OverlayHosts ready={ready} notice={ready && !bootError} palette={palette} closePalette={() => setPalette(false)} />
         {ready && <AttentionBadge />}
         <Intro reduced={effective === 'reduced'} />
-        {ready && !bootError && <TelemetryNoticeHost />}
       </div>
       </DistributionProvider>
     </MotionConfig>
@@ -286,10 +275,4 @@ function Toasts() {
       </AnimatePresence>
     </div>
   );
-}
-
-/** El aviso de telemetría solo se descarga cuando hay que mostrarlo. */
-function TelemetryNoticeHost() {
-  const visible = useTelemetryNoticeVisible();
-  return visible ? <Suspense fallback={null}><TelemetryNotice /></Suspense> : null;
 }

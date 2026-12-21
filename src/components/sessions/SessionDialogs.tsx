@@ -2,6 +2,7 @@ import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Info, TriangleAlert } from 'lucide-react';
 import { api, errorText, type ExportFormat, type ExternalSession, type ImportTarget } from '../../lib/ipc';
+import { EMPTY_MESSAGES } from '../../lib/conversationFind';
 import { RequestEpoch } from '../../lib/requestEpoch';
 import type { AgentId, Conversation, Message, Project } from '../../lib/types';
 import { useSessionDialog, type Purpose } from './SessionDialogHost';
@@ -44,7 +45,7 @@ function ForkDialog({ purpose, message, close }: { purpose: Purpose; message: Me
   const projects = useStore((s) => s.projects);
   const worktrees = useStore((s) => s.worktrees);
   const gitProjects = useStore((s) => s.gitProjects);
-  const history = useStore((s) => s.messages[message.conversationId] ?? []);
+  const history = useStore((s) => s.messages[message.conversationId] ?? EMPTY_MESSAGES);
   const [text, setText] = useState(message.content);
   const [mode, setMode] = useState<'same' | 'new' | 'other'>('same');
   const project = projects.find((p) => p.id === conv?.projectId);
@@ -419,7 +420,9 @@ function ImportDialog({ project, close }: { project: Project; close: () => void 
 // ---------- Archivadas ----------
 
 function ArchivedDialog({ project, close }: { project: Project; close: () => void }) {
-  const archived = useStore((s) => s.conversations.filter((c) => c.projectId === project.id && c.archivedAt).sort((a, b) => (b.archivedAt ?? 0) - (a.archivedAt ?? 0)));
+  const conversations = useStore((s) => s.conversations);
+  const archived = useMemo(() => conversations.filter((c) => c.projectId === project.id && c.archivedAt)
+    .sort((a, b) => (b.archivedAt ?? 0) - (a.archivedAt ?? 0)), [conversations, project.id]);
   const select = useStore((s) => s.selectConversation);
   return (
     <Shell title={tr('Conversaciones archivadas')} close={close}

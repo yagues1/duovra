@@ -2848,7 +2848,7 @@ describe('Bloque C: rediseño del inspector de sala, archivos reales y limpieza 
     const titleRule = botsCss.match(/\.room-inspector-title\s*\{[^}]*\}/)?.[0] ?? '';
     expect(titleRule).toContain('min-width: 0');
     expect(botsCss).toContain('.bi .bot-model { flex-direction: column;');
-    expect(botsCss).toContain('.bi .bot-model .gselect:nth-child(2) { width: 100%; min-width: 0; max-width: none; }');
+    expect(botsCss).toContain('.bi .bot-model .gselect:nth-child(2) { flex: none; width: 100%; min-width: 0; max-width: none; }');
     expect(botsCss).not.toContain('.bi-files-chev');
     expect(botsCss).not.toContain('.room-role-btn');
     expect(botsCss).not.toContain('.room-blind-btn');

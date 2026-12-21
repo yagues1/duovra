@@ -52,6 +52,16 @@ export function Stepper({ label, hint, value, min, max, step = 1, onChange }: {
   );
 }
 
+/** Minutos entre ejecuciones. Se escribe con libertad (`4`, `45`); quien lo usa recibe siempre un valor válido. */
+export function IntervalInput({ value, onChange, className }: { value: number; onChange: (minutes: number) => void; className: string }) {
+  const [text, setText] = useState(String(value));
+  return (
+    <input className={className} type="number" min={15} max={10080} aria-label={tr('Cada cuántos minutos')} value={text}
+      onChange={(e) => { setText(e.target.value); onChange(Math.max(15, Number(e.target.value) || 15)); }}
+      onBlur={() => setText(String(value))} />
+  );
+}
+
 /** Corte de cuota opcional: `0` lo apaga. Los turnos no tienen límite. */
 export function QuotaStopField({ limits, onChange }: { limits: BotLimits; onChange: (limits: BotLimits) => void }) {
   const on = limits.quotaStopPercent > 0;

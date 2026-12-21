@@ -50,6 +50,12 @@ export function BotsView() {
   // Cerrado por defecto para que el hilo respire; se abre desde la cabecera flotante del bot o la sala.
   const [inspector, setInspector] = useState(false);
   const [inspectorTarget, setInspectorTarget] = useState<{ tab: InspectorTab; identityView?: IdentityView; seq: number }>({ tab: 'activity', seq: 0 });
+  // Al cambiar de bot, la ficha vuelve a Actividad: el destino pedido («Ver SOUL») era del anterior.
+  const [targetBot, setTargetBot] = useState(selected);
+  if (targetBot !== selected) {
+    setTargetBot(selected);
+    setInspectorTarget((prev) => ({ tab: 'activity', seq: prev.seq }));
+  }
   const [artifact, setArtifact] = useState<{ botId: string; path: string; workDir: string; roomRef?: { roomId: string; runId: string } } | null>(null);
   const [creating, setCreating] = useState(false);
   const [creatingRoom, setCreatingRoom] = useState(false);

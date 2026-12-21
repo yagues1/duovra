@@ -457,6 +457,7 @@ export const EN: Record<string, string> = {
   'Ir al espacio de trabajo': 'Skip to workspace',
   'No se pudo iniciar la aplicación': 'The app could not start',
   'el panel de detalles': 'the details panel',
+  'el diálogo': 'the dialog',
   'Ajustes': 'Settings',
   'Demostración': 'Demo',
   'Proyectos': 'Projects',

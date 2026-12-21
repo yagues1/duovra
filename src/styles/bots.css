@@ -1724,7 +1724,7 @@ button.work-file-chip:hover { border-color: var(--border-strong); background: va
 .bot-model .gselect:nth-child(2) { flex: none; min-width: 132px; max-width: 190px; }
 .bi .bot-model { flex-direction: column; gap: 6px; }
 .bi .bot-model .gselect,
-.bi .bot-model .gselect:nth-child(2) { width: 100%; min-width: 0; max-width: none; }
+.bi .bot-model .gselect:nth-child(2) { flex: none; width: 100%; min-width: 0; max-width: none; }
 .bot-folder { display: flex; align-items: center; gap: 8px; }
 .bot-folder-path { flex: 1; min-width: 0; overflow: hidden; direction: rtl; font-family: var(--font-mono); font-size: var(--fs-xs); text-align: left; text-overflow: ellipsis; unicode-bidi: plaintext; white-space: nowrap; }
 .bot-check { display: flex; align-items: center; gap: 9px; color: var(--text-primary); font-size: var(--fs-sm); }
@@ -2039,7 +2039,7 @@ button.work-file-chip:hover { border-color: var(--border-strong); background: va
   .bot-look { grid-template-columns: 1fr; }
   .bot-create-controls .bot-swatches-colors-lg { grid-template-columns: repeat(5, minmax(0, 1fr)); }
   .bot-model { flex-direction: column; }
-  .bot-model .gselect:nth-child(2) { max-width: none; }
+  .bot-model .gselect:is(:first-child, :nth-child(2)) { flex: none; max-width: none; }
 }
 
 /* ---------- Bloque 3: Salas, menciones @ y delegaciones ---------- */

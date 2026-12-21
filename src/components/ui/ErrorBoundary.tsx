@@ -10,6 +10,8 @@ interface Props {
   /** Cambiar esta clave restablece la zona (p. ej., al cambiar de sección). */
   resetKey?: unknown;
   compact?: boolean;
+  /** Añade «Cerrar» para descartar lo que no se pudo mostrar (diálogos). */
+  onClose?: () => void;
 }
 
 interface State {
@@ -54,9 +56,12 @@ export class ErrorBoundary extends Component<Props, State> {
               {tr('El resto de la aplicación sigue disponible. Tus conversaciones y ajustes no se han modificado.')}
             </p>
             <code className="selectable mt-2 block break-words font-mono text-[11.5px] faint">{error.message}</code>
-            <button className="btn mt-3" onClick={() => this.setState({ error: null })}>
-              <RotateCcw size={13} /> {tr('Reintentar')}
-            </button>
+            <div className="mt-3 flex gap-2">
+              <button className="btn" onClick={() => this.setState({ error: null })}>
+                <RotateCcw size={13} /> {tr('Reintentar')}
+              </button>
+              {this.props.onClose && <button className="btn" onClick={this.props.onClose}>{tr('Cerrar')}</button>}
+            </div>
           </div>
         </div>
       </div>

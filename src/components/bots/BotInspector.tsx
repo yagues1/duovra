@@ -56,12 +56,13 @@ import { fmt, tr, useTr } from '../../i18n';
 import { segmentedTarget } from '../ui/Controls';
 import { type BotConfigTab } from './BotCreator';
 import { Buddy } from './Buddy';
-import { inputOf, modelLabel, useBotModels } from './fields';
+import { inputOf, IntervalInput, modelLabel, useBotModels } from './fields';
 
 export type InspectorTab = 'activity' | 'security' | 'identity';
 export type IdentityView = 'overview' | 'soul' | 'memory' | 'files';
 
 const EMPTY_ROUTINES: BotRoutine[] = [];
+const EMPTY_MEMORIES: Memory[] = [];
 
 interface DayGroup {
   key: 'today' | 'yesterday' | 'earlier';
@@ -408,15 +409,7 @@ function RoutinesSection({
               <input className="input" type="time" aria-label={tr('Hora')} value={time} onChange={(e) => setTime(e.target.value)} />
             )}
             {kind === 'interval' && (
-              <input
-                className="input"
-                type="number"
-                min={15}
-                max={10080}
-                aria-label={tr('Cada cuántos minutos')}
-                value={interval}
-                onChange={(e) => setInterval(Math.max(15, Number(e.target.value) || 15))}
-              />
+              <IntervalInput className="input" value={interval} onChange={setInterval} />
             )}
             {kind === 'watch' && (
               <select className="input" aria-label={tr('Carpeta vigilada')} value={watchTarget} onChange={(e) => setWatchTarget(e.target.value)}>
@@ -656,7 +649,7 @@ function IdentityTab({
 }) {
   const { bot } = summary;
   const act = useBots((s) => s.act);
-  const memories = useBots((s) => s.thread?.memories ?? []);
+  const memories = useBots((s) => s.thread?.memories ?? EMPTY_MEMORIES);
   const list = useBotModels();
   const [filesInfo, setFilesInfo] = useState<{ count: number; updatedAt: number | null }>({ count: 0, updatedAt: null });
 
@@ -774,15 +767,18 @@ function SoulDetail({ summary, onBack, onEdit }: { summary: BotSummary; onBack: 
   const { bot } = summary;
   const act = useBots((s) => s.act);
   const [editing, setEditing] = useState(false);
-  const [role, setRole] = useState(bot.role);
-  const [instructions, setInstructions] = useState(bot.instructions);
+  // `null`: sin tocar. Solo lo escrito aquí es borrador; lo demás sigue al bot, que puede actualizar su SOUL
+  // mientras el formulario está abierto.
+  const [roleDraft, setRole] = useState<string | null>(null);
+  const [instructionsDraft, setInstructions] = useState<string | null>(null);
+  const role = roleDraft ?? bot.role;
+  const instructions = instructionsDraft ?? bot.instructions;
   const [saving, setSaving] = useState(false);
-
-  useEffect(() => {
-    setRole(bot.role);
-    setInstructions(bot.instructions);
+  const stopEditing = () => {
+    setRole(null);
+    setInstructions(null);
     setEditing(false);
-  }, [bot.id, bot.role, bot.instructions]);
+  };
 
   const save = async () => {
     if (saving) return;
@@ -792,7 +788,7 @@ function SoulDetail({ summary, onBack, onEdit }: { summary: BotSummary; onBack: 
       await useBots.getState().load();
     });
     setSaving(false);
-    if (ok) setEditing(false);
+    if (ok) stopEditing();
   };
 
   return (
@@ -816,7 +812,7 @@ function SoulDetail({ summary, onBack, onEdit }: { summary: BotSummary; onBack: 
             />
           </label>
           <div className="bi-mem-edit-actions">
-            <button type="button" className="btn" onClick={() => { setRole(bot.role); setInstructions(bot.instructions); setEditing(false); }}>{tr('Cancelar')}</button>
+            <button type="button" className="btn" onClick={stopEditing}>{tr('Cancelar')}</button>
             <button type="submit" className="btn btn-primary" disabled={saving}><Check size={12} aria-hidden /> {tr('Guardar')}</button>
           </div>
         </form>

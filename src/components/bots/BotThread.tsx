@@ -7,7 +7,7 @@ import { layoutTurn } from '../../lib/turnActivity';
 import { basename, fmtTime } from '../../lib/format';
 import { api } from '../../lib/ipc';
 import type { Message } from '../../lib/types';
-import { draftOf, useBots } from '../../state/bots';
+import { draftAfterSend, draftOf, useBots } from '../../state/bots';
 import { tr, useTr } from '../../i18n';
 import { Markdown } from '../chat/Markdown';
 import { confirmDialog } from '../ui/Dialog';
@@ -456,6 +456,11 @@ function BotComposer({
     if (!ready) return;
     const trimmed = text.trim();
     const attached = files.slice();
+    const clearSent = () => {
+      const left = draftAfterSend(draftOf(useBots.getState(), bot.id), { text, files: attached });
+      setDraft(bot.id, left);
+      if (!left.text) setCursor(0);
+    };
     setBusy(true);
     if (mentionedOther && routeToMention) {
       onSent();
@@ -463,10 +468,7 @@ function BotComposer({
         await botsApi.sendMention(bot.id, mentionedOther.id, trimmed, attached);
         await useBots.getState().loadThread();
       });
-      if (ok) {
-        setDraft(bot.id, { text: '', files: [] });
-        setCursor(0);
-      }
+      if (ok) clearSent();
       setBusy(false);
       return;
     }
@@ -476,8 +478,7 @@ function BotComposer({
     onSent();
     const ok = await act(() => botsApi.send(bot.id, trimmed, attached));
     if (ok) {
-      setDraft(bot.id, { text: '', files: [] });
-      setCursor(0);
+      clearSent();
     } else {
       setSending(bot.id, null);
     }
@@ -583,7 +584,8 @@ function BotComposer({
                 setCursor(event.target.selectionStart ?? event.target.value.length);
               }}
               onClick={(event) => setCursor(event.currentTarget.selectionStart ?? 0)}
-              onKeyUp={(event) => setCursor(event.currentTarget.selectionStart ?? 0)}
+              // Escape acaba de cerrar las menciones: recolocar el cursor al soltarla las reabriría.
+              onKeyUp={(event) => { if (event.key !== 'Escape') setCursor(event.currentTarget.selectionStart ?? 0); }}
               onKeyDown={(event) => {
                 if (mentionOptions.length > 0) {
                   if (event.key === 'ArrowDown') {

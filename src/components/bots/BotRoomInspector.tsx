@@ -450,7 +450,16 @@ export function BotRoomInspector({
     }
   };
 
+  // `blur()` ejecuta `onBlur` antes de que se aplique `reset()`: sin esta marca, Escape guardaba lo descartado.
+  const cancelledRef = useRef(false);
+  const wasCancelled = () => {
+    const cancelled = cancelledRef.current;
+    cancelledRef.current = false;
+    return cancelled;
+  };
+
   const commitLeaderName = async () => {
+    if (wasCancelled()) return;
     const clean = leaderNameField.draft.trim();
     const prev = leaderNameField.confirmed().trim();
     if (clean === prev) {
@@ -476,6 +485,7 @@ export function BotRoomInspector({
   };
 
   const commitMaxHandoffs = async () => {
+    if (wasCancelled()) return;
     const prev = Number(maxHandoffsField.confirmed()) || DEFAULT_MAX_HANDOFFS;
     const parsed = maxHandoffsField.draft.trim() ? Number(maxHandoffsField.draft) : NaN;
     const clamped = Number.isFinite(parsed)
@@ -642,6 +652,7 @@ export function BotRoomInspector({
                         } else if (e.key === 'Escape') {
                           e.preventDefault();
                           leaderNameField.reset();
+                          cancelledRef.current = true;
                           e.currentTarget.blur();
                         }
                       }}
@@ -885,6 +896,7 @@ export function BotRoomInspector({
                         } else if (e.key === 'Escape') {
                           e.preventDefault();
                           maxHandoffsField.reset();
+                          cancelledRef.current = true;
                           e.currentTarget.blur();
                         }
                       }}

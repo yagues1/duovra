@@ -39,6 +39,7 @@ import { useBots } from '../../state/bots';
 import { trBackend } from '../../i18n/backend';
 import { fmt, tr } from '../../i18n';
 import { DelegationCard } from './DelegationCard';
+import { IntervalInput } from './fields';
 import { TaskPause } from './TaskPause';
 import { WorkSteps } from './WorkSteps';
 
@@ -274,15 +275,7 @@ function RoutineProposalCard({ proposal }: { proposal: BotRoutineProposal }) {
             <input className="input work-proposal-time" type="time" aria-label={tr('Hora')} value={time} onChange={(e) => setTime(e.target.value)} />
           )}
           {proposal.kind === 'interval' && (
-            <input
-              className="input work-proposal-time"
-              type="number"
-              min={15}
-              max={10080}
-              aria-label={tr('Cada cuántos minutos')}
-              value={interval}
-              onChange={(e) => setInterval(Math.max(15, Number(e.target.value) || 15))}
-            />
+            <IntervalInput className="input work-proposal-time" value={interval} onChange={setInterval} />
           )}
         </div>
       )}

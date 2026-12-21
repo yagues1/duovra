@@ -14,7 +14,7 @@ import { tr, useTr } from '../../i18n';
  * menús de la barra lateral: sin botones permanentes en cada mensaje. Si hay texto seleccionado se
  * deja el menú nativo del sistema para copiarlo.
  */
-const useMessageMenu = create<{ message: Message | null; anchor: HTMLElement | null; point?: { x: number; y: number } }>(() => ({ message: null, anchor: null }));
+export const useMessageMenu = create<{ message: Message | null; anchor: HTMLElement | null; point?: { x: number; y: number } }>(() => ({ message: null, anchor: null }));
 
 export function openMessageMenu(event: MouseEvent<HTMLElement>, message: Message) {
   if (message.status === 'running' || message.role === 'system') return;
@@ -25,6 +25,8 @@ export function openMessageMenu(event: MouseEvent<HTMLElement>, message: Message
   useMessageMenu.setState({ message, anchor: event.currentTarget, point });
 }
 
+export const closeMessageMenu = () => useMessageMenu.setState({ message: null, anchor: null });
+
 const ContextDialogs = lazy(() => import('./ContextDialogs'));
 
 export function MessageMenuHost() {
@@ -32,7 +34,7 @@ export function MessageMenuHost() {
   const { message, anchor, point } = useMessageMenu();
   const openDialog = useContextStore((s) => s.open);
   const dialog = useContextStore((s) => s.dialog);
-  const close = () => useMessageMenu.setState({ message: null, anchor: null });
+  const close = closeMessageMenu;
   const last = useRef<Message | null>(null);
   if (message) last.current = message;
   const m = message ?? last.current;

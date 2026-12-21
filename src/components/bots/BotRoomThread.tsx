@@ -6,7 +6,7 @@ import { LEADER_ID, canContinue, findMentionQuery, isPreviewableArtifact, isRoom
 import { layoutTurn } from '../../lib/turnActivity';
 import { basename, fmtTime } from '../../lib/format';
 import { api } from '../../lib/ipc';
-import { roomDraftOf, useBots } from '../../state/bots';
+import { draftAfterSend, roomDraftOf, useBots } from '../../state/bots';
 import { tr, useTr } from '../../i18n';
 import { trBackend } from '../../i18n/backend';
 import { Markdown } from '../chat/Markdown';
@@ -818,6 +818,11 @@ function RoomComposer({
     if (!ready) return;
     const trimmed = text.trim();
     const attached = files.slice();
+    const clearSent = () => {
+      const left = draftAfterSend(roomDraftOf(useBots.getState(), room.id), { text, files: attached });
+      setRoomDraft(room.id, left);
+      if (!left.text) setCursor(0);
+    };
     setBusy(true);
     if (!globalPaused) {
       setRoomSending(room.id, { text: trimmed, files: attached, at: Date.now() });
@@ -830,8 +835,7 @@ function RoomComposer({
       await useBots.getState().load();
     });
     if (ok) {
-      setRoomDraft(room.id, { text: '', files: [] });
-      setCursor(0);
+      clearSent();
     } else {
       setRoomSending(room.id, null);
     }
@@ -906,7 +910,8 @@ function RoomComposer({
                 setCursor(event.target.selectionStart ?? event.target.value.length);
               }}
               onClick={(event) => setCursor(event.currentTarget.selectionStart ?? 0)}
-              onKeyUp={(event) => setCursor(event.currentTarget.selectionStart ?? 0)}
+              // Escape acaba de cerrar las menciones: recolocar el cursor al soltarla las reabriría.
+              onKeyUp={(event) => { if (event.key !== 'Escape') setCursor(event.currentTarget.selectionStart ?? 0); }}
               onKeyDown={(event) => {
                 if (mentionOptions.length > 0) {
                   if (event.key === 'ArrowDown') {

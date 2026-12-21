@@ -120,6 +120,13 @@ const EMPTY_ROOM_DRAFT: RoomDraft = { text: '', files: [], recipientBotId: null 
 const LONG_TASK_MS = 20_000;
 export const draftOf = (s: BotsState, id: string) => s.drafts[id] ?? EMPTY;
 export const roomDraftOf = (s: BotsState, id: string) => s.roomDrafts[id] ?? EMPTY_ROOM_DRAFT;
+/**
+ * Qué queda del borrador al confirmarse un envío: solo se vacía lo enviado; lo escrito o adjuntado mientras
+ * tanto se conserva (igual que `draftStillIs` en el chat).
+ */
+export function draftAfterSend(draft: { text: string; files: string[] }, sent: { text: string; files: string[] }) {
+  return { text: draft.text === sent.text ? '' : draft.text, files: draft.files.filter((path) => !sent.files.includes(path)) };
+}
 let listRead = 0;
 let threadRead = 0;
 let roomThreadRead = 0;

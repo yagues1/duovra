@@ -194,6 +194,12 @@ export const ChatView = memo(function ChatView({ intensity }: { intensity: Inten
     return () => ro.disconnect();
   }, [convId, !!messages, pinToBottom]);
 
+  const list = messages ?? EMPTY_MESSAGES;
+  const empty = list.length === 0;
+  const lastMessage = list.at(-1);
+  // Antes del `return` de abajo: un proyecto sin conversaciones debe ejecutar los mismos Hooks.
+  const quotaNotice = useMemo(() => conv && <QuotaNotice conversation={conv} last={lastMessage} />, [conv, lastMessage]);
+
   if (!project || !conv) {
     return (
       <div className="chat-stage relative isolate flex min-w-0 flex-1">
@@ -203,10 +209,6 @@ export const ChatView = memo(function ChatView({ intensity }: { intensity: Inten
     );
   }
 
-  const list = messages ?? EMPTY_MESSAGES;
-  const empty = list.length === 0;
-  const lastMessage = list.at(-1);
-  const quotaNotice = useMemo(() => <QuotaNotice conversation={conv} last={lastMessage} />, [conv, lastMessage]);
   return (
     <section ref={stageRef} className="chat-stage relative isolate flex min-h-0 min-w-0 flex-1 flex-col" aria-label={tr('Conversación')}>
       <Background view={activity} intensity={intensity} />
