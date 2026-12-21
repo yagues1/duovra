@@ -266,8 +266,8 @@ export function teamRunBar(
     if (run.pauseReason === 'question') return waiting(tr('Espera tu respuesta'));
     if (run.pauseReason === 'permission') return waiting(tr('Pide permiso'));
     if (run.pauseReason === 'handoff_limit') return waiting(tr('Alcanzó el límite de delegaciones'));
-    if (run.pauseReason === 'retry_limit' || run.pauseReason === 'pair_loop') return waiting(tr('Pausado para evitar un bucle'));
-    if (run.pauseReason === 'self_handoff' || run.pauseReason === 'invalid_target') return waiting(tr('Espera tus indicaciones'));
+    if (run.pauseReason === 'retry_limit') return waiting(tr('Pausado para evitar un bucle'));
+    if (run.pauseReason === 'invalid_target') return waiting(tr('Espera tus indicaciones'));
     return waiting(tr('Autonomía en pausa'));
   }
   if (leads) {

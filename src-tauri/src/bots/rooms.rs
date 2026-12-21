@@ -13,6 +13,7 @@
 use anyhow::{bail, Result};
 use serde_json::json;
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::Path;
 use std::sync::Arc;
 
 use super::leader::{self, LeaderDecision, LeaderFile, LEADER, MAX_BOT_ATTEMPTS};
@@ -32,9 +33,10 @@ const TURN_NOT_STARTED: &str = "No se pudo continuar el encargo del equipo.";
 const ROOM_WINDOW_MESSAGES: i64 = 16;
 const ROOM_MEMORY_CAP: usize = 20;
 const LEADER_NAME: &str = "Líder";
-const MAX_RESULT_FOR_LEADER: usize = 8_000;
+pub const MAX_RESULT_FOR_LEADER: usize = 24_000;
+const ROUND_SUMMARY_MAX_CHARS: usize = 300;
 /// Pausas que se resuelven escribiendo en la sala.
-const AWAITS_USER: [&str; 6] = ["question", "pair_loop", "handoff_limit", "self_handoff", "invalid_target", "retry_limit"];
+const AWAITS_USER: [&str; 4] = ["question", "handoff_limit", "invalid_target", "retry_limit"];
 
 #[derive(Debug, Clone)]
 pub struct RoomTurnTicket {
@@ -218,6 +220,7 @@ fn append_memories(out: &mut String, memories: &[Memory]) {
 
 /// Consulta rápida de un compañero dentro de una sala. Lleva el encargo original y la petición concreta
 /// (sin volcar el historial de opiniones de otros bots): consultar nunca rompe el aislamiento.
+#[allow(clippy::too_many_arguments)]
 pub fn build_consult_prompt(
     room: &BotRoom,
     request: &str,
@@ -225,23 +228,31 @@ pub fn build_consult_prompt(
     target: &Bot,
     brief: &str,
     memories: &[Memory],
-    copied_files: &[String],
+    shared_files: &[String],
+    run_dir: Option<&str>,
 ) -> String {
+    let blind = room.blind_ids.contains(&target.id);
     let mut out = format!("<duovra_room_consult room=\"{}\" from=\"{from}\">\n", room.name);
     append_room_context(&mut out, room, target);
-    append_memories(&mut out, memories);
+    if !blind {
+        append_memories(&mut out, memories);
+    }
     out.push_str(&format!("\n<original_request>\n{}\n</original_request>\n", request.trim()));
     out.push_str(&format!(
         "\n\"{from}\" is working on this request and asks for your quick help:\n{}\n",
         brief.trim()
     ));
-    if !copied_files.is_empty() {
-        out.push_str(&format!("\nFiles from \"{from}\" (in your work folder):\n- {}\n", copied_files.join("\n- ")));
+    if let Some(dir) = run_dir.filter(|d| !d.is_empty() && target.capabilities.files) {
+        out.push_str(&format!("\nShared run workspace: {dir}\n"));
     }
+    if !shared_files.is_empty() {
+        let where_label = if run_dir.is_some() { "in the shared run folder" } else { "in your work folder" };
+        out.push_str(&format!("\nFiles from \"{from}\" ({where_label}):\n- {}\n", shared_files.join("\n- ")));
+    }
+    let ask_rule = if run_dir.is_some() { "" } else { ask_teammates_rule(room, target) };
     out.push_str(&format!(
-        "\nAnswer \"{from}\" as \"{}\": concrete, checked and only about what they ask. Your reply goes back to them, not to the user: if something is missing, say so instead of asking the user. {}\n</duovra_room_consult>",
+        "\nAnswer \"{from}\" as \"{}\": concrete, checked and only about what they ask. Your reply goes back to them, not to the user: if something is missing, say so instead of asking the user. {ask_rule}\n</duovra_room_consult>",
         target.name,
-        ask_teammates_rule(room, target)
     ));
     out
 }
@@ -308,16 +319,38 @@ pub fn build_room_prompt(
     out
 }
 
+fn round_summary_line(turn: &BotRoomTeamTurn) -> String {
+    let body = turn.content.trim();
+    let text = if body.chars().count() <= ROUND_SUMMARY_MAX_CHARS {
+        body.replace('\n', " ")
+    } else if let Some(sum) = turn.summary.as_deref().map(str::trim).filter(|s| !s.is_empty() && s.len() > 12) {
+        let (head, truncated, _, _) = protocol::clip_at_word_boundary(sum, ROUND_SUMMARY_MAX_CHARS);
+        if truncated { format!("{head}…") } else { head }.replace('\n', " ")
+    } else {
+        let (head, truncated, _, _) = protocol::clip_at_word_boundary(body, ROUND_SUMMARY_MAX_CHARS);
+        if truncated { format!("{head}…") } else { head }.replace('\n', " ")
+    };
+    let files: Vec<&str> = turn.artifacts.iter().map(|a| a.path.as_str()).collect();
+    if files.is_empty() {
+        format!("- {}: {text}", turn.bot_name)
+    } else {
+        format!("- {}: {text} (files: {})", turn.bot_name, files.join(", "))
+    }
+}
+
 /// Encargo del Líder a un miembro de la sala en modo Equipo.
-/// Si `target` tiene activado «Sin sesgo» (`room.blind_ids`), solo recibe el encargo original y la
-/// instrucción del Líder, sin el trabajo ni las opiniones de los demás bots.
+/// Pasa: (a) el encargo original, (b) el índice compacto de archivos en `run_dir` y un resumen breve
+/// de rondas previas (omitidos para miembros «Sin sesgo»), y (c) la instrucción y contexto del Líder.
+/// Si `target` tiene activado «Sin sesgo» (`room.blind_ids`), se aíslan sus memorias personales y los
+/// turnos/opiniones de otros bots, conservando siempre el encargo original, el contexto/instrucción
+/// preparado por el Líder y los archivos indicados.
 pub fn build_team_turn_prompt(
     room: &BotRoom,
     run: &BotRoomTeamRun,
     target: &Bot,
     members: &[Bot],
     memories: &[Memory],
-    copied_attachments: &[String],
+    focused_files: &[String],
     user_answer: Option<&str>,
 ) -> String {
     let blind = room.blind_ids.contains(&target.id);
@@ -344,7 +377,9 @@ pub fn build_team_turn_prompt(
     }
 
     append_room_context(&mut out, room, target);
-    append_memories(&mut out, memories);
+    if !blind {
+        append_memories(&mut out, memories);
+    }
 
     out.push_str("\n<original_request>\n");
     out.push_str(run.prompt.trim());
@@ -353,14 +388,56 @@ pub fn build_team_turn_prompt(
     let instruction = run.current_instruction.as_deref().map(str::trim).filter(|s| !s.is_empty());
     let work: Vec<&BotRoomTeamTurn> = run.turns.iter().filter(|t| t.bot_id != LEADER && t.action == "result").collect();
     if blind {
-        out.push_str("\nIsolation rule (unbiased / blind evaluation): you work solely from the user's original request and the Leader's task below, without seeing any other bot's work, opinions or prior discussion.\n");
-    } else if !work.is_empty() {
-        out.push_str("\nTeam work so far in this request:\n");
-        for item in &work {
-            let snippet: String = item.content.trim().chars().take(4_000).collect();
-            out.push_str(&format!("\n--- {} ---\n{snippet}\n", item.bot_name));
+        out.push_str("\nIsolation rule (unbiased / blind evaluation): you work solely from the user's original request, the Leader's task/context below, and the files explicitly pointed out for you—without seeing other bots' turns, opinions, or personal memories.\n");
+    } else {
+        let mut summary_lines: Vec<String> = vec![];
+        for turn in &run.turns {
+            match (turn.bot_id.as_str(), turn.action.as_str()) {
+                (id, "result") if id != LEADER => summary_lines.push(round_summary_line(turn)),
+                (id, "question") if id != LEADER => {
+                    let (head, truncated, _, _) = protocol::clip_at_word_boundary(turn.content.trim(), ROUND_SUMMARY_MAX_CHARS);
+                    let q = if truncated { format!("{head}…") } else { head }.replace('\n', " ");
+                    summary_lines.push(format!("- {} asked the user: {q}", turn.bot_name));
+                }
+                (_, "user_answer") => {
+                    let (head, truncated, _, _) = protocol::clip_at_word_boundary(turn.content.trim(), ROUND_SUMMARY_MAX_CHARS);
+                    let a = if truncated { format!("{head}…") } else { head }.replace('\n', " ");
+                    summary_lines.push(format!("- User clarification: {a}"));
+                }
+                _ => {}
+            }
+        }
+        if !summary_lines.is_empty() {
+            out.push_str(&format!("\nBrief summary of prior rounds in this request:\n{}\n", summary_lines.join("\n")));
         }
     }
+
+    if target.capabilities.files {
+        if let Some(dir) = run.run_dir.as_deref().filter(|d| !d.is_empty()) {
+            let available = home::list_compact(Path::new(dir));
+            if blind {
+                let inbox: Vec<String> = available
+                    .iter()
+                    .filter(|(rel, _)| rel.starts_with("recibidos/"))
+                    .map(|(rel, size)| format!("- {rel} ({})", leader::format_bytes(*size)))
+                    .collect();
+                out.push_str(&format!("\nShared run workspace: {dir} (save your deliverables here; inspect only the files listed for your evaluation).\n"));
+                if !inbox.is_empty() {
+                    out.push_str(&format!("User attachments available:\n{}\n", inbox.join("\n")));
+                }
+            } else {
+                out.push_str(&format!("\nShared run workspace: {dir} (read relevant files directly from here and save your deliverables here).\n"));
+                if !available.is_empty() {
+                    let index: Vec<String> = available
+                        .iter()
+                        .map(|(rel, size)| format!("- {rel} ({})", leader::format_bytes(*size)))
+                        .collect();
+                    out.push_str(&format!("Files available in the shared run folder:\n{}\n", index.join("\n")));
+                }
+            }
+        }
+    }
+
     if let Some(instr) = instruction {
         let returned = work.iter().any(|t| t.bot_id == target.id);
         let reviewer = work.last().filter(|t| t.bot_id != target.id).map(|t| t.bot_name.as_str());
@@ -372,9 +449,14 @@ pub fn build_team_turn_prompt(
         out.push_str(&format!("\n{header}\n{instr}\n"));
     }
 
-    if !copied_attachments.is_empty() {
-        out.push_str("\nFiles available for this task (in your work folder):\n");
-        for path in copied_attachments {
+    if !focused_files.is_empty() {
+        let label = if run.run_dir.is_some() {
+            "Files specifically referenced by the Leader (in the shared run folder):"
+        } else {
+            "Files available for this task (in your work folder):"
+        };
+        out.push_str(&format!("\n{label}\n"));
+        for path in focused_files {
             out.push_str(&format!("- {path}\n"));
         }
     }
@@ -385,15 +467,31 @@ pub fn build_team_turn_prompt(
         ));
     }
 
-    let consult_hint = if target.capabilities.can_delegate && !room.support_ids.is_empty() {
+    let has_support = target.capabilities.can_delegate && room.support_ids.iter().any(|id| id != &target.id);
+    let consult_hint = if has_support {
         " If you get stuck, you may consult a support teammate without giving up your task: include \"consult\":{\"to_bot\":\"TeammateName\",\"instruction\":\"specific question\",\"files\":[]} and their answer comes back to you."
     } else {
         ""
     };
     out.push_str(&format!(
-        "\nYou are \"{}\". Do this task and deliver your result in your reply: it always goes back to the Leader, who decides the next step. Do not pass the work to anyone else and do not try to guess who should continue.{consult_hint} If you genuinely need missing input from the user, ask clearly and close with \"status\":\"blocked\". Otherwise close with \"status\":\"done\".\n</duovra_room_team>",
+        "\nYou are \"{}\". Do this task and deliver your result in your reply (and save finished deliverables inside the shared run workspace): it always goes back to the Leader, who decides the next step. Do not pass the work to anyone else.{consult_hint} If you genuinely need missing input from the user, ask clearly and close with \"status\":\"blocked\". Otherwise close with \"status\":\"done\".\n</duovra_room_team>",
         target.name,
     ));
+    out
+}
+
+/// Continuación ligera cuando el usuario responde a una pregunta hecha por un especialista pausado:
+/// envía únicamente la respuesta del usuario (y posibles nuevos adjuntos) en la misma sesión, sin
+/// re-inyectar todo el contexto inicial del turno.
+pub fn build_user_answer_prompt(answer: &str, new_attachments: &[String]) -> String {
+    let mut out = format!("The user replied to your question:\n{}\n", answer.trim());
+    if !new_attachments.is_empty() {
+        out.push_str("\nNew files attached by the user (in the shared run folder):\n");
+        for path in new_attachments {
+            out.push_str(&format!("- {path}\n"));
+        }
+    }
+    out.push_str("\nContinue and finish your assigned task now, then return your result to the Leader.");
     out
 }
 
@@ -471,7 +569,7 @@ pub fn clean_room_config(mut input: BotRoomConfigInput) -> Result<BotRoomConfigI
         bail!("Modo de sala no admitido.");
     }
     if !(MIN_MAX_HANDOFFS..=MAX_MAX_HANDOFFS).contains(&input.max_handoffs) {
-        bail!("El límite de relevos debe estar entre {MIN_MAX_HANDOFFS} y {MAX_MAX_HANDOFFS}.");
+        bail!("El límite de delegaciones debe estar entre {MIN_MAX_HANDOFFS} y {MAX_MAX_HANDOFFS}.");
     }
     input.leader = match input.leader.take() {
         Some(mut model) if !model.model.trim().is_empty() => {
@@ -498,7 +596,7 @@ fn save(studio: &Studio, run: &BotRoomTeamRun) -> Result<BotRoomTeamRun> {
         run.current_instruction.as_deref(),
         run.handoff_count,
         run.max_handoffs,
-        &run.pair_counts,
+        &run.bot_attempts,
         &run.turns,
         &run.state,
         run.pause_reason.as_deref(),
@@ -517,6 +615,11 @@ fn set_state(run: &mut BotRoomTeamRun, state: &str, reason: Option<&str>, detail
 /// ¿Ha encargado ya el Líder algo a un miembro? Si no, era solo una conversación con él.
 fn has_work(run: &BotRoomTeamRun) -> bool {
     run.handoff_count > 0 || run.turns.iter().any(|t| t.bot_id != LEADER)
+}
+
+/// ¿El encargo está ya en coordinación activa (más allá del primer mensaje al Líder)?
+pub(super) fn is_active_work(run: &BotRoomTeamRun) -> bool {
+    has_work(run) || run.current_bot_id != LEADER
 }
 
 pub fn send_message(
@@ -588,9 +691,27 @@ fn to_leader(studio: &Arc<Studio>, room: &BotRoom, content: &str, attachments: &
     }
     let msg = studio.db.add_bot_room_message(&room.id, "user", None, None, content, &[], &[])?;
     match active {
-        Some(run) if member_asked => {
-            add_attachments(studio, &run, attachments)?;
-            start_team_turn_locked(studio, &run.id, Some(content), attachments, &[]);
+        Some(mut run) if member_asked => {
+            let copied = receive_run_attachments(studio, &run, attachments)?;
+            add_attachments(studio, &run, &copied)?;
+            // Registra la respuesta del usuario en el historial del encargo para que el Líder la vea.
+            let turn_index = run.turns.len() as i64;
+            run.turns.push(BotRoomTeamTurn {
+                turn_index,
+                bot_id: "user".to_owned(),
+                bot_name: "Usuario".to_owned(),
+                from_bot_id: Some("user".to_owned()),
+                instruction: None,
+                action: "user_answer".to_owned(),
+                to_bot_id: Some(run.current_bot_id.clone()),
+                content: content.to_owned(),
+                summary: None,
+                artifacts: vec![],
+                message_id: Some(msg.id.clone()),
+                completed_at: now_ms(),
+            });
+            save(studio, &run)?;
+            start_team_turn_locked(studio, &run.id, Some(content), &copied, &[]);
         }
         Some(mut run) => {
             if run.pause_reason.as_deref() != Some("question") {
@@ -598,9 +719,10 @@ fn to_leader(studio: &Arc<Studio>, room: &BotRoom, content: &str, attachments: &
                 if run.handoff_count >= run.max_handoffs {
                     run.max_handoffs += room.max_handoffs.max(DEFAULT_MAX_HANDOFFS);
                 }
-                run.pair_counts = HashMap::new();
+                run.bot_attempts = HashMap::new();
             }
-            add_attachments(studio, &run, attachments)?;
+            let copied = receive_run_attachments(studio, &run, attachments)?;
+            add_attachments(studio, &run, &copied)?;
             run.current_bot_id = LEADER.to_owned();
             run.current_instruction = Some(content.to_owned());
             set_state(&mut run, "running", None, None);
@@ -611,10 +733,18 @@ fn to_leader(studio: &Arc<Studio>, room: &BotRoom, content: &str, attachments: &
             let mut run = studio.db.create_room_team_run(
                 &room.id,
                 content,
-                attachments,
+                &[],
                 LEADER,
                 room.max_handoffs.clamp(MIN_MAX_HANDOFFS, MAX_MAX_HANDOFFS),
             )?;
+            if let Some(data) = studio.db.data_dir() {
+                let dir = home::create_room_run_dir(&data, &room.id, &run.id)?;
+                let dir_str = dir.to_string_lossy().into_owned();
+                studio.db.set_room_team_run_dir(&run.id, &dir_str)?;
+                run.run_dir = Some(dir_str);
+            }
+            let copied = receive_run_attachments(studio, &run, attachments)?;
+            add_attachments(studio, &run, &copied)?;
             run.current_instruction = Some(content.to_owned());
             save(studio, &run)?;
             start_team_turn_locked(studio, &run.id, None, &[], &[]);
@@ -622,6 +752,17 @@ fn to_leader(studio: &Arc<Studio>, room: &BotRoom, content: &str, attachments: &
     }
     studio.bots.room_changed(studio, &room.id);
     Ok(msg)
+}
+
+/// Copia adjuntos del usuario una sola vez en `<run_dir>/recibidos/` si el encargo tiene carpeta compartida.
+fn receive_run_attachments(_studio: &Studio, run: &BotRoomTeamRun, attachments: &[String]) -> Result<Vec<String>> {
+    if attachments.is_empty() {
+        return Ok(vec![]);
+    }
+    if let Some(dir) = run.run_dir.as_deref().filter(|d| Path::new(d).is_dir()) {
+        return home::receive(Path::new(dir), attachments);
+    }
+    Ok(attachments.to_vec())
 }
 
 fn add_attachments(studio: &Studio, run: &BotRoomTeamRun, attachments: &[String]) -> Result<()> {
@@ -721,54 +862,66 @@ fn dispatch_team_turn_locked(
 
     let target = studio.db.get_bot(&run.current_bot_id)?;
     let members = members_of(studio, &room);
+    let blind = room.blind_ids.contains(&target.id);
     supervisor::close_failed(studio, &target.id)?;
 
-    // Cada encargo del Líder empieza con la sesión de sala del bot limpia: solo sabe lo que le llega en el
-    // prompt. Un miembro «Sin sesgo» la limpia también al recibir la respuesta del usuario.
-    if user_answer.is_none() || room.blind_ids.contains(&target.id) {
+    // Cada encargo nuevo del Líder empieza con la sesión de sala del bot limpia.
+    // Al responder a una pregunta del mismo turno (`user_answer.is_some()`), la sesión se conserva
+    // siempre (incluso en miembros «Sin sesgo») para continuar sin re-inyectar todo el prompt.
+    if user_answer.is_none() {
         let conv_id = studio.db.ensure_bot_room_conversation(&run.room_id, &target)?;
         studio.bots.register(&conv_id);
         let _ = studio.db.clear_conversation_sessions(&conv_id, &target.id);
     }
 
-    let memories = match target.conversation_id.as_deref() {
-        Some(conv_id) => studio.db.list_memories(conv_id, false).unwrap_or_default(),
-        None => vec![],
-    };
-    // Lo que adjuntó el usuario llega a cada miembro la primera vez que trabaja en el encargo.
-    let all_att: Vec<String> = match user_answer {
-        Some(_) => extra_attachments.to_vec(),
-        None if run.pair_counts.get(&target.id).copied().unwrap_or(0) <= 1 => run.attachments.clone(),
-        None => vec![],
-    };
-    let project = studio.db.get_project(&target.project_id).ok();
-    let copied = match (&project, all_att.is_empty()) {
-        (Some(proj), false) => home::receive(proj.path.as_ref(), &all_att).unwrap_or_default(),
-        _ => vec![],
-    };
-    let mut rel_copied: Vec<String> = match &project {
-        Some(proj) => {
-            let work_slash = proj.path.replace('\\', "/");
-            copied
-                .iter()
-                .map(|p| {
-                    let s = p.replace('\\', "/");
-                    s.strip_prefix(&format!("{work_slash}/")).unwrap_or(&s).to_owned()
-                })
-                .collect()
-        }
-        None => vec![],
-    };
-    for hf in handed_files {
-        if !rel_copied.contains(hf) {
-            rel_copied.push(hf.clone());
-        }
-    }
+    let base_dir = run
+        .run_dir
+        .clone()
+        .filter(|d| Path::new(d).is_dir())
+        .or_else(|| studio.db.get_project(&target.project_id).ok().map(|p| p.path));
 
-    let prompt = build_team_turn_prompt(&room, &run, &target, &members, &memories, &rel_copied, user_answer);
+    let rel_paths = |paths: &[String]| -> Vec<String> {
+        let Some(base) = base_dir.as_deref() else { return vec![] };
+        let base_slash = base.replace('\\', "/");
+        paths
+            .iter()
+            .map(|p| {
+                let s = p.replace('\\', "/");
+                s.strip_prefix(&format!("{base_slash}/")).unwrap_or(&s).to_owned()
+            })
+            .collect()
+    };
+
+    let (prompt, task_attachments) = if let Some(answer) = user_answer {
+        let new_rel = rel_paths(extra_attachments);
+        (build_user_answer_prompt(answer, &new_rel), extra_attachments.to_vec())
+    } else {
+        // Un miembro «Sin sesgo» nunca recibe sus memorias privadas previas.
+        let memories = if blind {
+            vec![]
+        } else {
+            match target.conversation_id.as_deref() {
+                Some(conv_id) => studio.db.list_memories(conv_id, false).unwrap_or_default(),
+                None => vec![],
+            }
+        };
+        let first_attempt = run.bot_attempts.get(&target.id).copied().unwrap_or(0) <= 1;
+        let att_paths: Vec<String> = if first_attempt { run.attachments.clone() } else { vec![] };
+        let mut focused: Vec<String> = handed_files.to_vec();
+        if run.run_dir.is_none() {
+            for rel in rel_paths(&att_paths) {
+                if !focused.contains(&rel) {
+                    focused.push(rel);
+                }
+            }
+        }
+        let prompt = build_team_turn_prompt(&room, &run, &target, &members, &memories, &focused, None);
+        (prompt, att_paths)
+    };
+
     let turn_idx = run.turns.len();
     let source = format!("room:{}:team:{}:turn:{turn_idx}", run.room_id, run.id);
-    let task = studio.db.add_bot_task_with_source(&target.id, &source, &prompt, &copied)?;
+    let task = studio.db.add_bot_task_with_source(&target.id, &source, &prompt, &task_attachments)?;
     set_state(&mut run, "running", None, None);
     run.active_task_id = Some(task.id.clone());
     save(studio, &run)?;
@@ -824,7 +977,6 @@ pub(super) fn on_team_turn_settled_locked(
     summary: Option<&str>,
     artifacts: &[BotRoomArtifact],
     room_message_id: Option<&str>,
-    _decision: Option<&protocol::TeamDecision>,
 ) -> bool {
     settle_team_turn(studio, task, bot, final_status, visible_body, summary, artifacts, room_message_id).unwrap_or_else(
         |err| {
@@ -851,6 +1003,11 @@ fn pause_with_notice(studio: &Studio, run: &mut BotRoomTeamRun, reason: &str, no
 fn finish(studio: &Studio, run: &mut BotRoomTeamRun, state: &str) -> Result<()> {
     if !has_work(run) {
         studio.db.delete_room_team_run(&run.id)?;
+        if run.run_dir.is_some() {
+            if let Some(data) = studio.db.data_dir() {
+                let _ = home::remove_room_run_dir(&data, &run.room_id, &run.id);
+            }
+        }
         studio.bots.room_changed(studio, &run.room_id);
         return Ok(());
     }
@@ -892,8 +1049,22 @@ fn settle_team_turn(
         fail_team_run_locked(studio, &room_id, &run.id, visible_body);
         return Ok(true);
     }
-    // Si el bot preguntó al usuario, el encargo espera su respuesta conservando lo trabajado.
+    // Si el bot preguntó al usuario, registra la pregunta en `run.turns` y pausa esperando respuesta.
     if task.wait_reason.as_deref() == Some("question") {
+        run.turns.push(BotRoomTeamTurn {
+            turn_index: turn_idx as i64,
+            bot_id: bot.id.clone(),
+            bot_name: bot.name.clone(),
+            from_bot_id: Some(LEADER.to_owned()),
+            instruction: run.current_instruction.clone(),
+            action: "question".to_owned(),
+            to_bot_id: Some("user".to_owned()),
+            content: visible_body.to_owned(),
+            summary: summary.map(str::to_owned),
+            artifacts: artifacts.to_vec(),
+            message_id: room_message_id.map(str::to_owned),
+            completed_at: now_ms(),
+        });
         set_state(&mut run, "paused", Some("question"), None);
         save(studio, &run)?;
         studio.bots.emit_global(
@@ -902,6 +1073,17 @@ fn settle_team_turn(
         );
         studio.bots.room_changed(studio, &room_id);
         return Ok(true);
+    }
+
+    // Recoge las aclaraciones pregunta/respuesta con el usuario producidas desde el último turno del Líder.
+    let mut qa_notes: Vec<String> = vec![];
+    let last_leader_idx = run.turns.iter().rposition(|t| t.bot_id == LEADER).map_or(0, |i| i + 1);
+    for prev in &run.turns[last_leader_idx..] {
+        if prev.action == "question" && prev.bot_id == bot.id {
+            qa_notes.push(format!("{} asked the user: {}", prev.bot_name, prev.content.trim()));
+        } else if prev.action == "user_answer" && prev.to_bot_id.as_deref() == Some(bot.id.as_str()) {
+            qa_notes.push(format!("User answered {}: {}", bot.name, prev.content.trim()));
+        }
     }
 
     // El resultado siempre vuelve al Líder, que retoma el control y decide el siguiente paso.
@@ -922,12 +1104,37 @@ fn settle_team_turn(
     let files: Vec<&str> = artifacts.iter().map(|a| a.path.as_str()).collect();
     let files = if files.is_empty() {
         String::new()
+    } else if let Some(dir) = run.run_dir.as_deref() {
+        format!("Files it produced in the shared run folder ({dir}): {}\n", files.join(", "))
     } else {
         format!("Files it produced (in {}'s work folder): {}\n", bot.name, files.join(", "))
     };
-    let result: String = visible_body.trim().chars().take(MAX_RESULT_FOR_LEADER).collect();
+    let trimmed = visible_body.trim();
+    let (head, truncated, kept, total) = protocol::clip_at_word_boundary(trimmed, MAX_RESULT_FOR_LEADER);
+    let result = if !truncated {
+        head
+    } else if let Some(dir) = run.run_dir.as_deref().filter(|d| Path::new(d).is_dir()) {
+        let filename = format!("{:02}-{}.md", turn_idx + 1, home::slugify(&bot.name));
+        match home::write_run_file(Path::new(dir), &filename, trimmed) {
+            Ok((rel, abs)) => format!(
+                "{head}\n\n[truncado: se muestran {kept} de {total} caracteres. La respuesta íntegra está guardada en {} ({rel}) para que puedas leerla directamente.]",
+                abs.to_string_lossy()
+            ),
+            Err(_) => format!("{head}\n\n[truncado: se conservaron {kept} de {total} caracteres]"),
+        }
+    } else {
+        format!("{head}\n\n[truncado: se conservaron {kept} de {total} caracteres]")
+    };
+    let qa_block = if qa_notes.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "<duovra_user_clarification>\n{}\n</duovra_user_clarification>\n",
+            qa_notes.join("\n")
+        )
+    };
     run.current_instruction = Some(format!(
-        "<duovra_team_result from=\"{name}\">\n{result}\n</duovra_team_result>\n{files}\"{name}\" finished the task you gave them; their result is above. Check it and decide the next step.",
+        "{qa_block}<duovra_team_result from=\"{name}\">\n{result}\n</duovra_team_result>\n{files}\"{name}\" finished the task you gave them; their result is above. Check it (and inspect any key files in the run folder if needed) and decide the next step.",
         name = bot.name
     ));
     run.current_bot_id = LEADER.to_owned();
@@ -967,7 +1174,7 @@ fn settle_leader(studio: &Arc<Studio>, mut run: BotRoomTeamRun, status: &str, co
         "failed" => return finish(studio, &mut run, "failed"),
         _ => return finish(studio, &mut run, "stopped"),
     }
-    let decision = leader::decision(content);
+    let decision = leader::decision_with_run_dir(content, run.run_dir.as_deref().map(Path::new), run.turns.len());
     let mut turn = BotRoomTeamTurn {
         turn_index: run.turns.len() as i64,
         bot_id: LEADER.to_owned(),
@@ -1021,7 +1228,7 @@ fn settle_leader(studio: &Arc<Studio>, mut run: BotRoomTeamRun, status: &str, co
         );
         return pause_with_notice(studio, &mut run, "handoff_limit", &notice);
     }
-    let attempts = run.pair_counts.get(&target.id).copied().unwrap_or(0);
+    let attempts = run.bot_attempts.get(&target.id).copied().unwrap_or(0);
     if attempts >= MAX_BOT_ATTEMPTS {
         turn.action = "paused".to_owned();
         run.turns.push(turn);
@@ -1031,15 +1238,16 @@ fn settle_leader(studio: &Arc<Studio>, mut run: BotRoomTeamRun, status: &str, co
         );
         return pause_with_notice(studio, &mut run, "retry_limit", &notice);
     }
-    let handed = hand_files(studio, &run, &members, &target, &files);
-    // Un miembro «Sin sesgo» solo recibe la instrucción: el contexto del Líder puede llevar opiniones.
-    let full = if room.blind_ids.contains(&target.id) || context.trim().is_empty() {
+    let focused_files = resolve_dispatch_files(&run, &files);
+    // Conserva el `context` que el Líder preparó específicamente para este miembro (también en «Sin sesgo»,
+    // ya que el prompt del Líder le indica explícitamente que ese miembro es imparcial/aislado).
+    let full = if context.trim().is_empty() {
         instruction
     } else {
         format!("{instruction}\n\nContext from the Leader:\n{context}")
     };
     run.turns.push(turn);
-    run.pair_counts.insert(target.id.clone(), attempts + 1);
+    run.bot_attempts.insert(target.id.clone(), attempts + 1);
     run.handoff_count += 1;
     run.current_bot_id = target.id.clone();
     run.current_instruction = Some(full);
@@ -1052,44 +1260,29 @@ fn settle_leader(studio: &Arc<Studio>, mut run: BotRoomTeamRun, status: &str, co
             "fromBotId": LEADER, "toBotId": target.id, "handoffCount": run.handoff_count,
         }),
     );
-    start_team_turn_locked(studio, &run.id, None, &[], &handed);
+    start_team_turn_locked(studio, &run.id, None, &[], &focused_files);
     Ok(())
 }
 
-/// Copia al miembro los archivos que el Líder le pasa. Sin dueño, son del último miembro que entregó.
-fn hand_files(studio: &Studio, run: &BotRoomTeamRun, members: &[Bot], target: &Bot, files: &[LeaderFile]) -> Vec<String> {
-    let mut by_owner: Vec<(&Bot, Vec<String>)> = vec![];
+/// Resuelve en `run_dir` las rutas señaladas por el Líder sin copias manuales frágiles entre carpetas de bots.
+fn resolve_dispatch_files(run: &BotRoomTeamRun, files: &[LeaderFile]) -> Vec<String> {
+    let Some(dir) = run.run_dir.as_deref().filter(|d| Path::new(d).is_dir()) else {
+        return files.iter().map(|f| f.path.clone()).collect();
+    };
+    let mut out = vec![];
     for file in files {
-        let owner = file
-            .from
-            .as_deref()
-            .and_then(|name| find_member_by_name(members, name))
-            .or_else(|| run.previous_bot_id.as_deref().and_then(|id| members.iter().find(|m| m.id == id)));
-        let Some(owner) = owner else { continue };
-        match by_owner.iter_mut().find(|(b, _)| b.id == owner.id) {
-            Some((_, paths)) => paths.push(file.path.clone()),
-            None => by_owner.push((owner, vec![file.path.clone()])),
+        match home::resolve_in_run_dir(Path::new(dir), &file.path) {
+            Some(rel) => {
+                if !out.contains(&rel) {
+                    out.push(rel);
+                }
+            }
+            None => {
+                eprintln!("Aviso: el Líder señaló «{}», que no existe en {}", file.path, dir);
+            }
         }
     }
-    let mut handed = vec![];
-    for (owner, paths) in by_owner {
-        if owner.id == target.id {
-            handed.extend(paths);
-            continue;
-        }
-        if !owner.capabilities.files || !target.capabilities.files {
-            continue;
-        }
-        if let (Some(data_dir), Ok(from), Ok(to)) =
-            (studio.db.data_dir(), studio.db.get_project(&owner.project_id), studio.db.get_project(&target.project_id))
-        {
-            handed.extend(
-                home::handoff_files(&data_dir, &owner.id, from.path.as_ref(), &owner.name, &target.id, to.path.as_ref(), &paths)
-                    .unwrap_or_default(),
-            );
-        }
-    }
-    handed
+    out
 }
 
 /// Detiene en cualquier momento el encargo activo o en pausa de una sala, y al Líder si está respondiendo.

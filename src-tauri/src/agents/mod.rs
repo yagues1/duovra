@@ -905,14 +905,26 @@ impl Studio {
             return Err(anyhow!("El proyecto de este encargo cambió."));
         }
         // Directorio de la conversación: el principal o su worktree (nunca otro por error).
-        let root = self.db.conversation_root(&conv.id)?;
-        let cwd = PathBuf::from(&root);
+        let mut root = self.db.conversation_root(&conv.id)?;
+        let mut cwd = PathBuf::from(&root);
         if !cwd.is_dir() {
             return Err(anyhow!("La carpeta del proyecto no existe: {}", root));
         }
         let mut history = self.db.list_messages(&conv.id)?;
         let bot = crate::bots::launch(self, &conv.id, &req.agent)?;
-        if let Some(bot) = &bot { history.retain(|m| m.seq > bot.context_from_seq); }
+        if let Some(bot) = &bot {
+            history.retain(|m| m.seq > bot.context_from_seq);
+            // En un encargo de equipo con carpeta compartida (`run_dir`), los especialistas
+            // trabajan directamente en `run_dir` sin contaminar `bots/<id>/work/`.
+            if bot.assistant.is_none() && !bot.work_dir.is_empty() && bot.work_dir != root {
+                let run_cwd = PathBuf::from(&bot.work_dir);
+                if !run_cwd.is_dir() {
+                    return Err(anyhow!("La carpeta del encargo no existe: {}", bot.work_dir));
+                }
+                root = bot.work_dir.clone();
+                cwd = run_cwd;
+            }
+        }
         // Revalidar el perfil congelado antes de registrar la ejecución, sin releer la selección activa.
         let current = self.provider_target(&req.agent, target.account_id.as_deref())?;
         if current.config_dir != target.config_dir {

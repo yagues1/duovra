@@ -1941,7 +1941,7 @@ async fn sala_cooperativa_con_sin_sesgo_y_pausa_por_pregunta() {
     let log = claude(&sim, &teams::script(&[
         teams::dispatch("Lía", "Da tu dictamen inicial."),
         json!(format!("Dictamen inicial: HALLAZGO_CIEGO_1.{}", close("done"))),
-        teams::lead("Ahora Nilo.", json!({ "action": "dispatch", "to_bot": "Nilo", "instruction": "Evalúa la migración de caché con criterio propio.", "context": "Lía vio HALLAZGO_CIEGO_1" })),
+        teams::lead("Ahora Nilo.", json!({ "action": "dispatch", "to_bot": "Nilo", "instruction": "Evalúa la migración de caché con criterio propio.", "context": "CRITERIO_OBJETIVO: medir coste y latencia" })),
         json!(format!("¿Priorizo coste o latencia?{}", close("blocked"))),
         json!(format!("Dictamen independiente: HALLAZGO_CIEGO_2.{}", close("done"))),
         teams::dispatch("Uma", "Sintetiza las conclusiones."),
@@ -1967,29 +1967,32 @@ async fn sala_cooperativa_con_sin_sesgo_y_pausa_por_pregunta() {
 
     rooms::send_message(&sim.studio, &room.id, "Evalúa migrar la caché", &[], None).unwrap();
 
-    // Pausa en el turno de Nilo tras su pregunta, conservando lo ya hecho.
+    // Pausa en el turno de Nilo tras su pregunta, conservando lo ya hecho y registrando la pregunta.
     let paused = sim.until("equipo pausado por pregunta", WAIT, |s| {
         let run = s.studio.db.active_room_team_run(&room.id).unwrap()?;
         (run.state == "paused" && run.pause_reason.as_deref() == Some("question")).then_some(run)
     }).await;
-    assert_eq!((paused.current_bot_id.as_str(), paused.turns.len()), (nilo.as_str(), 3));
+    assert_eq!((paused.current_bot_id.as_str(), paused.turns.len()), (nilo.as_str(), 4));
+    assert_eq!(paused.turns[3].action, "question");
     assert!(paused.turns[1].content.contains("HALLAZGO_CIEGO_1"));
 
-    // Nilo («Sin sesgo») recibió el encargo, la instrucción y el contexto del departamento, pero NUNCA vio HALLAZGO_CIEGO_1.
+    // Nilo («Sin sesgo») recibió el encargo, la instrucción, el contexto objetivo y el contexto del departamento, pero NUNCA vio HALLAZGO_CIEGO_1.
     assert_eq!(records(&log).len(), 4);
     let nilo_prompt = teams::text(&log, 4);
     assert!(nilo_prompt.contains("Evalúa migrar la caché"));
     assert!(nilo_prompt.contains("Objetivo departamento: decisiones técnicas trazables."));
     assert!(nilo_prompt.contains("Evalúa la migración de caché con criterio propio."));
+    assert!(nilo_prompt.contains("CRITERIO_OBJETIVO: medir coste y latencia"));
     assert!(!nilo_prompt.contains("HALLAZGO_CIEGO_1"), "miembro Sin sesgo no debe leer opiniones previas");
 
-    // Responder en la sala reanuda el encargo desde Nilo sin perder lo hecho.
+    // Responder en la sala reanuda el encargo desde Nilo sin perder lo hecho y registra `user_answer`.
     rooms::send_message(&sim.studio, &room.id, "Prioriza latencia", &[], None).unwrap();
     let finished = sim.until("encargo completado", WAIT, |s| {
         let run = s.studio.db.latest_room_team_run(&room.id).unwrap()?;
         (run.state == "done").then_some(run)
     }).await;
-    assert_eq!(finished.turns.len(), 7);
+    assert_eq!(finished.turns.len(), 9);
+    assert_eq!(finished.turns[4].action, "user_answer");
     assert_eq!(records(&log).len(), 8);
     let resumed = teams::text(&log, 5);
     assert!(resumed.contains("Prioriza latencia") && !resumed.contains("HALLAZGO_CIEGO_1"), "{resumed}");
@@ -2152,9 +2155,12 @@ async fn un_turno_cooperativo_que_recuerda_algo_pasa_al_siguiente_y_guarda_el_re
 
     let run = ended_team_run(&sim, &room).await;
     assert_eq!((run.state.as_str(), run.turns.len(), records(&log).len()), ("done", 5, 5));
-    let replies: Vec<String> = sim.studio.db.list_bot_room_messages(&room, 10).unwrap().into_iter()
+    // Los turnos intermedios de especialistas se registran en `run.turns`, no como mensajes públicos en `bot_room_messages`.
+    let public_bot_msgs: Vec<String> = sim.studio.db.list_bot_room_messages(&room, 10).unwrap().into_iter()
         .filter(|m| m.sender_kind == "bot").map(|m| m.content).collect();
-    assert_eq!(replies, ["Tres opciones comparadas.", "Revisado."]);
+    assert!(public_bot_msgs.is_empty(), "{public_bot_msgs:?}");
+    let member_turns: Vec<&str> = run.turns.iter().filter(|t| t.action == "result").map(|t| t.content.as_str()).collect();
+    assert_eq!(member_turns, ["Tres opciones comparadas.", "Revisado."]);
     // Lo aprendido en la sala es del bot: vive en su memoria, no en la conversación oculta de la sala.
     let learned = sim.studio.db.get_bot(&lia).unwrap();
     let memories = sim.studio.db.list_memories(&learned.conversation_id.unwrap(), false).unwrap();

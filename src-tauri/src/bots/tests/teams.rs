@@ -149,8 +149,10 @@ fn una_sala_valida_sus_roles_aislamiento_lider_y_limite_y_los_conserva() {
     assert_eq!((saved.member_ids.len(), saved.support_ids.as_slice(), saved.blind_ids.as_slice(), saved.max_handoffs),
         (3, [uma.clone()].as_slice(), [nilo.clone()].as_slice(), 12));
     assert_eq!(saved.leader, Some(leader_model()));
-    let renamed = sim.studio.db.update_bot_room(&room, "Otro nombre", &[lia.clone(), uma.clone()]).unwrap();
-    assert_eq!((renamed.support_ids.as_slice(), renamed.leader), ([uma.clone()].as_slice(), Some(leader_model())));
+    let mut renamed_cfg = team(&[&lia, &uma], &[&uma], true);
+    renamed_cfg.name = "Otro nombre".into();
+    let renamed = sim.studio.db.update_bot_room_config(&room, &check(renamed_cfg).unwrap()).unwrap();
+    assert_eq!((renamed.name.as_str(), renamed.support_ids.as_slice(), renamed.leader), ("Otro nombre", [uma.clone()].as_slice(), Some(leader_model())));
 }
 
 #[tokio::test]
@@ -224,15 +226,18 @@ async fn el_lider_coordina_el_ciclo_completo_y_cada_resultado_vuelve_a_el() {
     assert!(text(&log, 3).contains("<duovra_team_result from=\"Comparador\">") && text(&log, 3).contains("Borrador v1"));
     assert!(text(&log, 5).contains("faltan los costes de salida"));
     assert!(text(&log, 1).contains("Compara proveedores cloud") && text(&log, 1).contains("Juez (specialist, unbiased"), "{}", text(&log, 1));
-    // Juez («Sin sesgo») solo recibe el encargo y la instrucción: ni el trabajo de Comparador ni el contexto del Líder.
+    // Juez («Sin sesgo») recibe el encargo, la instrucción y el contexto explícito del Líder, pero NUNCA el turno de Comparador.
     let juez_prompt = text(&log, 4);
     assert!(juez_prompt.contains("Compara proveedores cloud") && juez_prompt.contains("Revisa la comparativa con criterio propio."));
-    assert!(!juez_prompt.contains("Borrador v1") && !juez_prompt.contains("CONTEXTO_DEL_LIDER"), "{juez_prompt}");
-    // Comparador vuelve a trabajar sabiendo que corrige tras la revisión de Juez; Informante ve el trabajo del equipo.
+    assert!(juez_prompt.contains("CONTEXTO_DEL_LIDER"), "el contexto preparado por el Líder no se descarta silenciosamente: {juez_prompt}");
+    assert!(!juez_prompt.contains("Borrador v1"), "{juez_prompt}");
+    // Comparador vuelve a trabajar sabiendo que corrige tras la revisión de Juez; Informante ve el resumen breve de rondas previas.
     assert!(text(&log, 6).contains("returned for fixes after Juez's review") && text(&log, 6).contains("Corrige los costes"), "{}", text(&log, 6));
     assert!(text(&log, 10).contains("Borrador v2") && text(&log, 10).contains("Aprobado."));
-    // En la sala hablan los miembros y el Líder, sin bloques de decisión.
-    assert_eq!(bot_says(&sim, &room).iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["Comparador", "Juez", "Comparador", "Juez", "Informante"]);
+    // Los turnos intermedios de especialistas NO ensucian `bot_room_messages` (viven en `teamRuns`).
+    assert!(bot_says(&sim, &room).is_empty(), "los turnos intermedios no se insertan como mensajes públicos");
+    let thread = commands::room_thread(&sim.studio, &room).unwrap();
+    assert_eq!(thread["teamRuns"].as_array().unwrap().len(), 1);
     let said = leader_said(&sim, &room);
     assert_eq!((said.len(), said.last().map(String::as_str)), (6, Some("Entrega final: GCP gana en latencia y AWS en coste.")));
     assert!(said.iter().all(|s| !s.contains("duovra-leader")));
@@ -362,7 +367,7 @@ async fn un_especialista_consulta_al_bot_de_apoyo_y_su_resultado_vuelve_al_lider
     let log = claude(&sim, &script(&[
         dispatch("Lía", "Redacta el informe."),
         says("Contexto SECRETO_TURNO_1."),
-        lead("Ahora Nilo.", json!({ "action": "dispatch", "to_bot": "Nilo", "instruction": "Comprueba los números de forma independiente.", "context": "Lía dijo SECRETO_TURNO_1" })),
+        lead("Ahora Nilo.", json!({ "action": "dispatch", "to_bot": "Nilo", "instruction": "Comprueba los números de forma independiente.", "context": "CRITERIO_OBJETIVO_LIDER" })),
         ask("Necesito comprobarlo con Tester.", "Tester", "Comprueba el cálculo 2+2"),
         says("Comprobado: RESULTADO_CUATRO."),
         says("Informe final con el cálculo comprobado."),
@@ -384,10 +389,11 @@ async fn un_especialista_consulta_al_bot_de_apoyo_y_su_resultado_vuelve_al_lider
     assert_eq!((del.from_bot_id.as_str(), del.to_bot_id.as_str(), del.depth), (nilo.as_str(), tester.as_str(), 1));
     assert_eq!(del.answer.as_deref(), Some("Comprobado: RESULTADO_CUATRO."));
     assert!(!events.seen.lock().iter().any(|(_, v)| v["type"] == "delegation_proposed" && v["roomId"] == room.as_str()));
-    assert_eq!(bot_says(&sim, &room).iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["Lía", "Nilo"]);
+    assert!(bot_says(&sim, &room).is_empty(), "los turnos intermedios de especialistas no se publican en bot_room_messages");
 
-    // Nilo («Sin sesgo») no ve el trabajo de Lía ni el contexto del Líder, ni se lo filtra a Tester al consultarlo.
+    // Nilo («Sin sesgo») no ve el trabajo de Lía, sí recibe el contexto objetivo del Líder, y consultar no rompe el aislamiento.
     assert!(!text(&log, 4).contains("SECRETO_TURNO_1"), "Sin sesgo no ve turnos previos: {}", text(&log, 4));
+    assert!(text(&log, 4).contains("CRITERIO_OBJETIVO_LIDER"), "Sin sesgo conserva el contexto del Líder: {}", text(&log, 4));
     let asked = text(&log, 5);
     assert!(asked.contains("Comprueba el cálculo 2+2") && asked.contains("Nilo") && asked.contains("Prepara el informe"), "{asked}");
     assert!(!asked.contains("SECRETO_TURNO_1"), "consultar no rompe el aislamiento: {asked}");
@@ -579,11 +585,14 @@ async fn los_archivos_del_consultado_llegan_a_quien_pregunto() {
     let room = room_of(&sim, team(&[&lia], &[&tester], true));
     rooms::send_message(&sim.studio, &room, "Prepara el informe", &[], None).unwrap();
 
-    assert_eq!(team_run_in(&sim, &room, "done").await.turns[1].content, "Recibido.");
+    let run = team_run_in(&sim, &room, "done").await;
+    assert_eq!(run.turns[1].content, "Recibido.");
     assert!(text(&log, 4).contains("calculo.md"), "{}", text(&log, 4));
-    let work = sim.studio.db.get_project(&sim.studio.db.get_bot(&lia).unwrap().project_id).unwrap().path;
-    let received = home::list(work.as_ref());
-    assert!(received.iter().any(|f| f["path"].as_str().is_some_and(|p| p.starts_with("recibidos/") && p.ends_with("calculo.md"))), "{received:?}");
+    // En modo Equipo el archivo vive directamente en `run_dir` sin contaminar `bots/<id>/work/`.
+    let run_dir = PathBuf::from(run.run_dir.expect("run_dir creado"));
+    assert_eq!(std::fs::read_to_string(run_dir.join("entregas/calculo.md")).unwrap(), "cuatro");
+    let lia_work = sim.studio.db.get_project(&sim.studio.db.get_bot(&lia).unwrap().project_id).unwrap().path;
+    assert!(home::list(lia_work.as_ref()).is_empty(), "bots/<id>/work no se contamina");
 }
 
 #[tokio::test]
@@ -601,11 +610,16 @@ async fn los_archivos_que_pasa_el_lider_llegan_al_siguiente_miembro() {
     let room = room_of(&sim, team(&[&lia, &nilo], &[], true));
     rooms::send_message(&sim.studio, &room, "Prepara la tabla", &[], None).unwrap();
 
-    team_run_in(&sim, &room, "done").await;
+    let run = team_run_in(&sim, &room, "done").await;
     assert!(text(&log, 3).contains("tabla.md"), "el Líder sabe qué archivos hay: {}", text(&log, 3));
     assert!(text(&log, 4).contains("tabla.md"), "{}", text(&log, 4));
-    let work = sim.studio.db.get_project(&sim.studio.db.get_bot(&nilo).unwrap().project_id).unwrap().path;
-    assert!(home::list(work.as_ref()).iter().any(|f| f["path"].as_str().is_some_and(|p| p.starts_with("recibidos/") && p.ends_with("tabla.md"))));
+    let run_dir = PathBuf::from(run.run_dir.expect("run_dir creado"));
+    assert_eq!(std::fs::read_to_string(run_dir.join("entregas/tabla.md")).unwrap(), "datos");
+    // Ambos especialistas trabajaron en el mismo `run_dir` y ninguno ensució `bots/<id>/work/`.
+    assert_eq!(records(&log)[1]["cwd"].as_str().unwrap().to_lowercase(), run_dir.to_string_lossy().to_lowercase());
+    assert_eq!(records(&log)[3]["cwd"].as_str().unwrap().to_lowercase(), run_dir.to_string_lossy().to_lowercase());
+    let nilo_work = sim.studio.db.get_project(&sim.studio.db.get_bot(&nilo).unwrap().project_id).unwrap().path;
+    assert!(home::list(nilo_work.as_ref()).is_empty(), "no se hacen copias en bots/<id>/work/");
 }
 
 #[tokio::test]
@@ -674,4 +688,453 @@ async fn un_bot_que_no_puede_delegar_no_consulta_ni_conoce_al_equipo() {
     assert_eq!(team_run_in(&sim, &room, "done").await.turns[1].content, "Lo intento.");
     assert!(sim.studio.db.list_room_delegations(&room).unwrap().is_empty());
     assert!(!text(&log, 2).contains("consult a support teammate"));
+}
+
+// ---------- Verificación del Bloque A ----------
+
+#[tokio::test]
+async fn bloque_a_1_carpeta_compartida_run_dir_lider_solo_lectura_y_sin_contaminacion() {
+    let sim = Sim::new("bot-block-a-rundir");
+    let shared_folder = std::env::temp_dir().join(format!("duovra-shared-{}", crate::util::new_id()));
+    let outside_folder = std::env::temp_dir().join(format!("duovra-outside-{}", crate::util::new_id()));
+    std::fs::create_dir_all(&shared_folder).unwrap();
+    std::fs::create_dir_all(&outside_folder).unwrap();
+    let shared_doc = shared_folder.join("spec.md");
+    let outside_doc = outside_folder.join("privado.txt");
+    std::fs::write(&shared_doc, "# Spec").unwrap();
+    std::fs::write(&outside_doc, "secreto").unwrap();
+
+    // Run 1:
+    // Turno 1 (Líder): despacha a Bot A.
+    // Turno 2 (Bot A): crea `v6.md` (>15 KB) directamente en `run_dir`.
+    // Turno 3 (Líder): se pausa bloqueado para inspeccionar permisos en vivo y luego despacha a Bot B.
+    // Turno 4 (Bot B): lee `v6.md` directamente desde su `cwd` (`run_dir`) y confirma su tamaño.
+    // Turno 5 (Líder): cierra Run 1.
+    // Run 2:
+    // Turno 6 (Líder): despacha a Bot A.
+    // Turno 7 (Bot A): comprueba que `v6.md` de Run 1 NO existe en Run 2.
+    // Turno 8 (Líder): cierra Run 2.
+    let replies = json!([
+        dispatch("BotA", "Redacta v6.md de más de 15 KB."),
+        says("He guardado v6.md en la carpeta del encargo."),
+        lead("Paso a BotB tras comprobar v6.md.", json!({ "action": "dispatch", "to_bot": "BotB", "instruction": "Verifica v6.md.", "files": ["v6.md"] })),
+        says("v6.md verificado."),
+        deliver("Entrega 1 cerrada con v6.md."),
+        dispatch("BotA", "Empieza encargo limpio."),
+        says("Carpeta limpia."),
+        deliver("Entrega 2 cerrada."),
+    ]);
+    let flag_file = sim.marker("release-leader.flag");
+    let bot_b_check = sim.marker("bot-b-read.txt");
+    let run2_check = sim.marker("run2-clean.txt");
+    let log = claude(&sim, &format!(
+        r#"(turn) => {{
+            if (turn === 2) {{
+                const big = 'LINEA_DE_DATOS_V6 '.repeat(1000) + 'MARCA_FINAL_V6';
+                appendFileSync('v6.md', big);
+            }}
+            if (turn === 3) {{
+                // Espera a que el test compruebe los permisos del Líder sobre run_dir.
+                const until = Date.now() + 15000;
+                while (Date.now() < until) {{
+                    try {{ readFileSync({flag}); break; }} catch {{ Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50); }}
+                }}
+            }}
+            if (turn === 4) {{
+                const content = readFileSync('v6.md', 'utf8');
+                appendFileSync({bot_b_check}, String(content.length) + ':' + content.includes('MARCA_FINAL_V6'));
+            }}
+            if (turn === 7) {{
+                let leaked = false;
+                try {{ readFileSync('v6.md', 'utf8'); leaked = true; }} catch {{}}
+                appendFileSync({run2_check}, String(leaked));
+            }}
+            return {replies}[turn - 1];
+        }}"#,
+        flag = json!(flag_file),
+        bot_b_check = json!(bot_b_check),
+        run2_check = json!(run2_check),
+        replies = replies,
+    ));
+
+    let (bot_a, bot_b) = (specialist(&sim, "BotA", "Autor"), specialist(&sim, "BotB", "Revisor"));
+    let mut cfg = team(&[&bot_a, &bot_b], &[], true);
+    cfg.folders = vec![BotFolder { path: shared_folder.to_string_lossy().into_owned(), access: "write".into() }];
+    let room = room_of(&sim, cfg);
+
+    rooms::send_message(&sim.studio, &room, "Prepara informe v6", &[], None).unwrap();
+
+    // Espera a que el Líder esté en su turno 3 (justo tras crear `v6.md` Bot A).
+    sim.until("Líder en turno 3", WAIT, |_| (records(&log).len() == 3).then_some(())).await;
+    let draft = sim.studio.db.team_draft(&room).unwrap().unwrap();
+    let leader_run_id = sim.studio.run_in(&draft.conversation_id).unwrap();
+    let leader_run = sim.studio.run(&leader_run_id).unwrap();
+    let active = sim.studio.db.active_room_team_run(&room).unwrap().unwrap();
+    let run1_dir = PathBuf::from(active.run_dir.clone().expect("run1 tiene run_dir"));
+    let v6_path = run1_dir.join("v6.md");
+    assert!(std::fs::metadata(&v6_path).unwrap().len() > 15_000, "v6.md supera 15 KB");
+
+    // 1) El Líder tiene acceso de SOLO LECTURA a `run_dir` y a las carpetas compartidas de la sala.
+    assert_eq!(
+        sim.studio.bots.decide_claude_tool(&leader_run, "Read", &json!({ "file_path": v6_path.to_string_lossy() })),
+        ToolDecision::Allow,
+        "Líder puede leer v6.md en run_dir"
+    );
+    assert_eq!(
+        sim.studio.bots.decide_claude_tool(&leader_run, "Read", &json!({ "file_path": shared_doc.to_string_lossy() })),
+        ToolDecision::Allow,
+        "Líder puede leer carpetas compartidas de la sala"
+    );
+    assert_eq!(
+        sim.studio.bots.decide_claude_tool(&leader_run, "Glob", &json!({ "path": run1_dir.to_string_lossy(), "pattern": "*.md" })),
+        ToolDecision::Allow,
+    );
+    // Escrituras, comandos y lecturas fuera de run_dir/carpetas de sala quedan bloqueadas.
+    for (tool, input) in [
+        ("Write", json!({ "file_path": v6_path.to_string_lossy(), "content": "x" })),
+        ("Edit", json!({ "file_path": shared_doc.to_string_lossy(), "old_string": "a", "new_string": "b" })),
+        ("Bash", json!({ "command": "rm -rf ." })),
+        ("Read", json!({ "file_path": outside_doc.to_string_lossy() })),
+        ("Read", json!({ "file_path": format!("{}/../otro.txt", run1_dir.to_string_lossy()) })),
+        ("WebSearch", json!({ "query": "test" })),
+    ] {
+        assert!(
+            matches!(sim.studio.bots.decide_claude_tool(&leader_run, tool, &input), ToolDecision::Deny { .. }),
+            "Líder NO debe poder usar {tool} con {input}"
+        );
+    }
+    // Codex: solo lectura permitida en run_dir; escrituras/comandos destructivos bloqueados.
+    let ps_read = format!(r#"powershell -NoProfile -Command "Get-Content '{}'""#, v6_path.to_string_lossy());
+    assert_eq!(
+        sim.studio.bots.decide_codex_request(&leader_run, "item/commandExecution/requestApproval", &json!({ "command": ps_read })),
+        ToolDecision::Allow,
+        "Líder en Codex puede leer v6.md en solo lectura"
+    );
+    let ps_outside = format!(r#"powershell -NoProfile -Command "Get-Content '{}'""#, outside_doc.to_string_lossy());
+    assert!(matches!(
+        sim.studio.bots.decide_codex_request(&leader_run, "item/commandExecution/requestApproval", &json!({ "command": ps_outside })),
+        ToolDecision::Deny { .. }
+    ));
+    let ps_write = format!(r#"powershell -NoProfile -Command "Set-Content '{}' 'hack'""#, v6_path.to_string_lossy());
+    assert!(matches!(
+        sim.studio.bots.decide_codex_request(&leader_run, "item/commandExecution/requestApproval", &json!({ "command": ps_write })),
+        ToolDecision::Deny { .. }
+    ));
+    assert!(matches!(
+        sim.studio.bots.decide_codex_request(&leader_run, "item/fileChange/requestApproval", &json!({ "changes": [{ "path": v6_path.to_string_lossy() }] })),
+        ToolDecision::Deny { .. }
+    ));
+
+    // Libera al Líder para que continúe con Bot B y cierre Run 1.
+    std::fs::write(&flag_file, "go").unwrap();
+    let run1 = team_run_in(&sim, &room, "done").await;
+    leader_idle(&sim, &room).await;
+
+    // Bot B leyó `v6.md` (>15 KB) directamente en `run_dir`.
+    let read_result = std::fs::read_to_string(&bot_b_check).unwrap();
+    let (len_str, has_mark) = read_result.split_once(':').unwrap();
+    assert!(len_str.parse::<usize>().unwrap() > 15_000 && has_mark == "true", "{read_result}");
+    // Ningún `bots/<id>/work/` se contaminó con `v6.md`.
+    for id in [&bot_a, &bot_b] {
+        let w = sim.studio.db.get_project(&sim.studio.db.get_bot(id).unwrap().project_id).unwrap().path;
+        assert!(home::list(w.as_ref()).is_empty(), "work de {id} no debe contaminarse");
+    }
+
+    // Run 2: nueva petición en la misma sala usa su propio `run_dir` limpio, sin `v6.md` de Run 1.
+    rooms::send_message(&sim.studio, &room, "Segundo encargo limpio", &[], None).unwrap();
+    let run2 = team_run_in(&sim, &room, "done").await;
+    leader_idle(&sim, &room).await;
+    assert_ne!(run1.run_dir, run2.run_dir);
+    assert_eq!(std::fs::read_to_string(&run2_check).unwrap(), "false", "Run 2 no ve archivos de Run 1");
+
+    let _ = std::fs::remove_dir_all(&shared_folder);
+    let _ = std::fs::remove_dir_all(&outside_folder);
+}
+
+#[tokio::test]
+async fn bloque_a_2_cero_truncado_silencioso_y_guardado_en_run_dir_si_excede_umbral() {
+    let sim = Sim::new("bot-block-a-no-truncation");
+    let long_instruction = format!("{} FIN_INSTRUCCION_3000", "requisito tecnico detallado ".repeat(115));
+    assert!(long_instruction.chars().count() > 2_500);
+    let long_context = format!("{} FIN_CONTEXTO_7000", "decision verificada de tabla ".repeat(260));
+    assert!(long_context.chars().count() > 7_000);
+    let response_10k = format!("{} FIN_RESPUESTA_10KB", "fila comparativa F1 F2 F3 F4 F5 F6 ".repeat(300));
+    assert!(response_10k.chars().count() > 9_000 && response_10k.chars().count() < rooms::MAX_RESULT_FOR_LEADER);
+    let response_26k = format!("{} FIN_RESPUESTA_26KB", "analisis extenso bloque completo ".repeat(820));
+    assert!(response_26k.chars().count() > rooms::MAX_RESULT_FOR_LEADER);
+
+    let log = claude(&sim, &script(&[
+        lead("Encargo detallado.", json!({ "action": "dispatch", "to_bot": "Autor", "instruction": long_instruction, "context": long_context })),
+        says(&response_10k),
+        dispatch("Revisor", "Revisa el resultado de 10 KB."),
+        says(&response_26k),
+        deliver("Entrega final completa."),
+    ]));
+    let (autor, revisor) = (specialist(&sim, "Autor", "Redacción"), specialist(&sim, "Revisor", "Auditoría"));
+    let room = room_of(&sim, team(&[&autor, &revisor], &[], true));
+
+    rooms::send_message(&sim.studio, &room, "Analiza F1-F6 sin recortes", &[], None).unwrap();
+    let run = team_run_in(&sim, &room, "done").await;
+    leader_idle(&sim, &room).await;
+
+    // 1) Instrucción >2.500 chars y contexto >7.000 chars llegan íntegros sin truncado silencioso.
+    let autor_prompt = text(&log, 2);
+    assert!(autor_prompt.contains("FIN_INSTRUCCION_3000"), "instrucción >2.500 chars íntegra");
+    assert!(autor_prompt.contains("FIN_CONTEXTO_7000"), "contexto >7.000 chars íntegro");
+    assert!(!autor_prompt.contains("[truncado:"));
+
+    // 2) Respuesta >9.000 chars (<24.000) llega íntegra al Líder sin truncado.
+    let leader_after_10k = text(&log, 3);
+    assert!(leader_after_10k.contains("FIN_RESPUESTA_10KB"), "respuesta >9.000 chars íntegra para el Líder");
+    assert!(!leader_after_10k.contains("[truncado:"));
+
+    // 3) El prompt del siguiente especialista NO vuelca los 4.000 chars crudos de Autor (se mantiene compacto).
+    let revisor_prompt = text(&log, 4);
+    assert!(!revisor_prompt.contains("FIN_RESPUESTA_10KB"), "no inyecta el turno completo de 10 KB al siguiente especialista");
+    assert!(revisor_prompt.len() < 6_000, "el prompt del especialista se mantiene ligero ({} bytes)", revisor_prompt.len());
+
+    // 4) Respuesta >24.000 chars se recorta limpio con aviso explícito y se guarda íntegra en `run_dir/<turno>-<bot>.md`.
+    let leader_after_26k = text(&log, 5);
+    assert!(leader_after_26k.contains("[truncado:"), "aviso explícito al superar MAX_RESULT_FOR_LEADER");
+    assert!(leader_after_26k.contains("revisor.md"), "indica la ruta del archivo completo: {leader_after_26k}");
+    let run_dir = PathBuf::from(run.run_dir.expect("run_dir"));
+    let saved_file = std::fs::read_dir(&run_dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.ends_with("-revisor.md")))
+        .expect("archivo <turno>-revisor.md guardado en run_dir");
+    let full_saved = std::fs::read_to_string(&saved_file).unwrap();
+    assert!(full_saved.contains("FIN_RESPUESTA_26KB"), "el archivo en run_dir conserva la respuesta íntegra");
+}
+
+#[tokio::test]
+async fn bloque_a_3_especialista_en_equipo_sin_prompt_contradictorio_y_lider_ligero_en_encargo_activo() {
+    let sim = Sim::new("bot-block-a-clean-prompts");
+    let log = claude(&sim, &script(&[
+        dispatch("Autor", "Haz el borrador."),
+        says("Borrador listo."),
+        deliver("Terminado."),
+    ]));
+    let (autor, juez, externo) = (
+        specialist(&sim, "Autor", "Redacción"),
+        specialist(&sim, "Juez", "Revisión"),
+        specialist(&sim, "ExternoAjeno", "Otro departamento"),
+    );
+    let _ = externo;
+    let room = room_of(&sim, team(&[&autor, &juez], &[], true));
+
+    rooms::send_message(&sim.studio, &room, "Prepara documento", &[], None).unwrap();
+    team_run_in(&sim, &room, "done").await;
+    leader_idle(&sim, &room).await;
+
+    // Turno 1 del Líder (antes del primer dispatch): incluye modo diseño con recomendación de preguntar por carpetas locales.
+    let leader_turn1 = text(&log, 1);
+    assert!(leader_turn1.contains("Shared Folders"), "en diseño recomienda preguntar por carpetas locales");
+    assert!(leader_turn1.contains("ExternoAjeno"));
+
+    // Turno 2 (Autor, especialista en sala sin Apoyo): CERO `Teammates available for delegation`, CERO `delegate`, CERO `consult`.
+    let autor_prompt = text(&log, 2);
+    assert!(!autor_prompt.contains("Teammates available for delegation"), "{autor_prompt}");
+    assert!(!autor_prompt.contains("\"delegate\""), "{autor_prompt}");
+    assert!(!autor_prompt.contains("\"consult\""), "{autor_prompt}");
+    assert!(!autor_prompt.contains("propose_routine"), "{autor_prompt}");
+
+    // Turno 3 (Líder durante encargo activo): omite bloque DESIGN (`propose_team`) y los bots externos.
+    let leader_active = text(&log, 3);
+    assert!(!leader_active.contains("Team design (for \"propose_team\")"), "omite DESIGN durante encargo activo");
+    assert!(!leader_active.contains("ExternoAjeno"), "omite bots externos durante encargo activo");
+}
+
+#[tokio::test]
+async fn bloque_a_4_y_5_sin_sesgo_y_respuesta_usuario_a_especialista_pausado() {
+    let sim = Sim::new("bot-block-a-blind-qa");
+    // Cuenta temporal aislada para verificar `--resume` real en disco sin tocar `~/.claude`.
+    let claude_cfg = sim.studio.db.data_dir().unwrap().join("mock-claude-cfg");
+    let projects_dir = claude_cfg.join("projects").join("p");
+    std::fs::create_dir_all(&projects_dir).unwrap();
+    let acc_id = crate::util::new_id();
+    sim.studio.db.exec_for_tests(&format!(
+        "INSERT INTO accounts(id,agent,label,config_dir,created_at) VALUES('{acc_id}','claude','Test','{}',0)",
+        claude_cfg.to_string_lossy().replace('\'', "''")
+    )).unwrap();
+    sim.studio.db.set_setting("accounts.active.claude", &json!(acc_id)).unwrap();
+
+    let log = sim.marker("claude.ndjson");
+    let replies = json!([
+        dispatch("Comparador", "Haz comparativa."),
+        says("OPINION_SESGADA_DE_COMPARADOR"),
+        lead(
+            "Paso a Juez.",
+            json!({
+                "action": "dispatch",
+                "to_bot": "Juez",
+                "instruction": "Evalúa si cumple los requisitos.",
+                "context": "CRITERIO_OBJETIVO_DEL_LIDER: latencia < 50ms"
+            }),
+        ),
+        format!("¿Prefieres priorizar latencia o coste?{}", close("blocked")),
+        says("Veredicto final aplicando prioridad en coste."),
+        deliver("Encargo cerrado tras aclaración del usuario."),
+    ]);
+    sim.agent("claude", &format!(r#"{CLAUDE_PRELUDE}
+import {{ appendFileSync, readFileSync }} from 'node:fs';
+import {{ join }} from 'node:path';
+import {{ createInterface }} from 'node:readline';
+const LOG = {log};
+const REPLIES = {replies};
+const PROJ = {proj};
+createInterface({{ input: process.stdin }}).on('line', async (line) => {{
+  const m = JSON.parse(line);
+  if (m.type !== 'user') return;
+  appendFileSync(LOG, JSON.stringify({{ argv: process.argv.slice(2), cwd: process.cwd(), text: m.message.content[0].text }}) + '\n');
+  const turn = readFileSync(LOG, 'utf8').trim().split('\n').length;
+  const resumeIdx = process.argv.indexOf('--resume');
+  const sid = resumeIdx >= 0 ? process.argv[resumeIdx + 1] : `11111111-1111-1111-1111-00000000000${{turn}}`;
+  writeFileSync(join(PROJ, sid + '.jsonl'), '{{"type":"system"}}\n');
+  init(sid); start('m-' + turn); block(0); delta(0, REPLIES[Math.min(turn, REPLIES.length) - 1]);
+  await sleep(50);
+  result(sid);
+  process.exit(0);
+}});
+"#, log = json!(log), replies = replies, proj = json!(projects_dir)));
+
+    let (comp, juez) = (specialist(&sim, "Comparador", "Comparativa"), specialist(&sim, "Juez", "Auditoría"));
+    // Añade una memoria privada a Juez: en modo «Sin sesgo» no debe inyectarse.
+    let juez_bot = sim.studio.db.get_bot(&juez).unwrap();
+    let juez_conv = sim.studio.db.ensure_bot_conversation(&juez_bot).unwrap();
+    sim.studio.db.save_memory(&crate::db::memory::MemoryInput {
+        id: None,
+        conversation_id: juez_conv,
+        content: "MEMORIA_PRIVADA_DEL_JUEZ".into(),
+        category: "note".into(),
+        priority: 1,
+        origin: None,
+        source_messages: vec![],
+    }).unwrap();
+
+    let mut cfg = team(&[&comp, &juez], &[], true);
+    cfg.blind_ids = vec![juez.clone()];
+    let room = room_of(&sim, cfg);
+
+    rooms::send_message(&sim.studio, &room, "Evalúa arquitectura", &[], None).unwrap();
+
+    // Juez pausa preguntando al usuario.
+    let paused = team_run_in(&sim, &room, "paused").await;
+    assert_eq!(paused.pause_reason.as_deref(), Some("question"));
+    assert_eq!(paused.current_bot_id, juez);
+    assert!(paused.turns.iter().any(|t| t.action == "question" && t.bot_id == juez && t.content.contains("latencia o coste")));
+
+    // Verifica aislamiento «Sin sesgo» en turno 4 (Juez):
+    let juez_initial = text(&log, 4);
+    assert!(!juez_initial.contains("MEMORIA_PRIVADA_DEL_JUEZ"), "Sin sesgo no recibe memorias previas");
+    assert!(!juez_initial.contains("OPINION_SESGADA_DE_COMPARADOR"), "Sin sesgo no ve turnos de otros bots");
+    assert!(juez_initial.contains("Evalúa arquitectura"), "conserva encargo original");
+    assert!(juez_initial.contains("CRITERIO_OBJETIVO_DEL_LIDER"), "conserva contexto del Líder");
+
+    // El usuario responde a la pregunta de Juez.
+    rooms::send_message(&sim.studio, &room, "Prioriza coste por debajo de 100 EUR/mes.", &[], None).unwrap();
+    let done = team_run_in(&sim, &room, "done").await;
+    leader_idle(&sim, &room).await;
+
+    // 1) `user_answer` se registró en `run.turns`.
+    assert!(done.turns.iter().any(|t| t.action == "user_answer" && t.content.contains("Prioriza coste por debajo de 100 EUR/mes.")));
+
+    // 2) Juez continuó en su MISMA sesión (`--resume`) sin re-inyectar todo el prompt inicial.
+    let juez_resume_rec = &records(&log)[4];
+    let argv: Vec<&str> = juez_resume_rec["argv"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+    assert!(argv.contains(&"--resume"), "Sin sesgo NO borra la sesión en user_answer: {argv:?}");
+    let juez_resume_text = text(&log, 5);
+    assert!(juez_resume_text.contains("Prioriza coste por debajo de 100 EUR/mes."));
+    assert!(!juez_resume_text.contains("<duovra_room_team"), "no re-inyecta el prompt completo en user_answer: {juez_resume_text}");
+    assert!(!juez_resume_text.contains("<duovra_bot_profile"), "no re-inyecta el perfil en sesión reanudada: {juez_resume_text}");
+
+    // 3) El Líder recibe explícitamente la pregunta y la respuesta del usuario en su siguiente turno.
+    let leader_after_qa = text(&log, 6);
+    assert!(leader_after_qa.contains("Prioriza coste por debajo de 100 EUR/mes."), "el Líder ve la respuesta del usuario: {leader_after_qa}");
+    assert!(leader_after_qa.contains("latencia o coste"), "el Líder ve la pregunta hecha por el especialista: {leader_after_qa}");
+}
+
+#[tokio::test]
+async fn bloque_a_6_room_thread_devuelve_team_runs_sin_perder_mensajes_del_lider_tras_mas_de_30_turnos() {
+    let sim = Sim::new("bot-block-a-history");
+    let log = claude(&sim, &script(&[
+        dispatch("Lía", "Encargo 1"),
+        says("Resultado 1."),
+        deliver("VEREDICTO_ENCARGO_1"),
+        dispatch("Lía", "Encargo 2"),
+        says("Resultado 2."),
+        deliver("VEREDICTO_ENCARGO_2"),
+    ]));
+    let (lia, nilo) = (specialist(&sim, "Lía", "Análisis"), specialist(&sim, "Nilo", "Revisión"));
+    let room = room_of(&sim, team(&[&lia, &nilo], &[], true));
+
+    // Encargo 1
+    rooms::send_message(&sim.studio, &room, "Primer encargo", &[], None).unwrap();
+    let run1 = team_run_in(&sim, &room, "done").await;
+    leader_idle(&sim, &room).await;
+
+    // Inserta >35 pares internos `<duovra_team_result>` + respuesta del Líder en la conversación del Líder
+    // (antes esto expulsaba VEREDICTO_ENCARGO_1 del límite PAGE = 60).
+    let draft = sim.studio.db.team_draft(&room).unwrap().unwrap();
+    for i in 0..36 {
+        sim.studio
+            .db
+            .insert_message(
+                &crate::util::new_id(),
+                &draft.conversation_id,
+                "user",
+                None,
+                None,
+                None,
+                &format!("<duovra_team_result from=\"Lía\">turno interno {i}</duovra_team_result>"),
+                "done",
+                &json!({}),
+                &json!([]),
+            )
+            .unwrap();
+        sim.studio
+            .db
+            .insert_message(
+                &crate::util::new_id(),
+                &draft.conversation_id,
+                "assistant",
+                Some("claude"),
+                Some("haiku"),
+                None,
+                &format!("Despacho interno {i}.\n```duovra-leader\n{{\"action\":\"dispatch\",\"to_bot\":\"Lía\",\"instruction\":\"paso {i}\"}}\n```"),
+                "done",
+                &json!({}),
+                &json!([]),
+            )
+            .unwrap();
+    }
+
+    // Encargo 2
+    rooms::send_message(&sim.studio, &room, "Segundo encargo", &[], None).unwrap();
+    let run2 = team_run_in(&sim, &room, "done").await;
+    leader_idle(&sim, &room).await;
+    assert_eq!(records(&log).len(), 6);
+
+    let thread = commands::room_thread(&sim.studio, &room).unwrap();
+    let team_runs = thread["teamRuns"].as_array().unwrap();
+    assert_eq!(team_runs.len(), 2, "room_thread devuelve todos los encargos recientes de la sala");
+    assert_eq!(team_runs[0]["id"], run1.id.as_str());
+    assert_eq!(team_runs[1]["id"], run2.id.as_str());
+
+    let leader_msgs = thread["leader"]["messages"].as_array().unwrap();
+    assert!(
+        leader_msgs.iter().any(|m| m["content"].as_str().is_some_and(|c| c.contains("VEREDICTO_ENCARGO_1"))),
+        "VEREDICTO_ENCARGO_1 no desaparece tras >30 turnos internos (mensajes: {})",
+        leader_msgs.len()
+    );
+    assert!(
+        leader_msgs.iter().any(|m| m["content"].as_str().is_some_and(|c| c.contains("VEREDICTO_ENCARGO_2"))),
+        "VEREDICTO_ENCARGO_2 presente"
+    );
+    assert!(
+        !leader_msgs.iter().any(|m| m["content"].as_str().is_some_and(|c| c.trim_start().starts_with("<duovra"))),
+        "no aparecen mensajes internos <duovra_team_result> en el hilo visible del Líder"
+    );
+    assert!(bot_says(&sim, &room).is_empty(), "los turnos intermedios no llenan bot_room_messages");
 }

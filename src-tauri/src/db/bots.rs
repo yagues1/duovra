@@ -175,7 +175,6 @@ CREATE TABLE IF NOT EXISTS bot_rooms (
   name TEXT NOT NULL,
   description TEXT NOT NULL DEFAULT '',
   mode TEXT NOT NULL DEFAULT 'free' CHECK(mode IN ('free','team')),
-  entry_bot_id TEXT REFERENCES bots(id) ON DELETE SET NULL,
   dynamics TEXT NOT NULL DEFAULT '',
   max_handoffs INTEGER NOT NULL DEFAULT 10 CHECK(max_handoffs BETWEEN 2 AND 20),
   created_at INTEGER NOT NULL,
@@ -199,7 +198,7 @@ CREATE TABLE IF NOT EXISTS bot_room_team_runs (
   current_instruction TEXT,
   handoff_count INTEGER NOT NULL DEFAULT 0,
   max_handoffs INTEGER NOT NULL DEFAULT 10,
-  pair_counts_json TEXT NOT NULL DEFAULT '{}',
+  bot_attempts_json TEXT NOT NULL DEFAULT '{}',
   turns_json TEXT NOT NULL DEFAULT '[]',
   state TEXT NOT NULL DEFAULT 'running'
     CHECK(state IN ('running','paused','done','stopped','failed')),
@@ -207,6 +206,7 @@ CREATE TABLE IF NOT EXISTS bot_room_team_runs (
   pause_detail TEXT,
   error TEXT,
   active_task_id TEXT REFERENCES bot_tasks(id) ON DELETE SET NULL,
+  run_dir TEXT,
   created_at INTEGER NOT NULL,
   finished_at INTEGER
 );
@@ -309,8 +309,8 @@ fn default_max_handoffs() -> i64 {
     DEFAULT_MAX_HANDOFFS
 }
 
-/// Migra salas existentes (1.0.34 / 1.0.35 / `workflow`) al nuevo esquema cooperativo (`team`)
-/// conservando contexto, miembros, carpetas y derivando bot de entrada, miembros «Sin sesgo» y dinámica.
+/// Migra salas existentes (1.0.34 / 1.0.35 / versiones previas con columnas heredadas) al esquema
+/// limpio de salas en modo Equipo (`team`), conservando contexto, miembros, carpetas y Líder.
 /// Se llama antes de activar las claves foráneas para reconstruir `bot_rooms` sin tocar las tablas hijas.
 pub(super) fn migrate_cooperative_rooms(conn: &mut Connection) -> Result<()> {
     let old_sql: Option<String> = conn
@@ -324,8 +324,11 @@ pub(super) fn migrate_cooperative_rooms(conn: &mut Connection) -> Result<()> {
         let names = st.query_map([], |r| r.get::<_, String>(1))?.collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(names.iter().any(|n| n == col))
     };
+    let has_entry = has(conn, "bot_rooms", "entry_bot_id")?;
+    let has_wf = has(conn, "bot_rooms", "workflow_json")?;
     let needs_rooms_rebuild = sql.contains("'workflow'")
-        || !has(conn, "bot_rooms", "entry_bot_id")?
+        || has_entry
+        || has_wf
         || !has(conn, "bot_rooms", "dynamics")?
         || !has(conn, "bot_rooms", "max_handoffs")?;
     if !needs_rooms_rebuild {
@@ -334,22 +337,20 @@ pub(super) fn migrate_cooperative_rooms(conn: &mut Connection) -> Result<()> {
 
     let has_desc = has(conn, "bot_rooms", "description")?;
     let has_mode = has(conn, "bot_rooms", "mode")?;
-    let has_wf = has(conn, "bot_rooms", "workflow_json")?;
-    let has_entry = has(conn, "bot_rooms", "entry_bot_id")?;
     let has_dyn = has(conn, "bot_rooms", "dynamics")?;
     let has_max = has(conn, "bot_rooms", "max_handoffs")?;
+    let has_leader = has(conn, "bot_rooms", "leader_json")?;
 
     let select_sql = format!(
-        "SELECT id, name, {}, {}, {}, {}, {}, {}, created_at, updated_at FROM bot_rooms",
+        "SELECT id, name, {}, {}, {}, {}, created_at, updated_at, {} FROM bot_rooms",
         if has_desc { "description" } else { "''" },
         if has_mode { "mode" } else { "'free'" },
-        if has_wf { "workflow_json" } else { "'[]'" },
-        if has_entry { "entry_bot_id" } else { "NULL" },
         if has_dyn { "dynamics" } else { "''" },
         if has_max { "max_handoffs" } else { "10" },
+        if has_leader { "leader_json" } else { "NULL" },
     );
     #[allow(clippy::type_complexity)]
-    let rows: Vec<(String, String, String, String, String, Option<String>, String, i64, i64, i64)> = {
+    let rows: Vec<(String, String, String, String, String, i64, i64, i64, Option<String>)> = {
         let mut st = conn.prepare(&select_sql)?;
         let iter = st.query_map([], |r| {
             Ok((
@@ -362,7 +363,6 @@ pub(super) fn migrate_cooperative_rooms(conn: &mut Connection) -> Result<()> {
                 r.get(6)?,
                 r.get(7)?,
                 r.get(8)?,
-                r.get(9)?,
             ))
         })?;
         iter.collect::<rusqlite::Result<Vec<_>>>()?
@@ -382,55 +382,6 @@ pub(super) fn migrate_cooperative_rooms(conn: &mut Connection) -> Result<()> {
         }
     }
 
-    let mut migrated_blind: Vec<(String, String)> = vec![];
-    let mut prepared: Vec<(String, String, String, &'static str, Option<String>, String, i64, i64, i64)> = Vec::with_capacity(rows.len());
-
-    for (id, name, desc, old_mode, wf_json, old_entry, old_dyn, old_max, created_at, updated_at) in rows {
-        let new_mode: &'static str = if matches!(old_mode.as_str(), "workflow" | "team") { "team" } else { "free" };
-        let mut entry = old_entry;
-        let mut dynamics = old_dyn;
-        let max_handoffs = if (MIN_MAX_HANDOFFS..=MAX_MAX_HANDOFFS).contains(&old_max) { old_max } else { DEFAULT_MAX_HANDOFFS };
-
-        if old_mode == "workflow" {
-            let members: Vec<(String, bool)> = if has_members_table {
-                let mut st = conn.prepare("SELECT bot_id, role='support' FROM bot_room_members WHERE room_id=?1 ORDER BY added_at, rowid")?;
-                let res = st
-                    .query_map([&id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?)))?
-                    .collect::<rusqlite::Result<Vec<_>>>()?;
-                res
-            } else {
-                vec![]
-            };
-            let principals: HashSet<&str> = members.iter().filter(|(_, s)| !*s).map(|(b, _)| b.as_str()).collect();
-            let member_set: HashSet<&str> = members.iter().map(|(b, _)| b.as_str()).collect();
-
-            if let Ok(steps) = serde_json::from_str::<Vec<Value>>(&wf_json) {
-                if entry.is_none() {
-                    if let Some(first_bot) = steps.first().and_then(|s| s["botId"].as_str()) {
-                        if principals.contains(first_bot) {
-                            entry = Some(first_bot.to_owned());
-                        }
-                    }
-                }
-                let mut notes: Vec<String> = vec![];
-                for (idx, step) in steps.iter().enumerate() {
-                    let bot_id = step["botId"].as_str().unwrap_or_default();
-                    let vis = step["visibility"].as_str().unwrap_or_default();
-                    if idx > 0 && vis == "original_only" && member_set.contains(bot_id) {
-                        migrated_blind.push((id.clone(), bot_id.to_owned()));
-                    }
-                    if let Some(note) = step["note"].as_str().map(str::trim).filter(|n| !n.is_empty()) {
-                        notes.push(note.to_owned());
-                    }
-                }
-                if dynamics.trim().is_empty() && !notes.is_empty() {
-                    dynamics = notes.join("\n").chars().take(2_000).collect();
-                }
-            }
-        }
-        prepared.push((id, name, desc, new_mode, entry, dynamics, max_handoffs, created_at, updated_at));
-    }
-
     conn.pragma_update(None, "foreign_keys", false)?;
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     tx.execute_batch(
@@ -439,24 +390,23 @@ pub(super) fn migrate_cooperative_rooms(conn: &mut Connection) -> Result<()> {
            name TEXT NOT NULL,
            description TEXT NOT NULL DEFAULT '',
            mode TEXT NOT NULL DEFAULT 'free' CHECK(mode IN ('free','team')),
-           entry_bot_id TEXT REFERENCES bots(id) ON DELETE SET NULL,
            dynamics TEXT NOT NULL DEFAULT '',
            max_handoffs INTEGER NOT NULL DEFAULT 10 CHECK(max_handoffs BETWEEN 2 AND 20),
            created_at INTEGER NOT NULL,
-           updated_at INTEGER NOT NULL
+           updated_at INTEGER NOT NULL,
+           leader_json TEXT
          );",
     )?;
-    for (id, name, desc, mode, entry, dynamics, max_handoffs, created_at, updated_at) in prepared {
+    for (id, name, desc, old_mode, dynamics, old_max, created_at, updated_at, leader_json) in rows {
+        let new_mode: &'static str = if matches!(old_mode.as_str(), "workflow" | "team") { "team" } else { "free" };
+        let max_handoffs = if (MIN_MAX_HANDOFFS..=MAX_MAX_HANDOFFS).contains(&old_max) { old_max } else { DEFAULT_MAX_HANDOFFS };
         tx.execute(
-            "INSERT INTO bot_rooms_next(id,name,description,mode,entry_bot_id,dynamics,max_handoffs,created_at,updated_at)
+            "INSERT INTO bot_rooms_next(id,name,description,mode,dynamics,max_handoffs,created_at,updated_at,leader_json)
              VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
-            params![id, name, desc, mode, entry, dynamics, max_handoffs, created_at, updated_at],
+            params![id, name, desc, new_mode, dynamics, max_handoffs, created_at, updated_at, leader_json],
         )?;
     }
     tx.execute_batch("DROP TABLE bot_rooms; ALTER TABLE bot_rooms_next RENAME TO bot_rooms;")?;
-    for (room_id, bot_id) in migrated_blind {
-        tx.execute("UPDATE bot_room_members SET blind=1 WHERE room_id=?1 AND bot_id=?2", params![room_id, bot_id])?;
-    }
     tx.commit()?;
     Ok(())
 }
@@ -487,9 +437,16 @@ pub(super) fn migrate(conn: &Connection) -> Result<()> {
         conn.execute_batch("ALTER TABLE bot_delegations ADD COLUMN answer TEXT;")?;
     }
     // 1.0.36 · Líder fijo por sala: modelo propio o, sin él (`NULL`), el predeterminado de Bots.
-    // Las salas en modo equipo de antes lo activan solas: no hace falta copiar nada.
     if has_table("bot_rooms")? && !has("bot_rooms", "leader_json")? {
         conn.execute_batch("ALTER TABLE bot_rooms ADD COLUMN leader_json TEXT;")?;
+    }
+    if has_table("bot_room_team_runs")? {
+        if has("bot_room_team_runs", "pair_counts_json")? && !has("bot_room_team_runs", "bot_attempts_json")? {
+            conn.execute_batch("ALTER TABLE bot_room_team_runs RENAME COLUMN pair_counts_json TO bot_attempts_json;")?;
+        }
+        if !has("bot_room_team_runs", "run_dir")? {
+            conn.execute_batch("ALTER TABLE bot_room_team_runs ADD COLUMN run_dir TEXT;")?;
+        }
     }
     Ok(())
 }
@@ -816,7 +773,7 @@ pub struct BotRoomTeamRun {
     pub current_instruction: Option<String>,
     pub handoff_count: i64,
     pub max_handoffs: i64,
-    pub pair_counts: HashMap<String, i64>,
+    pub bot_attempts: HashMap<String, i64>,
     pub turns: Vec<BotRoomTeamTurn>,
     pub state: String,
     pub pause_reason: Option<String>,
@@ -824,6 +781,9 @@ pub struct BotRoomTeamRun {
     /// Por qué falló, si falló.
     pub error: Option<String>,
     pub active_task_id: Option<String>,
+    /// Carpeta compartida limpia del encargo (`rooms/<room_id>/runs/<run_id>`).
+    #[serde(default)]
+    pub run_dir: Option<String>,
     pub created_at: i64,
     pub finished_at: Option<i64>,
 }
@@ -1143,13 +1103,14 @@ fn map_team_run(r: &Row) -> rusqlite::Result<BotRoomTeamRun> {
         current_instruction: r.get("current_instruction")?,
         handoff_count: r.get("handoff_count")?,
         max_handoffs: r.get("max_handoffs")?,
-        pair_counts: serde_json::from_value(super::json_col(r, "pair_counts_json")?).unwrap_or_default(),
+        bot_attempts: serde_json::from_value(super::json_col(r, "bot_attempts_json")?).unwrap_or_default(),
         turns: serde_json::from_value(super::json_col(r, "turns_json")?).unwrap_or_default(),
         state: r.get("state")?,
         pause_reason: r.get("pause_reason")?,
         pause_detail: r.get("pause_detail")?,
         error: r.get("error")?,
         active_task_id: r.get("active_task_id")?,
+        run_dir: r.get("run_dir")?,
         created_at: r.get("created_at")?,
         finished_at: r.get("finished_at")?,
     })
@@ -1325,7 +1286,7 @@ fn update_room(c: &Connection, id: &str, input: &BotRoomConfigInput) -> Result<(
     let now = now_ms();
     let max_handoffs = input.max_handoffs.clamp(MIN_MAX_HANDOFFS, MAX_MAX_HANDOFFS);
     let changed = c.execute(
-        "UPDATE bot_rooms SET name=?2,description=?3,mode=?4,leader_json=?5,dynamics=?6,max_handoffs=?7,updated_at=?8,entry_bot_id=NULL WHERE id=?1",
+        "UPDATE bot_rooms SET name=?2,description=?3,mode=?4,leader_json=?5,dynamics=?6,max_handoffs=?7,updated_at=?8 WHERE id=?1",
         params![id, input.name, input.description, room_mode(input), leader_json(input), input.dynamics, max_handoffs, now],
     )?;
     anyhow::ensure!(changed == 1, "La sala ya no existe.");
@@ -1769,6 +1730,21 @@ impl Db {
         Ok(rows)
     }
 
+    /// Mensajes visibles de la conversación del Líder, excluyendo prompts internos (`<duovra...`)
+    /// antes de aplicar el límite de paginación.
+    pub fn leader_messages(&self, conversation_id: &str, limit: i64) -> Result<Vec<super::Message>> {
+        let c = self.conn.lock();
+        let mut rows = c.prepare(
+            "SELECT * FROM messages
+             WHERE conversation_id=?1
+               AND NOT (role='user' AND ltrim(content) LIKE '<duovra%')
+             ORDER BY seq DESC
+             LIMIT ?2",
+        )?.query_map(params![conversation_id, limit], super::map_message)?.collect::<rusqlite::Result<Vec<_>>>()?;
+        rows.reverse();
+        Ok(rows)
+    }
+
     /// Mensajes reales del usuario en el contexto activo del bot (para reforzar el SOUL si sigue vacío).
     pub fn bot_user_message_count(&self, bot: &Bot) -> Result<i64> {
         let Some(conv) = bot.conversation_id.as_deref() else {
@@ -2105,7 +2081,7 @@ impl Db {
     pub fn get_bot_room(&self, room_id: &str) -> Result<BotRoom> {
         let c = self.conn.lock();
         #[allow(clippy::type_complexity)]
-        let (id, name, desc, mode, entry, dynamics, max_h, created_at, updated_at): (String, String, String, String, Option<String>, String, i64, i64, i64) = c
+        let (id, name, desc, mode, leader_json, dynamics, max_h, created_at, updated_at): (String, String, String, String, Option<String>, String, i64, i64, i64) = c
             .query_row(
                 "SELECT id,name,description,mode,leader_json,dynamics,max_handoffs,created_at,updated_at FROM bot_rooms WHERE id=?1",
                 [room_id],
@@ -2113,7 +2089,7 @@ impl Db {
             )
             .optional()?
             .ok_or_else(|| anyhow!("La sala ya no existe."))?;
-        Ok(complete_room(&c, id, name, desc, mode, entry, dynamics, max_h, created_at, updated_at)?)
+        Ok(complete_room(&c, id, name, desc, mode, leader_json, dynamics, max_h, created_at, updated_at)?)
     }
 
     pub fn list_bot_rooms(&self) -> Result<Vec<BotRoom>> {
@@ -2124,30 +2100,8 @@ impl Db {
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?)))?
             .collect::<rusqlite::Result<_>>()?;
         rows.into_iter()
-            .map(|(id, name, desc, mode, entry, dynamics, max_h, ca, ua)| Ok(complete_room(&c, id, name, desc, mode, entry, dynamics, max_h, ca, ua)?))
+            .map(|(id, name, desc, mode, leader_json, dynamics, max_h, ca, ua)| Ok(complete_room(&c, id, name, desc, mode, leader_json, dynamics, max_h, ca, ua)?))
             .collect()
-    }
-
-    pub fn update_bot_room(&self, room_id: &str, name: &str, member_ids: &[String]) -> Result<BotRoom> {
-        let existing = self.get_bot_room(room_id)?;
-        let member_set: HashSet<&str> = member_ids.iter().map(String::as_str).collect();
-        let kept_support: Vec<String> = existing.support_ids.into_iter().filter(|id| member_set.contains(id.as_str())).collect();
-        let kept_blind: Vec<String> = existing.blind_ids.into_iter().filter(|id| member_set.contains(id.as_str())).collect();
-        self.update_bot_room_config(
-            room_id,
-            &BotRoomConfigInput {
-                name: name.to_owned(),
-                member_ids: member_ids.to_vec(),
-                support_ids: kept_support,
-                blind_ids: kept_blind,
-                description: existing.description,
-                folders: existing.folders,
-                mode: existing.mode,
-                leader: existing.leader,
-                dynamics: existing.dynamics,
-                max_handoffs: existing.max_handoffs,
-            },
-        )
     }
 
     pub fn update_bot_room_config(&self, room_id: &str, input: &BotRoomConfigInput) -> Result<BotRoom> {
@@ -2184,14 +2138,14 @@ impl Db {
             let mut c = self.conn.lock();
             let tx = c.transaction()?;
             tx.execute("DELETE FROM projects WHERE id IN (SELECT project_id FROM bot_team_drafts WHERE id=?1)", [id])?;
-            tx.execute("INSERT INTO projects(id,name,path,created_at,updated_at) VALUES(?1,'Asistente de equipos',?2,?3,?3)", params![project, work, now])?;
+            tx.execute("INSERT INTO projects(id,name,path,created_at,updated_at) VALUES(?1,'Líder de equipo',?2,?3,?3)", params![project, work, now])?;
             tx.execute("INSERT INTO bot_team_drafts(id,project_id,created_at) VALUES(?1,?2,?3)", params![id, project, now])?;
             tx.commit()?;
         }
         self.create_conversation_in(&conversation, &project, None, None)?;
         self.set_context_prefs(&conversation, &json!({ "mode": "auto" }))?;
         self.conn.lock().execute("UPDATE bot_team_drafts SET conversation_id=?2 WHERE id=?1", params![id, conversation])?;
-        self.team_draft(id)?.ok_or_else(|| anyhow!("No se pudo abrir el asistente."))
+        self.team_draft(id)?.ok_or_else(|| anyhow!("No se pudo abrir el Líder del equipo."))
     }
 
     /// Crea y ajusta los bots, guarda la sala y deja la conversación en ella. Todo o nada.
@@ -2229,11 +2183,19 @@ impl Db {
         let id = new_id();
         let now = now_ms();
         self.conn.lock().execute(
-            "INSERT INTO bot_room_team_runs(id,room_id,prompt,attachments_json,current_bot_id,handoff_count,max_handoffs,pair_counts_json,turns_json,state,created_at)
+            "INSERT INTO bot_room_team_runs(id,room_id,prompt,attachments_json,current_bot_id,handoff_count,max_handoffs,bot_attempts_json,turns_json,state,created_at)
              VALUES(?1,?2,?3,?4,?5,0,?6,'{}','[]','running',?7)",
             params![id, room_id, prompt, json!(attachments).to_string(), first_bot_id, max_handoffs, now],
         )?;
         self.get_room_team_run(&id)
+    }
+
+    pub fn set_room_team_run_dir(&self, run_id: &str, run_dir: &str) -> Result<()> {
+        self.conn.lock().execute(
+            "UPDATE bot_room_team_runs SET run_dir=?2 WHERE id=?1",
+            params![run_id, run_dir],
+        )?;
+        Ok(())
     }
 
     pub fn get_room_team_run(&self, run_id: &str) -> Result<BotRoomTeamRun> {
@@ -2268,6 +2230,17 @@ impl Db {
             .optional()?)
     }
 
+    /// Encargos recientes de la sala, del más antiguo al más reciente.
+    pub fn list_room_team_runs(&self, room_id: &str, limit: i64) -> Result<Vec<BotRoomTeamRun>> {
+        let c = self.conn.lock();
+        let mut rows = c
+            .prepare("SELECT * FROM bot_room_team_runs WHERE room_id=?1 ORDER BY created_at DESC, rowid DESC LIMIT ?2")?
+            .query_map(params![room_id, limit], map_team_run)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        rows.reverse();
+        Ok(rows)
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn update_room_team_run(
         &self,
@@ -2277,7 +2250,7 @@ impl Db {
         current_instruction: Option<&str>,
         handoff_count: i64,
         max_handoffs: i64,
-        pair_counts: &HashMap<String, i64>,
+        bot_attempts: &HashMap<String, i64>,
         turns: &[BotRoomTeamTurn],
         state: &str,
         pause_reason: Option<&str>,
@@ -2288,7 +2261,7 @@ impl Db {
         self.conn.lock().execute(
             "UPDATE bot_room_team_runs
              SET current_bot_id=?2,previous_bot_id=?3,current_instruction=?4,handoff_count=?5,max_handoffs=?6,
-                 pair_counts_json=?7,turns_json=?8,state=?9,pause_reason=?10,pause_detail=?11,active_task_id=?12,finished_at=?13,error=NULL
+                 bot_attempts_json=?7,turns_json=?8,state=?9,pause_reason=?10,pause_detail=?11,active_task_id=?12,finished_at=?13,error=NULL
              WHERE id=?1",
             params![
                 run_id,
@@ -2297,7 +2270,7 @@ impl Db {
                 current_instruction,
                 handoff_count,
                 max_handoffs,
-                json!(pair_counts).to_string(),
+                json!(bot_attempts).to_string(),
                 json!(turns).to_string(),
                 state,
                 pause_reason,
@@ -2637,10 +2610,14 @@ pub(crate) mod tests {
             assert_eq!(migrated.member_ids, vec!["a", "b", "c"]);
             assert_eq!(migrated.support_ids, Vec::<String>::new());
             assert_eq!(migrated.leader, None, "el Líder se activa solo con el modelo predeterminado");
-            assert_eq!(migrated.blind_ids, vec!["b"], "paso > 0 con original_only migra a Sin sesgo");
-            assert!(migrated.dynamics.contains("Prepara borrador") && migrated.dynamics.contains("Revisa sin sesgo"));
             assert_eq!(migrated.max_handoffs, DEFAULT_MAX_HANDOFFS);
             assert_eq!(db.list_bot_room_messages(&wf_room, 10).unwrap().len(), 1);
+            let cols: Vec<String> = {
+                let c = db.conn.lock();
+                let mut st = c.prepare("PRAGMA table_info(bot_rooms)").unwrap();
+                st.query_map([], |r| r.get::<_, String>(1)).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap()
+            };
+            assert!(!cols.contains(&"workflow_json".to_owned()) && !cols.contains(&"entry_bot_id".to_owned()), "{cols:?}");
 
             let free = db.get_bot_room(&free_room).unwrap();
             assert_eq!(free.mode, "free");
@@ -2680,8 +2657,11 @@ pub(crate) mod tests {
             let run = db.create_room_team_run(&room_id, "Encargo previo", &[], "a", 14).unwrap();
             db.exec_for_tests(&format!(
                 "UPDATE bot_room_team_runs SET state='done' WHERE id='{}';
+                 ALTER TABLE bot_rooms ADD COLUMN entry_bot_id TEXT;
                  UPDATE bot_rooms SET entry_bot_id='a' WHERE id='{room_id}';
-                 ALTER TABLE bot_rooms DROP COLUMN leader_json;",
+                 ALTER TABLE bot_rooms DROP COLUMN leader_json;
+                 ALTER TABLE bot_room_team_runs RENAME COLUMN bot_attempts_json TO pair_counts_json;
+                 ALTER TABLE bot_room_team_runs DROP COLUMN run_dir;",
                 run.id
             ))
             .unwrap();
@@ -2692,7 +2672,15 @@ pub(crate) mod tests {
             assert_eq!((room.mode.as_str(), room.leader.clone()), ("team", None), "pasada {pass}: el Líder hereda el modelo predeterminado");
             assert_eq!((room.member_ids.len(), room.support_ids.as_slice(), room.blind_ids.as_slice()), (3, ["c".to_owned()].as_slice(), ["b".to_owned()].as_slice()));
             assert_eq!((room.description.as_str(), room.dynamics.as_str(), room.max_handoffs, room.folders.len()), ("Contexto del comité", "Comparador prepara, Juez revisa.", 14, 1));
-            assert_eq!(db.latest_room_team_run(&room_id).unwrap().unwrap().prompt, "Encargo previo", "el historial de encargos se conserva");
+            let latest = db.latest_room_team_run(&room_id).unwrap().unwrap();
+            assert_eq!(latest.prompt, "Encargo previo", "el historial de encargos se conserva");
+            assert_eq!(latest.run_dir, None);
+            let cols: Vec<String> = {
+                let c = db.conn.lock();
+                let mut st = c.prepare("PRAGMA table_info(bot_rooms)").unwrap();
+                st.query_map([], |r| r.get::<_, String>(1)).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap()
+            };
+            assert!(!cols.contains(&"entry_bot_id".to_owned()), "entry_bot_id se elimina en la migración limpia: {cols:?}");
         }
         let _ = std::fs::remove_dir_all(&dir);
     }

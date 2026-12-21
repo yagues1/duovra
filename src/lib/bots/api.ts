@@ -215,7 +215,7 @@ export interface BotRoomTeamTurn {
    * Turno del Líder (`botId: 'leader'`): `reply`, `propose_team`, `dispatch`, `complete` o `paused` (llegó a un
    * límite). Turno de un miembro: `result`, que vuelve siempre al Líder. `handoff`: encargos de antes de 1.0.36.
    */
-  action: 'reply' | 'propose_team' | 'dispatch' | 'complete' | 'paused' | 'result' | 'handoff';
+  action: 'reply' | 'propose_team' | 'dispatch' | 'complete' | 'paused' | 'result' | 'question' | 'user_answer';
   toBotId?: string | null;
   content: string;
   summary?: string | null;
@@ -234,7 +234,7 @@ export interface BotRoomTeamRun {
   currentInstruction: string | null;
   handoffCount: number;
   maxHandoffs: number;
-  pairCounts: Record<string, number>;
+  botAttempts: Record<string, number>;
   turns: BotRoomTeamTurn[];
   state: 'running' | 'paused' | 'done' | 'stopped' | 'failed';
   pauseReason: string | null;
@@ -242,6 +242,7 @@ export interface BotRoomTeamRun {
   /** Por qué falló, si `state` es `failed`. */
   error?: string | null;
   activeTaskId: string | null;
+  runDir?: string | null;
   createdAt: number;
   finishedAt: number | null;
 }
@@ -366,6 +367,7 @@ export interface BotRoomThread {
   delegations: BotDelegation[];
   live: Record<string, BotLive>;
   teamRun?: BotRoomTeamRun | null;
+  teamRuns?: BotRoomTeamRun[];
   turns?: BotRoomTurn[];
 }
 export interface BotNativeNotice {
@@ -453,7 +455,6 @@ export const botsApi = {
     invoke<BotDelegation>('bot_send_mention', { fromBotId, toBotId, text, attachments }),
   roomsList: () => invoke<BotRoom[]>('bot_rooms_list'),
   createRoom: (name: string, memberIds: string[], supportIds: string[] = []) => invoke<BotRoom>('bot_room_create', { name, memberIds, supportIds }),
-  updateRoom: (roomId: string, name: string, memberIds: string[]) => invoke<BotRoom>('bot_room_update', { roomId, name, memberIds }),
   updateRoomConfig: (roomId: string, input: BotRoomConfigInput) => invoke<BotRoom>('bot_room_update_config', { roomId, input }),
   deleteRoom: (roomId: string) => invoke<void>('bot_room_delete', { roomId }),
   roomThread: (roomId: string) => invoke<BotRoomThread>('bot_room_thread', { roomId }),

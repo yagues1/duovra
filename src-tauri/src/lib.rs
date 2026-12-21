@@ -225,7 +225,6 @@ pub fn run() {
             bots::commands::bot_send_mention,
             bots::commands::bot_rooms_list,
             bots::commands::bot_room_create,
-            bots::commands::bot_room_update,
             bots::commands::bot_room_update_config,
             bots::commands::bot_room_delete,
             bots::commands::bot_room_thread,

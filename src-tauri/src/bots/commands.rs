@@ -616,17 +616,6 @@ pub fn bot_room_create(studio: S<'_>, name: String, member_ids: Vec<String>, sup
 }
 
 #[tauri::command]
-pub fn bot_room_update(studio: S<'_>, room_id: String, name: String, member_ids: Vec<String>) -> Res<BotRoom> {
-    (|| {
-        let (clean_name, unique) = rooms::validate_room(&studio, &name, &member_ids)?;
-        let room = studio.db.update_bot_room(&room_id, &clean_name, &unique)?;
-        studio.bots.room_changed(&studio, &room.id);
-        Ok(room)
-    })()
-    .map_err(e)
-}
-
-#[tauri::command]
 pub fn bot_room_update_config(
     studio: S<'_>,
     folders: State<'_, BotFolders>,
@@ -678,10 +667,13 @@ pub fn bot_room_delete(studio: S<'_>, room_id: String) -> Res<()> {
             bail!("Detén los bots activos en esta sala antes de eliminarla.");
         }
         if studio.db.team_draft(&room_id)?.is_some_and(|d| studio.run_in(&d.conversation_id).is_some()) {
-            bail!("Detén el asistente antes de eliminar la sala.");
+            bail!("Detén al Líder antes de eliminar la sala.");
         }
         studio.bots.room_queues.lock().remove(&room_id);
         studio.db.delete_bot_room(&room_id)?;
+        if let Ok(data) = data_dir(&studio) {
+            let _ = home::remove_room_dir(&data, &room_id);
+        }
         studio.bots.room_changed(&studio, &room_id);
         Ok(())
     })()
@@ -768,6 +760,7 @@ pub(super) fn room_thread(studio: &Studio, room_id: &str) -> Result<Value> {
     let team_run = db
         .active_room_team_run(room_id)?
         .or_else(|| db.latest_room_team_run(room_id).ok().flatten());
+    let team_runs = db.list_room_team_runs(room_id, 40)?;
     let turns: Vec<Value> = db.room_turns(room_id, ROOM_TURNS)?.iter()
         .map(|(task, bot, message, items)| json!({ "taskId": task, "botId": bot, "messageId": message, "items": room_work(items) }))
         .collect();
@@ -789,6 +782,7 @@ pub(super) fn room_thread(studio: &Studio, room_id: &str) -> Result<Value> {
         "delegations": delegations,
         "live": live_by_bot,
         "teamRun": team_run,
+        "teamRuns": team_runs,
         "turns": turns,
     }))
 }

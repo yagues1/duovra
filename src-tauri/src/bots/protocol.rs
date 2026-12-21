@@ -16,8 +16,45 @@ pub const MAX_MEMORY_CHARS: usize = 300;
 pub const MAX_ACTIVE: usize = 80;
 pub const MAX_SOUL_ROLE_CHARS: usize = 80;
 pub const MAX_SOUL_INSTRUCTIONS_CHARS: usize = 4_000;
-pub const MAX_DELEGATION_BRIEF_CHARS: usize = 2_000;
+pub const MAX_DELEGATION_BRIEF_CHARS: usize = 12_000;
 pub const MAX_DELEGATION_FILES: usize = 10;
+
+/// Recorta un texto por límite de caracteres sin partir nunca una palabra por la mitad.
+/// Devuelve `(texto_recortado, fue_truncado, caracteres_conservados, caracteres_totales)`.
+pub fn clip_at_word_boundary(text: &str, max_chars: usize) -> (String, bool, usize, usize) {
+    let total = text.chars().count();
+    if total <= max_chars {
+        return (text.to_owned(), false, total, total);
+    }
+    let byte_limit = text.char_indices().nth(max_chars).map_or(text.len(), |(idx, _)| idx);
+    let prefix = &text[..byte_limit];
+    let min_keep_chars = max_chars.saturating_sub((max_chars / 5).min(240));
+    let min_keep_byte = prefix.char_indices().nth(min_keep_chars).map_or(0, |(idx, _)| idx);
+    let cut_byte = prefix[min_keep_byte..]
+        .rfind(|c: char| c == '\n' || c.is_whitespace())
+        .map(|rel| min_keep_byte + rel)
+        .filter(|&b| b > 0)
+        .unwrap_or(byte_limit);
+    let kept_str = prefix[..cut_byte].trim_end();
+    let kept = kept_str.chars().count();
+    (kept_str.to_owned(), true, kept, total)
+}
+
+/// Si `text` supera `max_chars`, recorta limpiamente en límite de palabra y añade un aviso explícito.
+pub fn truncate_with_notice(text: &str, max_chars: usize) -> (String, bool) {
+    let (head, truncated, kept, total) = clip_at_word_boundary(text, max_chars);
+    if !truncated {
+        return (head, false);
+    }
+    (format!("{head}\n\n[truncado: se conservaron {kept} de {total} caracteres]"), true)
+}
+
+/// Modo de perfil del bot: chat 1-a-1 / sala libre o turno dirigido por el Líder en modo Equipo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProfileMode {
+    Standard,
+    TeamTurn { has_support: bool, blind: bool },
+}
 
 fn default_true() -> bool {
     true
@@ -42,42 +79,15 @@ pub struct ProposedDelegation {
     pub return_to_me: bool,
 }
 
+/// Consulta rápida de un especialista a un bot de apoyo durante un turno dirigido por el Líder.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
-pub struct ProposedTeamTransfer {
+pub struct ProposedConsult {
     #[serde(alias = "toBot", alias = "target_bot", alias = "targetBot", alias = "target", alias = "bot")]
     pub to_bot: String,
     #[serde(default, alias = "brief", alias = "reason", alias = "message", alias = "note")]
     pub instruction: String,
     #[serde(default)]
     pub files: Vec<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-pub struct ProposedTeamAction {
-    #[serde(alias = "type", alias = "kind")]
-    pub action: String,
-    #[serde(default, alias = "toBot", alias = "target_bot", alias = "targetBot", alias = "target", alias = "bot")]
-    pub to_bot: Option<String>,
-    #[serde(default, alias = "brief", alias = "reason", alias = "message", alias = "note")]
-    pub instruction: Option<String>,
-    #[serde(default)]
-    pub files: Vec<String>,
-}
-
-/// Decisión estructurada al terminar un turno en una sala cooperativa (`team`).
-#[derive(Debug, Clone, PartialEq)]
-pub enum TeamDecision {
-    Handoff {
-        to_bot: String,
-        instruction: String,
-        files: Vec<String>,
-    },
-    Consult {
-        to_bot: String,
-        instruction: String,
-        files: Vec<String>,
-    },
-    Complete,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -160,26 +170,12 @@ pub struct Reply {
     /// Propuesta de rutina programada o vigilada (nunca se activa sin confirmación explícita).
     #[serde(default, alias = "proposeRoutine", alias = "routine")]
     pub propose_routine: Option<ProposedRoutine>,
-    /// Delegación controlada a otro bot del equipo (respetando profundidad, ciclos y permisos en Rust).
+    /// Delegación controlada a otro bot en modo libre o 1-a-1 (respetando profundidad, ciclos y permisos en Rust).
     #[serde(default)]
     pub delegate: Option<ProposedDelegation>,
-    /// Acción cooperativa explícita en salas en modo Equipo (`handoff`, `consult` o `complete`).
+    /// Consulta puntual a un bot de apoyo durante un turno dirigido por el Líder.
     #[serde(default)]
-    pub action: Option<String>,
-    #[serde(default, alias = "toBot")]
-    pub to_bot: Option<String>,
-    #[serde(default)]
-    pub instruction: Option<String>,
-    #[serde(default)]
-    pub files: Vec<String>,
-    #[serde(default)]
-    pub handoff: Option<ProposedTeamTransfer>,
-    #[serde(default)]
-    pub consult: Option<ProposedTeamTransfer>,
-    #[serde(default, alias = "teamAction", alias = "team")]
-    pub team_action: Option<ProposedTeamAction>,
-    #[serde(default)]
-    pub complete: Option<bool>,
+    pub consult: Option<ProposedConsult>,
 }
 
 impl Reply {
@@ -567,17 +563,19 @@ pub(super) fn clean_rel_files(raw: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// Valida una propuesta de delegación: limpia límites, descarta secretos y rechaza rutas inseguras.
+/// Valida una propuesta de delegación: limpia límites sin truncado silencioso a mitad de palabra,
+/// descarta secretos y rechaza rutas inseguras.
 pub fn accept_delegation(proposed: Option<&ProposedDelegation>) -> Option<ProposedDelegation> {
     let raw = proposed?;
     let target_bot: String = raw.target_bot.trim().trim_start_matches('@').chars().take(40).collect();
-    let brief: String = raw.brief.trim().chars().take(MAX_DELEGATION_BRIEF_CHARS).collect();
-    if target_bot.is_empty() || brief.is_empty() {
+    let trimmed = raw.brief.trim();
+    if target_bot.is_empty() || trimmed.is_empty() {
         return None;
     }
-    if crate::agents::redact_secrets(&brief) != brief {
+    if crate::agents::redact_secrets(trimmed) != trimmed {
         return None;
     }
+    let (brief, _) = truncate_with_notice(trimmed, MAX_DELEGATION_BRIEF_CHARS);
     let files = clean_rel_files(&raw.files);
     Some(ProposedDelegation {
         target_bot,
@@ -587,75 +585,33 @@ pub fn accept_delegation(proposed: Option<&ProposedDelegation>) -> Option<Propos
     })
 }
 
-fn clean_transfer(to_bot: &str, instruction: &str, files: &[String]) -> Option<(String, String, Vec<String>)> {
-    let to: String = to_bot.trim().trim_start_matches('@').chars().take(40).collect();
-    if to.is_empty() {
+/// Valida una consulta puntual a un miembro de apoyo durante un turno dirigido por el Líder.
+pub fn accept_consult(reply: &Reply) -> Option<ProposedConsult> {
+    let raw = reply.consult.as_ref()?;
+    let to_bot: String = raw.to_bot.trim().trim_start_matches('@').chars().take(40).collect();
+    if to_bot.is_empty() {
         return None;
     }
-    let instr: String = instruction.trim().chars().take(MAX_DELEGATION_BRIEF_CHARS).collect();
-    if crate::agents::redact_secrets(&instr) != instr {
-        return None;
-    }
-    Some((to, instr, clean_rel_files(files)))
-}
-
-/// Interpreta la decisión cooperativa de un turno en una sala en modo Equipo (`handoff`, `consult` o `complete`).
-pub fn accept_team_decision(reply: &Reply) -> Option<TeamDecision> {
-    if let Some(h) = &reply.handoff {
-        let (to_bot, instruction, files) = clean_transfer(&h.to_bot, &h.instruction, &h.files)?;
-        return Some(TeamDecision::Handoff { to_bot, instruction, files });
-    }
-    if let Some(c) = &reply.consult {
-        let (to_bot, instruction, files) = clean_transfer(&c.to_bot, &c.instruction, &c.files)?;
-        return Some(TeamDecision::Consult { to_bot, instruction, files });
-    }
-    if let Some(ta) = &reply.team_action {
-        let kind = ta.action.trim().to_ascii_lowercase();
-        match kind.as_str() {
-            "handoff" | "pass" | "return" => {
-                let (to_bot, instruction, files) = clean_transfer(ta.to_bot.as_deref()?, ta.instruction.as_deref().unwrap_or(""), &ta.files)?;
-                return Some(TeamDecision::Handoff { to_bot, instruction, files });
-            }
-            "consult" | "ask" => {
-                let (to_bot, instruction, files) = clean_transfer(ta.to_bot.as_deref()?, ta.instruction.as_deref().unwrap_or(""), &ta.files)?;
-                return Some(TeamDecision::Consult { to_bot, instruction, files });
-            }
-            "complete" | "finish" | "done" => return Some(TeamDecision::Complete),
-            _ => {}
-        }
-    }
-    if let Some(action) = reply.action.as_deref() {
-        match action.trim().to_ascii_lowercase().as_str() {
-            "handoff" | "pass" | "return" => {
-                let (to_bot, instruction, files) = clean_transfer(reply.to_bot.as_deref()?, reply.instruction.as_deref().unwrap_or(""), &reply.files)?;
-                return Some(TeamDecision::Handoff { to_bot, instruction, files });
-            }
-            "consult" | "ask" => {
-                let (to_bot, instruction, files) = clean_transfer(reply.to_bot.as_deref()?, reply.instruction.as_deref().unwrap_or(""), &reply.files)?;
-                return Some(TeamDecision::Consult { to_bot, instruction, files });
-            }
-            "complete" | "finish" | "done" => return Some(TeamDecision::Complete),
-            _ => {}
-        }
-    }
-    if reply.complete == Some(true) {
-        return Some(TeamDecision::Complete);
-    }
-    if let Some(del) = accept_delegation(reply.delegate.as_ref()) {
-        return Some(if del.return_to_me {
-            TeamDecision::Consult { to_bot: del.target_bot, instruction: del.brief, files: del.files }
-        } else {
-            TeamDecision::Handoff { to_bot: del.target_bot, instruction: del.brief, files: del.files }
-        });
-    }
-    None
+    let trimmed = raw.instruction.trim();
+    let sanitized = super::leader::redact_real_secrets(trimmed);
+    let (instruction, _) = truncate_with_notice(&sanitized, MAX_DELEGATION_BRIEF_CHARS);
+    Some(ProposedConsult {
+        to_bot,
+        instruction,
+        files: clean_rel_files(&raw.files),
+    })
 }
 
 /// Duovra revisa cada comando antes de aceptarlo: no puede revisar lo que se escribe después en una shell.
 const NO_INTERACTIVE_SHELLS: &str = "Run each shell command directly: interactive shells (a bare powershell, cmd or bash) are rejected.\n";
 
-/// Identidad, encargo y reglas. Viaja al abrir una sesión, al cambiar el perfil y tras compactar.
-pub fn profile(bot: &Bot, _agent: &str, work: &str, teammates: &[TeammateBrief]) -> String {
+/// Identidad, encargo y reglas para chat 1-a-1 y salas libres.
+pub fn profile(bot: &Bot, agent: &str, work: &str, teammates: &[TeammateBrief]) -> String {
+    profile_for(bot, agent, work, teammates, ProfileMode::Standard)
+}
+
+/// Identidad, encargo y reglas adaptadas al contexto del turno (`Standard` vs `TeamTurn`).
+pub fn profile_for(bot: &Bot, _agent: &str, work: &str, teammates: &[TeammateBrief], mode: ProfileMode) -> String {
     let mut out = format!(
         "<duovra_bot_profile revision=\"{}\">\nYou are \"{}\", a persistent teammate inside Duovra. You talk naturally with the user and help them get work done autonomously.\n",
         bot.profile_revision, bot.name);
@@ -663,9 +619,10 @@ pub fn profile(bot: &Bot, _agent: &str, work: &str, teammates: &[TeammateBrief])
         out.push_str(&format!("Role: {}\n", bot.role));
     }
     let has_soul = !bot.instructions.trim().is_empty();
+    let is_team_turn = matches!(mode, ProfileMode::TeamTurn { .. });
     if has_soul {
         out.push_str(&format!("\nYour SOUL (identity, assignment and working style):\n{}\n", bot.instructions));
-    } else if bot.capabilities.auto_memory {
+    } else if !is_team_turn && bot.capabilities.auto_memory {
         out.push_str(
             "\nOnboarding (your SOUL is not defined yet):\n\
             You just met the user. In the first 1-2 exchanges, talk warmly and naturally to understand what they want your help with, how they like to work, and any preferences on tone or format—never sound like a rigid form or checklist.\n\
@@ -673,9 +630,16 @@ pub fn profile(bot: &Bot, _agent: &str, work: &str, teammates: &[TeammateBrief])
         );
     }
     if bot.capabilities.files {
-        out.push_str(&format!(
-            "\nWorkspace (internal detail): your working directory is {work}. Place finished deliverable files in entregas/ and look for user attachments in recibidos/.\n\
-            Do NOT mention internal folder names like entregas/ or recibidos/, or technical plumbing, unless you actually need to hand over or ask for a file.\n"));
+        if is_team_turn {
+            out.push_str(&format!(
+                "\nShared run workspace: {work}. Save all deliverables for this request inside this workspace (e.g. entregas/ or directly here) and read any referenced files from here. Do not write deliverables outside this workspace unless explicitly instructed.\n"
+            ));
+        } else {
+            out.push_str(&format!(
+                "\nWorkspace (internal detail): your working directory is {work}. Place finished deliverable files in entregas/ and look for user attachments in recibidos/.\n\
+                Do NOT mention internal folder names like entregas/ or recibidos/, or technical plumbing, unless you actually need to hand over or ask for a file.\n"
+            ));
+        }
         for folder in &bot.folders {
             out.push_str(&format!("Also available: {} ({})\n", folder.path, if folder.access == "write" { "read and write" } else { "read only" }));
         }
@@ -689,13 +653,48 @@ pub fn profile(bot: &Bot, _agent: &str, work: &str, teammates: &[TeammateBrief])
         out.push_str("Capabilities: running shell commands or programs is disabled by this bot's settings. Never try Bash or PowerShell; if a command is needed, tell the user the exact command.\n");
     }
     out.push_str(match bot.permission_level.as_str() {
-        AUTONOMOUS => "\nPermissions & initiative (Autonomous): you have real autonomy to solve tasks end to end. Use all your available tools freely—read and edit files in your work folder or any project/folder the user points you to, write and run scripts or shell commands, search the web, inspect repositories, and deliver finished files in entregas/. Take initiative and finish the work instead of asking unnecessary permission or citing limits that do not exist. Only catastrophic actions (mass system deletion, disk formatting, SSH keys, system credentials, or Duovra's internal database) are blocked.\n",
+        AUTONOMOUS => "\nPermissions & initiative (Autonomous): you have real autonomy to solve tasks end to end. Use all your available tools freely—read and edit files in your work folder or any project/folder the user points you to, write and run scripts or shell commands, search the web, inspect repositories, and deliver finished files. Take initiative and finish the work instead of asking unnecessary permission or citing limits that do not exist. Only catastrophic actions (mass system deletion, disk formatting, SSH keys, system credentials, or Duovra's internal database) are blocked.\n",
         WORKSPACE => "\nPermissions & initiative (Its space): solve tasks end to end with initiative—you can freely read files, search the web, run safe everyday commands, and create or edit files inside your work folder and connected folders without interrupting the user. Only writing outside your folders or running risky commands asks for user approval. If an action is declined, do not repeat it: find another way or stop and explain.\n",
         _ => "\nPermissions & initiative: take initiative to solve tasks thoroughly; actions that write files, run commands, or leave your folders will ask the user for approval. If one is declined, do not repeat it: find another way or stop and explain.\n",
     });
     if bot.permission_level == AUTONOMOUS && bot.capabilities.commands {
         out.push_str(NO_INTERACTIVE_SHELLS);
     }
+
+    if let ProfileMode::TeamTurn { has_support, blind } = mode {
+        let support_list: Vec<&TeammateBrief> = teammates.iter().filter(|tm| tm.support).collect();
+        if has_support && bot.capabilities.can_delegate && !support_list.is_empty() {
+            out.push_str("\nSupport teammates available for quick consultation:\n");
+            for tm in &support_list {
+                if tm.summary.is_empty() {
+                    out.push_str(&format!("- {}\n", tm.name));
+                } else {
+                    out.push_str(&format!("- {}: {}\n", tm.name, tm.summary));
+                }
+            }
+        }
+        let consult_rule = if has_support && bot.capabilities.can_delegate && !support_list.is_empty() {
+            "- consult: omit normally. Include ONLY if you need quick input from a support teammate listed above without giving up your task: {\"to_bot\":\"SupportName\",\"instruction\":\"specific question\",\"files\":[]}. Their answer returns to you so you can finish.\n"
+        } else {
+            ""
+        };
+        let memory_rule = if !blind && bot.capabilities.auto_memory {
+            format!("- remember / forget: optional; save only lasting facts relevant to your role (max {MAX_PER_TURN}, {MAX_MEMORY_CHARS} chars each, no secrets).\n")
+        } else {
+            String::new()
+        };
+        out.push_str(&format!(
+            "\nTeam mode protocol: you are working on a task assigned by the room Leader. Focus on delivering thorough, accurate work in your reply and in the shared run workspace. Your result always returns to the Leader.\n\
+ALWAYS end your final reply (even after calling tools) with this block and nothing after it. Duovra hides it from the user:\n{FENCE}\n\
+{{\"status\":\"done\",\"summary\":\"one concise line\"}}\n```\n\
+- status: \"done\" when your assigned task is complete; \"blocked\" ONLY if you genuinely need missing input or clarification from the user (never use \"continue\" while waiting for the user); \"continue\" ONLY if you need another autonomous turn right now without user input.\n\
+{consult_rule}\
+{memory_rule}\
+</duovra_bot_profile>\n\n"
+        ));
+        return out;
+    }
+
     if bot.capabilities.can_delegate && !teammates.is_empty() {
         out.push_str("\nTeammates available for delegation (names & brief roles only):\n");
         for tm in teammates {
@@ -761,6 +760,14 @@ pub fn reminder(turn: i64, max: i64, auto_memory: bool, has_soul: bool, nudge_so
     };
     format!(
         "\n\n<duovra_bot_turn>{count}ALWAYS end your final reply (even after tool calls) with the {FENCE} block (use \"blocked\" if you ask the user for information or wait for their reply).{memory_note}</duovra_bot_turn>"
+    )
+}
+
+/// Recordatorio conciso para turnos dirigidos por el Líder en modo Equipo.
+pub fn team_reminder(turn: i64, max: i64) -> String {
+    let count = if max > 0 { format!("Turn {turn} of {max} for this task. ") } else { String::new() };
+    format!(
+        "\n\n<duovra_bot_turn>{count}ALWAYS end your final reply (even after tool calls) with the {FENCE} block (use \"blocked\" only if you need missing input from the user).</duovra_bot_turn>"
     )
 }
 
@@ -948,41 +955,57 @@ mod tests {
     }
 
     #[test]
-    fn valida_decisiones_cooperativas_handoff_consult_y_complete() {
-        let h = parse("Devuelvo a Lía.\n```duovra-bot\n{\"status\":\"done\",\"handoff\":{\"to_bot\":\"@Lía\",\"instruction\":\"Corrige las fuentes\",\"files\":[\"entregas/a.md\",\"../malo.txt\"]}}\n```").unwrap();
+    fn valida_consultas_en_modo_equipo_y_perfil_sin_contradicciones() {
+        let c = parse("Consulto.\n```duovra-bot\n{\"status\":\"done\",\"consult\":{\"to_bot\":\"@Nilo\",\"instruction\":\"Verifica el cálculo\",\"files\":[\"entregas/a.md\",\"../malo.txt\"]}}\n```").unwrap();
         assert_eq!(
-            accept_team_decision(&h),
-            Some(TeamDecision::Handoff {
-                to_bot: "Lía".into(),
-                instruction: "Corrige las fuentes".into(),
+            accept_consult(&c),
+            Some(ProposedConsult {
+                to_bot: "Nilo".into(),
+                instruction: "Verifica el cálculo".into(),
                 files: vec!["entregas/a.md".into()],
             })
         );
 
-        let c = parse("Consulto.\n```duovra-bot\n{\"status\":\"done\",\"consult\":{\"to_bot\":\"Nilo\",\"instruction\":\"Verifica el cálculo\"}}\n```").unwrap();
-        assert_eq!(
-            accept_team_decision(&c),
-            Some(TeamDecision::Consult {
-                to_bot: "Nilo".into(),
-                instruction: "Verifica el cálculo".into(),
-                files: vec![],
-            })
+        // Los comandos heredados `handoff` / `complete` ya no existen en el protocolo de especialistas.
+        let legacy = parse("Paso.\n```duovra-bot\n{\"status\":\"done\",\"handoff\":{\"to_bot\":\"Nilo\",\"instruction\":\"x\"}}\n```").unwrap();
+        assert_eq!(accept_consult(&legacy), None);
+
+        // En turno dirigido por el Líder no se inyecta `delegate` ni `Teammates available for delegation`.
+        let db = crate::db::Db::open_memory().unwrap();
+        let bot = db.create_bot("b", "C:/w", &crate::db::bots::tests::input("Comparador")).unwrap();
+        let no_support = profile_for(
+            &bot,
+            "claude",
+            "C:/runs/r1",
+            &[TeammateBrief { name: "Juez".into(), summary: "Revisión".into(), support: false }],
+            ProfileMode::TeamTurn { has_support: false, blind: false },
         );
+        assert!(!no_support.contains("Teammates available for delegation"));
+        assert!(!no_support.contains("\"delegate\""));
+        assert!(!no_support.contains("\"consult\""));
+        assert!(!no_support.contains("propose_routine"));
 
-        let flat = parse("Paso.\n```duovra-bot\n{\"action\":\"handoff\",\"to_bot\":\"Juez\",\"instruction\":\"Evalúa la propuesta\"}\n```").unwrap();
-        assert_eq!(
-            accept_team_decision(&flat),
-            Some(TeamDecision::Handoff {
-                to_bot: "Juez".into(),
-                instruction: "Evalúa la propuesta".into(),
-                files: vec![],
-            })
+        let with_support = profile_for(
+            &bot,
+            "claude",
+            "C:/runs/r1",
+            &[
+                TeammateBrief { name: "Juez".into(), summary: "Revisión".into(), support: false },
+                TeammateBrief { name: "Tester".into(), summary: "Pruebas".into(), support: true },
+            ],
+            ProfileMode::TeamTurn { has_support: true, blind: false },
         );
+        assert!(!with_support.contains("Teammates available for delegation"));
+        assert!(!with_support.contains("\"delegate\""));
+        assert!(with_support.contains("Support teammates available") && with_support.contains("Tester") && !with_support.contains("Juez"));
+        assert!(with_support.contains("- consult:"));
 
-        let done = parse("Entrega final.\n```duovra-bot\n{\"action\":\"complete\"}\n```").unwrap();
-        assert_eq!(accept_team_decision(&done), Some(TeamDecision::Complete));
-
-        let leaky = parse("Paso.\n```duovra-bot\n{\"handoff\":{\"to_bot\":\"Nilo\",\"instruction\":\"Usa password: hunter2\"}}\n```").unwrap();
-        assert!(accept_team_decision(&leaky).is_none());
+        // Recorte limpio sin partir palabras a la mitad.
+        let long = format!("{} palabra_larga_final", "uno dos tres ".repeat(10));
+        let (clipped, truncated) = truncate_with_notice(&long, 50);
+        assert!(truncated);
+        assert!(clipped.contains("[truncado:"));
+        let head = clipped.split("\n\n[truncado:").next().unwrap();
+        assert!(!head.ends_with("un") && !head.ends_with("do") && !head.ends_with("tr"), "no parte palabras: {head}");
     }
 }

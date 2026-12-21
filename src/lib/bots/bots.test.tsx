@@ -1161,7 +1161,7 @@ describe('mejoras visuales y de UX en Bots (pasos humanos, subtítulo y creador 
       currentInstruction: 'Revisa el RFC sin sesgo',
       handoffCount: 2,
       maxHandoffs: 10,
-      pairCounts: { lia: 1, nilo: 1 },
+      botAttempts: { lia: 1, nilo: 1 },
       turns: [
         { turnIndex: 0, botId: 'leader', botName: 'Líder', content: '', artifacts: [], instruction: 'Analiza el RFC', fromBotId: null, action: 'dispatch', toBotId: 'lia', completedAt: 5 },
         { turnIndex: 1, botId: 'lia', botName: 'Lía', content: 'Ok análisis inicial', artifacts: [], instruction: null, fromBotId: 'leader', action: 'result', toBotId: 'leader', completedAt: 10 },
@@ -1307,8 +1307,8 @@ describe('salas en vivo: pasos, barra cooperativa y errores', () => {
     currentInstruction: 'Revisa el análisis',
     handoffCount: 1,
     maxHandoffs: 10,
-    pairCounts: { 'lia:nilo': 1 },
-    turns: [{ turnIndex: 0, botId: 'lia', botName: 'Comparador', content: 'Listo', artifacts: [], instruction: null, fromBotId: null, action: 'handoff', toBotId: 'nilo', completedAt: 10 }],
+    botAttempts: { lia: 1 },
+    turns: [{ turnIndex: 0, botId: 'lia', botName: 'Comparador', content: 'Listo', artifacts: [], instruction: null, fromBotId: 'leader', action: 'result', toBotId: 'leader', completedAt: 10 }],
     state: 'running',
     pauseReason: null,
     activeTaskId: 't-nilo',
@@ -1434,9 +1434,8 @@ describe('salas en vivo: pasos, barra cooperativa y errores', () => {
     expect(bar({ state: 'paused', pauseReason: 'question' })).toMatchObject({ tone: 'waiting', status: 'Espera tu respuesta' });
     expect(bar({ state: 'paused', pauseReason: 'permission' })).toMatchObject({ tone: 'waiting', status: 'Pide permiso' });
     expect(bar({ state: 'paused', pauseReason: 'paused' })).toMatchObject({ tone: 'waiting', status: 'Autonomía en pausa' });
-    expect(bar({ state: 'paused', pauseReason: 'pair_loop' })).toMatchObject({ tone: 'waiting', status: 'Pausado para evitar un bucle' });
     expect(bar({ state: 'paused', pauseReason: 'handoff_limit' })).toMatchObject({ tone: 'waiting', status: 'Alcanzó el límite de delegaciones' });
-    expect(bar({ state: 'paused', pauseReason: 'self_handoff' })).toMatchObject({ tone: 'waiting', status: 'Espera tus indicaciones' });
+    expect(bar({ state: 'paused', pauseReason: 'invalid_target' })).toMatchObject({ tone: 'waiting', status: 'Espera tus indicaciones' });
     const summary = (task: Partial<BotTask>) => makeSummary({ bot: nilo, task: makeTask({ botId: 'nilo', source: 'room:room-1:team:tr:turn:1', ...task }) });
     expect(bar({}, { summary: summary({ state: 'queued' }) })).toMatchObject({ tone: 'waiting', status: 'En cola' });
     expect(bar({}, { summary: summary({ state: 'waiting', waitReason: 'limit' }) })).toMatchObject({ tone: 'waiting', status: 'Ha llegado al límite de la tarea' });
@@ -1527,7 +1526,7 @@ describe('equipos: consultas en vivo, papeles y asistente', () => {
     currentInstruction: null,
     handoffCount: 0,
     maxHandoffs: 10,
-    pairCounts: {},
+    botAttempts: {},
     turns: [],
     state: 'running',
     pauseReason: null,

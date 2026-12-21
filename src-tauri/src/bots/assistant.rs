@@ -20,11 +20,12 @@ use crate::util::new_id;
 
 /// Bloque de propuesta de las versiones anteriores. Se sigue leyendo en las conversaciones guardadas.
 pub(super) const FENCE: &str = "```duovra-team";
-const PAGE: i64 = 60;
+const PAGE: i64 = 200;
 const MAX_SOUL: usize = protocol::MAX_SOUL_INSTRUCTIONS_CHARS;
 const MAX_SPECIALTY: usize = protocol::MAX_SOUL_ROLE_CHARS;
 
 pub(super) const NO_TOOLS: &str = "The room Leader has no tools. Answer from the conversation.";
+pub(super) const READ_ONLY_TOOLS: &str = "The room Leader has read-only access to the current run folder and shared room folders only. Writes, edits, commands, web, and paths outside those folders are not allowed.";
 
 #[derive(Deserialize)]
 struct WireBot {
@@ -230,12 +231,31 @@ fn config(plan: &TeamPlan, ids: &HashMap<String, String>) -> Result<BotRoomConfi
     })
 }
 
-/// Turno del Líder: sin carpetas, sin comandos y con todas las herramientas rechazadas. Sus reglas y la
-/// situación viajan en cada turno: el equipo y el encargo cambian entre mensajes.
+/// Turno del Líder: sin escrituras ni comandos destructivos, con acceso de solo lectura al `run_dir`
+/// del encargo y a las carpetas compartidas de la sala. Sus reglas y la situación viajan en cada turno.
 pub(super) fn launch(studio: &Studio, conversation_id: &str) -> Result<Option<Launch>> {
     let Some(draft) = studio.db.team_draft_of_conversation(conversation_id)? else { return Ok(None) };
     let room = (draft != NEW_TEAM).then(|| studio.db.get_bot_room(&draft)).transpose()?;
-    let now = leader::profile(studio, room.as_ref())?;
+    let mut read_dirs: Vec<String> = vec![];
+    if let Some(r) = &room {
+        // Carpeta del encargo activo (o del último encargo si ya cerró) para inspección en solo lectura.
+        let run = studio
+            .db
+            .active_room_team_run(&r.id)?
+            .or_else(|| studio.db.latest_room_team_run(&r.id).ok().flatten());
+        if let Some(dir) = run.and_then(|run| run.run_dir).filter(|d| std::path::Path::new(d).is_dir()) {
+            read_dirs.push(dir);
+        }
+        // Carpetas compartidas de la sala, siempre en solo lectura para el Líder.
+        for folder in &r.folders {
+            if let Ok(resolved) = commands::resolve(studio, folder) {
+                if resolved.path == folder.path && !read_dirs.contains(&resolved.path) {
+                    read_dirs.push(resolved.path);
+                }
+            }
+        }
+    }
+    let now = leader::profile(studio, room.as_ref(), &read_dirs)?;
     Ok(Some(Launch {
         bot_id: String::new(),
         revision: 0,
@@ -244,7 +264,7 @@ pub(super) fn launch(studio: &Studio, conversation_id: &str) -> Result<Option<La
         protected_paths: policy::protected_paths(studio.db.data_dir().as_deref(), dirs::home_dir().as_deref()),
         deny_commands: true,
         write_dirs: vec![],
-        read_dirs: vec![],
+        read_dirs,
         profile: now.clone(),
         reminder: String::new(),
         context_from_seq: 0,
@@ -258,7 +278,7 @@ pub fn state(studio: &Studio, room: Option<&str>) -> Result<Value> {
     let Some(draft) = studio.db.team_draft(room.unwrap_or(NEW_TEAM))? else {
         return Ok(json!({ "messages": [], "live": null, "appliedMessageId": null }));
     };
-    let messages = studio.db.bot_messages(&draft.conversation_id, None, PAGE)?;
+    let messages = studio.db.leader_messages(&draft.conversation_id, PAGE)?;
     let latest = messages
         .iter()
         .rfind(|m| m.role == "assistant" && m.status == "done" && proposal(&m.content).is_some())

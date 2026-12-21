@@ -500,6 +500,9 @@ fn bot_session_settings(settings: Option<String>, bot: Option<&crate::bots::Laun
     if bot.deny_commands {
         deny.extend(crate::bots::policy::CLAUDE_COMMAND_TOOLS.map(String::from));
     }
+    if bot.assistant.is_some() {
+        deny.extend(["Write", "Edit", "MultiEdit", "NotebookEdit", "WebSearch", "WebFetch"].map(String::from));
+    }
     let mut perms = serde_json::Map::new();
     if bot.permission_level == crate::bots::policy::WORKSPACE {
         perms.insert("allow".into(), json!(crate::bots::policy::WORKSPACE_ALLOW_TOOLS));

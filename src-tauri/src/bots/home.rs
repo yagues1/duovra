@@ -86,6 +86,156 @@ pub fn create(data: &Path, id: &str) -> Result<PathBuf> {
     Ok(work)
 }
 
+fn plain(path: PathBuf) -> PathBuf {
+    let text = path.to_string_lossy();
+    match text.strip_prefix(r"\\?\").filter(|rest| !rest.starts_with("UNC")) {
+        Some(rest) => PathBuf::from(rest),
+        None => path,
+    }
+}
+
+pub fn rooms_root(data: &Path) -> PathBuf {
+    data.join("rooms")
+}
+
+pub fn room_run_dir(data: &Path, room_id: &str, run_id: &str) -> PathBuf {
+    rooms_root(data).join(room_id).join("runs").join(run_id)
+}
+
+/// Crea una carpeta limpia y aislada para un encargo de equipo: `<datos>/rooms/<room_id>/runs/<run_id>/`.
+pub fn create_room_run_dir(data: &Path, room_id: &str, run_id: &str) -> Result<PathBuf> {
+    if uuid::Uuid::parse_str(room_id).is_err() || uuid::Uuid::parse_str(run_id).is_err() {
+        bail!("Identificador de encargo no válido.");
+    }
+    let dir = room_run_dir(data, room_id, run_id);
+    for sub in ["entregas", "recibidos"] {
+        std::fs::create_dir_all(dir.join(sub)).context("No se pudo crear la carpeta del encargo")?;
+    }
+    let meta = std::fs::symlink_metadata(&dir)?;
+    if !meta.is_dir() || meta.file_type().is_symlink() {
+        bail!("La carpeta del encargo no es válida.");
+    }
+    let real_root = std::fs::canonicalize(rooms_root(data))?;
+    let real_dir = std::fs::canonicalize(&dir)?;
+    if !real_dir.starts_with(&real_root) {
+        bail!("La carpeta del encargo no es válida.");
+    }
+    Ok(plain(real_dir))
+}
+
+/// Borra la carpeta de un encargo que no llegó a ejecutarse (conversación con el Líder sin delegaciones).
+pub fn remove_room_run_dir(data: &Path, room_id: &str, run_id: &str) -> Result<()> {
+    if uuid::Uuid::parse_str(room_id).is_err() || uuid::Uuid::parse_str(run_id).is_err() {
+        bail!("Identificador de encargo no válido.");
+    }
+    let dir = room_run_dir(data, room_id, run_id);
+    let Ok(meta) = std::fs::symlink_metadata(&dir) else { return Ok(()) };
+    let real_root = std::fs::canonicalize(rooms_root(data))?;
+    let real_dir = std::fs::canonicalize(&dir)?;
+    if !meta.is_dir() || meta.file_type().is_symlink() || !real_dir.starts_with(&real_root) {
+        bail!("La carpeta del encargo es un enlace. Bórrala a mano.");
+    }
+    std::fs::remove_dir_all(&dir).context("No se pudo borrar la carpeta del encargo")
+}
+
+/// Borra los encargos en disco de una sala eliminada.
+pub fn remove_room_dir(data: &Path, room_id: &str) -> Result<()> {
+    if uuid::Uuid::parse_str(room_id).is_err() {
+        bail!("Identificador de sala no válido.");
+    }
+    let dir = rooms_root(data).join(room_id);
+    let Ok(meta) = std::fs::symlink_metadata(&dir) else { return Ok(()) };
+    let real_root = std::fs::canonicalize(rooms_root(data))?;
+    let real_dir = std::fs::canonicalize(&dir)?;
+    if !meta.is_dir() || meta.file_type().is_symlink() || real_dir != real_root.join(room_id) {
+        bail!("La carpeta de la sala es un enlace. Bórrala a mano.");
+    }
+    std::fs::remove_dir_all(&dir).context("No se pudo borrar la carpeta de la sala")
+}
+
+/// Guarda un archivo de texto dentro de `run_dir` (p. ej. respuesta completa o instrucción extensa)
+/// sin pisar archivos existentes. Devuelve `(nombre_relativo, ruta_absoluta)`.
+pub fn write_run_file(run_dir: &Path, file_name: &str, content: &str) -> Result<(String, PathBuf)> {
+    if file_name.is_empty()
+        || file_name.contains(['/', '\\', ':', '\0'])
+        || file_name == "."
+        || file_name == ".."
+    {
+        bail!("Nombre de archivo no válido: {file_name}");
+    }
+    let meta = std::fs::symlink_metadata(run_dir).context("La carpeta del encargo no existe")?;
+    if !meta.is_dir() || meta.file_type().is_symlink() {
+        bail!("La carpeta del encargo no es válida.");
+    }
+    let (stem, ext) = file_name
+        .rsplit_once('.')
+        .filter(|(s, _)| !s.is_empty())
+        .map_or((file_name, String::new()), |(s, e)| (s, format!(".{e}")));
+    let target = (1..)
+        .map(|n| run_dir.join(if n == 1 { file_name.to_owned() } else { format!("{stem}-{n}{ext}") }))
+        .find(|p| !p.exists())
+        .expect("nombre libre");
+    std::fs::write(&target, content).context("No se pudo guardar el archivo del encargo")?;
+    let rel = target.file_name().and_then(|n| n.to_str()).unwrap_or(file_name).to_owned();
+    Ok((rel, plain(std::fs::canonicalize(&target).unwrap_or(target))))
+}
+
+/// Índice compacto de archivos disponibles en `dir`: `(ruta_relativa, tamaño_bytes)`.
+/// Ordena primero entregas y archivos en raíz, dejando `recibidos/` al final.
+pub fn list_compact(dir: &Path) -> Vec<(String, u64)> {
+    let mut found = vec![];
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(cur) = pending.pop() {
+        for entry in std::fs::read_dir(&cur).into_iter().flatten().flatten() {
+            let Ok(kind) = entry.file_type() else { continue };
+            if kind.is_symlink() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if kind.is_dir() {
+                if !name.starts_with('.') && name != "node_modules" {
+                    pending.push(entry.path());
+                }
+            } else if kind.is_file() {
+                let Ok(meta) = entry.metadata() else { continue };
+                let path = entry.path();
+                let rel = path.strip_prefix(dir).unwrap_or(&path).to_string_lossy().replace('\\', "/");
+                if is_meta_file(&rel) {
+                    continue;
+                }
+                found.push((rel, meta.len()));
+            }
+            if found.len() >= 200 {
+                pending.clear();
+                break;
+            }
+        }
+    }
+    found.sort_by(|a, b| {
+        let a_inbox = a.0.starts_with("recibidos/");
+        let b_inbox = b.0.starts_with("recibidos/");
+        a_inbox.cmp(&b_inbox).then_with(|| a.0.cmp(&b.0))
+    });
+    found.truncate(60);
+    found
+}
+
+/// Comprueba que una ruta relativa exista dentro de `run_dir` sin traversal ni symlinks.
+pub fn resolve_in_run_dir(run_dir: &Path, relative: &str) -> Option<String> {
+    let clean = relative.trim().replace('\\', "/");
+    let clean = clean.trim_start_matches("./");
+    if verify_relative_no_symlink(run_dir, clean).is_ok() {
+        return Some(clean.to_owned());
+    }
+    if !clean.contains('/') {
+        let in_entregas = format!("entregas/{clean}");
+        if verify_relative_no_symlink(run_dir, &in_entregas).is_ok() {
+            return Some(in_entregas);
+        }
+    }
+    None
+}
+
 /// Copia los adjuntos a `recibidos/`: el bot trabaja con ellos sin recibir permiso sobre su carpeta de origen.
 pub fn receive(work: &Path, paths: &[String]) -> Result<Vec<String>> {
     let inbox = work.join("recibidos");

@@ -635,9 +635,7 @@ function RoomComposer({
   const isTeamRoom = room.mode === 'team';
   const pausedForUser = activeRun?.state === 'paused'
     && (activeRun.pauseReason === 'question'
-      || activeRun.pauseReason === 'pair_loop'
       || activeRun.pauseReason === 'handoff_limit'
-      || activeRun.pauseReason === 'self_handoff'
       || activeRun.pauseReason === 'invalid_target'
       || activeRun.pauseReason === 'retry_limit');
   const teamRunning = !!activeRun && !pausedForUser;

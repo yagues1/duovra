@@ -31,7 +31,6 @@ export type BotEvent =
   | { type: 'globalPauseChanged'; paused: boolean }
   | { type: 'notificationsChanged'; enabled: boolean }
   | { type: 'settingsChanged'; settings: BotGlobalSettings }
-  | { type: 'team_run_started'; roomId: string; runId: string; botId: string; maxHandoffs: number }
   | { type: 'team_run_turn_started'; roomId: string; runId: string; turnIndex: number; botId: string; fromBotId?: string | null; handoffCount: number }
   | { type: 'team_run_handoff'; roomId: string; runId: string; fromBotId: string; toBotId: string; handoffCount: number }
   | { type: 'team_run_paused'; roomId: string; runId: string; reason: string; detail?: string | null }
@@ -713,8 +712,7 @@ export async function subscribeBotEvents(): Promise<() => void> {
       return;
     }
     if (
-      payload.type === 'team_run_started'
-      || payload.type === 'team_run_turn_started'
+      payload.type === 'team_run_turn_started'
       || payload.type === 'team_run_handoff'
       || payload.type === 'team_run_paused'
       || payload.type === 'team_run_finished'

@@ -43,7 +43,9 @@ pub struct Live {
     since: Option<Instant>,
     pub waited_ms: i64,
     pub denied: i64,
-    /// Instantánea de `work/` al arrancar el turno, para detectar entregables al cerrar.
+    /// Carpeta donde se detectan artefactos al cerrar el turno (`run_dir` en modo Equipo o `bots/<id>/work`).
+    pub work_dir: String,
+    /// Instantánea de `work_dir` al arrancar el turno, para detectar entregables al cerrar.
     pub work_before: HashMap<String, (u64, i64)>,
     /// Instantánea de `SOUL.md` y `MEMORY.md` al arrancar el turno, para sincronizar escritura directa.
     pub meta_before: HashMap<String, String>,
@@ -189,7 +191,11 @@ impl State {
             return ToolDecision::Ask;
         };
         if launch.assistant.is_some() {
-            return ToolDecision::Deny { message: assistant::NO_TOOLS, notice: None };
+            if policy::is_leader_read_only_claude_tool(tool, input, &launch.read_dirs, &launch.protected_paths) {
+                return ToolDecision::Allow;
+            }
+            let message = if launch.read_dirs.is_empty() { assistant::NO_TOOLS } else { assistant::READ_ONLY_TOOLS };
+            return ToolDecision::Deny { message, notice: None };
         }
         // Un bot pregunta en su respuesta, como cualquier mensaje: no abre una tarjeta ni se queda esperando.
         if tool == policy::ASK_TOOL {
@@ -234,7 +240,15 @@ impl State {
             return ToolDecision::Ask;
         };
         if launch.assistant.is_some() {
-            return ToolDecision::Deny { message: assistant::NO_TOOLS, notice: None };
+            let allowed = method == "item/commandExecution/requestApproval"
+                && params["command"].as_str().is_some_and(|cmd| {
+                    policy::is_leader_read_only_codex_command(cmd, params["cwd"].as_str(), &launch.read_dirs, &launch.protected_paths)
+                });
+            if allowed {
+                return ToolDecision::Allow;
+            }
+            let message = if launch.read_dirs.is_empty() { assistant::NO_TOOLS } else { assistant::READ_ONLY_TOOLS };
+            return ToolDecision::Deny { message, notice: None };
         }
         let deny = |message: &'static str, notice: &'static str| self.deny(run, message, notice);
         let autonomous = launch.permission_level == policy::AUTONOMOUS;
@@ -276,11 +290,13 @@ impl State {
     pub(crate) fn record_turn_snapshots(
         &self,
         run_id: &str,
+        work_dir: String,
         work_before: HashMap<String, (u64, i64)>,
         meta_before: HashMap<String, String>,
     ) {
         let mut all = self.live.lock();
         let entry = all.entry(run_id.to_owned()).or_default();
+        entry.work_dir = work_dir;
         entry.work_before = work_before;
         entry.meta_before = meta_before;
     }
@@ -346,12 +362,15 @@ fn teammates_for(studio: &Studio, bot: &Bot, room_id: Option<&str>) -> Vec<proto
         .collect()
 }
 
-fn effective_revision(bot: &Bot, teammates: &[protocol::TeammateBrief]) -> i64 {
-    if !bot.capabilities.can_delegate || teammates.is_empty() {
+fn effective_revision(bot: &Bot, teammates: &[protocol::TeammateBrief], is_team_turn: bool, blind: bool, work_dir: &str) -> i64 {
+    if !is_team_turn && (!bot.capabilities.can_delegate || teammates.is_empty()) {
         return bot.profile_revision;
     }
     let mut h = DefaultHasher::new();
     bot.profile_revision.hash(&mut h);
+    is_team_turn.hash(&mut h);
+    blind.hash(&mut h);
+    work_dir.hash(&mut h);
     for tm in teammates {
         tm.name.hash(&mut h);
         tm.summary.hash(&mut h);
@@ -367,8 +386,22 @@ pub fn launch(studio: &Studio, conversation_id: &str, agent: &str) -> Result<Opt
     }
     let Some(bot) = studio.db.bot_of_conversation(conversation_id)? else { return assistant::launch(studio, conversation_id) };
     let room_id = studio.db.room_of_conversation(conversation_id)?;
-    let work = studio.db.get_project(&bot.project_id)?.path;
+    let room = room_id.as_deref().and_then(|rid| studio.db.get_bot_room(rid).ok());
     let task = studio.db.active_bot_task(&bot.id)?;
+    let team_run = match (&room_id, &task) {
+        (Some(_), Some(t)) => supervisor::team_run_of_task(studio, t.clone()).ok().flatten(),
+        _ => None,
+    };
+    let is_team_turn = team_run.is_some();
+    let blind = is_team_turn && room.as_ref().is_some_and(|r| r.blind_ids.contains(&bot.id));
+    let mut work = studio.db.get_project(&bot.project_id)?.path;
+    if let Some(dir) = team_run
+        .as_ref()
+        .and_then(|r| r.run_dir.as_deref())
+        .filter(|d| std::path::Path::new(d).is_dir())
+    {
+        work = dir.to_owned();
+    }
     let turn = match &task {
         Some(t) => studio.db.list_bot_runs(&t.id)?.len() as i64 - t.grant_turn + 1,
         None => 1,
@@ -383,50 +416,70 @@ pub fn launch(studio: &Studio, conversation_id: &str, agent: &str) -> Result<Opt
         }
         // Carpetas compartidas de la Sala: se inyectan respetando siempre la guarda de seguridad,
         // sin elevar la política de permisos del bot ni sobreescribir una carpeta propia de solo lectura.
-        if let Some(rid) = room_id.as_deref() {
-            if let Ok(room) = studio.db.get_bot_room(rid) {
-                let mut known_read: HashSet<String> = read_dirs.iter().map(|p| crate::util::path_key(p)).collect();
-                let mut known_write: HashSet<String> = write_dirs.iter().map(|p| crate::util::path_key(p)).collect();
-                for folder in &room.folders {
-                    let now = commands::resolve(studio, folder)
-                        .with_context(|| format!("Revisa la carpeta compartida {} en la configuración de la sala", folder.path))?;
-                    anyhow::ensure!(
-                        now.path == folder.path,
-                        "La carpeta compartida {} apunta ahora a otro sitio. Vuelve a añadirla en la configuración de la sala.",
-                        folder.path
-                    );
-                    let key = crate::util::path_key(&now.path);
-                    if folder.access == "write" {
-                        if !known_read.contains(&key) && known_write.insert(key) {
-                            write_dirs.push(now.path);
-                        }
-                    } else if !known_write.contains(&key) && known_read.insert(key) {
-                        read_dirs.push(now.path);
+        if let Some(room) = &room {
+            let mut known_read: HashSet<String> = read_dirs.iter().map(|p| crate::util::path_key(p)).collect();
+            let mut known_write: HashSet<String> = write_dirs.iter().map(|p| crate::util::path_key(p)).collect();
+            for folder in &room.folders {
+                let now = commands::resolve(studio, folder)
+                    .with_context(|| format!("Revisa la carpeta compartida {} en la configuración de la sala", folder.path))?;
+                anyhow::ensure!(
+                    now.path == folder.path,
+                    "La carpeta compartida {} apunta ahora a otro sitio. Vuelve a añadirla en la configuración de la sala.",
+                    folder.path
+                );
+                let key = crate::util::path_key(&now.path);
+                if folder.access == "write" {
+                    if !known_read.contains(&key) && known_write.insert(key) {
+                        write_dirs.push(now.path);
                     }
+                } else if !known_write.contains(&key) && known_read.insert(key) {
+                    read_dirs.push(now.path);
                 }
             }
         }
     }
-    let teammates = teammates_for(studio, &bot, room_id.as_deref());
-    let revision = effective_revision(&bot, &teammates);
     let has_soul = !bot.instructions.trim().is_empty();
-    let prior_user_msgs = if !has_soul && bot.capabilities.auto_memory && room_id.is_none() {
-        studio.db.bot_user_message_count(&bot).unwrap_or(0)
+    let (teammates, profile, reminder) = if is_team_turn {
+        let has_support = bot.capabilities.can_delegate
+            && room.as_ref().is_some_and(|r| r.support_ids.iter().any(|id| id != &bot.id));
+        let support_teammates: Vec<protocol::TeammateBrief> = if has_support {
+            teammates_for(studio, &bot, room_id.as_deref()).into_iter().filter(|tm| tm.support).collect()
+        } else {
+            vec![]
+        };
+        let profile = protocol::profile_for(
+            &bot,
+            agent,
+            &work,
+            &support_teammates,
+            protocol::ProfileMode::TeamTurn { has_support, blind },
+        );
+        let reminder = protocol::team_reminder(turn, bot.limits.max_turns_per_task);
+        (support_teammates, profile, reminder)
     } else {
-        0
+        let teammates = teammates_for(studio, &bot, room_id.as_deref());
+        let prior_user_msgs = if !has_soul && bot.capabilities.auto_memory && room_id.is_none() {
+            studio.db.bot_user_message_count(&bot).unwrap_or(0)
+        } else {
+            0
+        };
+        let nudge_soul = !has_soul && bot.capabilities.auto_memory && prior_user_msgs >= 2;
+        let profile = protocol::profile(&bot, agent, &work, &teammates);
+        let reminder = protocol::reminder(turn, bot.limits.max_turns_per_task, bot.capabilities.auto_memory, has_soul, nudge_soul);
+        (teammates, profile, reminder)
     };
-    let nudge_soul = !has_soul && bot.capabilities.auto_memory && prior_user_msgs >= 2;
+    let revision = effective_revision(&bot, &teammates, is_team_turn, blind, &work);
     let protected_paths = policy::protected_paths(studio.db.data_dir().as_deref(), dirs::home_dir().as_deref());
     Ok(Some(Launch {
         revision,
         permission_level: bot.permission_level.clone(),
-        work_dir: work.clone(),
+        work_dir: work,
         protected_paths,
         deny_commands: !bot.capabilities.commands,
         write_dirs,
         read_dirs,
-        profile: protocol::profile(&bot, agent, &work, &teammates),
-        reminder: protocol::reminder(turn, bot.limits.max_turns_per_task, bot.capabilities.auto_memory, has_soul, nudge_soul),
+        profile,
+        reminder,
         context_from_seq: if room_id.is_some() { 0 } else { bot.context_from_seq },
         bot_id: bot.id,
         assistant: None,

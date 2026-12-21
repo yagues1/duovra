@@ -252,7 +252,7 @@ function flowScene(failed: boolean) {
   teamRuns[room.id] = {
     id: 'tr-demo', roomId: room.id, prompt: 'Compara', attachments: [],
     currentBotId: 'uma', previousBotId: 'lia', currentInstruction: 'Revisa los números y valida la licencia',
-    handoffCount: 2, maxHandoffs: 10, pairCounts: { lia: 1, uma: 1 },
+    handoffCount: 2, maxHandoffs: 10, botAttempts: { lia: 1, uma: 1 },
     turns: [
       { turnIndex: 0, botId: 'leader', botName: 'Líder', action: 'dispatch', toBotId: 'lia', content: '', artifacts: [], completedAt: now - 5e5 },
       { turnIndex: 1, botId: 'lia', botName: 'Lía', action: 'result', toBotId: 'leader', content: '', artifacts: [], completedAt: now - 4e5 },
@@ -378,16 +378,6 @@ export function mockBots(cmd: string, a: Row, query: URLSearchParams): unknown {
       emitFixture('bot-event', { type: 'roomChanged', roomId: r.id });
       return structuredClone(r);
     }
-    case 'bot_room_update': {
-      const r = rooms.find((x) => x.id === a.roomId);
-      if (r) {
-        r.name = String(a.name);
-        r.memberIds = [...a.memberIds];
-        r.updatedAt = Date.now();
-        emitFixture('bot-event', { type: 'roomChanged', roomId: r.id });
-      }
-      return structuredClone(r ?? null);
-    }
     case 'bot_room_update_config': {
       const r = rooms.find((x) => x.id === a.roomId);
       if (r) {
@@ -422,6 +412,7 @@ export function mockBots(cmd: string, a: Row, query: URLSearchParams): unknown {
         delegations: delegations.filter((d) => d.roomId === a.roomId),
         live: Object.fromEntries(Object.entries(lives).filter(([, l]) => l.roomId === a.roomId)),
         teamRun: teamRuns[a.roomId] ?? null,
+        teamRuns: teamRuns[a.roomId] ? [teamRuns[a.roomId]] : [],
         leader: { messages: leaderSaid[a.roomId] ?? [], live: null, appliedMessageId: null },
         turns: [...(roomTurns[a.roomId] ?? []), ...Object.entries(lives).filter(([, l]) => l.roomId === a.roomId)
           .map(([botId, l]) => ({ taskId: active(botId)?.id, botId, messageId: l.messageId, items: [] }))],

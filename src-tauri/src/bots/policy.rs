@@ -586,6 +586,246 @@ pub fn is_safe_workspace_command(command: &str) -> bool {
     true
 }
 
+/// Comprueba si una ruta absoluta (o aún por resolver dentro de un ancestro real) cae dentro de `dirs`
+/// sin traversal (`..`), sin escapar por enlaces simbólicos y sin tocar rutas críticas protegidas.
+pub fn is_path_inside_dirs(raw: &str, dirs: &[String], protected: &[String]) -> bool {
+    let trimmed = raw.trim().trim_matches(|c| matches!(c, '"' | '\'' | '`'));
+    if trimmed.is_empty() || dirs.is_empty() || is_catastrophic_path(trimmed, protected) {
+        return false;
+    }
+    if trimmed.split(['/', '\\']).any(|part| part == "..") {
+        return false;
+    }
+    let candidate = Path::new(trimmed);
+    if !candidate.is_absolute() && !windows_style_path(trimmed) {
+        return false;
+    }
+    let resolved_dirs: Vec<String> = dirs
+        .iter()
+        .filter_map(|d| {
+            let p = Path::new(d);
+            let canon = plain(std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf()));
+            let key = path_key(&canon.to_string_lossy());
+            (!key.is_empty()).then_some(key)
+        })
+        .collect();
+    if resolved_dirs.is_empty() {
+        return false;
+    }
+    if let Ok(real) = std::fs::canonicalize(candidate) {
+        let real_plain = plain(real);
+        if is_catastrophic_path(&real_plain.to_string_lossy(), protected) {
+            return false;
+        }
+        let key = path_key(&real_plain.to_string_lossy());
+        return resolved_dirs.iter().any(|d| inside(&key, d));
+    }
+    // Si la ruta aún no existe (p. ej. patrón glob o comprobación de existencia), valida el ancestro real más cercano.
+    let mut ancestor = candidate.to_path_buf();
+    while !ancestor.exists() {
+        let Some(parent) = ancestor.parent() else { return false };
+        if parent == ancestor {
+            return false;
+        }
+        ancestor = parent.to_path_buf();
+    }
+    let Ok(real_ancestor) = std::fs::canonicalize(&ancestor) else { return false };
+    let ancestor_key = path_key(&plain(real_ancestor).to_string_lossy());
+    let text_key = path_key(&plain(candidate.to_path_buf()).to_string_lossy());
+    resolved_dirs.iter().any(|d| inside(&ancestor_key, d) && inside(&text_key, d))
+}
+
+/// Acceso estricto de solo lectura para el Líder de sala en Claude Code: solo permite herramientas
+/// de lectura (`Read`, `Glob`, `Grep`, `LS`, `NotebookRead`) sobre rutas verificadas dentro de
+/// `read_dirs` (`run_dir` y carpetas compartidas de la sala). Nunca escrituras, comandos ni web.
+pub fn is_leader_read_only_claude_tool(
+    tool: &str,
+    input: &Value,
+    read_dirs: &[String],
+    protected: &[String],
+) -> bool {
+    if read_dirs.is_empty() || catastrophic_claude_tool(tool, input, protected) {
+        return false;
+    }
+    match tool {
+        "Read" => input["file_path"]
+            .as_str()
+            .or_else(|| input["path"].as_str())
+            .is_some_and(|p| is_path_inside_dirs(p, read_dirs, protected)),
+        "NotebookRead" => input["notebook_path"]
+            .as_str()
+            .is_some_and(|p| is_path_inside_dirs(p, read_dirs, protected)),
+        "LS" => input["path"]
+            .as_str()
+            .is_some_and(|p| is_path_inside_dirs(p, read_dirs, protected)),
+        "Grep" => {
+            let valid_glob = input["glob"]
+                .as_str()
+                .is_none_or(|g| !g.split(['/', '\\']).any(|s| s == ".."));
+            valid_glob
+                && input["path"]
+                    .as_str()
+                    .is_some_and(|p| is_path_inside_dirs(p, read_dirs, protected))
+        }
+        "Glob" => {
+            if let Some(dir) = input["path"].as_str() {
+                let valid_pat = input["pattern"].as_str().is_none_or(|pat| {
+                    !pat.split(['/', '\\']).any(|s| s == "..")
+                        && !Path::new(pat).is_absolute()
+                        && !windows_style_path(pat)
+                });
+                return valid_pat && is_path_inside_dirs(dir, read_dirs, protected);
+            }
+            let Some(pat) = input["pattern"].as_str() else { return false };
+            if pat.split(['/', '\\']).any(|s| s == "..") {
+                return false;
+            }
+            let prefix = pat.split(['*', '?', '[']).next().unwrap_or("").trim_end_matches(['/', '\\']);
+            !prefix.is_empty() && is_path_inside_dirs(prefix, read_dirs, protected)
+        }
+        _ => false,
+    }
+}
+
+/// Divide una línea de comando respetando comillas simples y dobles.
+fn split_quoted_tokens(segment: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut cur = String::new();
+    let mut quote: Option<char> = None;
+    for ch in segment.chars() {
+        if let Some(q) = quote {
+            if ch == q {
+                quote = None;
+            } else {
+                cur.push(ch);
+            }
+            continue;
+        }
+        match ch {
+            '\'' | '"' => quote = Some(ch),
+            c if c.is_whitespace() => {
+                if !cur.is_empty() {
+                    tokens.push(std::mem::take(&mut cur));
+                }
+            }
+            c => cur.push(c),
+        }
+    }
+    if !cur.is_empty() {
+        tokens.push(cur);
+    }
+    tokens
+}
+
+/// Acceso estricto de solo lectura para el Líder de sala en Codex: solo permite comandos de
+/// inspección de archivos sobre rutas verificadas dentro de `read_dirs`, sin redirecciones ni
+/// escrituras ni comandos destructivos.
+pub fn is_leader_read_only_codex_command(
+    command: &str,
+    cwd: Option<&str>,
+    read_dirs: &[String],
+    protected: &[String],
+) -> bool {
+    if read_dirs.is_empty() || is_catastrophic_command(command, protected) || opens_interactive_shell(command) {
+        return false;
+    }
+    let analysis = shell::analyze(command);
+    if analysis.scripts.is_empty() {
+        return false;
+    }
+    let cwd_inside = cwd.is_some_and(|c| is_path_inside_dirs(c, read_dirs, protected));
+    let mut touched_allowed_dir = cwd_inside;
+    let mut saw_any_reader = false;
+    let has_nested = analysis.scripts.len() > 1;
+    for (idx, script) in analysis.scripts.iter().enumerate() {
+        let trimmed = script.trim();
+        if trimmed.is_empty() || trimmed.contains('>') || trimmed.contains("$(") || trimmed.contains('`') {
+            return false;
+        }
+        let segments = split_shell_segments(trimmed);
+        if segments.is_empty() {
+            return false;
+        }
+        let mut saw_reader = false;
+        let mut saw_unwrapped_shell = false;
+        for seg in segments {
+            let tokens = split_quoted_tokens(&seg);
+            let lower_tokens: Vec<String> = tokens.iter().map(|t| t.to_ascii_lowercase()).collect();
+            let trimmed_lower = shell::skip_wrappers(&lower_tokens);
+            let skipped = lower_tokens.len().saturating_sub(trimmed_lower.len());
+            let Some(program) = trimmed_lower.first().map(|first| shell::program(first)) else {
+                return false;
+            };
+            // Los envoltorios de shell externos (`powershell -NoProfile -Command ...`, `bash -lc ...`)
+            // ya han sido desenvueltos por `shell::analyze` en entradas posteriores de `analysis.scripts`.
+            if has_nested
+                && idx + 1 < analysis.scripts.len()
+                && matches!(program.as_str(), "powershell" | "pwsh" | "cmd" | "bash" | "sh" | "zsh" | "dash")
+            {
+                saw_unwrapped_shell = true;
+                continue;
+            }
+            let args = &tokens[skipped + 1..];
+            let is_reader = matches!(
+                program.as_str(),
+                "ls" | "dir" | "cat" | "type" | "head" | "tail" | "wc" | "rg" | "grep" | "findstr"
+                    | "get-childitem" | "gci" | "get-content" | "gc" | "select-string" | "sls"
+                    | "test-path" | "get-item" | "gi" | "stat" | "file" | "tree"
+            );
+            let is_filter = matches!(
+                program.as_str(),
+                "select-object" | "select" | "measure-object" | "out-string" | "format-table" | "ft" | "format-list" | "fl"
+            );
+            if is_reader {
+                saw_reader = true;
+                saw_any_reader = true;
+            } else if !(is_filter && saw_reader) {
+                return false;
+            }
+            for arg in args {
+                let a = arg.trim();
+                if a.is_empty() {
+                    continue;
+                }
+                if a.starts_with('-') {
+                    // Rechaza flags peligrosos o de salida en utilidades permitidas.
+                    let low = a.to_ascii_lowercase();
+                    if matches!(low.as_str(), "-o" | "--output" | "-delete" | "-exec" | "-i" | "--in-place") {
+                        return false;
+                    }
+                    continue;
+                }
+                let looks_like_path = a.contains('/')
+                    || a.contains('\\')
+                    || a.contains(':')
+                    || a.starts_with('~')
+                    || a == "."
+                    || a == "..";
+                if looks_like_path {
+                    if a.starts_with('~') || a.split(['/', '\\']).any(|s| s == "..") {
+                        return false;
+                    }
+                    let full = if Path::new(a).is_absolute() || windows_style_path(a) {
+                        a.to_owned()
+                    } else if let Some(base) = cwd {
+                        Path::new(base).join(a).to_string_lossy().into_owned()
+                    } else {
+                        return false;
+                    };
+                    if !is_path_inside_dirs(&full, read_dirs, protected) {
+                        return false;
+                    }
+                    touched_allowed_dir = true;
+                }
+            }
+        }
+        if !saw_reader && !saw_unwrapped_shell {
+            return false;
+        }
+    }
+    saw_any_reader && touched_allowed_dir
+}
+
 /// En «Su espacio» (`workspace`), decide si una solicitud de Claude Code puede aprobarse
 /// automáticamente por ser inofensiva (lectura, búsqueda web, edición dentro de sus carpetas o
 /// comando seguro habitual). Nunca omite la guarda catastrófica, que se evalúa antes.

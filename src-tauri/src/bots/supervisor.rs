@@ -29,7 +29,7 @@ const RETRY_DELAY: Duration = Duration::from_millis(200);
 const UNSETTLED: &str = "Duovra no pudo cerrar este turno.";
 /// Motivo con el que un compañero consultado devuelve el turno si sus límites no le dejan trabajar.
 const OUT_OF_QUOTA: &str = "Ha llegado a su límite de uso.";
-const MAX_ANSWER_CHARS: usize = 6_000;
+const MAX_ANSWER_CHARS: usize = 16_000;
 const LOOPING: &str = "El bot ha repetido tres veces lo mismo sin avanzar y Duovra lo ha detenido.";
 
 pub fn max_concurrent(studio: &Studio) -> i64 {
@@ -230,7 +230,15 @@ fn turn(studio: &Arc<Studio>, bot_id: &str, task_id: &str, reason: &str) -> Resu
             };
             studio.bots.register(&conversation);
             let work = studio.db.get_project(&bot.project_id)?.path;
-            let work_before = home::snapshot_work(work.as_ref());
+            let team_run = room_id
+                .as_deref()
+                .and_then(|_| team_run_of_task(studio, task.clone()).ok().flatten());
+            let artifact_dir = team_run
+                .as_ref()
+                .and_then(|r| r.run_dir.clone())
+                .filter(|d| std::path::Path::new(d).is_dir())
+                .unwrap_or_else(|| work.clone());
+            let work_before = home::snapshot_work(artifact_dir.as_ref());
             let meta_before = home::snapshot_meta_files(work.as_ref());
             let (prompt, attachments) = prompt(&task, reason, &helped(studio, &task)?, runs.last().map_or(0, |r| r.started_at));
             let request = SendRequest {
@@ -240,7 +248,7 @@ fn turn(studio: &Arc<Studio>, bot_id: &str, task_id: &str, reason: &str) -> Resu
             };
             let mut started = studio.start_bot_turn(request, target)?;
             if let Some(run_id) = started["runId"].as_str() {
-                studio.bots.record_turn_snapshots(run_id, work_before, meta_before);
+                studio.bots.record_turn_snapshots(run_id, artifact_dir, work_before, meta_before);
             }
             let message = started["assistantMessage"]["id"].as_str().unwrap_or_default().to_owned();
             studio.db.open_bot_run(&task, &message, reason, model)?;
@@ -383,42 +391,55 @@ fn settle_turn(studio: &Arc<Studio>, end: &Finished) -> Result<()> {
     let reply = if end.status == "done" { protocol::parse(&message.content) } else { None };
     let project = studio.db.get_project(&bot.project_id).ok();
     let mut detected_artifacts: Vec<(String, u64, i64)> = vec![];
+    let task = studio.db.get_bot_task(&run.task_id)?;
+    let room_id = rooms::room_id_of_source(&task.source);
+    let is_team_turn = rooms::team_run_of_source(&task.source).is_some();
+    let is_blind_team_turn = is_team_turn
+        && room_id
+            .as_deref()
+            .and_then(|rid| studio.db.get_bot_room(rid).ok())
+            .is_some_and(|r| r.blind_ids.contains(&bot.id));
 
-    if end.status == "done" && bot.capabilities.auto_memory {
+    if end.status == "done" && bot.capabilities.auto_memory && !is_blind_team_turn {
         // Doble vía de persistencia: bloque estructurado `duovra-bot` + escritura directa en `SOUL.md` / `MEMORY.md`.
         let files = project.as_ref().map(|p| home::read_meta_changes(p.path.as_ref(), &live.meta_before)).unwrap_or((None, None));
         learn(studio, &bot, &message.id, reply.as_ref(), files);
     }
 
-    if let Some(reply) = &reply {
-        if let Some(proposed) = protocol::accept_routine(reply.propose_routine.as_ref(), &bot.folders) {
-            let _ = studio.db.create_bot_routine_proposal(
-                &bot.id,
-                &message.id,
-                &proposed.name,
-                &proposed.prompt,
-                &proposed.kind,
-                proposed.schedule_time.as_deref(),
-                proposed.interval_minutes,
-                proposed.watch_target.as_deref(),
-            );
+    if !is_team_turn {
+        if let Some(reply) = &reply {
+            if let Some(proposed) = protocol::accept_routine(reply.propose_routine.as_ref(), &bot.folders) {
+                let _ = studio.db.create_bot_routine_proposal(
+                    &bot.id,
+                    &message.id,
+                    &proposed.name,
+                    &proposed.prompt,
+                    &proposed.kind,
+                    proposed.schedule_time.as_deref(),
+                    proposed.interval_minutes,
+                    proposed.watch_target.as_deref(),
+                );
+            }
         }
     }
-    if let Some(project) = &project {
-        let artifacts = home::detect_artifacts(project.path.as_ref(), &live.work_before, &message.items);
+    let artifact_root = if !live.work_dir.is_empty() {
+        Some(live.work_dir.as_str())
+    } else {
+        project.as_ref().map(|p| p.path.as_str())
+    };
+    if let Some(root) = artifact_root {
+        let artifacts = home::detect_artifacts(root.as_ref(), &live.work_before, &message.items);
         if !artifacts.is_empty() {
             let _ = studio.db.record_bot_turn_artifacts(&bot.id, &run.task_id, Some(&message.id), &artifacts);
             detected_artifacts = artifacts;
         }
     }
-    let task = studio.db.get_bot_task(&run.task_id)?;
-    let room_id = rooms::room_id_of_source(&task.source);
     if !matches!(task.state.as_str(), "running" | "waiting") {
         return Ok(()); // El usuario la detuvo: `stop_locked` ya cerró lo que dependía de ella.
     }
     if outcome == "cancelled" || outcome == "interrupted" {
         set(studio, &task, TaskChange { state: "cancelled", ..Default::default() })?;
-        if !rooms::on_team_turn_settled_locked(studio, &task, &bot, "cancelled", "", None, &[], None, None) {
+        if !rooms::on_team_turn_settled_locked(studio, &task, &bot, "cancelled", "", None, &[], None) {
             if let Some(rid) = room_id.as_deref() {
                 studio.bots.room_changed(studio, rid);
                 let _ = rooms::advance_room_queue_locked(studio, rid);
@@ -447,9 +468,8 @@ fn settle_turn(studio: &Arc<Studio>, end: &Finished) -> Result<()> {
         settle_failed(studio, &task.id, &bot, error);
         return res;
     }
-    let is_team_turn = rooms::team_run_of_source(&task.source).is_some();
-    let mut team_decision = if is_team_turn {
-        reply.as_ref().and_then(protocol::accept_team_decision)
+    let proposed_consult = if is_team_turn {
+        reply.as_ref().and_then(protocol::accept_consult)
     } else {
         None
     };
@@ -464,22 +484,19 @@ fn settle_turn(studio: &Arc<Studio>, end: &Finished) -> Result<()> {
     let summary_ref = summary.as_deref();
     let asks_user = protocol::asks_for_user_input(&message.content);
     let requester = requester_of(studio, &task);
-    // En una sala cooperativa, `consult` (o `delegate` con `return_to_me`) mantiene el turno abierto
-    // hasta que el compañero consultado responda.
-    if is_team_turn {
-        if let Some(protocol::TeamDecision::Consult { to_bot, instruction, files }) = &team_decision {
-            let asks = asks_user && reply.as_ref().is_some_and(|r| r.status == protocol::Status::Blocked);
-            if !asks && !global_paused(studio) {
-                let proposed = protocol::ProposedDelegation {
-                    target_bot: to_bot.clone(),
-                    brief: if instruction.trim().is_empty() { "Ayuda puntual con este encargo.".to_owned() } else { instruction.clone() },
-                    files: files.clone(),
-                    return_to_me: true,
-                };
-                if let Some(plan) = plan_delegation(studio, &bot, &task, &proposed, room_id.as_deref())? {
-                    set(studio, &task, TaskChange { state: "running", summary: summary_ref, ..Default::default() })?;
-                    return consult(studio, &bot, &task, &message.id, &proposed, plan);
-                }
+    // En modo Equipo, `consult` mantiene el turno abierto hasta que el miembro de apoyo responda.
+    if let Some(req) = &proposed_consult {
+        let asks = asks_user && reply.as_ref().is_some_and(|r| r.status == protocol::Status::Blocked);
+        if !asks && !global_paused(studio) {
+            let proposed = protocol::ProposedDelegation {
+                target_bot: req.to_bot.clone(),
+                brief: if req.instruction.trim().is_empty() { "Ayuda puntual con este encargo.".to_owned() } else { req.instruction.clone() },
+                files: req.files.clone(),
+                return_to_me: true,
+            };
+            if let Some(plan) = plan_delegation(studio, &bot, &task, &proposed, room_id.as_deref())? {
+                set(studio, &task, TaskChange { state: "running", summary: summary_ref, ..Default::default() })?;
+                return consult(studio, &bot, &task, &message.id, &proposed, plan);
             }
         }
     }
@@ -494,11 +511,10 @@ fn settle_turn(studio: &Arc<Studio>, end: &Finished) -> Result<()> {
             }
         }
     }
-    // Quien delega o pasa el relevo suele cerrar con `continue` o `blocked` porque espera al compañero.
+    // En modo libre / 1-a-1, quien delega suele cerrar con `continue` o `blocked` porque espera al compañero.
     // Su turno acaba ahí igualmente.
-    let team_hands_off = !asks_user && matches!(team_decision, Some(protocol::TeamDecision::Handoff { .. }));
-    let hands_off = team_hands_off || (!asks_user && proposed_delegation.as_ref()
-        .is_some_and(|p| matches!(plan_delegation(studio, &bot, &task, p, room_id.as_deref()), Ok(Some(_)))));
+    let hands_off = !asks_user && proposed_delegation.as_ref()
+        .is_some_and(|p| matches!(plan_delegation(studio, &bot, &task, p, room_id.as_deref()), Ok(Some(_))));
     let mut task_completed = false;
     let status_res = match reply.map(|r| r.status) {
         Some(protocol::Status::Continue | protocol::Status::Blocked) if hands_off => {
@@ -510,7 +526,6 @@ fn settle_turn(studio: &Arc<Studio>, end: &Finished) -> Result<()> {
         Some(status) if status == protocol::Status::Blocked || (status == protocol::Status::Continue && asks_user) => {
             task_completed = true;
             proposed_delegation = None; // Aún le falta un dato: no pasa el encargo a medias.
-            team_decision = None;
             // El motivo se conserva al cerrar: la tarjeta de la delegación dice que preguntó, no que acabó.
             set(studio, &task, TaskChange { state: "done", wait_reason: Some("question"), summary: summary_ref, ..Default::default() })
         }
@@ -549,7 +564,8 @@ fn settle_turn(studio: &Arc<Studio>, end: &Finished) -> Result<()> {
             .map(|a| BotDelegationArtifact { path: a.path, size: a.size, modified_at: a.modified_at })
             .collect();
 
-        let mut room_arts_for_wf: Vec<BotRoomArtifact> = vec![];
+        let fresh_task = studio.db.get_bot_task(&task.id).unwrap_or(task);
+        let mut room_artifacts: Vec<BotRoomArtifact> = vec![];
         let mut room_msg_id: Option<String> = None;
         let body_for_room = if visible.is_empty() {
             summary_ref.unwrap_or("Hecho.").to_owned()
@@ -569,19 +585,23 @@ fn settle_turn(studio: &Arc<Studio>, end: &Finished) -> Result<()> {
                     .map(|a| BotRoomArtifact { bot_id: bot.id.clone(), path: a.path.clone(), size: a.size, modified_at: a.modified_at })
                     .collect()
             };
-            // La respuesta a una consulta es para quien preguntó: se ve dentro de su trabajo, no como otro mensaje.
-            if requester.is_none() {
-                if let Ok(added) = studio.db.add_bot_room_message(rid, "bot", Some(&bot.id), Some(&task.id), &body_for_room, &[], &room_arts) {
+            let asked_user = fresh_task.wait_reason.as_deref() == Some("question");
+            // En modo Equipo, los turnos intermedios de especialistas se guardan en `run.turns` (no como
+            // mensajes públicos en `bot_room_messages`), salvo si el especialista pausa preguntando al usuario.
+            // Las menciones directas `@Bot` (en modo libre o equipo) y el modo libre sí publican en la sala.
+            let publish_room_message = requester.is_none() && (!is_team_turn || asked_user);
+            if publish_room_message {
+                if let Ok(added) = studio.db.add_bot_room_message(rid, "bot", Some(&bot.id), Some(&fresh_task.id), &body_for_room, &[], &room_arts) {
                     room_msg_id = Some(added.id);
                 }
             }
-            room_arts_for_wf = room_arts;
+            room_artifacts = room_arts;
             studio.bots.room_changed(studio, rid);
         }
 
         // Procesa una posible delegación saliente emitida por este bot.
         if let Some(proposed) = proposed_delegation {
-            let _ = handle_proposed_delegation(studio, &bot, &task, &message.id, &proposed, room_id.as_deref());
+            let _ = handle_proposed_delegation(studio, &bot, &fresh_task, &message.id, &proposed, room_id.as_deref());
         }
 
         // Cierra una posible delegación entrante si esta tarea era un encargo delegado.
@@ -591,10 +611,9 @@ fn settle_turn(studio: &Arc<Studio>, end: &Finished) -> Result<()> {
                 let clipped: String = visible.chars().take(480).collect();
                 (!clipped.is_empty()).then_some(clipped)
             });
-        let _ = settle_delegation_if_child(studio, &task, &bot,
+        let _ = settle_delegation_if_child(studio, &fresh_task, &bot,
             ChildEnd { summary: del_summary.as_deref(), answer: Some(&body_for_room), artifacts: &task_artifacts, ..ChildEnd::new("done") });
 
-        let fresh_task = studio.db.get_bot_task(&task.id).unwrap_or(task);
         let team_handled = rooms::on_team_turn_settled_locked(
             studio,
             &fresh_task,
@@ -602,9 +621,8 @@ fn settle_turn(studio: &Arc<Studio>, end: &Finished) -> Result<()> {
             "done",
             &body_for_room,
             summary_ref,
-            &room_arts_for_wf,
+            &room_artifacts,
             room_msg_id.as_deref(),
-            team_decision.as_ref(),
         );
 
         if !team_handled {
@@ -642,7 +660,7 @@ fn settle_failed(studio: &Arc<Studio>, task_id: &str, bot: &Bot, error: &str) {
         return;
     }
     let _ = settle_delegation_if_child(studio, &task, bot, ChildEnd { summary: Some(error), ..ChildEnd::new("failed") });
-    if !rooms::on_team_turn_settled_locked(studio, &task, bot, "failed", error, Some(error), &[], None, None) {
+    if !rooms::on_team_turn_settled_locked(studio, &task, bot, "failed", error, Some(error), &[], None) {
         if let Some(rid) = rooms::room_id_of_source(&task.source) {
             studio.bots.room_changed(studio, &rid);
             let _ = rooms::advance_room_queue_locked(studio, &rid);
@@ -864,7 +882,7 @@ fn resume(studio: &Arc<Studio>, task: &BotTask) {
 }
 
 /// Encargo cooperativo en el que trabaja una tarea, aunque sea ayudando a quien tiene el turno.
-fn team_run_of_task(studio: &Studio, mut task: BotTask) -> Result<Option<BotRoomTeamRun>> {
+pub(super) fn team_run_of_task(studio: &Studio, mut task: BotTask) -> Result<Option<BotRoomTeamRun>> {
     loop {
         if let Some((_, run, _)) = rooms::team_run_of_source(&task.source) {
             return Ok(Some(studio.db.get_room_team_run(&run)?));
@@ -874,8 +892,8 @@ fn team_run_of_task(studio: &Studio, mut task: BotTask) -> Result<Option<BotRoom
     }
 }
 
-/// Ejecuta una delegación validada: copia segura de archivos, encola tarea hija y emite `delegation_started`.
-/// Llamar con `gate` tomado.
+/// Ejecuta una delegación validada: comparte `run_dir` en modo Equipo o copia archivos en 1-a-1/modo libre,
+/// encola tarea hija y emite `delegation_started`. Llamar con `gate` tomado.
 fn execute_delegation_locked(studio: &Arc<Studio>, del: &BotDelegation) -> Result<BotDelegation> {
     if global_paused(studio) {
         bail!("La pausa global de Bots está activa. Reanúdala para confirmar la delegación.");
@@ -890,24 +908,42 @@ fn execute_delegation_locked(studio: &Arc<Studio>, del: &BotDelegation) -> Resul
     let from_bot = studio.db.get_bot(&del.from_bot_id)?;
     let to_bot = studio.db.get_bot(&del.to_bot_id)?;
 
-    // Paso seguro de archivos desde bots/<from>/work/ hacia bots/<to>/work/recibidos/de-<from_slug>/.
+    let team_run = if del.room_id.is_some() {
+        team_run_of_task(studio, studio.db.get_bot_task(&del.parent_task_id)?)?
+    } else {
+        None
+    };
+    let shared_run_dir = team_run
+        .as_ref()
+        .and_then(|r| r.run_dir.as_deref())
+        .filter(|d| std::path::Path::new(d).is_dir());
+
+    // En encargos de equipo ambos bots comparten `run_dir`: no se copian archivos a `bots/<to>/work/`.
     let mut copied_files: Vec<String> = vec![];
     if !del.attachments.is_empty() {
         if !from_bot.capabilities.files || !to_bot.capabilities.files {
             bail!("Alguno de los bots tiene desactivada la capacidad de trabajar con archivos.");
         }
-        let data_dir = studio.db.data_dir().ok_or_else(|| anyhow!("Duovra no tiene carpeta de datos."))?;
-        let from_work = studio.db.get_project(&from_bot.project_id)?.path;
-        let to_work = studio.db.get_project(&to_bot.project_id)?.path;
-        copied_files = home::handoff_files(
-            &data_dir,
-            &from_bot.id,
-            from_work.as_ref(),
-            &from_bot.name,
-            &to_bot.id,
-            to_work.as_ref(),
-            &del.attachments,
-        )?;
+        if let Some(dir) = shared_run_dir {
+            for rel in &del.attachments {
+                if let Some(found) = home::resolve_in_run_dir(std::path::Path::new(dir), rel) {
+                    copied_files.push(found);
+                }
+            }
+        } else {
+            let data_dir = studio.db.data_dir().ok_or_else(|| anyhow!("Duovra no tiene carpeta de datos."))?;
+            let from_work = studio.db.get_project(&from_bot.project_id)?.path;
+            let to_work = studio.db.get_project(&to_bot.project_id)?.path;
+            copied_files = home::handoff_files(
+                &data_dir,
+                &from_bot.id,
+                from_work.as_ref(),
+                &from_bot.name,
+                &to_bot.id,
+                to_work.as_ref(),
+                &del.attachments,
+            )?;
+        }
     }
 
     let (source, prompt) = if let Some(rid) = del.room_id.as_deref() {
@@ -918,19 +954,24 @@ fn execute_delegation_locked(studio: &Arc<Studio>, del: &BotDelegation) -> Resul
                 members.push(b);
             }
         }
-        let memories = match to_bot.conversation_id.as_deref() {
-            Some(cid) => studio.db.list_memories(cid, false).unwrap_or_default(),
-            None => vec![],
+        let blind = room.blind_ids.contains(&to_bot.id);
+        let memories = if blind {
+            vec![]
+        } else {
+            match to_bot.conversation_id.as_deref() {
+                Some(cid) => studio.db.list_memories(cid, false).unwrap_or_default(),
+                None => vec![],
+            }
         };
-        let full = match team_run_of_task(studio, studio.db.get_bot_task(&del.parent_task_id)?)? {
+        let full = match &team_run {
             // Dentro de un encargo cooperativo (o si el consultado tiene «Sin sesgo»), no ve opiniones ajenas ni sesiones previas.
             Some(run) => {
                 let conversation = studio.db.ensure_bot_room_conversation(rid, &to_bot)?;
                 studio.bots.register(&conversation);
                 studio.db.clear_conversation_sessions(&conversation, &to_bot.id)?;
-                rooms::build_consult_prompt(&room, &run.prompt, &from_bot.name, &to_bot, &del.brief, &memories, &copied_files)
+                rooms::build_consult_prompt(&room, &run.prompt, &from_bot.name, &to_bot, &del.brief, &memories, &copied_files, shared_run_dir)
             }
-            None if room.blind_ids.contains(&to_bot.id) => {
+            None if blind => {
                 let conversation = studio.db.ensure_bot_room_conversation(rid, &to_bot)?;
                 studio.bots.register(&conversation);
                 studio.db.clear_conversation_sessions(&conversation, &to_bot.id)?;
@@ -942,7 +983,7 @@ fn execute_delegation_locked(studio: &Arc<Studio>, del: &BotDelegation) -> Resul
                     .find(|m| m.sender_kind == "user")
                     .map(|m| m.content)
                     .unwrap_or_default();
-                rooms::build_consult_prompt(&room, &orig, &from_bot.name, &to_bot, &del.brief, &memories, &copied_files)
+                rooms::build_consult_prompt(&room, &orig, &from_bot.name, &to_bot, &del.brief, &memories, &copied_files, None)
             }
             None => {
                 let recent = studio.db.list_bot_room_messages(rid, 16)?;
@@ -1030,10 +1071,22 @@ fn settle_delegation_if_child(studio: &Arc<Studio>, child_task: &BotTask, to_bot
     }
     let requester = requester_of(studio, child_task);
     if let (Some(answer), Some(task)) = (end.answer, &requester) {
-        let mut answer: String = answer.chars().take(MAX_ANSWER_CHARS).collect();
-        let files = studio.db.get_bot(&task.bot_id).map_or_else(|_| vec![], |from| return_files(studio, &from, to_bot, result_artifacts));
+        let team_run = team_run_of_task(studio, task.clone()).ok().flatten();
+        let shared_dir = team_run.as_ref().and_then(|r| r.run_dir.as_deref()).filter(|d| std::path::Path::new(d).is_dir());
+        let (mut answer, _) = protocol::truncate_with_notice(answer.trim(), MAX_ANSWER_CHARS);
+        let files = if shared_dir.is_some() {
+            // Ambos bots comparten `run_dir`: los archivos producidos ya están ahí sin copiarlos.
+            result_artifacts.iter().take(5).map(|a| a.path.clone()).collect::<Vec<_>>()
+        } else {
+            studio.db.get_bot(&task.bot_id).map_or_else(|_| vec![], |from| return_files(studio, &from, to_bot, result_artifacts))
+        };
         if !files.is_empty() {
-            answer.push_str(&format!("\n\nArchivos en tu carpeta de trabajo:\n- {}", files.join("\n- ")));
+            let label = if shared_dir.is_some() {
+                "Archivos en la carpeta compartida del encargo"
+            } else {
+                "Archivos en tu carpeta de trabajo"
+            };
+            answer.push_str(&format!("\n\n{label}:\n- {}", files.join("\n- ")));
         }
         studio.db.set_delegation_answer(&del.id, &answer)?;
     }
@@ -1286,7 +1339,7 @@ pub async fn stop_all(studio: &Arc<Studio>) -> Result<()> {
                         run.current_instruction.as_deref(),
                         run.handoff_count,
                         run.max_handoffs,
-                        &run.pair_counts,
+                        &run.bot_attempts,
                         &run.turns,
                         "stopped",
                         None,
@@ -1335,7 +1388,7 @@ fn stop_locked(studio: &Arc<Studio>, bot: &Bot, how: Stop) -> Result<Vec<String>
         set(studio, &task, TaskChange { state: "cancelled", ..Default::default() })?;
         runs.extend(cancel_consults_locked(studio, &task)?);
         settle_delegation_if_child(studio, &task, bot, ChildEnd { stopping: how != Stop::One, ..ChildEnd::cancelled() })?;
-        if !rooms::on_team_turn_settled_locked(studio, &task, bot, "cancelled", "", None, &[], None, None) {
+        if !rooms::on_team_turn_settled_locked(studio, &task, bot, "cancelled", "", None, &[], None) {
             if let Some(rid) = rooms::room_id_of_source(&task.source) {
                 studio.bots.room_changed(studio, &rid);
                 let _ = rooms::advance_room_queue_locked(studio, &rid);
@@ -1387,7 +1440,7 @@ pub(super) fn drop_tasks_locked(studio: &Arc<Studio>, bot: &Bot) -> Result<()> {
 /// Avisa a quien esperaba una tarea que el usuario ha quitado: quien pidió la ayuda o el encargo de equipo.
 fn leave(studio: &Arc<Studio>, bot: &Bot, task: &BotTask) -> Result<()> {
     settle_delegation_if_child(studio, task, bot, ChildEnd::cancelled())?;
-    rooms::on_team_turn_settled_locked(studio, task, bot, "cancelled", "", None, &[], None, None);
+    rooms::on_team_turn_settled_locked(studio, task, bot, "cancelled", "", None, &[], None);
     Ok(())
 }
 
