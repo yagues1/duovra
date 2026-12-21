@@ -179,7 +179,8 @@ CREATE TABLE IF NOT EXISTS bot_rooms (
   dynamics TEXT NOT NULL DEFAULT '',
   max_handoffs INTEGER NOT NULL DEFAULT 10 CHECK(max_handoffs BETWEEN 2 AND 20),
   created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL
+  updated_at INTEGER NOT NULL,
+  leader_json TEXT
 );
 CREATE TABLE IF NOT EXISTS bot_room_folders (
   room_id TEXT NOT NULL REFERENCES bot_rooms(id) ON DELETE CASCADE,
@@ -484,6 +485,11 @@ pub(super) fn migrate(conn: &Connection) -> Result<()> {
     }
     if has_table("bot_delegations")? && !has("bot_delegations", "answer")? {
         conn.execute_batch("ALTER TABLE bot_delegations ADD COLUMN answer TEXT;")?;
+    }
+    // 1.0.36 · Líder fijo por sala: modelo propio o, sin él (`NULL`), el predeterminado de Bots.
+    // Las salas en modo equipo de antes lo activan solas: no hace falta copiar nada.
+    if has_table("bot_rooms")? && !has("bot_rooms", "leader_json")? {
+        conn.execute_batch("ALTER TABLE bot_rooms ADD COLUMN leader_json TEXT;")?;
     }
     Ok(())
 }
@@ -839,8 +845,9 @@ pub struct BotRoomConfigInput {
     pub folders: Vec<BotFolder>,
     #[serde(default = "default_room_mode")]
     pub mode: String,
+    /// Modelo del Líder de la sala. `None`: el predeterminado de `Ajustes → Bots`.
     #[serde(default)]
-    pub entry_bot_id: Option<String>,
+    pub leader: Option<BotModel>,
     #[serde(default)]
     pub dynamics: String,
     #[serde(default = "default_max_handoffs")]
@@ -857,7 +864,7 @@ impl Default for BotRoomConfigInput {
             description: String::new(),
             folders: vec![],
             mode: default_room_mode(),
-            entry_bot_id: None,
+            leader: None,
             dynamics: String::new(),
             max_handoffs: DEFAULT_MAX_HANDOFFS,
         }
@@ -897,7 +904,8 @@ pub struct BotRoom {
     pub name: String,
     pub description: String,
     pub mode: String,
-    pub entry_bot_id: Option<String>,
+    /// Modelo propio del Líder. `None`: hereda el predeterminado de `Ajustes → Bots`.
+    pub leader: Option<BotModel>,
     pub dynamics: String,
     pub max_handoffs: i64,
     pub folders: Vec<BotFolder>,
@@ -1154,7 +1162,7 @@ fn complete_room(
     name: String,
     description: String,
     mode: String,
-    entry_bot_id: Option<String>,
+    leader_json: Option<String>,
     dynamics: String,
     max_handoffs: i64,
     created_at: i64,
@@ -1182,13 +1190,13 @@ fn complete_room(
             })
         })
         .optional()?;
-    let valid_entry = entry_bot_id.filter(|eid| member_ids.contains(eid) && !support_ids.contains(eid));
+    let leader = leader_json.and_then(|raw| serde_json::from_str::<BotModel>(&raw).ok()).filter(|m| !m.model.trim().is_empty());
     Ok(BotRoom {
         id,
         name,
         description,
         mode: if mode == "team" { "team".to_owned() } else { "free".to_owned() },
-        entry_bot_id: valid_entry,
+        leader,
         dynamics,
         max_handoffs: max_handoffs.clamp(MIN_MAX_HANDOFFS, MAX_MAX_HANDOFFS),
         folders,
@@ -1299,12 +1307,16 @@ fn room_mode(input: &BotRoomConfigInput) -> &'static str {
     if input.mode == "team" { "team" } else { "free" }
 }
 
+fn leader_json(input: &BotRoomConfigInput) -> Option<String> {
+    input.leader.as_ref().filter(|m| !m.model.trim().is_empty()).map(|m| json!(m).to_string())
+}
+
 fn insert_room(c: &Connection, id: &str, input: &BotRoomConfigInput) -> Result<()> {
     let now = now_ms();
     let max_handoffs = input.max_handoffs.clamp(MIN_MAX_HANDOFFS, MAX_MAX_HANDOFFS);
     c.execute(
-        "INSERT INTO bot_rooms(id,name,description,mode,entry_bot_id,dynamics,max_handoffs,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?8)",
-        params![id, input.name, input.description, room_mode(input), input.entry_bot_id, input.dynamics, max_handoffs, now],
+        "INSERT INTO bot_rooms(id,name,description,mode,leader_json,dynamics,max_handoffs,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?8)",
+        params![id, input.name, input.description, room_mode(input), leader_json(input), input.dynamics, max_handoffs, now],
     )?;
     Ok(write_room_parts(c, id, input, now)?)
 }
@@ -1313,8 +1325,8 @@ fn update_room(c: &Connection, id: &str, input: &BotRoomConfigInput) -> Result<(
     let now = now_ms();
     let max_handoffs = input.max_handoffs.clamp(MIN_MAX_HANDOFFS, MAX_MAX_HANDOFFS);
     let changed = c.execute(
-        "UPDATE bot_rooms SET name=?2,description=?3,mode=?4,entry_bot_id=?5,dynamics=?6,max_handoffs=?7,updated_at=?8 WHERE id=?1",
-        params![id, input.name, input.description, room_mode(input), input.entry_bot_id, input.dynamics, max_handoffs, now],
+        "UPDATE bot_rooms SET name=?2,description=?3,mode=?4,leader_json=?5,dynamics=?6,max_handoffs=?7,updated_at=?8,entry_bot_id=NULL WHERE id=?1",
+        params![id, input.name, input.description, room_mode(input), leader_json(input), input.dynamics, max_handoffs, now],
     )?;
     anyhow::ensure!(changed == 1, "La sala ya no existe.");
     Ok(write_room_parts(c, id, input, now)?)
@@ -2095,7 +2107,7 @@ impl Db {
         #[allow(clippy::type_complexity)]
         let (id, name, desc, mode, entry, dynamics, max_h, created_at, updated_at): (String, String, String, String, Option<String>, String, i64, i64, i64) = c
             .query_row(
-                "SELECT id,name,description,mode,entry_bot_id,dynamics,max_handoffs,created_at,updated_at FROM bot_rooms WHERE id=?1",
+                "SELECT id,name,description,mode,leader_json,dynamics,max_handoffs,created_at,updated_at FROM bot_rooms WHERE id=?1",
                 [room_id],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?)),
             )
@@ -2108,7 +2120,7 @@ impl Db {
         let c = self.conn.lock();
         #[allow(clippy::type_complexity)]
         let rows: Vec<(String, String, String, String, Option<String>, String, i64, i64, i64)> = c
-            .prepare("SELECT id,name,description,mode,entry_bot_id,dynamics,max_handoffs,created_at,updated_at FROM bot_rooms ORDER BY updated_at DESC, created_at DESC")?
+            .prepare("SELECT id,name,description,mode,leader_json,dynamics,max_handoffs,created_at,updated_at FROM bot_rooms ORDER BY updated_at DESC, created_at DESC")?
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?, r.get(8)?)))?
             .collect::<rusqlite::Result<_>>()?;
         rows.into_iter()
@@ -2121,7 +2133,6 @@ impl Db {
         let member_set: HashSet<&str> = member_ids.iter().map(String::as_str).collect();
         let kept_support: Vec<String> = existing.support_ids.into_iter().filter(|id| member_set.contains(id.as_str())).collect();
         let kept_blind: Vec<String> = existing.blind_ids.into_iter().filter(|id| member_set.contains(id.as_str())).collect();
-        let kept_entry = existing.entry_bot_id.filter(|id| member_set.contains(id.as_str()) && !kept_support.contains(id));
         self.update_bot_room_config(
             room_id,
             &BotRoomConfigInput {
@@ -2132,7 +2143,7 @@ impl Db {
                 description: existing.description,
                 folders: existing.folders,
                 mode: existing.mode,
-                entry_bot_id: kept_entry,
+                leader: existing.leader,
                 dynamics: existing.dynamics,
                 max_handoffs: existing.max_handoffs,
             },
@@ -2212,7 +2223,7 @@ impl Db {
         room_id: &str,
         prompt: &str,
         attachments: &[String],
-        entry_bot_id: &str,
+        first_bot_id: &str,
         max_handoffs: i64,
     ) -> Result<BotRoomTeamRun> {
         let id = new_id();
@@ -2220,7 +2231,7 @@ impl Db {
         self.conn.lock().execute(
             "INSERT INTO bot_room_team_runs(id,room_id,prompt,attachments_json,current_bot_id,handoff_count,max_handoffs,pair_counts_json,turns_json,state,created_at)
              VALUES(?1,?2,?3,?4,?5,0,?6,'{}','[]','running',?7)",
-            params![id, room_id, prompt, json!(attachments).to_string(), entry_bot_id, max_handoffs, now],
+            params![id, room_id, prompt, json!(attachments).to_string(), first_bot_id, max_handoffs, now],
         )?;
         self.get_room_team_run(&id)
     }
@@ -2305,6 +2316,20 @@ impl Db {
              WHERE id=?1 AND state IN ('running','paused')",
             params![run_id, error, now_ms()],
         )? == 1)
+    }
+
+    /// Borra un encargo en el que no llegó a trabajar ningún miembro: era solo una conversación con el Líder.
+    pub fn delete_room_team_run(&self, run_id: &str) -> Result<()> {
+        self.conn.lock().execute("DELETE FROM bot_room_team_runs WHERE id=?1", [run_id])?;
+        Ok(())
+    }
+
+    pub fn set_room_team_run_attachments(&self, run_id: &str, attachments: &[String]) -> Result<()> {
+        self.conn.lock().execute(
+            "UPDATE bot_room_team_runs SET attachments_json=?2 WHERE id=?1",
+            params![run_id, json!(attachments).to_string()],
+        )?;
+        Ok(())
     }
 
     pub fn delete_bot_room(&self, room_id: &str) -> Result<()> {
@@ -2611,7 +2636,7 @@ pub(crate) mod tests {
             assert_eq!(migrated.description, "Contexto del comité");
             assert_eq!(migrated.member_ids, vec!["a", "b", "c"]);
             assert_eq!(migrated.support_ids, Vec::<String>::new());
-            assert_eq!(migrated.entry_bot_id.as_deref(), Some("a"));
+            assert_eq!(migrated.leader, None, "el Líder se activa solo con el modelo predeterminado");
             assert_eq!(migrated.blind_ids, vec!["b"], "paso > 0 con original_only migra a Sin sesgo");
             assert!(migrated.dynamics.contains("Prepara borrador") && migrated.dynamics.contains("Revisa sin sesgo"));
             assert_eq!(migrated.max_handoffs, DEFAULT_MAX_HANDOFFS);
@@ -2622,6 +2647,52 @@ pub(crate) mod tests {
             assert_eq!(free.description, "Charla libre");
             let broken = db.conn.lock().prepare("PRAGMA foreign_key_check").unwrap().exists([]).unwrap();
             assert!(!broken, "las claves foráneas siguen válidas tras migrar");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn una_sala_de_equipo_con_bot_de_entrada_pasa_al_lider_sin_perder_nada() {
+        let dir = std::env::temp_dir().join(format!("duovra-mig-leader-{}", new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("studio.sqlite3");
+        let room_id;
+        {
+            let db = Db::open(&path).unwrap();
+            for (id, name) in [("a", "Comparador"), ("b", "Juez"), ("c", "Tester")] {
+                db.create_bot(id, &format!("C:/bots/{id}/work"), &input(name)).unwrap();
+            }
+            let room = db
+                .create_bot_room_with_config(&BotRoomConfigInput {
+                    name: "Comité".into(),
+                    description: "Contexto del comité".into(),
+                    member_ids: vec!["a".into(), "b".into(), "c".into()],
+                    support_ids: vec!["c".into()],
+                    blind_ids: vec!["b".into()],
+                    folders: vec![BotFolder { path: "C:/proyecto/docs".into(), access: "read".into() }],
+                    mode: "team".into(),
+                    leader: None,
+                    dynamics: "Comparador prepara, Juez revisa.".into(),
+                    max_handoffs: 14,
+                })
+                .unwrap();
+            room_id = room.id;
+            let run = db.create_room_team_run(&room_id, "Encargo previo", &[], "a", 14).unwrap();
+            db.exec_for_tests(&format!(
+                "UPDATE bot_room_team_runs SET state='done' WHERE id='{}';
+                 UPDATE bot_rooms SET entry_bot_id='a' WHERE id='{room_id}';
+                 ALTER TABLE bot_rooms DROP COLUMN leader_json;",
+                run.id
+            ))
+            .unwrap();
+        }
+        for pass in 0..2 {
+            let db = Db::open(&path).unwrap();
+            let room = db.get_bot_room(&room_id).unwrap();
+            assert_eq!((room.mode.as_str(), room.leader.clone()), ("team", None), "pasada {pass}: el Líder hereda el modelo predeterminado");
+            assert_eq!((room.member_ids.len(), room.support_ids.as_slice(), room.blind_ids.as_slice()), (3, ["c".to_owned()].as_slice(), ["b".to_owned()].as_slice()));
+            assert_eq!((room.description.as_str(), room.dynamics.as_str(), room.max_handoffs, room.folders.len()), ("Contexto del comité", "Comparador prepara, Juez revisa.", 14, 1));
+            assert_eq!(db.latest_room_team_run(&room_id).unwrap().unwrap().prompt, "Encargo previo", "el historial de encargos se conserva");
         }
         let _ = std::fs::remove_dir_all(&dir);
     }

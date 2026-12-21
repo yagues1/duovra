@@ -211,7 +211,11 @@ export interface BotRoomTeamTurn {
   botName: string;
   fromBotId?: string | null;
   instruction?: string | null;
-  action: 'handoff' | 'complete' | 'paused';
+  /**
+   * Turno del Líder (`botId: 'leader'`): `reply`, `propose_team`, `dispatch`, `complete` o `paused` (llegó a un
+   * límite). Turno de un miembro: `result`, que vuelve siempre al Líder. `handoff`: encargos de antes de 1.0.36.
+   */
+  action: 'reply' | 'propose_team' | 'dispatch' | 'complete' | 'paused' | 'result' | 'handoff';
   toBotId?: string | null;
   content: string;
   summary?: string | null;
@@ -252,7 +256,8 @@ export interface BotRoomConfigInput {
   description: string;
   folders: BotFolder[];
   mode: RoomMode;
-  entryBotId: string | null;
+  /** Modelo del Líder de la sala. `null`: hereda el predeterminado de Ajustes → Bots. */
+  leader: BotModel | null;
   dynamics: string;
   maxHandoffs: number;
 }
@@ -299,7 +304,7 @@ export interface BotRoom {
   name: string;
   description?: string;
   mode?: RoomMode;
-  entryBotId?: string | null;
+  leader?: BotModel | null;
   dynamics?: string;
   maxHandoffs?: number;
   folders?: BotFolder[];
@@ -327,7 +332,6 @@ export interface TeamPlan {
   name: string;
   context: string;
   mode: RoomMode;
-  entryBot: string | null;
   dynamics: string;
   maxHandoffs: number;
   bots: TeamPlanBot[];
@@ -356,6 +360,8 @@ export interface BotRoomTurn {
 }
 export interface BotRoomThread {
   room: BotRoom;
+  /** Lo que ha dicho el Líder de la sala, su turno en vivo y la última propuesta aplicada. */
+  leader?: TeamAssistantState;
   messages: BotRoomMessage[];
   delegations: BotDelegation[];
   live: Record<string, BotLive>;
@@ -451,8 +457,9 @@ export const botsApi = {
   updateRoomConfig: (roomId: string, input: BotRoomConfigInput) => invoke<BotRoom>('bot_room_update_config', { roomId, input }),
   deleteRoom: (roomId: string) => invoke<void>('bot_room_delete', { roomId }),
   roomThread: (roomId: string) => invoke<BotRoomThread>('bot_room_thread', { roomId }),
-  sendRoomMessage: (roomId: string, text: string, attachments: string[], recipientBotId?: string | null, runTeam?: boolean | null) =>
-    invoke<BotRoomMessage>('bot_room_send', { roomId, text, attachments, recipientBotId: recipientBotId ?? null, runTeam: runTeam ?? null }),
+  /** Sin destinatario ni mención, en modo Equipo responde el Líder. */
+  sendRoomMessage: (roomId: string, text: string, attachments: string[], recipientBotId?: string | null) =>
+    invoke<BotRoomMessage>('bot_room_send', { roomId, text, attachments, recipientBotId: recipientBotId ?? null }),
   stopRoomTeamRun: (roomId: string) => invoke<void>('bot_room_team_stop', { roomId }),
   /** Asistente de equipos. `roomId: null` es el de una sala que aún no existe. */
   assistant: (roomId: string | null) => invoke<TeamAssistantState>('bot_team_assistant_get', { roomId }),

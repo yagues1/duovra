@@ -17,10 +17,11 @@ import { isPreviewableArtifact, roomConfig } from '../../lib/bots/present';
 import { fmtTime } from '../../lib/format';
 import { useBots } from '../../state/bots';
 import { tr, useTr } from '../../i18n';
-import { Segmented, Select } from '../ui/Controls';
+import { Segmented } from '../ui/Controls';
 import { confirmDialog } from '../ui/Dialog';
 import { AvatarStack } from './BotRoomThread';
 import { Buddy } from './Buddy';
+import { defaultModelFromSettings, ProviderModelField, useBotModels } from './fields';
 
 type RoomInspectorTab = 'team' | 'files';
 
@@ -28,7 +29,7 @@ export function BotRoomInspector({
   room,
   roomThread,
   allBots,
-  onAssistant,
+  onAskLeader,
   onJumpToBot,
   onOpenArtifact,
   onDeleted,
@@ -37,7 +38,8 @@ export function BotRoomInspector({
   room: BotRoom;
   roomThread: BotRoomThread | null;
   allBots: readonly Bot[];
-  onAssistant?: () => void;
+  /** Atajo discreto: vuelve al hilo con el cursor en el compositor para pedirle cambios al Líder. */
+  onAskLeader?: () => void;
   onJumpToBot: (botId: string) => void;
   onOpenArtifact: (botId: string, path: string) => void;
   onDeleted: () => void;
@@ -46,6 +48,8 @@ export function BotRoomInspector({
   useTr();
   const uid = useId();
   const act = useBots((s) => s.act);
+  const globalSettings = useBots((s) => s.globalSettings);
+  const models = useBotModels();
   const [tab, setTab] = useState<RoomInspectorTab>('team');
   const [renaming, setRenaming] = useState(false);
   const [nameDraft, setNameDraft] = useState(room.name);
@@ -96,9 +100,8 @@ export function BotRoomInspector({
   }, [roomThread, botById]);
 
   const currentMode: RoomMode = room.mode === 'team' ? 'team' : 'free';
-  const effectiveEntryId = (room.entryBotId && principals.some((p) => p.id === room.entryBotId))
-    ? room.entryBotId
-    : (principals[0]?.id ?? '');
+  const inheritedLeader = useMemo(() => defaultModelFromSettings(models, globalSettings), [models, globalSettings]);
+  const leaderModel = room.leader ?? inheritedLeader;
 
   const saveConfig = async (overrides?: Partial<BotRoomConfigInput>) => {
     if (busy) return;
@@ -110,7 +113,7 @@ export function BotRoomInspector({
       description: overrides?.description ?? descDraft,
       folders: overrides?.folders ?? foldersDraft,
       mode: overrides?.mode ?? currentMode,
-      entryBotId: overrides?.entryBotId !== undefined ? overrides.entryBotId : (room.entryBotId ?? null),
+      leader: overrides?.leader !== undefined ? overrides.leader : (room.leader ?? null),
       dynamics: overrides?.dynamics ?? dynamicsDraft,
       maxHandoffs: overrides?.maxHandoffs ?? maxHandoffsDraft,
     });
@@ -210,10 +213,9 @@ export function BotRoomInspector({
             : tr('Modo libre · {n} bots', { n: members.length })}
         </span>
 
-        {onAssistant && (
-          <button type="button" className="btn room-assistant-btn" onClick={onAssistant}>
-            <Sparkles size={13} aria-hidden />
-            <span>{tr('Configurar con asistente')}</span>
+        {onAskLeader && currentMode === 'team' && (
+          <button type="button" className="btn-link room-ask-leader" onClick={onAskLeader}>
+            <Sparkles size={12} aria-hidden /> {tr('Pedir cambios al Líder')}
           </button>
         )}
 
@@ -251,29 +253,44 @@ export function BotRoomInspector({
                 value={currentMode}
                 onChange={(mode) => void saveConfig({ mode })}
                 options={[
-                  { value: 'team', label: tr('Equipo') },
+                  { value: 'team', label: tr('Equipo con Líder') },
                   { value: 'free', label: tr('Libre') },
                 ]}
               />
               <p className="bot-hint">
                 {currentMode === 'team'
-                  ? tr('Los bots cooperan entre sí, se devuelven correcciones y entregan el resultado final.')
+                  ? tr('El Líder conversa contigo, reparte el trabajo entre los miembros y revisa cada resultado hasta entregarte el final.')
                   : tr('Chat normal con menciones @bot o @todos.')}
               </p>
+            </section>
 
-              {currentMode === 'team' && (
+            {currentMode === 'team' && (
+              <section className="bi-card">
+                <div className="bi-card-head">
+                  <span className="bi-card-kicker">{tr('Líder de la sala')}</span>
+                  {room.leader && (
+                    <button type="button" className="btn-link" disabled={busy} onClick={() => void saveConfig({ leader: null })}>
+                      {tr('Usar el predeterminado')}
+                    </button>
+                  )}
+                </div>
+                {leaderModel ? (
+                  <ProviderModelField
+                    id={`rleader-${uid}`}
+                    value={leaderModel}
+                    list={models}
+                    onChange={(leader) => void saveConfig({ leader })}
+                  />
+                ) : (
+                  <p className="bot-hint">{tr('Configura un modelo en Ajustes de Bots')}</p>
+                )}
+                {!room.leader && leaderModel && <p className="bot-hint">{tr('Usa el modelo predeterminado de Ajustes → Bots.')}</p>}
+              </section>
+            )}
+
+            {currentMode === 'team' && (
+              <section className="bi-card">
                 <div className="room-team-fields">
-                  <div className="room-field-block">
-                    <span className="room-field-label">{tr('Bot de entrada')}</span>
-                    <Select
-                      label={tr('Bot de entrada')}
-                      align="start"
-                      value={effectiveEntryId}
-                      onChange={(botId) => void saveConfig({ entryBotId: botId })}
-                      options={principals.map((m) => ({ value: m.id, label: m.name }))}
-                    />
-                  </div>
-
                   <div className="room-field-block">
                     <span className="room-field-label">{tr('Dinámica del equipo')}</span>
                     <textarea
@@ -281,7 +298,7 @@ export function BotRoomInspector({
                       maxLength={2000}
                       rows={3}
                       aria-label={tr('Dinámica del equipo')}
-                      placeholder={tr('Cómo colaboran, quién revisa, cuándo devolver trabajo y quién cierra…')}
+                      placeholder={tr('Quién hace cada parte, quién revisa, cuándo se corrige y qué se entrega…')}
                       value={dynamicsDraft}
                       onChange={(e) => setDynamicsDraft(e.target.value)}
                     />
@@ -289,7 +306,7 @@ export function BotRoomInspector({
 
                   <div className="room-handoff-row">
                     <label htmlFor={`rhandoffs-${uid}`} className="room-field-label">
-                      {tr('Límite de relevos')}
+                      {tr('Límite de delegaciones')}
                     </label>
                     <input
                       id={`rhandoffs-${uid}`}
@@ -320,8 +337,8 @@ export function BotRoomInspector({
                     </div>
                   )}
                 </div>
-              )}
-            </section>
+              </section>
+            )}
 
             <section className="bi-card">
               <div className="bi-card-head">
@@ -364,7 +381,7 @@ export function BotRoomInspector({
                         <button
                           type="button"
                           className="room-role-btn"
-                          data-role={isSupport ? 'support' : 'principal'}
+                          data-role={isSupport ? 'support' : 'specialist'}
                           disabled={busy || lastPrincipal}
                           aria-label={tr('Papel de {name}', { name: bot.name })}
                           onClick={() => {
@@ -374,7 +391,7 @@ export function BotRoomInspector({
                             void saveConfig({ supportIds: nextSupport });
                           }}
                         >
-                          {isSupport ? tr('Apoyo') : tr('Principal')}
+                          {isSupport ? tr('Apoyo') : tr('Especialista')}
                         </button>
                         <button
                           type="button"

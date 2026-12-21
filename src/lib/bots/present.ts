@@ -10,14 +10,20 @@ import { DEFAULT_MAX_HANDOFFS, MAX_MAX_HANDOFFS, MIN_MAX_HANDOFFS, type Bot, typ
 
 const FENCE = '```duovra-bot';
 const TEAM_FENCE = '```duovra-team';
+const LEADER_FENCE = '```duovra-leader';
 
 /** Quita el bloque con el que el bot cierra el turno, también mientras se está escribiendo. */
 export const withoutReply = (text: string, streaming = false): string => withoutBlock(text, FENCE, streaming);
 
-/** Lo que el asistente de equipos lleva escrito: la propuesta no se enseña en crudo, sino como tarjeta al acabar. */
+/**
+ * Lo que el Líder lleva escrito: su decisión no se enseña en crudo y una propuesta de equipo sale como tarjeta
+ * al acabar. `drafting`: está escribiendo una propuesta.
+ */
 export function assistantDraft(items: readonly TimelineItem[]): { text: string; drafting: boolean } {
   const raw = layoutTurn(items, true).answer?.text ?? '';
-  return { text: withoutBlock(raw, TEAM_FENCE, true), drafting: raw.includes(TEAM_FENCE) };
+  const decision = raw.lastIndexOf(LEADER_FENCE);
+  const drafting = raw.includes(TEAM_FENCE) || (decision >= 0 && raw.slice(decision).includes('propose'));
+  return { text: withoutBlock(withoutBlock(raw, LEADER_FENCE, true), TEAM_FENCE, true), drafting };
 }
 
 function withoutBlock(text: string, fence: string, streaming: boolean): string {
@@ -109,17 +115,14 @@ export function roomNeeds(room: Pick<BotRoom, 'id' | 'memberIds'>, summaries: re
   }) ?? null;
 }
 
-/** Configuración cooperativa de la sala con unos cambios: mantiene roles, aislamiento y bot de entrada válidos. */
+/** Configuración de la sala con unos cambios: mantiene válidos los roles, el aislamiento y el Líder. */
 export function roomConfig(room: BotRoom, patch: Partial<BotRoomConfigInput> = {}): BotRoomConfigInput {
   const memberIds = patch.memberIds ?? room.memberIds;
   const supportIds = (patch.supportIds ?? room.supportIds ?? []).filter((id) => memberIds.includes(id));
   const blindIds = (patch.blindIds ?? room.blindIds ?? []).filter((id) => memberIds.includes(id));
   const mode = patch.mode ?? (room.mode === 'team' ? 'team' : 'free');
-  const rawEntry = patch.entryBotId !== undefined ? patch.entryBotId : (room.entryBotId ?? null);
-  const validEntry = rawEntry && memberIds.includes(rawEntry) && !supportIds.includes(rawEntry) ? rawEntry : null;
-  const entryBotId = mode === 'team'
-    ? (validEntry ?? memberIds.find((id) => !supportIds.includes(id)) ?? null)
-    : validEntry;
+  const rawLeader = patch.leader !== undefined ? patch.leader : (room.leader ?? null);
+  const leader = rawLeader?.model.trim() ? rawLeader : null;
   const rawMax = patch.maxHandoffs ?? room.maxHandoffs ?? DEFAULT_MAX_HANDOFFS;
   const maxHandoffs = Math.max(MIN_MAX_HANDOFFS, Math.min(MAX_MAX_HANDOFFS, Math.round(rawMax || DEFAULT_MAX_HANDOFFS)));
   return {
@@ -127,7 +130,7 @@ export function roomConfig(room: BotRoom, patch: Partial<BotRoomConfigInput> = {
     description: patch.description ?? room.description ?? '',
     folders: patch.folders ?? room.folders ?? [],
     mode,
-    entryBotId,
+    leader,
     dynamics: patch.dynamics ?? room.dynamics ?? '',
     maxHandoffs,
     memberIds,
@@ -209,22 +212,37 @@ export function roomWork(
 export const consultAnswer = (d: BotDelegation): string =>
   withoutReply((d.answer ?? d.resultSummary ?? '').split('\n\nArchivos en tu carpeta de trabajo:\n')[0]).trim();
 
+/** Quien coordina los encargos de una sala en modo Equipo (`currentBotId` mientras decide). */
+export const LEADER_ID = 'leader';
+
 /** Línea única y discreta de estado activo de una sala cooperativa. */
 export interface TeamRunBar {
   botId: string;
-  /** Qué bot trabaja y motivo breve si viene de relevo/devolución, ej. `Comparador (corrigiendo tras revisión de Juez)`. */
+  /** Quién trabaja ahora, ej. `Líder → Comparador (corrigiendo tras revisión de Juez)`. */
   actor: string;
   tone: 'running' | 'waiting' | 'error';
   status: string;
   stoppable: boolean;
 }
 
+/** Quién tiene el encargo: el Líder o el miembro al que se lo encargó, y si vuelve para corregir. */
+export function teamActor(run: Pick<BotRoomTeamRun, 'currentBotId' | 'previousBotId' | 'turns'>, nameOf: (botId: string | null | undefined) => string): string {
+  if (run.currentBotId === LEADER_ID) return tr('Líder');
+  const name = nameOf(run.currentBotId);
+  const returned = run.turns.some((t) => t.botId === run.currentBotId && t.action === 'result');
+  const reviewer = run.previousBotId && run.previousBotId !== run.currentBotId && run.previousBotId !== LEADER_ID ? run.previousBotId : null;
+  if (returned && reviewer) return tr('Líder → {name} (corrigiendo tras revisión de {from})', { name, from: nameOf(reviewer) });
+  return tr('Líder → {name}', { name });
+}
+
 /** `null` si no hay encargo cooperativo activo ni un fallo reciente que enseñar. */
 export function teamRunBar(
   run: BotRoomTeamRun | null | undefined,
-  { messages, live, summary, asks, nameOf }: {
+  { messages, live, leaderLive, summary, asks, nameOf }: {
     messages: readonly BotRoomMessage[];
     live?: BotLive;
+    /** Turno en vivo del Líder, si está decidiendo. */
+    leaderLive?: { items: TimelineItem[] } | null;
     summary?: Pick<BotSummary, 'bot' | 'task'>;
     /** A quién está consultando el bot activo, con su turno si ya ha empezado. */
     asks?: { name: string; live?: BotLive };
@@ -232,16 +250,10 @@ export function teamRunBar(
   },
 ): TeamRunBar | null {
   if (!run) return null;
-  const currentName = nameOf(run.currentBotId);
-  const returned = Boolean(run.previousBotId) && run.turns.some((t) => t.botId === run.currentBotId);
-  const actor = run.previousBotId
-    ? returned
-      ? tr('{name} (corrigiendo tras revisión de {from})', { name: currentName, from: nameOf(run.previousBotId) })
-      : tr('{name} (relevo de {from})', { name: currentName, from: nameOf(run.previousBotId) })
-    : currentName;
-  const base = { botId: run.currentBotId, actor };
+  const leads = run.currentBotId === LEADER_ID;
+  const base = { botId: run.currentBotId, actor: teamActor(run, nameOf) };
   const task = summary?.task;
-  const own = task && isRoomTask(task, run.roomId) ? task : null;
+  const own = !leads && task && isRoomTask(task, run.roomId) ? task : null;
   if (run.state === 'failed') {
     const dismissed = messages.some((m) => m.senderKind === 'user' && m.createdAt > (run.finishedAt ?? 0));
     if (dismissed) return null;
@@ -253,10 +265,13 @@ export function teamRunBar(
   if (run.state === 'paused') {
     if (run.pauseReason === 'question') return waiting(tr('Espera tu respuesta'));
     if (run.pauseReason === 'permission') return waiting(tr('Pide permiso'));
-    if (run.pauseReason === 'pair_loop') return waiting(tr('Pausado para evitar un bucle'));
-    if (run.pauseReason === 'handoff_limit') return waiting(tr('Alcanzó el límite de relevos'));
+    if (run.pauseReason === 'handoff_limit') return waiting(tr('Alcanzó el límite de delegaciones'));
+    if (run.pauseReason === 'retry_limit' || run.pauseReason === 'pair_loop') return waiting(tr('Pausado para evitar un bucle'));
     if (run.pauseReason === 'self_handoff' || run.pauseReason === 'invalid_target') return waiting(tr('Espera tus indicaciones'));
     return waiting(tr('Autonomía en pausa'));
+  }
+  if (leads) {
+    return { ...base, tone: 'running', status: leaderLive?.items.length ? liveLine(leaderLive.items) : tr('Pensando…'), stoppable: true };
   }
   if (live?.roomId === run.roomId) {
     return Object.keys(live.approvals).length
@@ -753,9 +768,13 @@ export function shouldNotifyRoom(ctx: {
   return ctx.view !== 'bots' || ctx.selectedRoomId !== ctx.roomId;
 }
 
+/** Texto para comparar nombres: sin tildes, en minúsculas y con los espacios seguidos como uno solo. */
 export function foldText(s: string): string {
-  return s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  return s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ');
 }
+
+/** Letra, cifra, `_` o `-`: lo que continúa un nombre. Igual que en el motor de salas. */
+const NAME_CHAR = /[\p{L}\p{N}_-]/u;
 
 /** Detecta si el cursor está escribiendo una mención `@consulta` para mostrar el autocompletado ligero. */
 export function findMentionQuery(text: string, cursor: number): { start: number; end: number; query: string } | null {
@@ -771,7 +790,7 @@ export function findMentionQuery(text: string, cursor: number): { start: number;
 /** Extrae qué bots (y si `@todos`) se mencionan en un texto, en orden de aparición. */
 export function extractMentionedBots(text: string, bots: readonly Bot[]): { all: boolean; bots: Bot[] } {
   const folded = foldText(text);
-  const all = /(^|[^a-z0-9_-])@(todos|all)(?=$|[^a-z0-9_-])/.test(folded);
+  const all = /(^|[^\p{L}\p{N}_-])@(todos|all)(?=$|[^\p{L}\p{N}_-])/u.test(folded);
   if (all) return { all: true, bots: bots.slice() };
 
   const ordered = bots
@@ -783,12 +802,12 @@ export function extractMentionedBots(text: string, bots: readonly Bot[]): { all:
   const seen = new Set<string>();
   for (let i = 0; i < folded.length; i++) {
     if (folded[i] !== '@') continue;
-    if (i > 0 && /[a-z0-9_-]/.test(folded[i - 1])) continue;
+    if (i > 0 && NAME_CHAR.test(folded[i - 1])) continue;
     const after = folded.slice(i + 1);
     for (const item of ordered) {
       if (after.startsWith(item.name)) {
         const nextCh = after[item.name.length];
-        if (!nextCh || !/[a-z0-9_-]/.test(nextCh)) {
+        if (!nextCh || !NAME_CHAR.test(nextCh)) {
           if (!seen.has(item.bot.id)) {
             seen.add(item.bot.id);
             found.push(item.bot);
@@ -799,6 +818,49 @@ export function extractMentionedBots(text: string, bots: readonly Bot[]): { all:
     }
   }
   return { all: false, bots: found };
+}
+
+/** A quién va un mensaje de la sala, tal como lo resolverá el motor: la mención en el texto manda. */
+export interface RoomTarget {
+  mentioned: Bot[];
+  all: boolean;
+  /** Destinatario que se envía: `null` si decide la mención o, en modo Equipo, si responde el Líder. */
+  recipientId: string | null;
+  /** Bot que responde sin mención (elegido o, en modo libre, quien habló por última vez). */
+  recipient: Bot | null;
+  toLeader: boolean;
+  label: string;
+}
+
+export function roomTarget({ text, members, principals, team, chosen, lastSpeaker }: {
+  text: string;
+  members: readonly Bot[];
+  principals: readonly Bot[];
+  team: boolean;
+  chosen: string | null | undefined;
+  lastSpeaker: string | null | undefined;
+}): RoomTarget {
+  const { all, bots: mentioned } = extractMentionedBots(text, members);
+  const explicit = all || mentioned.length > 0;
+  const find = (id: string | null | undefined) => (id ? members.find((m) => m.id === id) ?? null : null);
+  const recipient = team
+    ? find(chosen)
+    : find(chosen) ?? find(lastSpeaker) ?? principals[0] ?? members[0] ?? null;
+  const label = all
+    ? tr('Para: @todos ({n})', { n: principals.length })
+    : mentioned.length
+      ? tr('Para: {names}', { names: mentioned.map((b) => `@${b.name}`).join(', ') })
+      : recipient
+        ? tr('Para: @{name}', { name: recipient.name })
+        : team ? tr('Para: Líder') : '';
+  return {
+    mentioned,
+    all,
+    recipientId: explicit ? null : recipient?.id ?? null,
+    recipient,
+    toLeader: team && !explicit && !recipient,
+    label,
+  };
 }
 
 const PREVIEWABLE_EXTS = new Set([

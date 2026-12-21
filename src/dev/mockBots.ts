@@ -233,28 +233,37 @@ function roomScene() {
   delegations.find((d) => d.id === 'del-demo-room')!.askedUser = true;
 }
 
-/** Un equipo cooperativo en marcha: Lía pasó el relevo a Uma (o se ha parado, con `fallo`). */
+/** Un equipo con Líder en marcha: Lía entregó y el Líder se lo encargó a Uma (o se ha parado, con `fallo`). */
 const teamRuns: Record<string, Row> = {};
+const leaderSaid: Record<string, Row[]> = {};
 const roomTurns: Record<string, Row[]> = {};
 function flowScene(failed: boolean) {
   const room = rooms[0];
   if (teamRuns[room.id]) return;
   Object.assign(room, {
     mode: 'team',
-    entryBotId: 'lia',
+    leader: null,
     dynamics: 'Lía prepara la propuesta, Uma revisa sin sesgo y devuelve fallos, Nilo entrega el cierre.',
     maxHandoffs: 10,
     blindIds: ['uma'],
   });
   const t = active('uma')!;
-  Object.assign(t, { source: `room:${room.id}:team:tr-demo:turn:1` });
+  Object.assign(t, { source: `room:${room.id}:team:tr-demo:turn:3` });
   teamRuns[room.id] = {
     id: 'tr-demo', roomId: room.id, prompt: 'Compara', attachments: [],
     currentBotId: 'uma', previousBotId: 'lia', currentInstruction: 'Revisa los números y valida la licencia',
-    handoffCount: 1, maxHandoffs: 10, pairCounts: { 'lia:uma': 1 },
-    turns: [{ turnIndex: 0, botId: 'lia', botName: 'Lía', action: 'handoff', toBotId: 'uma', content: '', artifacts: [], completedAt: now }],
+    handoffCount: 2, maxHandoffs: 10, pairCounts: { lia: 1, uma: 1 },
+    turns: [
+      { turnIndex: 0, botId: 'leader', botName: 'Líder', action: 'dispatch', toBotId: 'lia', content: '', artifacts: [], completedAt: now - 5e5 },
+      { turnIndex: 1, botId: 'lia', botName: 'Lía', action: 'result', toBotId: 'leader', content: '', artifacts: [], completedAt: now - 4e5 },
+      { turnIndex: 2, botId: 'leader', botName: 'Líder', action: 'dispatch', toBotId: 'uma', content: '', artifacts: [], completedAt: now - 3e5 },
+    ],
     state: 'running', pauseReason: null, pauseDetail: null, activeTaskId: t.id, createdAt: now - 5e5, finishedAt: null,
   };
+  leaderSaid[room.id] = [
+    { id: 'ld-1', role: 'assistant', content: 'Lía prepara la comparativa y después Uma la revisa sin sesgo.', status: 'done', error: null, createdAt: now - 5e5, plan: null, planError: null },
+    { id: 'ld-2', role: 'assistant', content: 'Lía ya tiene la propuesta. Se la paso a Uma para que compruebe los números y la licencia.', status: 'done', error: null, createdAt: now - 3e5, plan: null, planError: null },
+  ];
   const ask = { id: uid('i'), kind: 'tool', tool: 'Task', status: 'completed', input: { description: 'Comparar el tamaño de cada librería' } };
   const web = { id: uid('i'), kind: 'web_search', status: 'completed', query: 'uplot bundle size' };
   const done = [read('web/inicio.md'), read('web/graficos.md'), web, cmd('npm run lint', 'error', 1), ask, edit('entregas/revision.md')];
@@ -413,6 +422,7 @@ export function mockBots(cmd: string, a: Row, query: URLSearchParams): unknown {
         delegations: delegations.filter((d) => d.roomId === a.roomId),
         live: Object.fromEntries(Object.entries(lives).filter(([, l]) => l.roomId === a.roomId)),
         teamRun: teamRuns[a.roomId] ?? null,
+        leader: { messages: leaderSaid[a.roomId] ?? [], live: null, appliedMessageId: null },
         turns: [...(roomTurns[a.roomId] ?? []), ...Object.entries(lives).filter(([, l]) => l.roomId === a.roomId)
           .map(([botId, l]) => ({ taskId: active(botId)?.id, botId, messageId: l.messageId, items: [] }))],
       });

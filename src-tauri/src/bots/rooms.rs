@@ -1,24 +1,26 @@
-//! Motor de Salas Multi-Bot (Departamentos) en modo Libre y modo Equipo cooperativo.
+//! Motor de Salas Multi-Bot (Departamentos): modo Libre y modo Equipo con Líder fijo.
 //!
-//! Dos modos claros por Sala:
-//! - **Modo libre (`free`)**: chat normal donde solo responden los bots mencionados (`@NombreBot`
-//!   en orden, `@todos` en secuencia ordenada, o el destinatario seleccionado / último en hablar).
-//! - **Modo equipo (`team` / cooperativo)**: el usuario lanza un encargo al bot de entrada y los
-//!   bots cooperan dinámicamente mediante `handoff` (pasar o devolver trabajo), `consult`
-//!   (consulta rápida conservando el turno) y `complete` (entregar resultado final), con
-//!   aislamiento `Sin sesgo` por miembro, protección real contra bucles (máximo 3 devoluciones por
-//!   par y límite global de relevos 2–20) y pausa limpia ante permisos, preguntas o límites.
+//! - **Mención explícita, siempre primero**: si el mensaje nombra a uno o varios miembros (`@Juez`, `@todos`)
+//!   o el usuario elige a un bot en el selector, responden ellos directamente, en orden, sin pasar por el
+//!   Líder ni por ningún encargo de equipo.
+//! - **Modo libre (`free`)**: sin mención responde el destinatario elegido o el último bot que habló.
+//! - **Modo equipo (`team`)**: sin mención responde el Líder de la sala (`leader`). En cada turno decide
+//!   contestar, proponer cambios en el equipo, encargar trabajo a un miembro o entregar el resultado. Cada
+//!   miembro devuelve siempre su resultado al Líder, que retoma el control hasta cerrar el encargo. Topes
+//!   anti-bucle: `max_handoffs` encargos por petición (2–20) y `MAX_BOT_ATTEMPTS` al mismo miembro; al
+//!   llegar a uno, el encargo se pausa y el usuario decide cómo seguir.
 
 use anyhow::{bail, Result};
 use serde_json::json;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
+use super::leader::{self, LeaderDecision, LeaderFile, LEADER, MAX_BOT_ATTEMPTS};
 use super::{commands, home, policy, protocol, supervisor};
 use crate::agents::Studio;
 use crate::db::bots::{
-    Bot, BotRoom, BotRoomArtifact, BotRoomConfigInput, BotRoomMessage, BotRoomTeamRun,
-    BotRoomTeamTurn, BotTask, DEFAULT_MAX_HANDOFFS, MAX_MAX_HANDOFFS, MIN_MAX_HANDOFFS,
+    Bot, BotRoom, BotRoomArtifact, BotRoomConfigInput, BotRoomMessage, BotRoomTeamRun, BotRoomTeamTurn, BotTask,
+    DEFAULT_MAX_HANDOFFS, MAX_MAX_HANDOFFS, MIN_MAX_HANDOFFS, NEW_TEAM,
 };
 use crate::db::memory::Memory;
 use crate::util::now_ms;
@@ -26,10 +28,13 @@ use crate::util::now_ms;
 pub const MIN_ROOM_MEMBERS: usize = 2;
 pub const MAX_ROOM_MEMBERS: usize = 5;
 pub const MAX_ROOM_FOLDERS: usize = 8;
-pub const MAX_PAIR_RETURNS: i64 = 3;
 const TURN_NOT_STARTED: &str = "No se pudo continuar el encargo del equipo.";
 const ROOM_WINDOW_MESSAGES: i64 = 16;
 const ROOM_MEMORY_CAP: usize = 20;
+const LEADER_NAME: &str = "Líder";
+const MAX_RESULT_FOR_LEADER: usize = 8_000;
+/// Pausas que se resuelven escribiendo en la sala.
+const AWAITS_USER: [&str; 6] = ["question", "pair_loop", "handoff_limit", "self_handoff", "invalid_target", "retry_limit"];
 
 #[derive(Debug, Clone)]
 pub struct RoomTurnTicket {
@@ -57,28 +62,36 @@ pub fn team_run_of_source(source: &str) -> Option<(String, String, usize)> {
     None
 }
 
-/// Clave canónica (sin dirección) para un par de bots: `{A, B}` == `{B, A}`.
-pub fn pair_key(a: &str, b: &str) -> String {
-    if a <= b {
-        format!("{a}:{b}")
-    } else {
-        format!("{b}:{a}")
-    }
-}
-
-/// Normaliza texto en minúsculas y sin tildes básicas para comparar menciones `@Lia` / `@Lía`.
-fn fold_mention(s: &str) -> String {
-    s.chars()
-        .map(|c| match c.to_ascii_lowercase() {
-            'á' | 'à' | 'ä' | 'â' => 'a',
+/// Texto para comparar nombres: minúsculas Unicode completas, sin tildes y con los espacios seguidos como
+/// uno solo. Así `@ÁLVARO`, `@alvaro` y `@Álvaro` nombran al mismo bot, y `@Juez  Norte` a «Juez Norte».
+pub fn fold_mention(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut space = false;
+    for c in s.chars().flat_map(char::to_lowercase) {
+        if ('\u{300}'..='\u{36f}').contains(&c) {
+            continue; // Tilde suelta (texto descompuesto, NFD).
+        }
+        let c = match c {
+            'á' | 'à' | 'ä' | 'â' | 'ã' | 'å' => 'a',
             'é' | 'è' | 'ë' | 'ê' => 'e',
             'í' | 'ì' | 'ï' | 'î' => 'i',
-            'ó' | 'ò' | 'ö' | 'ô' => 'o',
+            'ó' | 'ò' | 'ö' | 'ô' | 'õ' => 'o',
             'ú' | 'ù' | 'ü' | 'û' => 'u',
             'ñ' => 'n',
+            'ç' => 'c',
             other => other,
-        })
-        .collect()
+        };
+        if c.is_whitespace() {
+            if !space {
+                out.push(' ');
+            }
+            space = true;
+        } else {
+            out.push(c);
+            space = false;
+        }
+    }
+    out
 }
 
 fn is_word_boundary(ch: Option<char>) -> bool {
@@ -88,7 +101,44 @@ fn is_word_boundary(ch: Option<char>) -> bool {
     }
 }
 
-/// Resuelve qué bots deben responder a un mensaje en sala (modo libre), en orden y sin disparar todos a la vez.
+/// Bots nombrados con `@` en el texto, en orden y sin repetir. `@todos` / `@all` son todos los principales
+/// (el segundo valor lo indica).
+pub fn mentioned(text: &str, members: &[Bot], support: &[String]) -> (Vec<String>, bool) {
+    let mut principals: Vec<&Bot> = members.iter().filter(|b| !support.contains(&b.id)).collect();
+    if principals.is_empty() {
+        principals = members.iter().collect();
+    }
+    let folded = fold_mention(text);
+    let chars: Vec<(usize, char)> = folded.char_indices().collect();
+    let ats: Vec<&str> = chars
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, &(pos, ch))| {
+            let prev = idx.checked_sub(1).map(|i| chars[i].1);
+            (ch == '@' && is_word_boundary(prev)).then(|| &folded[pos + 1..])
+        })
+        .collect();
+    let starts = |after: &str, name: &str| after.strip_prefix(name).is_some_and(|rest| is_word_boundary(rest.chars().next()));
+    if ats.iter().any(|after| starts(after, "todos") || starts(after, "all")) {
+        return (principals.iter().map(|b| b.id.clone()).collect(), true);
+    }
+    // El nombre más largo primero: «@Juez Norte» no es «@Juez».
+    let mut named: Vec<(&Bot, String)> =
+        members.iter().map(|b| (b, fold_mention(b.name.trim()))).filter(|(_, n)| !n.is_empty()).collect();
+    named.sort_by(|a, b| b.1.len().cmp(&a.1.len()));
+    let mut found = vec![];
+    let mut seen = HashSet::new();
+    for after in ats {
+        if let Some((bot, _)) = named.iter().find(|(_, name)| starts(after, name)) {
+            if seen.insert(bot.id.clone()) {
+                found.push(bot.id.clone());
+            }
+        }
+    }
+    (found, false)
+}
+
+/// Qué bots responden a un mensaje dirigido a miembros, en orden y sin disparar todos a la vez.
 /// Los de apoyo (`support`) solo contestan si se les nombra o se les elige.
 /// Devuelve `(target_bot_ids, explicit_mentions_found)`.
 pub fn resolve_targets(
@@ -101,70 +151,17 @@ pub fn resolve_targets(
     if members.is_empty() {
         return (vec![], vec![]);
     }
-    let mut principals: Vec<&Bot> = members.iter().filter(|b| !support.contains(&b.id)).collect();
-    if principals.is_empty() {
-        principals = members.iter().collect();
+    let (found, all) = mentioned(text, members, support);
+    if all {
+        return (found, vec!["todos".to_owned()]);
     }
-    let folded = fold_mention(text);
-    let chars: Vec<(usize, char)> = folded.char_indices().collect();
-
-    // Comprobamos primero `@todos` / `@all` con frontera de palabra.
-    for (idx, &(byte_pos, ch)) in chars.iter().enumerate() {
-        if ch != '@' {
-            continue;
-        }
-        let prev = if idx > 0 { Some(chars[idx - 1].1) } else { None };
-        if !is_word_boundary(prev) {
-            continue;
-        }
-        let after = &folded[byte_pos + 1..];
-        for keyword in ["todos", "all"] {
-            if let Some(rest) = after.strip_prefix(keyword) {
-                if is_word_boundary(rest.chars().next()) {
-                    return (principals.iter().map(|b| b.id.clone()).collect(), vec!["todos".to_owned()]);
-                }
-            }
-        }
+    if !found.is_empty() {
+        return (found.clone(), found);
     }
-
-    // Ordenamos candidatos por longitud de nombre descendente para evitar prefijos ambiguos.
-    let mut named: Vec<(&Bot, String)> = members
-        .iter()
-        .map(|b| (b, fold_mention(b.name.trim())))
-        .filter(|(_, n)| !n.is_empty())
-        .collect();
-    named.sort_by(|a, b| b.1.len().cmp(&a.1.len()));
-
-    let mut mentioned_ids = Vec::new();
-    let mut seen = HashSet::new();
-    for (idx, &(byte_pos, ch)) in chars.iter().enumerate() {
-        if ch != '@' {
-            continue;
-        }
-        let prev = if idx > 0 { Some(chars[idx - 1].1) } else { None };
-        if !is_word_boundary(prev) {
-            continue;
-        }
-        let after = &folded[byte_pos + 1..];
-        for (bot, name_folded) in &named {
-            if let Some(rest) = after.strip_prefix(name_folded.as_str()) {
-                if is_word_boundary(rest.chars().next()) {
-                    if seen.insert(bot.id.clone()) {
-                        mentioned_ids.push(bot.id.clone());
-                    }
-                    break;
-                }
-            }
-        }
-    }
-
-    if !mentioned_ids.is_empty() {
-        return (mentioned_ids.clone(), mentioned_ids);
-    }
-
     // Sin mención explícita: destinatario elegido -> último principal que habló -> primer principal.
-    let is_member = |id: &str| members.iter().any(|b| b.id == id);
-    if let Some(sel) = selected_bot_id.filter(|id| is_member(id)) {
+    let principals: Vec<&Bot> = members.iter().filter(|b| !support.contains(&b.id)).collect();
+    let principals = if principals.is_empty() { members.iter().collect() } else { principals };
+    if let Some(sel) = selected_bot_id.filter(|id| members.iter().any(|b| b.id == *id)) {
         return (vec![sel.to_owned()], vec![]);
     }
     if let Some(last) = last_speaker_bot_id.filter(|id| principals.iter().any(|b| b.id == *id)) {
@@ -174,13 +171,15 @@ pub fn resolve_targets(
 }
 
 fn find_member_by_name<'a>(members: &'a [Bot], raw: &str) -> Option<&'a Bot> {
-    let needle = fold_mention(raw.trim().trim_start_matches('@'));
+    let needle = fold_mention(raw.trim().trim_start_matches('@').trim());
     if needle.is_empty() {
         return None;
     }
-    members
-        .iter()
-        .find(|b| fold_mention(b.name.trim()) == needle || b.id == raw.trim())
+    members.iter().find(|b| fold_mention(b.name.trim()) == needle || b.id == raw.trim())
+}
+
+fn members_of(studio: &Studio, room: &BotRoom) -> Vec<Bot> {
+    room.member_ids.iter().filter_map(|id| studio.db.get_bot(id).ok()).collect()
 }
 
 fn append_room_context(out: &mut String, room: &BotRoom, target: &Bot) {
@@ -309,10 +308,9 @@ pub fn build_room_prompt(
     out
 }
 
-/// Construye el prompt para un turno dentro de una sala en modo Equipo cooperativo.
-/// Si `target` tiene activado «Sin sesgo» (`room.blind_ids`), solo recibe el encargo original y
-/// la instrucción concreta recibida, sin el historial de opiniones de los demás bots.
-#[allow(clippy::too_many_arguments)]
+/// Encargo del Líder a un miembro de la sala en modo Equipo.
+/// Si `target` tiene activado «Sin sesgo» (`room.blind_ids`), solo recibe el encargo original y la
+/// instrucción del Líder, sin el trabajo ni las opiniones de los demás bots.
 pub fn build_team_turn_prompt(
     room: &BotRoom,
     run: &BotRoomTeamRun,
@@ -324,36 +322,25 @@ pub fn build_team_turn_prompt(
 ) -> String {
     let blind = room.blind_ids.contains(&target.id);
     let mut out = format!(
-        "<duovra_room_team room=\"{}\" handoff=\"{}\" max_handoffs=\"{}\" blind=\"{blind}\">\nTeam members:\n",
-        room.name, run.handoff_count, run.max_handoffs,
+        "<duovra_room_team room=\"{}\" blind=\"{blind}\">\nTeam members (coordinated by the room Leader):\n",
+        room.name
     );
     for m in members {
         let mut tags: Vec<&str> = vec![];
         if m.id == target.id {
             tags.push("you");
         }
-        if room.support_ids.contains(&m.id) {
-            tags.push("support");
-        } else {
-            tags.push("principal");
-        }
+        tags.push(if room.support_ids.contains(&m.id) { "support" } else { "specialist" });
         if room.blind_ids.contains(&m.id) {
             tags.push("unbiased/isolated");
         }
-        let tag_str = format!(" ({})", tags.join(", "));
         let role = m.role.trim();
+        let tag_str = format!(" ({})", tags.join(", "));
         if role.is_empty() {
             out.push_str(&format!("- {}{tag_str}\n", m.name));
         } else {
             out.push_str(&format!("- {}{tag_str}: {role}\n", m.name));
         }
-    }
-
-    let dynamics = room.dynamics.trim();
-    if !dynamics.is_empty() {
-        out.push_str("\nTeam collaboration dynamics:\n");
-        out.push_str(dynamics);
-        out.push('\n');
     }
 
     append_room_context(&mut out, room, target);
@@ -363,43 +350,30 @@ pub fn build_team_turn_prompt(
     out.push_str(run.prompt.trim());
     out.push_str("\n</original_request>\n");
 
-    let prev_name = run
-        .previous_bot_id
-        .as_deref()
-        .and_then(|id| members.iter().find(|m| m.id == id))
-        .map(|b| b.name.as_str());
-
+    let instruction = run.current_instruction.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let work: Vec<&BotRoomTeamTurn> = run.turns.iter().filter(|t| t.bot_id != LEADER && t.action == "result").collect();
     if blind {
-        out.push_str("\nIsolation rule (unbiased / blind evaluation): you are working solely from the user's original request and the concrete task instruction below, without seeing any other bot's opinions or prior discussion.\n");
-        if let Some(instr) = run.current_instruction.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            out.push_str(&format!("\nSpecific task instruction:\n{instr}\n"));
+        out.push_str("\nIsolation rule (unbiased / blind evaluation): you work solely from the user's original request and the Leader's task below, without seeing any other bot's work, opinions or prior discussion.\n");
+    } else if !work.is_empty() {
+        out.push_str("\nTeam work so far in this request:\n");
+        for item in &work {
+            let snippet: String = item.content.trim().chars().take(4_000).collect();
+            out.push_str(&format!("\n--- {} ---\n{snippet}\n", item.bot_name));
         }
-    } else {
-        if !run.turns.is_empty() {
-            out.push_str("\nTeam work so far in this request:\n");
-            for item in &run.turns {
-                let snippet: String = item.content.trim().chars().take(4_000).collect();
-                out.push_str(&format!(
-                    "\n--- Turn {} · {} ---\n{}\n",
-                    item.turn_index + 1,
-                    item.bot_name,
-                    snippet
-                ));
-            }
-        }
-        if let Some(instr) = run.current_instruction.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            let returned = run.turns.iter().any(|t| t.bot_id == target.id);
-            let header = match (prev_name, returned) {
-                (Some(from), true) => format!("Returned by \"{from}\" for revision:"),
-                (Some(from), false) => format!("Handoff from \"{from}\":"),
-                (None, _) => "Specific instruction:".to_owned(),
-            };
-            out.push_str(&format!("\n{header}\n{instr}\n"));
-        }
+    }
+    if let Some(instr) = instruction {
+        let returned = work.iter().any(|t| t.bot_id == target.id);
+        let reviewer = work.last().filter(|t| t.bot_id != target.id).map(|t| t.bot_name.as_str());
+        let header = match (returned, reviewer, blind) {
+            (true, Some(from), false) => format!("Task from the Leader (returned for fixes after {from}'s review):"),
+            (true, _, _) => "Task from the Leader (returned for fixes):".to_owned(),
+            _ => "Task from the Leader:".to_owned(),
+        };
+        out.push_str(&format!("\n{header}\n{instr}\n"));
     }
 
     if !copied_attachments.is_empty() {
-        out.push_str("\nFiles available for this turn (in your work folder):\n");
+        out.push_str("\nFiles available for this task (in your work folder):\n");
         for path in copied_attachments {
             out.push_str(&format!("- {path}\n"));
         }
@@ -407,23 +381,17 @@ pub fn build_team_turn_prompt(
 
     if let Some(answer) = user_answer.map(str::trim).filter(|s| !s.is_empty()) {
         out.push_str(&format!(
-            "\nThe user replied to guide or unblock this turn:\n{answer}\n\nContinue now taking this reply into account.\n"
+            "\nThe user replied to guide or unblock this task:\n{answer}\n\nContinue now taking this reply into account.\n"
         ));
     }
 
-    let remaining = (run.max_handoffs - run.handoff_count).max(0);
-    let consult_hint = if target.capabilities.can_delegate {
-        "2) Quick consultation without giving up your turn (e.g. ask a support bot for a check and receive their reply back): include \"consult\":{\"to_bot\":\"TeammateName\",\"instruction\":\"specific question\",\"files\":[]}.\n"
+    let consult_hint = if target.capabilities.can_delegate && !room.support_ids.is_empty() {
+        " If you get stuck, you may consult a support teammate without giving up your task: include \"consult\":{\"to_bot\":\"TeammateName\",\"instruction\":\"specific question\",\"files\":[]} and their answer comes back to you."
     } else {
         ""
     };
     out.push_str(&format!(
-        "\nYou are \"{}\" working cooperatively in this team ({remaining} handoffs remaining in budget). At the end of your turn, choose freely in the closing duovra-bot JSON block:\n\
-1) Pass or return work to another room member (you MAY return work to a teammate who already participated if corrections are needed): include \"handoff\":{{\"to_bot\":\"TeammateName\",\"instruction\":\"clear concrete instruction or exact fixes needed\",\"files\":[]}}.\n\
-{consult_hint}\
-3) Deliver the final result to the user and close the team request: include \"action\":\"complete\" (or omit handoff/consult with status \"done\").\n\
-If you genuinely need missing input from the user before proceeding, ask clearly and close with \"status\":\"blocked\". Never hand off to yourself.\n\
-</duovra_room_team>",
+        "\nYou are \"{}\". Do this task and deliver your result in your reply: it always goes back to the Leader, who decides the next step. Do not pass the work to anyone else and do not try to guess who should continue.{consult_hint} If you genuinely need missing input from the user, ask clearly and close with \"status\":\"blocked\". Otherwise close with \"status\":\"done\".\n</duovra_room_team>",
         target.name,
     ));
     out
@@ -483,7 +451,7 @@ pub fn validate_room_config(
     clean_room_config(input)
 }
 
-/// Valida nombre, roles, aislamiento «Sin sesgo», modo, bot de entrada, dinámica y límite de relevos.
+/// Valida nombre, roles, aislamiento «Sin sesgo», modo, modelo del Líder y límite de encargos.
 pub fn clean_room_config(mut input: BotRoomConfigInput) -> Result<BotRoomConfigInput> {
     (input.name, input.member_ids) = clean_room(&input.name, &input.member_ids)?;
     let mut seen_support = HashSet::new();
@@ -505,44 +473,50 @@ pub fn clean_room_config(mut input: BotRoomConfigInput) -> Result<BotRoomConfigI
     if !(MIN_MAX_HANDOFFS..=MAX_MAX_HANDOFFS).contains(&input.max_handoffs) {
         bail!("El límite de relevos debe estar entre {MIN_MAX_HANDOFFS} y {MAX_MAX_HANDOFFS}.");
     }
-    let cleaned_entry = input
-        .entry_bot_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned);
-    if let Some(ref entry_id) = cleaned_entry {
-        if !input.member_ids.contains(entry_id) {
-            bail!("El bot de entrada debe pertenecer a esta sala.");
+    input.leader = match input.leader.take() {
+        Some(mut model) if !model.model.trim().is_empty() => {
+            policy::permissions(&model.agent, policy::ASK)?;
+            model.model = model.model.trim().chars().take(120).collect();
+            model.effort = model.effort.map(|e| e.trim().to_owned()).filter(|e| !e.is_empty());
+            Some(model)
         }
-        if input.support_ids.contains(entry_id) {
-            bail!("Un bot de apoyo no puede ser el bot de entrada. Elige un bot principal.");
-        }
-        input.entry_bot_id = Some(entry_id.clone());
-    } else if input.mode == "team" {
-        input.entry_bot_id = input
-            .member_ids
-            .iter()
-            .find(|id| !input.support_ids.contains(*id))
-            .cloned();
-    } else {
-        input.entry_bot_id = None;
-    }
+        _ => None,
+    };
     Ok(input)
 }
 
-fn entry_bot_of<'a>(room: &BotRoom, members: &'a [Bot]) -> Option<&'a Bot> {
-    if let Some(ref eid) = room.entry_bot_id {
-        if !room.support_ids.contains(eid) {
-            if let Some(bot) = members.iter().find(|b| &b.id == eid) {
-                return Some(bot);
-            }
-        }
-    }
-    members
-        .iter()
-        .find(|b| !room.support_ids.contains(&b.id))
-        .or_else(|| members.first())
+fn awaits_user(run: &BotRoomTeamRun) -> bool {
+    run.state == "paused" && run.pause_reason.as_deref().is_some_and(|r| AWAITS_USER.contains(&r))
+}
+
+/// Guarda el encargo tal como está en memoria.
+fn save(studio: &Studio, run: &BotRoomTeamRun) -> Result<BotRoomTeamRun> {
+    studio.db.update_room_team_run(
+        &run.id,
+        &run.current_bot_id,
+        run.previous_bot_id.as_deref(),
+        run.current_instruction.as_deref(),
+        run.handoff_count,
+        run.max_handoffs,
+        &run.pair_counts,
+        &run.turns,
+        &run.state,
+        run.pause_reason.as_deref(),
+        run.pause_detail.as_deref(),
+        run.active_task_id.as_deref(),
+    )
+}
+
+fn set_state(run: &mut BotRoomTeamRun, state: &str, reason: Option<&str>, detail: Option<&str>) {
+    run.state = state.to_owned();
+    run.pause_reason = reason.map(str::to_owned);
+    run.pause_detail = detail.map(str::to_owned);
+    run.active_task_id = None;
+}
+
+/// ¿Ha encargado ya el Líder algo a un miembro? Si no, era solo una conversación con él.
+fn has_work(run: &BotRoomTeamRun) -> bool {
+    run.handoff_count > 0 || run.turns.iter().any(|t| t.bot_id != LEADER)
 }
 
 pub fn send_message(
@@ -551,7 +525,6 @@ pub fn send_message(
     text: &str,
     attachments: &[String],
     recipient_bot_id: Option<&str>,
-    run_team: Option<bool>,
 ) -> Result<BotRoomMessage> {
     let _gate = studio.bots.gate.lock();
     let text = text.trim();
@@ -559,125 +532,29 @@ pub fn send_message(
         bail!("El mensaje está vacío.");
     }
     let room = studio.db.get_bot_room(room_id)?;
-    let mut members = Vec::new();
-    for id in &room.member_ids {
-        if let Ok(bot) = studio.db.get_bot(id) {
-            members.push(bot);
-        }
-    }
+    let members = members_of(studio, &room);
     if members.is_empty() {
         bail!("La sala no tiene bots disponibles.");
     }
+    let content = if text.is_empty() { format!("Adjuntó {} archivo(s).", attachments.len()) } else { text.to_owned() };
 
-    // Si hay un encargo de equipo en pausa esperando respuesta del usuario (pregunta o límite/bucle),
-    // este mensaje lo reanuda limpiamente conservando lo trabajado.
-    if let Some(active_run) = studio.db.active_room_team_run(room_id)? {
-        if active_run.state == "paused"
-            && matches!(
-                active_run.pause_reason.as_deref(),
-                Some("question" | "pair_loop" | "handoff_limit" | "self_handoff" | "invalid_target")
-            )
-        {
-            let content = if text.is_empty() {
-                format!("Adjuntó {} archivo(s).", attachments.len())
-            } else {
-                text.to_owned()
-            };
-            let msg = studio.db.add_bot_room_message(room_id, "user", None, None, &content, &[], &[])?;
-            if active_run.pause_reason.as_deref() != Some("question") {
-                // El usuario decide continuar tras un límite o bucle: renovamos contadores de par y margen si hace falta.
-                let (_, explicit) = resolve_targets(text, &members, &room.support_ids, None, None);
-                let next_bot_id = explicit
-                    .first()
-                    .filter(|id| *id != "todos" && room.member_ids.contains(*id))
-                    .cloned()
-                    .unwrap_or_else(|| active_run.current_bot_id.clone());
-                let next_max = if active_run.handoff_count >= active_run.max_handoffs {
-                    active_run.max_handoffs + room.max_handoffs.max(DEFAULT_MAX_HANDOFFS)
-                } else {
-                    active_run.max_handoffs
-                };
-                let fresh_pairs = HashMap::new();
-                studio.db.update_room_team_run(
-                    &active_run.id,
-                    &next_bot_id,
-                    active_run.previous_bot_id.as_deref(),
-                    active_run.current_instruction.as_deref(),
-                    active_run.handoff_count,
-                    next_max,
-                    &fresh_pairs,
-                    &active_run.turns,
-                    "running",
-                    None,
-                    None,
-                    None,
-                )?;
-            }
-            start_team_turn_locked(studio, &active_run.id, Some(&content), attachments, &[]);
-            studio.bots.room_changed(studio, room_id);
-            return Ok(msg);
-        }
-        bail!("Ya hay un encargo de equipo en marcha en esta sala. Detenlo o espera a que termine.");
+    // La mención explícita o el bot elegido en el selector mandan: nunca pasan por el Líder.
+    let (named, _) = mentioned(text, &members, &room.support_ids);
+    let chosen = recipient_bot_id.filter(|id| room.member_ids.iter().any(|m| m == id));
+    if named.is_empty() && chosen.is_none() && room.mode == "team" {
+        return to_leader(studio, &room, &content, attachments);
     }
-
-    let should_run_team = match run_team {
-        Some(true) => true,
-        Some(false) => false,
-        None => room.mode == "team",
-    };
-
-    if should_run_team {
-        let entry = entry_bot_of(&room, &members)
-            .ok_or_else(|| anyhow::anyhow!("No hay ningún bot disponible para responder en esta sala."))?;
-        let content = if text.is_empty() {
-            format!("Adjuntó {} archivo(s).", attachments.len())
-        } else {
-            text.to_owned()
-        };
-        let msg = studio
-            .db
-            .add_bot_room_message(room_id, "user", None, None, &content, &["team".to_owned()], &[])?;
-        let run = studio.db.create_room_team_run(
-            room_id,
-            &content,
-            attachments,
-            &entry.id,
-            room.max_handoffs.clamp(MIN_MAX_HANDOFFS, MAX_MAX_HANDOFFS),
-        )?;
-        for member in &members {
-            supervisor::close_failed(studio, &member.id)?;
-        }
-        studio.bots.emit_global(
-            studio,
-            json!({
-                "type": "team_run_started",
-                "roomId": room_id,
-                "runId": run.id,
-                "botId": entry.id,
-                "maxHandoffs": run.max_handoffs,
-            }),
-        );
-        start_team_turn_locked(studio, &run.id, None, &[], &[]);
-        studio.bots.room_changed(studio, room_id);
-        return Ok(msg);
+    if studio.db.active_room_team_run(room_id)?.is_some_and(|r| r.state == "running") {
+        bail!("Ya hay un encargo de equipo en marcha en esta sala. Detenlo o espera a que termine.");
     }
 
     let recent = studio.db.list_bot_room_messages(room_id, ROOM_WINDOW_MESSAGES)?;
     let last_speaker = recent.iter().rev().find(|m| m.sender_kind == "bot").and_then(|m| m.bot_id.as_deref());
-    let (targets, mentions) = resolve_targets(text, &members, &room.support_ids, recipient_bot_id, last_speaker);
+    let (targets, mentions) = resolve_targets(text, &members, &room.support_ids, chosen, last_speaker);
     if targets.is_empty() {
         bail!("No hay ningún bot disponible para responder en esta sala.");
     }
-
-    let content = if text.is_empty() {
-        format!("Adjuntó {} archivo(s).", attachments.len())
-    } else {
-        text.to_owned()
-    };
-    let msg = studio
-        .db
-        .add_bot_room_message(room_id, "user", None, None, &content, &mentions, &[])?;
-
+    let msg = studio.db.add_bot_room_message(room_id, "user", None, None, &content, &mentions, &[])?;
     for bot_id in &targets {
         supervisor::close_failed(studio, bot_id)?;
     }
@@ -685,16 +562,75 @@ pub fn send_message(
         let mut queues = studio.bots.room_queues.lock();
         let queue = queues.entry(room_id.to_owned()).or_insert_with(VecDeque::new);
         for bot_id in targets {
-            queue.push_back(RoomTurnTicket {
-                bot_id,
-                attachments: attachments.to_vec(),
-            });
+            queue.push_back(RoomTurnTicket { bot_id, attachments: attachments.to_vec() });
         }
     }
-
     advance_room_queue_locked(studio, room_id)?;
     studio.bots.room_changed(studio, room_id);
     Ok(msg)
+}
+
+/// Mensaje para el Líder: abre un encargo nuevo o retoma el que espera al usuario. Con `gate` tomado.
+fn to_leader(studio: &Arc<Studio>, room: &BotRoom, content: &str, attachments: &[String]) -> Result<BotRoomMessage> {
+    let active = studio.db.active_room_team_run(&room.id)?;
+    if active.as_ref().is_some_and(|r| !awaits_user(r)) {
+        bail!("Ya hay un encargo de equipo en marcha en esta sala. Detenlo o espera a que termine.");
+    }
+    // Si un miembro preguntó, la respuesta es para él; en los demás casos contesta el Líder.
+    let member_asked = active
+        .as_ref()
+        .is_some_and(|r| r.pause_reason.as_deref() == Some("question") && r.current_bot_id != LEADER);
+    if !member_asked {
+        leader::model_of(studio, Some(room))?;
+        if leader::busy(studio, &room.id) {
+            bail!("El Líder todavía está respondiendo.");
+        }
+    }
+    let msg = studio.db.add_bot_room_message(&room.id, "user", None, None, content, &[], &[])?;
+    match active {
+        Some(run) if member_asked => {
+            add_attachments(studio, &run, attachments)?;
+            start_team_turn_locked(studio, &run.id, Some(content), attachments, &[]);
+        }
+        Some(mut run) => {
+            if run.pause_reason.as_deref() != Some("question") {
+                // El usuario decide seguir tras un límite: renueva los intentos por bot y el margen si hacía falta.
+                if run.handoff_count >= run.max_handoffs {
+                    run.max_handoffs += room.max_handoffs.max(DEFAULT_MAX_HANDOFFS);
+                }
+                run.pair_counts = HashMap::new();
+            }
+            add_attachments(studio, &run, attachments)?;
+            run.current_bot_id = LEADER.to_owned();
+            run.current_instruction = Some(content.to_owned());
+            set_state(&mut run, "running", None, None);
+            save(studio, &run)?;
+            start_team_turn_locked(studio, &run.id, None, &[], &[]);
+        }
+        None => {
+            let mut run = studio.db.create_room_team_run(
+                &room.id,
+                content,
+                attachments,
+                LEADER,
+                room.max_handoffs.clamp(MIN_MAX_HANDOFFS, MAX_MAX_HANDOFFS),
+            )?;
+            run.current_instruction = Some(content.to_owned());
+            save(studio, &run)?;
+            start_team_turn_locked(studio, &run.id, None, &[], &[]);
+        }
+    }
+    studio.bots.room_changed(studio, &room.id);
+    Ok(msg)
+}
+
+fn add_attachments(studio: &Studio, run: &BotRoomTeamRun, attachments: &[String]) -> Result<()> {
+    if attachments.is_empty() {
+        return Ok(());
+    }
+    let mut all = run.attachments.clone();
+    all.extend(attachments.iter().filter(|a| !run.attachments.contains(a)).cloned());
+    studio.db.set_room_team_run_attachments(&run.id, &all)
 }
 
 /// Da por fallido un encargo de equipo abierto: nunca se queda en marcha sin nadie trabajando.
@@ -711,35 +647,21 @@ fn fail_team_run_locked(studio: &Studio, room_id: &str, run_id: &str, error: &st
 /// Como `fail_team_run_locked`, para el encargo cuyo turno actual es esta tarea.
 pub(super) fn fail_team_run_of_locked(studio: &Studio, task: &BotTask, error: &str) {
     let Some((room_id, run_id, turn_idx)) = team_run_of_source(&task.source) else { return };
-    if studio
-        .db
-        .get_room_team_run(&run_id)
-        .is_ok_and(|run| run.turns.len() == turn_idx)
-    {
+    if studio.db.get_room_team_run(&run_id).is_ok_and(|run| run.turns.len() == turn_idx) {
         fail_team_run_locked(studio, &room_id, &run_id, error);
     }
 }
 
-/// Reintentar el turno en el que se paró un encargo de equipo lo retoma: al terminar sigue cooperando.
+/// Reintentar el turno en el que se paró un encargo de equipo lo retoma: al terminar vuelve al Líder.
 pub(super) fn reopen_team_run_locked(studio: &Studio, task: &BotTask) -> Result<()> {
     let Some((room_id, run_id, turn_idx)) = team_run_of_source(&task.source) else { return Ok(()) };
-    let run = studio.db.get_room_team_run(&run_id)?;
-    let interrupted = run.state == "failed" || (run.state == "stopped" && run.pause_reason.as_deref() == Some("interrupted"));
+    let mut run = studio.db.get_room_team_run(&run_id)?;
+    let interrupted =
+        run.state == "failed" || (run.state == "stopped" && run.pause_reason.as_deref() == Some("interrupted"));
     if interrupted && run.turns.len() == turn_idx && studio.db.active_room_team_run(&room_id)?.is_none() {
-        studio.db.update_room_team_run(
-            &run.id,
-            &run.current_bot_id,
-            run.previous_bot_id.as_deref(),
-            run.current_instruction.as_deref(),
-            run.handoff_count,
-            run.max_handoffs,
-            &run.pair_counts,
-            &run.turns,
-            "running",
-            None,
-            None,
-            Some(&task.id),
-        )?;
+        set_state(&mut run, "running", None, None);
+        run.active_task_id = Some(task.id.clone());
+        save(studio, &run)?;
         studio.bots.room_changed(studio, &room_id);
     }
     Ok(())
@@ -761,7 +683,7 @@ fn start_team_turn_locked(
     }
 }
 
-/// Despacha el turno actual de un encargo cooperativo. Llamar con `gate` tomado.
+/// Despacha el turno actual de un encargo: del Líder o del miembro al que encargó trabajo. Con `gate` tomado.
 fn dispatch_team_turn_locked(
     studio: &Arc<Studio>,
     run_id: &str,
@@ -769,22 +691,10 @@ fn dispatch_team_turn_locked(
     extra_attachments: &[String],
     handed_files: &[String],
 ) -> Result<()> {
-    let run = studio.db.get_room_team_run(run_id)?;
+    let mut run = studio.db.get_room_team_run(run_id)?;
     if supervisor::global_paused(studio) {
-        studio.db.update_room_team_run(
-            &run.id,
-            &run.current_bot_id,
-            run.previous_bot_id.as_deref(),
-            run.current_instruction.as_deref(),
-            run.handoff_count,
-            run.max_handoffs,
-            &run.pair_counts,
-            &run.turns,
-            "paused",
-            Some("paused"),
-            None,
-            None,
-        )?;
+        set_state(&mut run, "paused", Some("paused"), None);
+        save(studio, &run)?;
         studio.bots.emit_global(
             studio,
             json!({ "type": "team_run_paused", "roomId": run.room_id, "runId": run.id, "reason": "paused" }),
@@ -792,18 +702,29 @@ fn dispatch_team_turn_locked(
         return Ok(());
     }
     let room = studio.db.get_bot_room(&run.room_id)?;
-    let target = studio.db.get_bot(&run.current_bot_id)?;
-    let mut members = Vec::new();
-    for id in &room.member_ids {
-        if let Ok(b) = studio.db.get_bot(id) {
-            members.push(b);
-        }
+    if run.current_bot_id == LEADER {
+        let model = leader::model_of(studio, Some(&room))?;
+        let prompt = run.current_instruction.clone().filter(|p| !p.trim().is_empty()).unwrap_or_else(|| run.prompt.clone());
+        leader::start_turn(studio, &room.id, &prompt, &model)?;
+        set_state(&mut run, "running", None, None);
+        save(studio, &run)?;
+        studio.bots.emit_global(
+            studio,
+            json!({
+                "type": "team_run_turn_started", "roomId": run.room_id, "runId": run.id, "turnIndex": run.turns.len(),
+                "botId": LEADER, "fromBotId": run.previous_bot_id, "handoffCount": run.handoff_count,
+            }),
+        );
+        studio.bots.room_changed(studio, &run.room_id);
+        return Ok(());
     }
+
+    let target = studio.db.get_bot(&run.current_bot_id)?;
+    let members = members_of(studio, &room);
     supervisor::close_failed(studio, &target.id)?;
 
-    // Al empezar un turno nuevo en sala cooperativa (y especialmente para miembros «Sin sesgo»),
-    // limpiamos la sesión nativa de la conversación de sala de este bot para que no arrastre sesgos
-    // ni contexto de otros encargos o turnos previos fuera del prompt controlado.
+    // Cada encargo del Líder empieza con la sesión de sala del bot limpia: solo sabe lo que le llega en el
+    // prompt. Un miembro «Sin sesgo» la limpia también al recibir la respuesta del usuario.
     if user_answer.is_none() || room.blind_ids.contains(&target.id) {
         let conv_id = studio.db.ensure_bot_room_conversation(&run.room_id, &target)?;
         studio.bots.register(&conv_id);
@@ -814,32 +735,29 @@ fn dispatch_team_turn_locked(
         Some(conv_id) => studio.db.list_memories(conv_id, false).unwrap_or_default(),
         None => vec![],
     };
-
-    let all_att: Vec<String> = if user_answer.is_some() {
-        extra_attachments.to_vec()
-    } else {
-        run.attachments.clone()
+    // Lo que adjuntó el usuario llega a cada miembro la primera vez que trabaja en el encargo.
+    let all_att: Vec<String> = match user_answer {
+        Some(_) => extra_attachments.to_vec(),
+        None if run.pair_counts.get(&target.id).copied().unwrap_or(0) <= 1 => run.attachments.clone(),
+        None => vec![],
     };
-    let copied = if !all_att.is_empty() {
-        if let Ok(proj) = studio.db.get_project(&target.project_id) {
-            home::receive(proj.path.as_ref(), &all_att).unwrap_or_default()
-        } else {
-            vec![]
+    let project = studio.db.get_project(&target.project_id).ok();
+    let copied = match (&project, all_att.is_empty()) {
+        (Some(proj), false) => home::receive(proj.path.as_ref(), &all_att).unwrap_or_default(),
+        _ => vec![],
+    };
+    let mut rel_copied: Vec<String> = match &project {
+        Some(proj) => {
+            let work_slash = proj.path.replace('\\', "/");
+            copied
+                .iter()
+                .map(|p| {
+                    let s = p.replace('\\', "/");
+                    s.strip_prefix(&format!("{work_slash}/")).unwrap_or(&s).to_owned()
+                })
+                .collect()
         }
-    } else {
-        vec![]
-    };
-    let mut rel_copied: Vec<String> = if let Ok(proj) = studio.db.get_project(&target.project_id) {
-        let work_slash = proj.path.replace('\\', "/");
-        copied
-            .iter()
-            .map(|p| {
-                let s = p.replace('\\', "/");
-                s.strip_prefix(&format!("{work_slash}/")).unwrap_or(&s).to_owned()
-            })
-            .collect()
-    } else {
-        vec![]
+        None => vec![],
     };
     for hf in handed_files {
         if !rel_copied.contains(hf) {
@@ -851,30 +769,14 @@ fn dispatch_team_turn_locked(
     let turn_idx = run.turns.len();
     let source = format!("room:{}:team:{}:turn:{turn_idx}", run.room_id, run.id);
     let task = studio.db.add_bot_task_with_source(&target.id, &source, &prompt, &copied)?;
-    studio.db.update_room_team_run(
-        &run.id,
-        &run.current_bot_id,
-        run.previous_bot_id.as_deref(),
-        run.current_instruction.as_deref(),
-        run.handoff_count,
-        run.max_handoffs,
-        &run.pair_counts,
-        &run.turns,
-        "running",
-        None,
-        None,
-        Some(&task.id),
-    )?;
+    set_state(&mut run, "running", None, None);
+    run.active_task_id = Some(task.id.clone());
+    save(studio, &run)?;
     studio.bots.emit_global(
         studio,
         json!({
-            "type": "team_run_turn_started",
-            "roomId": run.room_id,
-            "runId": run.id,
-            "turnIndex": turn_idx,
-            "botId": target.id,
-            "fromBotId": run.previous_bot_id,
-            "handoffCount": run.handoff_count,
+            "type": "team_run_turn_started", "roomId": run.room_id, "runId": run.id, "turnIndex": turn_idx,
+            "botId": target.id, "fromBotId": LEADER, "handoffCount": run.handoff_count,
         }),
     );
     supervisor::dispatch_locked(studio);
@@ -885,59 +787,33 @@ fn dispatch_team_turn_locked(
 
 /// Actualiza el estado del encargo cooperativo cuando un turno entra o sale de una solicitud de permiso.
 pub(super) fn on_team_permission_changed(studio: &Studio, room_id: &str, waiting: Option<&str>) {
-    let Ok(Some(run)) = studio.db.active_room_team_run(room_id) else { return };
+    let Ok(Some(mut run)) = studio.db.active_room_team_run(room_id) else { return };
     if run.state != "running" && run.pause_reason.as_deref() != Some("permission") {
         return;
     }
+    let task = run.active_task_id.clone();
     match waiting {
         Some("permission") => {
-            let _ = studio.db.update_room_team_run(
-                &run.id,
-                &run.current_bot_id,
-                run.previous_bot_id.as_deref(),
-                run.current_instruction.as_deref(),
-                run.handoff_count,
-                run.max_handoffs,
-                &run.pair_counts,
-                &run.turns,
-                "paused",
-                Some("permission"),
-                None,
-                run.active_task_id.as_deref(),
-            );
+            set_state(&mut run, "paused", Some("permission"), None);
+            run.active_task_id = task;
+            let _ = save(studio, &run);
             studio.bots.emit_global(
                 studio,
-                json!({
-                    "type": "team_run_paused",
-                    "roomId": room_id,
-                    "runId": run.id,
-                    "reason": "permission",
-                }),
+                json!({ "type": "team_run_paused", "roomId": room_id, "runId": run.id, "reason": "permission" }),
             );
         }
         None if run.state == "paused" && run.pause_reason.as_deref() == Some("permission") => {
-            let _ = studio.db.update_room_team_run(
-                &run.id,
-                &run.current_bot_id,
-                run.previous_bot_id.as_deref(),
-                run.current_instruction.as_deref(),
-                run.handoff_count,
-                run.max_handoffs,
-                &run.pair_counts,
-                &run.turns,
-                "running",
-                None,
-                None,
-                run.active_task_id.as_deref(),
-            );
+            set_state(&mut run, "running", None, None);
+            run.active_task_id = task;
+            let _ = save(studio, &run);
             studio.bots.room_changed(studio, room_id);
         }
         _ => {}
     }
 }
 
-/// Avanza, pausa o cierra un encargo cooperativo cuando termina un turno. `false` si la tarea no es
-/// de un encargo de equipo. Un error al avanzar deja el encargo fallido, no en marcha. Con `gate` tomado.
+/// Avanza, pausa o cierra un encargo cuando termina el turno de un miembro. `false` si la tarea no es de
+/// un encargo de equipo. Un error al avanzar deja el encargo fallido, no en marcha. Con `gate` tomado.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn on_team_turn_settled_locked(
     studio: &Arc<Studio>,
@@ -948,56 +824,41 @@ pub(super) fn on_team_turn_settled_locked(
     summary: Option<&str>,
     artifacts: &[BotRoomArtifact],
     room_message_id: Option<&str>,
-    decision: Option<&protocol::TeamDecision>,
+    _decision: Option<&protocol::TeamDecision>,
 ) -> bool {
-    settle_team_turn(
-        studio,
-        task,
-        bot,
-        final_status,
-        visible_body,
-        summary,
-        artifacts,
-        room_message_id,
-        decision,
+    settle_team_turn(studio, task, bot, final_status, visible_body, summary, artifacts, room_message_id).unwrap_or_else(
+        |err| {
+            fail_team_run_of_locked(studio, task, &format!("{TURN_NOT_STARTED} {}", supervisor::reason_of(&err)));
+            true
+        },
     )
-    .unwrap_or_else(|err| {
-        fail_team_run_of_locked(studio, task, &format!("{TURN_NOT_STARTED} {}", supervisor::reason_of(&err)));
-        true
-    })
 }
 
-fn pause_with_notice(
-    studio: &Studio,
-    run: &BotRoomTeamRun,
-    turns: &[BotRoomTeamTurn],
-    reason: &str,
-    notice: &str,
-) -> Result<()> {
-    studio.db.update_room_team_run(
-        &run.id,
-        &run.current_bot_id,
-        run.previous_bot_id.as_deref(),
-        run.current_instruction.as_deref(),
-        run.handoff_count,
-        run.max_handoffs,
-        &run.pair_counts,
-        turns,
-        "paused",
-        Some(reason),
-        Some(notice),
-        None,
-    )?;
+/// Pausa el encargo hasta que el usuario responda, con un aviso en la sala.
+fn pause_with_notice(studio: &Studio, run: &mut BotRoomTeamRun, reason: &str, notice: &str) -> Result<()> {
+    set_state(run, "paused", Some(reason), Some(notice));
+    save(studio, run)?;
     let _ = studio.db.add_bot_room_message(&run.room_id, "system", None, None, notice, &[], &[]);
     studio.bots.emit_global(
         studio,
-        json!({
-            "type": "team_run_paused",
-            "roomId": run.room_id,
-            "runId": run.id,
-            "reason": reason,
-            "detail": notice,
-        }),
+        json!({ "type": "team_run_paused", "roomId": run.room_id, "runId": run.id, "reason": reason, "detail": notice }),
+    );
+    studio.bots.room_changed(studio, &run.room_id);
+    Ok(())
+}
+
+/// Cierra un encargo. Si ningún miembro llegó a trabajar era solo una conversación con el Líder: no se guarda.
+fn finish(studio: &Studio, run: &mut BotRoomTeamRun, state: &str) -> Result<()> {
+    if !has_work(run) {
+        studio.db.delete_room_team_run(&run.id)?;
+        studio.bots.room_changed(studio, &run.room_id);
+        return Ok(());
+    }
+    set_state(run, state, None, None);
+    save(studio, run)?;
+    studio.bots.emit_global(
+        studio,
+        json!({ "type": "team_run_finished", "roomId": run.room_id, "runId": run.id, "state": state }),
     );
     studio.bots.room_changed(studio, &run.room_id);
     Ok(())
@@ -1013,265 +874,243 @@ fn settle_team_turn(
     summary: Option<&str>,
     artifacts: &[BotRoomArtifact],
     room_message_id: Option<&str>,
-    decision: Option<&protocol::TeamDecision>,
 ) -> Result<bool> {
     let Some((room_id, run_id, turn_idx)) = team_run_of_source(&task.source) else {
         return Ok(false);
     };
-    let Ok(run) = studio.db.get_room_team_run(&run_id) else {
+    let Ok(mut run) = studio.db.get_room_team_run(&run_id) else {
         return Ok(true);
     };
-    if !matches!(run.state.as_str(), "running" | "paused") {
+    if !matches!(run.state.as_str(), "running" | "paused") || turn_idx != run.turns.len() {
         return Ok(true);
     }
-    if turn_idx != run.turns.len() {
-        return Ok(true);
-    }
-
     if final_status == "cancelled" {
-        studio.db.update_room_team_run(
-            &run.id,
-            &run.current_bot_id,
-            run.previous_bot_id.as_deref(),
-            run.current_instruction.as_deref(),
-            run.handoff_count,
-            run.max_handoffs,
-            &run.pair_counts,
-            &run.turns,
-            "stopped",
-            None,
-            None,
-            None,
-        )?;
-        studio.bots.emit_global(
-            studio,
-            json!({ "type": "team_run_finished", "roomId": room_id, "runId": run.id, "state": "stopped" }),
-        );
-        studio.bots.room_changed(studio, &room_id);
+        finish(studio, &mut run, "stopped")?;
         return Ok(true);
     }
-
     if final_status == "failed" {
         fail_team_run_locked(studio, &room_id, &run.id, visible_body);
         return Ok(true);
     }
-
-    // Si el bot preguntó al usuario, pausamos limpiamente conservando lo trabajado.
+    // Si el bot preguntó al usuario, el encargo espera su respuesta conservando lo trabajado.
     if task.wait_reason.as_deref() == Some("question") {
-        studio.db.update_room_team_run(
-            &run.id,
-            &run.current_bot_id,
-            run.previous_bot_id.as_deref(),
-            run.current_instruction.as_deref(),
-            run.handoff_count,
-            run.max_handoffs,
-            &run.pair_counts,
-            &run.turns,
-            "paused",
-            Some("question"),
-            None,
-            None,
-        )?;
+        set_state(&mut run, "paused", Some("question"), None);
+        save(studio, &run)?;
         studio.bots.emit_global(
             studio,
-            json!({
-                "type": "team_run_paused",
-                "roomId": room_id,
-                "runId": run.id,
-                "reason": "question",
-            }),
+            json!({ "type": "team_run_paused", "roomId": room_id, "runId": run.id, "reason": "question" }),
         );
         studio.bots.room_changed(studio, &room_id);
         return Ok(true);
     }
 
-    let mut turns = run.turns.clone();
-    let make_turn = |action: &str, to_bot_id: Option<String>| BotRoomTeamTurn {
+    // El resultado siempre vuelve al Líder, que retoma el control y decide el siguiente paso.
+    run.turns.push(BotRoomTeamTurn {
         turn_index: turn_idx as i64,
         bot_id: bot.id.clone(),
         bot_name: bot.name.clone(),
-        from_bot_id: run.previous_bot_id.clone(),
+        from_bot_id: Some(LEADER.to_owned()),
         instruction: run.current_instruction.clone(),
-        action: action.to_owned(),
-        to_bot_id,
+        action: "result".to_owned(),
+        to_bot_id: Some(LEADER.to_owned()),
         content: visible_body.to_owned(),
         summary: summary.map(str::to_owned),
         artifacts: artifacts.to_vec(),
         message_id: room_message_id.map(str::to_owned),
         completed_at: now_ms(),
+    });
+    let files: Vec<&str> = artifacts.iter().map(|a| a.path.as_str()).collect();
+    let files = if files.is_empty() {
+        String::new()
+    } else {
+        format!("Files it produced (in {}'s work folder): {}\n", bot.name, files.join(", "))
     };
-
-    if let Some(protocol::TeamDecision::Handoff { to_bot, instruction, files }) = decision {
-        let room = studio.db.get_bot_room(&room_id)?;
-        let mut members = Vec::new();
-        for id in &room.member_ids {
-            if let Ok(m) = studio.db.get_bot(id) {
-                members.push(m);
-            }
-        }
-        let Some(target) = find_member_by_name(&members, to_bot) else {
-            turns.push(make_turn("paused", None));
-            let notice = format!(
-                "El equipo se ha pausado: {} intentó pasar la tarea a «{}», que no forma parte de esta sala. Responde para indicar cómo seguir o detén el encargo.",
-                bot.name, to_bot
-            );
-            pause_with_notice(studio, &run, &turns, "invalid_target", &notice)?;
-            return Ok(true);
-        };
-        if target.id == bot.id {
-            turns.push(make_turn("paused", Some(bot.id.clone())));
-            let notice = format!(
-                "El equipo se ha pausado: {} intentó pasarse la tarea a sí mismo. Responde para continuar o detén el encargo.",
-                bot.name
-            );
-            pause_with_notice(studio, &run, &turns, "self_handoff", &notice)?;
-            return Ok(true);
-        }
-        if run.handoff_count >= run.max_handoffs {
-            turns.push(make_turn("paused", Some(target.id.clone())));
-            let notice = format!(
-                "El equipo se ha pausado al alcanzar el límite de {} relevos en este encargo. Responde para continuar con más relevos o detén el encargo.",
-                run.max_handoffs
-            );
-            pause_with_notice(studio, &run, &turns, "handoff_limit", &notice)?;
-            return Ok(true);
-        }
-        let key = pair_key(&bot.id, &target.id);
-        let exchanges = *run.pair_counts.get(&key).unwrap_or(&0);
-        // 1er pase A→B: exchanges=0 (0 devoluciones); 2º B→A: exchanges=1 (1ª devolución); ...; 4º B→A: exchanges=3 (3ª devolución); 5º: pausa.
-        if exchanges > MAX_PAIR_RETURNS {
-            turns.push(make_turn("paused", Some(target.id.clone())));
-            let notice = format!(
-                "El equipo se ha pausado tras {MAX_PAIR_RETURNS} devoluciones entre {} y {} para evitar un bucle. Responde para continuar o detén el encargo.",
-                bot.name, target.name
-            );
-            pause_with_notice(studio, &run, &turns, "pair_loop", &notice)?;
-            return Ok(true);
-        }
-
-        // Copia de archivos indicados en el relevo (si ambos bots trabajan con archivos).
-        let handed_files: Vec<String> = if !files.is_empty() && bot.capabilities.files && target.capabilities.files {
-            if let (Some(data_dir), Ok(from_proj), Ok(to_proj)) = (
-                studio.db.data_dir(),
-                studio.db.get_project(&bot.project_id),
-                studio.db.get_project(&target.project_id),
-            ) {
-                home::handoff_files(
-                    &data_dir,
-                    &bot.id,
-                    from_proj.path.as_ref(),
-                    &bot.name,
-                    &target.id,
-                    to_proj.path.as_ref(),
-                    files,
-                )
-                .unwrap_or_default()
-            } else {
-                vec![]
-            }
-        } else {
-            vec![]
-        };
-
-        let mut next_pairs = run.pair_counts.clone();
-        next_pairs.insert(key, exchanges + 1);
-        let next_handoffs = run.handoff_count + 1;
-        turns.push(make_turn("handoff", Some(target.id.clone())));
-        let instr_clean = instruction.trim();
-        let instr_opt = (!instr_clean.is_empty()).then_some(instr_clean);
-        studio.db.update_room_team_run(
-            &run.id,
-            &target.id,
-            Some(&bot.id),
-            instr_opt,
-            next_handoffs,
-            run.max_handoffs,
-            &next_pairs,
-            &turns,
-            "running",
-            None,
-            None,
-            None,
-        )?;
-        studio.bots.emit_global(
-            studio,
-            json!({
-                "type": "team_run_handoff",
-                "roomId": room_id,
-                "runId": run.id,
-                "fromBotId": bot.id,
-                "toBotId": target.id,
-                "handoffCount": next_handoffs,
-            }),
-        );
-        start_team_turn_locked(studio, &run.id, None, &[], &handed_files);
-        return Ok(true);
-    }
-
-    // Complete (explícito o por omisión al cerrar el turno con status "done").
-    turns.push(make_turn("complete", None));
-    studio.db.update_room_team_run(
-        &run.id,
-        &bot.id,
-        run.previous_bot_id.as_deref(),
-        run.current_instruction.as_deref(),
-        run.handoff_count,
-        run.max_handoffs,
-        &run.pair_counts,
-        &turns,
-        "done",
-        None,
-        None,
-        None,
-    )?;
-    studio.bots.emit_global(
-        studio,
-        json!({ "type": "team_run_finished", "roomId": room_id, "runId": run.id, "state": "done" }),
-    );
-    studio.bots.room_changed(studio, &room_id);
+    let result: String = visible_body.trim().chars().take(MAX_RESULT_FOR_LEADER).collect();
+    run.current_instruction = Some(format!(
+        "<duovra_team_result from=\"{name}\">\n{result}\n</duovra_team_result>\n{files}\"{name}\" finished the task you gave them; their result is above. Check it and decide the next step.",
+        name = bot.name
+    ));
+    run.current_bot_id = LEADER.to_owned();
+    run.previous_bot_id = Some(bot.id.clone());
+    set_state(&mut run, "running", None, None);
+    save(studio, &run)?;
+    start_team_turn_locked(studio, &run.id, None, &[], &[]);
     Ok(true)
 }
 
-/// Detiene en cualquier momento el encargo cooperativo activo o en pausa de una sala.
+/// Cierre de un turno del Líder (ya guardado): lee su decisión y mueve el encargo de la sala. Sin `gate`.
+pub(super) fn on_leader_settled(studio: &Arc<Studio>, conversation_id: &str, status: &str, content: &str, error: Option<&str>) {
+    let _gate = studio.bots.gate.lock();
+    let Ok(Some(key)) = studio.db.team_draft_of_conversation(conversation_id) else { return };
+    if key == NEW_TEAM {
+        return;
+    }
+    if let Ok(Some(run)) = studio.db.active_room_team_run(&key) {
+        if run.current_bot_id == LEADER && run.state == "running" {
+            let id = run.id.clone();
+            if let Err(err) = settle_leader(studio, run, status, content, error) {
+                fail_team_run_locked(studio, &key, &id, &format!("{TURN_NOT_STARTED} {}", supervisor::reason_of(&err)));
+            }
+        }
+    }
+    studio.bots.room_changed(studio, &key);
+}
+
+fn settle_leader(studio: &Arc<Studio>, mut run: BotRoomTeamRun, status: &str, content: &str, error: Option<&str>) -> Result<()> {
+    match status {
+        "done" => {}
+        "failed" if has_work(&run) => {
+            let reason = error.map(str::trim).filter(|e| !e.is_empty()).unwrap_or("El Líder no pudo terminar su turno.");
+            fail_team_run_locked(studio, &run.room_id, &run.id, &format!("{TURN_NOT_STARTED} {reason}"));
+            return Ok(());
+        }
+        "failed" => return finish(studio, &mut run, "failed"),
+        _ => return finish(studio, &mut run, "stopped"),
+    }
+    let decision = leader::decision(content);
+    let mut turn = BotRoomTeamTurn {
+        turn_index: run.turns.len() as i64,
+        bot_id: LEADER.to_owned(),
+        bot_name: LEADER_NAME.to_owned(),
+        from_bot_id: run.previous_bot_id.clone(),
+        instruction: None,
+        action: decision.key().to_owned(),
+        to_bot_id: None,
+        content: leader::visible(content),
+        summary: None,
+        artifacts: vec![],
+        message_id: None,
+        completed_at: now_ms(),
+    };
+    let (to_bot, instruction, context, files) = match decision {
+        // En mitad de un encargo, contestar es preguntar: el encargo espera al usuario con lo ya hecho.
+        LeaderDecision::Reply if has_work(&run) => {
+            run.turns.push(turn);
+            set_state(&mut run, "paused", Some("question"), None);
+            save(studio, &run)?;
+            studio.bots.emit_global(
+                studio,
+                json!({ "type": "team_run_paused", "roomId": run.room_id, "runId": run.id, "reason": "question" }),
+            );
+            return Ok(());
+        }
+        LeaderDecision::Reply | LeaderDecision::ProposeTeam | LeaderDecision::Complete => {
+            run.turns.push(turn);
+            return finish(studio, &mut run, "done");
+        }
+        LeaderDecision::Dispatch { to_bot, instruction, context, files } => (to_bot, instruction, context, files),
+    };
+    let room = studio.db.get_bot_room(&run.room_id)?;
+    let members = members_of(studio, &room);
+    let Some(target) = find_member_by_name(&members, &to_bot).cloned() else {
+        turn.action = "paused".to_owned();
+        run.turns.push(turn);
+        let notice = format!(
+            "El Líder intentó encargar el trabajo a «{to_bot}», que no forma parte de esta sala. Responde para indicar cómo seguir o detén el encargo."
+        );
+        return pause_with_notice(studio, &mut run, "invalid_target", &notice);
+    };
+    turn.to_bot_id = Some(target.id.clone());
+    turn.instruction = Some(instruction.clone());
+    if run.handoff_count >= run.max_handoffs {
+        turn.action = "paused".to_owned();
+        run.turns.push(turn);
+        let notice = format!(
+            "El Líder se ha pausado al alcanzar el límite de {} delegaciones en este encargo. Responde para continuar o detén el encargo.",
+            run.max_handoffs
+        );
+        return pause_with_notice(studio, &mut run, "handoff_limit", &notice);
+    }
+    let attempts = run.pair_counts.get(&target.id).copied().unwrap_or(0);
+    if attempts >= MAX_BOT_ATTEMPTS {
+        turn.action = "paused".to_owned();
+        run.turns.push(turn);
+        let notice = format!(
+            "El Líder se ha pausado: ya encargó {MAX_BOT_ATTEMPTS} veces trabajo a {} en este encargo. Responde para indicar cómo seguir o detén el encargo.",
+            target.name
+        );
+        return pause_with_notice(studio, &mut run, "retry_limit", &notice);
+    }
+    let handed = hand_files(studio, &run, &members, &target, &files);
+    // Un miembro «Sin sesgo» solo recibe la instrucción: el contexto del Líder puede llevar opiniones.
+    let full = if room.blind_ids.contains(&target.id) || context.trim().is_empty() {
+        instruction
+    } else {
+        format!("{instruction}\n\nContext from the Leader:\n{context}")
+    };
+    run.turns.push(turn);
+    run.pair_counts.insert(target.id.clone(), attempts + 1);
+    run.handoff_count += 1;
+    run.current_bot_id = target.id.clone();
+    run.current_instruction = Some(full);
+    set_state(&mut run, "running", None, None);
+    save(studio, &run)?;
+    studio.bots.emit_global(
+        studio,
+        json!({
+            "type": "team_run_handoff", "roomId": run.room_id, "runId": run.id,
+            "fromBotId": LEADER, "toBotId": target.id, "handoffCount": run.handoff_count,
+        }),
+    );
+    start_team_turn_locked(studio, &run.id, None, &[], &handed);
+    Ok(())
+}
+
+/// Copia al miembro los archivos que el Líder le pasa. Sin dueño, son del último miembro que entregó.
+fn hand_files(studio: &Studio, run: &BotRoomTeamRun, members: &[Bot], target: &Bot, files: &[LeaderFile]) -> Vec<String> {
+    let mut by_owner: Vec<(&Bot, Vec<String>)> = vec![];
+    for file in files {
+        let owner = file
+            .from
+            .as_deref()
+            .and_then(|name| find_member_by_name(members, name))
+            .or_else(|| run.previous_bot_id.as_deref().and_then(|id| members.iter().find(|m| m.id == id)));
+        let Some(owner) = owner else { continue };
+        match by_owner.iter_mut().find(|(b, _)| b.id == owner.id) {
+            Some((_, paths)) => paths.push(file.path.clone()),
+            None => by_owner.push((owner, vec![file.path.clone()])),
+        }
+    }
+    let mut handed = vec![];
+    for (owner, paths) in by_owner {
+        if owner.id == target.id {
+            handed.extend(paths);
+            continue;
+        }
+        if !owner.capabilities.files || !target.capabilities.files {
+            continue;
+        }
+        if let (Some(data_dir), Ok(from), Ok(to)) =
+            (studio.db.data_dir(), studio.db.get_project(&owner.project_id), studio.db.get_project(&target.project_id))
+        {
+            handed.extend(
+                home::handoff_files(&data_dir, &owner.id, from.path.as_ref(), &owner.name, &target.id, to.path.as_ref(), &paths)
+                    .unwrap_or_default(),
+            );
+        }
+    }
+    handed
+}
+
+/// Detiene en cualquier momento el encargo activo o en pausa de una sala, y al Líder si está respondiendo.
 pub async fn stop_team_run(studio: &Arc<Studio>, room_id: &str) -> Result<()> {
     let runs_to_cancel: Vec<String> = {
         let _gate = studio.bots.gate.lock();
-        let Some(run) = studio.db.active_room_team_run(room_id)? else {
-            return Ok(());
-        };
-        studio.db.update_room_team_run(
-            &run.id,
-            &run.current_bot_id,
-            run.previous_bot_id.as_deref(),
-            run.current_instruction.as_deref(),
-            run.handoff_count,
-            run.max_handoffs,
-            &run.pair_counts,
-            &run.turns,
-            "stopped",
-            None,
-            None,
-            None,
-        )?;
-        let mut active_runs = vec![];
-        if let Some(task_id) = run.active_task_id.as_deref() {
-            if let Ok(task) = studio.db.get_bot_task(task_id) {
+        let mut cancel: Vec<String> =
+            studio.db.team_draft(room_id)?.and_then(|d| studio.run_in(&d.conversation_id)).into_iter().collect();
+        if let Some(mut run) = studio.db.active_room_team_run(room_id)? {
+            let task_id = run.active_task_id.clone();
+            finish(studio, &mut run, "stopped")?;
+            if let Some(task) = task_id.and_then(|id| studio.db.get_bot_task(&id).ok()) {
                 if let Ok(bot) = studio.db.get_bot(&task.bot_id) {
-                    active_runs = supervisor::cancel_task_locked(studio, &bot, &task)?;
+                    cancel.extend(supervisor::cancel_task_locked(studio, &bot, &task)?);
                 }
             }
         }
-        studio.bots.emit_global(
-            studio,
-            json!({ "type": "team_run_finished", "roomId": room_id, "runId": run.id, "state": "stopped" }),
-        );
         studio.bots.room_changed(studio, room_id);
-        active_runs
+        cancel
     };
-    for run_id in runs_to_cancel {
-        let _ = studio.cancel(&run_id).await;
-    }
-    Ok(())
+    supervisor::cancel_runs(studio, runs_to_cancel).await
 }
 
 /// Comprueba si algún bot tiene ya una tarea pendiente o en curso para esta sala.
@@ -1455,8 +1294,8 @@ mod tests {
                 description: "Evaluar propuestas con rigor.".into(),
                 folders: vec![BotFolder { path: "C:/proyecto/docs".into(), access: "read".into() }],
                 mode: "team".into(),
-                entry_bot_id: Some(comp.id.clone()),
-                dynamics: "Comparador prepara, Juez revisa sin sesgo y puede devolver fallos, Editor cierra.".into(),
+                leader: None,
+                dynamics: "Comparador prepara, Juez revisa sin sesgo, Editor cierra.".into(),
                 max_handoffs: 10,
             })
             .unwrap();
@@ -1471,8 +1310,8 @@ mod tests {
             bot_name: "Comparador".into(),
             from_bot_id: None,
             instruction: None,
-            action: "handoff".into(),
-            to_bot_id: Some(juez.id.clone()),
+            action: "result".into(),
+            to_bot_id: Some(LEADER.into()),
             content: "OPINION_SESGADA_DE_COMPARADOR".into(),
             summary: None,
             artifacts: vec![],
@@ -1491,5 +1330,24 @@ mod tests {
         // Editor (normal): sí ve el trabajo previo del equipo.
         let p_editor = build_team_turn_prompt(&room, &run, &editor, &[comp, juez, editor.clone()], &[], &[], None);
         assert!(p_editor.contains("OPINION_SESGADA_DE_COMPARADOR"));
+    }
+
+    #[test]
+    fn las_menciones_ignoran_mayusculas_tildes_y_espacios_y_prefieren_el_nombre_mas_largo() {
+        let db = Db::open_memory().unwrap();
+        let juez = make_bot(&db, "b1", "Juez");
+        let norte = make_bot(&db, "b2", "Juez Norte");
+        let alvaro = make_bot(&db, "b3", "Álvaro");
+        let members = vec![juez, norte, alvaro];
+        let named = |text: &str| mentioned(text, &members, &[]).0;
+        assert_eq!(named("@Juez revisa esto"), ["b1"]);
+        assert_eq!(named("@JUEZ revisa esto"), ["b1"]);
+        assert_eq!(named("@juez norte y luego @Juez"), ["b2", "b1"]);
+        assert_eq!(named("@Juez   Norte, mira"), ["b2"]);
+        assert_eq!(named("@ÁLVARO y @alvaro"), ["b3"]);
+        assert_eq!(named("@A\u{301}lvaro"), ["b3"], "texto descompuesto (NFD)");
+        assert!(named("correo@juez.es").is_empty(), "una @ dentro de una palabra no es una mención");
+        assert!(named("@Jueza").is_empty(), "un nombre más largo no es el del bot");
+        assert_eq!(fold_mention("  Ñandú \t Feliz "), " nandu feliz ");
     }
 }

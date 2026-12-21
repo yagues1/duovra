@@ -1,5 +1,6 @@
-//! Asistente de equipos cooperativos: conversar, proponer y aplicar. CLIs simuladas, ningún proveedor real.
-use super::teams::{room_of, script, specialist, team, text};
+//! El Líder diseña el equipo: conversar, proponer y aplicar, antes de que exista la sala y desde su hilo.
+//! CLIs simuladas, ningún proveedor real.
+use super::teams::{dispatch, lead, room_of, script, specialist, team, text};
 use super::*;
 use crate::db::bots::BotModel;
 
@@ -8,7 +9,7 @@ fn model() -> BotModel {
 }
 
 fn proposal(text: &str, plan: &Value) -> Value {
-    json!(format!("{text}\n\n```duovra-team\n{plan}\n```"))
+    lead(text, json!({ "action": "propose_team", "team": plan }))
 }
 
 /// Equipo cooperativo de ejemplo: reutiliza a Lía, crea un revisor sin sesgo y un bot de apoyo.
@@ -17,12 +18,11 @@ fn research() -> Value {
         "name": "Investigación",
         "context": "Informes breves con fuentes.",
         "mode": "team",
-        "entry_bot": "Lía",
         "dynamics": "Lía redacta, Contraste revisa sin sesgo y devuelve si faltan datos, Tester apoya en cálculos.",
         "max_handoffs": 12,
         "bots": [
-            { "name": "Lía", "role": "principal" },
-            { "name": "Contraste", "role": "principal", "blind": true, "specialty": "Verificación", "soul": "Busca fallos sin conocer el resto." },
+            { "name": "Lía", "role": "specialist" },
+            { "name": "Contraste", "role": "specialist", "blind": true, "specialty": "Verificación", "soul": "Busca fallos sin conocer el resto." },
             { "name": "Tester", "role": "support", "specialty": "Pruebas técnicas", "soul": "Comprueba cálculos." },
         ],
     })
@@ -56,7 +56,7 @@ async fn hablar_con_el_asistente_no_deja_rastro_en_el_chat_ni_usa_herramientas()
     let reply = talk(&sim, None, "quiero un equipo para palabrasecreta", 1).await;
     assert_eq!((reply["content"].as_str(), &reply["plan"]), (Some("palabrasecreta ¿qué necesitas?"), &Value::Null));
     let sent = text(&log, 1);
-    assert!(sent.contains("Lía") && sent.contains("Redacción") && sent.contains("duovra-team"), "{sent}");
+    assert!(sent.contains("Lía") && sent.contains("Redacción") && sent.contains("duovra-leader") && sent.contains("propose_team"), "{sent}");
     assert!(sent.contains("quiero un equipo"));
     assert_eq!(sim.studio.db.list_bots().unwrap().len(), 1);
     assert!(sim.studio.db.get_bot(&lia).unwrap().conversation_id.is_none());
@@ -108,7 +108,8 @@ async fn aplicar_un_equipo_crea_sus_bots_con_los_ajustes_predeterminados_y_deja_
     )).collect();
     assert_eq!(actions, [("Lía", "keep", false, false), ("Contraste", "create", false, true), ("Tester", "create", true, false)]);
     assert_eq!(plan["bots"][0]["id"], lia.as_str());
-    assert_eq!((plan["mode"].as_str(), plan["entryBot"].as_str(), plan["maxHandoffs"].as_i64()), (Some("team"), Some("Lía"), Some(12)));
+    assert_eq!((plan["mode"].as_str(), plan["maxHandoffs"].as_i64()), (Some("team"), Some(12)));
+    assert!(plan.get("entryBot").is_none(), "ya no hay bot de entrada: coordina el Líder");
     assert!(sim.studio.db.list_bot_rooms().unwrap().is_empty() && sim.studio.db.list_bots().unwrap().len() == 1, "proponer no crea nada");
 
     let room = assistant::apply(&sim.studio, None, id_of(&reply), &model()).unwrap();
@@ -125,7 +126,7 @@ async fn aplicar_un_equipo_crea_sus_bots_con_los_ajustes_predeterminados_y_deja_
 
     let saved = sim.studio.db.get_bot_room(&room).unwrap();
     assert_eq!((saved.name.as_str(), saved.description.as_str(), saved.mode.as_str()), ("Investigación", "Informes breves con fuentes.", "team"));
-    assert_eq!(saved.entry_bot_id.as_deref(), Some(lia.as_str()));
+    assert_eq!(saved.leader, Some(model()), "el Líder sigue con el modelo con el que se habló");
     assert_eq!(saved.max_handoffs, 12);
     assert!(saved.dynamics.contains("devuelve si faltan datos"));
     assert_eq!(saved.member_ids, [lia.clone(), contraste.id.clone(), tester.id.clone()]);
@@ -139,17 +140,22 @@ async fn aplicar_un_equipo_crea_sus_bots_con_los_ajustes_predeterminados_y_deja_
     assert_chat_sees_nothing(&sim.studio, Some(&sim.project), &["investigación"]);
 }
 
+/// Mensaje al Líder desde el hilo de la sala, sin mencionar a nadie, y su respuesta.
+async fn tell(sim: &Sim, room: &str, said: &str, n: usize) -> Value {
+    rooms::send_message(&sim.studio, room, said, &[], None).unwrap();
+    answered(sim, Some(room), n).await
+}
+
 #[tokio::test]
-async fn hablando_se_cambia_una_sala_existente_sin_perder_sus_carpetas() {
+async fn el_lider_propone_cambios_desde_el_hilo_de_la_sala_y_se_aplican_sin_perder_sus_carpetas() {
     let sim = Sim::new("bot-assistant-edit");
     let plan = json!({
         "name": "Equipo",
         "mode": "team",
-        "entry_bot": "Lía",
         "dynamics": "Lía redacta, Tester evalúa sin sesgo y Soporte resuelve dudas técnicas.",
         "bots": [
-            { "name": "Lía", "role": "principal", "soul": "Ahora escribe en voz activa." },
-            { "name": "Tester", "role": "principal", "blind": true },
+            { "name": "Lía", "role": "specialist", "soul": "Ahora escribe en voz activa." },
+            { "name": "Tester", "role": "specialist", "blind": true },
             { "name": "Soporte", "role": "support", "specialty": "Soporte técnico", "soul": "Resuelve dudas técnicas." },
         ],
     });
@@ -160,29 +166,38 @@ async fn hablando_se_cambia_una_sala_existente_sin_perder_sus_carpetas() {
     let mut input = team(&[&lia, &tester, &uma], &[], true);
     input.description = "Contexto de siempre".into();
     input.dynamics = "Dinámica anterior".into();
+    input.max_handoffs = 7;
     input.folders = vec![BotFolder { path: shared.to_string_lossy().into_owned(), access: "read".into() }];
     let room = room_of(&sim, input);
 
-    let reply = talk(&sim, Some(&room), "añade un bot de apoyo técnico y haz que Tester vaya sin sesgo", 1).await;
+    let reply = tell(&sim, &room, "añade un bot de apoyo técnico y haz que Tester vaya sin sesgo", 1).await;
 
     let sent = text(&log, 1);
     assert!(sent.contains("Dinámica anterior") && sent.contains("Contexto de siempre") && sent.contains("Uma"), "{sent}");
+    assert_eq!(reply["content"], "Cambios listos.");
     let plan = &reply["plan"];
     let actions: Vec<_> = plan["bots"].as_array().unwrap().iter().map(|b| b["action"].as_str().unwrap()).collect();
     assert_eq!((actions, &plan["leaving"]), (vec!["update", "keep", "create"], &json!(["Uma"])));
+    // Proponer no es trabajar: no queda ningún encargo abierto que impida aplicar, ni nada cambia todavía.
+    sim.until("sin encargo", WAIT, |s| s.studio.db.active_room_team_run(&room).unwrap().is_none().then_some(())).await;
+    assert_eq!(sim.studio.db.get_bot_room(&room).unwrap().member_ids.len(), 3);
+    let thread = commands::room_thread(&sim.studio, &room).unwrap();
+    assert!(thread["leader"]["messages"].as_array().unwrap().iter().any(|m| m["id"] == reply["id"] && m["plan"].is_object()));
 
     assert_eq!(assistant::apply(&sim.studio, Some(&room), id_of(&reply), &model()).unwrap(), room);
 
     let saved = sim.studio.db.get_bot_room(&room).unwrap();
     assert_eq!((saved.description.as_str(), saved.folders.len(), saved.member_ids.len(), saved.support_ids.len()), ("Contexto de siempre", 1, 3, 1));
-    assert_eq!(saved.blind_ids, [tester.as_str()]);
+    assert_eq!((saved.blind_ids.as_slice(), saved.leader.clone()), ([tester.clone()].as_slice(), Some(model())), "la sala conserva su Líder");
     let updated = sim.studio.db.get_bot(&lia).unwrap();
     assert_eq!((updated.role.as_str(), updated.instructions.as_str(), updated.profile_revision), ("Redacción", "Ahora escribe en voz activa.", 2));
     assert!(sim.studio.db.get_bot(&uma).is_ok(), "quien sale de la sala sigue existiendo");
+    assert_eq!(commands::room_thread(&sim.studio, &room).unwrap()["leader"]["appliedMessageId"], reply["id"]);
 
     let _ = std::fs::remove_dir_all(&shared);
 
-    talk(&sim, Some(&room), "gracias", 2).await;
+    // Se sigue hablando con el mismo Líder, que ya conoce el equipo nuevo.
+    tell(&sim, &room, "gracias", 2).await;
     assert!(text(&log, 2).contains("Soporte") && text(&log, 2).contains("voz activa"));
     sim.studio.db.delete_bot_room(&room).unwrap();
     assert!(!sim.studio.db.hidden_bot_ids().unwrap().1.iter().any(|c| sim.studio.db.list_messages(c).unwrap().iter().any(|m| m.content.contains("apoyo técnico"))));
@@ -212,12 +227,13 @@ async fn una_propuesta_que_no_se_puede_aplicar_dice_por_que_y_no_toca_nada() {
 async fn no_se_cambia_un_equipo_que_esta_trabajando() {
     let sim = Sim::new("bot-assistant-busy");
     let plan = json!({ "name": "Equipo", "mode": "free", "bots": [{ "name": "Lía" }, { "name": "Nilo" }] });
-    let log = claude(&sim, &format!("(turn) => {{ if (turn === 2) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60000); return {}; }}", proposal("Así.", &plan)));
+    let replies = json!([proposal("Así.", &plan), dispatch("Lía", "trabaja")]);
+    let log = claude(&sim, &format!("(turn) => {{ if (turn === 3) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60000); return {replies}[Math.min(turn, 2) - 1]; }}"));
     let (lia, nilo) = (specialist(&sim, "Lía", ""), specialist(&sim, "Nilo", ""));
     let room = room_of(&sim, team(&[&lia, &nilo], &[], true));
-    let reply = talk(&sim, Some(&room), "modo libre", 1).await;
-    rooms::send_message(&sim.studio, &room, "trabaja", &[], None, None).unwrap();
-    sim.until("Lía trabajando", WAIT, |_| (records(&log).len() == 2).then_some(())).await;
+    let reply = tell(&sim, &room, "modo libre", 1).await;
+    rooms::send_message(&sim.studio, &room, "trabaja", &[], None).unwrap();
+    sim.until("Lía trabajando", WAIT, |_| (records(&log).len() == 3).then_some(())).await;
 
     assert!(assistant::apply(&sim.studio, Some(&room), id_of(&reply), &model()).unwrap_err().to_string().contains("Detén"));
     assert_eq!(sim.studio.db.get_bot_room(&room).unwrap().mode, "team");

@@ -771,8 +771,20 @@ pub(super) fn room_thread(studio: &Studio, room_id: &str) -> Result<Value> {
     let turns: Vec<Value> = db.room_turns(room_id, ROOM_TURNS)?.iter()
         .map(|(task, bot, message, items)| json!({ "taskId": task, "botId": bot, "messageId": message, "items": room_work(items) }))
         .collect();
+    // Lo que ha dicho el Líder de la sala. Lo que el usuario le escribió ya está en la sala; solo se añade lo
+    // que le dijo antes de que la sala existiera, al diseñar el equipo.
+    let mut leader = assistant::state(studio, Some(room_id))?;
+    if let Some(list) = leader["messages"].as_array_mut() {
+        list.retain(|m| {
+            let content = m["content"].as_str().unwrap_or_default();
+            m["role"] == "assistant"
+                || (!content.trim_start().starts_with("<duovra")
+                    && !messages.iter().any(|r| r.sender_kind == "user" && r.content == content))
+        });
+    }
     Ok(json!({
         "room": room,
+        "leader": leader,
         "messages": messages,
         "delegations": delegations,
         "live": live_by_bot,
@@ -789,13 +801,12 @@ pub fn bot_room_send(
     text: String,
     attachments: Vec<String>,
     recipient_bot_id: Option<String>,
-    run_team: Option<bool>,
 ) -> Res<BotRoomMessage> {
     (|| {
         if attachments.iter().any(|p| !grants.0.contains(p.as_ref())) {
             bail!("Vuelve a adjuntar los archivos.");
         }
-        rooms::send_message(&studio, &room_id, &text, &attachments, recipient_bot_id.as_deref(), run_team)
+        rooms::send_message(&studio, &room_id, &text, &attachments, recipient_bot_id.as_deref())
     })()
     .map_err(e)
 }

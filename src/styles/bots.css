@@ -2549,15 +2549,17 @@ button.work-file-chip:hover { border-color: var(--border-strong); background: va
 }
 .work-consult-body > .work-human-steps { margin-top: 4px; padding-left: 10px; border-left: 1px solid var(--hairline); }
 
-.room-assistant-btn {
-  width: 100%;
-  justify-content: center;
-  gap: 6px;
-  min-height: 30px;
-  margin-top: 6px;
-  border-radius: 9px;
+/* Atajo discreto para pedirle cambios al Líder desde la ficha. */
+.room-ask-leader {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 4px;
   font-size: var(--fs-xs);
 }
+/* El Líder no es un bot con mascota: se le reconoce por el acento, sin adornos. */
+.room-leader-msg { --bot: var(--accent); }
+.room-leader-avatar { color: var(--accent-strong); }
 .room-role-btn {
   flex: none;
   padding: 2px 8px;

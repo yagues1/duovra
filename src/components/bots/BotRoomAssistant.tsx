@@ -1,6 +1,6 @@
 import { ArrowUp, Check, ChevronLeft, RotateCcw, Sparkles, Square, X } from 'lucide-react';
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { botsApi, type Bot, type BotRoom, type TeamMessage, type TeamPlan } from '../../lib/bots/api';
+import { botsApi, type Bot, type TeamMessage, type TeamPlan } from '../../lib/bots/api';
 import { BUDDY_COLORS } from '../../lib/bots/buddy';
 import { assistantDraft, humanReason, levelName } from '../../lib/bots/present';
 import { useBots } from '../../state/bots';
@@ -11,18 +11,15 @@ import { Buddy } from './Buddy';
 import { defaultModelFromSettings, modelLabel, useBotModels } from './fields';
 
 /**
- * Asistente conversacional para diseñar o ajustar un equipo cooperativo de bots: charla en pocas
- * rondas, enseña una tarjeta resumen con bots, roles, aislamiento «Sin sesgo», bot de entrada y
- * dinámica de colaboración, y lo aplica en un clic.
+ * Equipo nuevo: se diseña hablando con el que será su Líder. Charla en pocas rondas, enseña una tarjeta con
+ * bots, roles, aislamiento «Sin sesgo» y dinámica, y al aplicarla la conversación sigue en el hilo de la sala.
  */
 export function BotRoomAssistant({
-  room,
   allBots,
   onManual,
   onBack,
   onClose,
 }: {
-  room: BotRoom | null;
   allBots: readonly Bot[];
   onManual: () => void;
   onBack?: () => void;
@@ -50,7 +47,7 @@ export function BotRoomAssistant({
   const live = assistant?.live ?? null;
   const sending = assistant?.sending ?? null;
   const busy = Boolean(live || sending || applying);
-  const canManual = room !== null || allBots.length >= 2;
+  const canManual = allBots.length >= 2;
   const draft = live ? assistantDraft(live.items) : null;
 
   useLayoutEffect(() => {
@@ -69,7 +66,7 @@ export function BotRoomAssistant({
   const stop = async () => {
     if (stopping || !live) return;
     setStopping(true);
-    await act(() => botsApi.stopAssistant(room?.id ?? null));
+    await act(() => botsApi.stopAssistant(null));
     setStopping(false);
   };
 
@@ -89,20 +86,14 @@ export function BotRoomAssistant({
     }
   };
 
-  const ideas = room
-    ? [
-        tr('Añade un bot de apoyo técnico para consultas difíciles'),
-        tr('Haz que el revisor trabaje sin sesgo y devuelva el trabajo si faltan pruebas'),
-        tr('Ajusta la dinámica de colaboración y las instrucciones del equipo'),
-      ]
-    : [
-        tr('Un equipo de investigación con redactor, juez sin sesgo que devuelva fallos y apoyo técnico'),
-        tr('Un equipo de producto que analice ideas, revise riesgos entre sí y cierre el plan'),
-        tr('Una sala libre con dos especialistas para contrastar enfoques'),
-      ];
+  const ideas = [
+    tr('Un equipo de investigación con redactor, juez sin sesgo que devuelva fallos y apoyo técnico'),
+    tr('Un equipo de producto que analice ideas, revise riesgos entre sí y cierre el plan'),
+    tr('Una sala libre con dos especialistas para contrastar enfoques'),
+  ];
 
   return (
-    <section className="bt ba surface-panel" aria-label={room ? tr('Asistente de {name}', { name: room.name }) : tr('Nuevo equipo')}>
+    <section className="bt ba surface-panel" aria-label={tr('Nuevo equipo')}>
       <header className="bt-head ba-head">
         <div className="bt-head-left">
           {onBack && (
@@ -117,7 +108,7 @@ export function BotRoomAssistant({
             <Sparkles size={15} />
           </span>
           <span className="ba-title-copy">
-            <h1>{room ? room.name : tr('Nuevo equipo')}</h1>
+            <h1>{tr('Nuevo equipo')}</h1>
             {modelName && <span className="ba-title-meta">{modelName}</span>}
           </span>
         </div>
@@ -133,22 +124,18 @@ export function BotRoomAssistant({
               {tr('Configurar manualmente')}
             </button>
           )}
-          <button type="button" className="btn-icon" aria-label={tr('Cerrar asistente')} onClick={onClose}>
+          <button type="button" className="btn-icon" aria-label={tr('Cerrar')} onClick={onClose}>
             <X size={15} aria-hidden />
           </button>
         </div>
       </header>
 
-      <div ref={scroller} className="bt-scroll" role="log" aria-live="off" tabIndex={0} aria-label={tr('Conversación con el asistente')}>
+      <div ref={scroller} className="bt-scroll" role="log" aria-live="off" tabIndex={0} aria-label={tr('Conversación con el Líder')}>
         <div className="bt-list ba-list">
           {!messages.length && !sending && !live && (
             <div className="ba-welcome">
-              <h2>{room ? tr('¿Qué quieres cambiar de «{name}»?', { name: room.name }) : tr('¿Qué equipo necesitas?')}</h2>
-              <p>
-                {room
-                  ? tr('Cuéntame qué quieres ajustar: añadir o quitar bots, asignar roles, marcar quién trabaja sin sesgo o cambiar cómo colaboran.')
-                  : tr('Dime el objetivo en una frase. Te ayudo a elegir bots, repartir roles y definir cómo cooperan entre sí.')}
-              </p>
+              <h2>{tr('¿Qué equipo necesitas?')}</h2>
+              <p>{tr('Soy el Líder del equipo. Dime el objetivo en una frase: te ayudo a elegir bots y repartir roles, y después coordino su trabajo.')}</p>
               <div className="ba-ideas">
                 {ideas.map((idea) => (
                   <button
@@ -169,7 +156,6 @@ export function BotRoomAssistant({
             <AssistantBubble
               key={msg.id}
               message={msg}
-              room={room}
               applied={assistant?.appliedMessageId === msg.id}
               applying={applying}
               busy={busy}
@@ -215,8 +201,8 @@ export function BotRoomAssistant({
               className="composer-input"
               rows={1}
               value={input}
-              aria-label={tr('Mensaje para el asistente de equipos')}
-              placeholder={room ? tr('Pide un cambio o responde al asistente…') : tr('Describe el equipo que necesitas…')}
+              aria-label={tr('Mensaje para el Líder')}
+              placeholder={tr('Describe el equipo que necesitas…')}
               onChange={(event) => setInput(event.target.value)}
               onKeyDown={(event) => {
                 if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
@@ -253,9 +239,10 @@ export function BotRoomAssistant({
   );
 }
 
-function AssistantBubble({
+/** Un mensaje de la conversación con el Líder, con su propuesta de equipo si la trae. */
+export function AssistantBubble({
   message,
-  room,
+  existing = false,
   applied,
   applying,
   busy,
@@ -267,7 +254,8 @@ function AssistantBubble({
   onRetry,
 }: {
   message: TeamMessage;
-  room: BotRoom | null;
+  /** Cambia una sala que ya existe. */
+  existing?: boolean;
   applied: boolean;
   applying: boolean;
   busy: boolean;
@@ -276,7 +264,8 @@ function AssistantBubble({
   defaultLevel: string;
   onApply: () => void;
   onFix: (reason: string) => void;
-  onRetry: () => void;
+  /** Sin él no se ofrece reintentar. */
+  onRetry?: () => void;
 }) {
   if (message.role === 'user') {
     return (
@@ -291,9 +280,11 @@ function AssistantBubble({
     return (
       <div className="ba-error-card" role="alert">
         <p className="selectable">{reason}</p>
-        <button type="button" className="btn bot-compact-btn" disabled={busy || !hasModel} onClick={onRetry}>
-          {tr('Reintentar')}
-        </button>
+        {onRetry && (
+          <button type="button" className="btn bot-compact-btn" disabled={busy || !hasModel} onClick={onRetry}>
+            {tr('Reintentar')}
+          </button>
+        )}
       </div>
     );
   }
@@ -307,7 +298,7 @@ function AssistantBubble({
       {message.plan && (
         <TeamPlanCard
           plan={message.plan}
-          room={room}
+          existing={existing}
           applied={applied}
           applying={applying}
           busy={busy}
@@ -334,9 +325,10 @@ function AssistantBubble({
   );
 }
 
-function TeamPlanCard({
+/** Propuesta de equipo del Líder. `existing`: cambia una sala que ya existe («Aplicar cambios»). */
+export function TeamPlanCard({
   plan,
-  room,
+  existing,
   applied,
   applying,
   busy,
@@ -346,7 +338,7 @@ function TeamPlanCard({
   onApply,
 }: {
   plan: TeamPlan;
-  room: BotRoom | null;
+  existing: boolean;
   applied: boolean;
   applying: boolean;
   busy: boolean;
@@ -372,7 +364,6 @@ function TeamPlanCard({
 
       <ul className="ba-plan-bots">
         {plan.bots.map((bot) => {
-          const isEntry = isTeam && plan.entryBot === bot.name;
           return (
             <li
               key={bot.name}
@@ -389,7 +380,6 @@ function TeamPlanCard({
                     <strong>{bot.name}</strong>
                     {bot.action === 'create' && <span className="ba-tag" data-tone="new">{tr('Nuevo')}</span>}
                     {bot.action === 'update' && <span className="ba-tag" data-tone="edit">{tr('Cambia')}</span>}
-                    {isEntry && <span className="ba-tag" data-tone="entry">{tr('Entrada')}</span>}
                     {bot.support && <span className="ba-tag" data-tone="support">{tr('Apoyo')}</span>}
                     {bot.blind && <span className="ba-tag" data-tone="blind">{tr('Sin sesgo')}</span>}
                   </div>
@@ -415,11 +405,7 @@ function TeamPlanCard({
         <div className="ba-plan-section">
           <span className="ba-plan-kicker">{tr('Dinámica del equipo')}</span>
           {plan.dynamics && <p className="ba-plan-dynamics selectable">{plan.dynamics}</p>}
-          <p className="ba-plan-meta">
-            {plan.entryBot
-              ? tr('Bot de entrada: {name} · Hasta {n} relevos por encargo', { name: plan.entryBot, n: plan.maxHandoffs })
-              : tr('Hasta {n} relevos por encargo', { n: plan.maxHandoffs })}
-          </p>
+          <p className="ba-plan-meta">{tr('Coordina el Líder · Hasta {n} delegaciones por encargo', { n: plan.maxHandoffs })}</p>
         </div>
       ) : (
         <p className="ba-plan-note">{tr('Modo libre: conversación directa con menciones.')}</p>
@@ -450,7 +436,7 @@ function TeamPlanCard({
             disabled={busy || applying || !hasModel}
             onClick={onApply}
           >
-            {room ? tr('Aplicar cambios') : tr('Aplicar equipo')}
+            {existing ? tr('Aplicar cambios') : tr('Aplicar equipo')}
           </button>
         )}
       </footer>

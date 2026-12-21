@@ -15,6 +15,7 @@ import {
   type BotSummary,
   type BotThread,
   type TeamAssistantState,
+  type TeamLive,
 } from '../lib/bots/api';
 import { botMoment, replyRequestsContinue, shouldNotifyBot, shouldNotifyRoom } from '../lib/bots/present';
 import { errorText } from '../lib/ipc';
@@ -76,6 +77,8 @@ interface BotsState {
   selectedRoom: string | null;
   thread: BotThread | null;
   roomThread: BotRoomThread | null;
+  /** Turno en vivo del Líder de la sala abierta, seguido letra a letra. */
+  leaderLive: TeamLive | null;
   /** Turno en curso de cada bot. */
   live: Record<string, BotLive>;
   /** Envío en vuelo (sending) antes de que llegue `started`. */
@@ -155,7 +158,7 @@ function mergeById(previous: Message[], next: Message[]): Message[] {
   return [...all.values()].sort((a, b) => a.seq - b.seq);
 }
 
-type Reducible = Pick<BotsState, 'assistant' | 'live' | 'sending' | 'roomSending' | 'lastAckAt' | 'thread' | 'selected' | 'selectedRoom' | 'bots' | 'globalPaused' | 'notificationsEnabled' | 'globalSettings'>;
+type Reducible = Pick<BotsState, 'assistant' | 'leaderLive' | 'live' | 'sending' | 'roomSending' | 'lastAckAt' | 'thread' | 'selected' | 'selectedRoom' | 'bots' | 'globalPaused' | 'notificationsEnabled' | 'globalSettings'>;
 
 /** Aplica un evento al turno en curso y al hilo abierto. Los que no son de un turno conocido se ignoran. */
 function reduce(s: Reducible, ev: BotEvent): Partial<BotsState> {
@@ -182,10 +185,21 @@ function reduce(s: Reducible, ev: BotEvent): Partial<BotsState> {
     return { thread: { ...s.thread, interactions: [...s.thread.interactions.filter((i) => i.id !== ev.interaction.id), ev.interaction] } };
   }
   if (ev.type === 'assistantStarted') {
+    // El Líder de la sala abierta: su turno se sigue en el hilo de la sala.
+    if (ev.roomId && ev.roomId === s.selectedRoom) {
+      return s.leaderLive?.runId === ev.runId ? {} : { leaderLive: { runId: ev.runId, messageId: ev.messageId, items: [] } };
+    }
     if (s.assistant?.roomId !== ev.roomId || s.assistant.live?.runId === ev.runId) return {};
     return { assistant: { ...s.assistant, live: { runId: ev.runId, messageId: ev.messageId, items: [] } } };
   }
   if (!('runId' in ev)) return {};
+  if (s.leaderLive?.runId === ev.runId) {
+    const leaderLive = s.leaderLive;
+    if (ev.type === 'item') return { leaderLive: { ...leaderLive, items: withItem(leaderLive.items, ev.item) } };
+    if (ev.type === 'delta' || ev.type === 'output') return { leaderLive: { ...leaderLive, items: withDelta(leaderLive.items, ev) } };
+    // Al terminar, lo escrito sigue a la vista hasta que llega el hilo guardado.
+    return {};
+  }
   if (s.assistant?.live?.runId === ev.runId) {
     const { assistant } = s;
     const put = (items: TimelineItem[]) => ({ assistant: { ...assistant, live: { ...assistant.live!, items } } });
@@ -254,6 +268,7 @@ export const useBots = create<BotsState>((set, get) => ({
   selectedRoom: null,
   thread: null,
   roomThread: null,
+  leaderLive: null,
   live: {},
   sending: {},
   roomSending: {},
@@ -341,7 +356,7 @@ export const useBots = create<BotsState>((set, get) => ({
         sending: Object.fromEntries(Object.entries(s.sending).filter(([id]) => ids.has(id))),
         roomSending: Object.fromEntries(Object.entries(s.roomSending).filter(([id]) => roomIds.has(id))),
         ...(s.selected && !ids.has(s.selected) ? { selected: null, thread: null } : {}),
-        ...(s.selectedRoom && !roomIds.has(s.selectedRoom) ? { selectedRoom: null, roomThread: null } : {}),
+        ...(s.selectedRoom && !roomIds.has(s.selectedRoom) ? { selectedRoom: null, roomThread: null, leaderLive: null } : {}),
         ...(s.assistant?.roomId && !roomIds.has(s.assistant.roomId) ? { assistant: null } : {}),
       }));
     } catch (e) {
@@ -354,7 +369,7 @@ export const useBots = create<BotsState>((set, get) => ({
     if (botId === get().selected && get().selectedRoom === null) return;
     threadRead++;
     roomThreadRead++;
-    set({ selected: botId, selectedRoom: null, thread: null, roomThread: null });
+    set({ selected: botId, selectedRoom: null, thread: null, roomThread: null, leaderLive: null });
     if (botId) void get().loadThread();
   },
 
@@ -363,7 +378,7 @@ export const useBots = create<BotsState>((set, get) => ({
     if (roomId === get().selectedRoom && get().selected === null) return;
     threadRead++;
     roomThreadRead++;
-    set({ selected: null, selectedRoom: roomId, thread: null, roomThread: null });
+    set({ selected: null, selectedRoom: roomId, thread: null, roomThread: null, leaderLive: null });
     if (roomId) void get().loadRoomThread();
   },
 
@@ -417,8 +432,11 @@ export const useBots = create<BotsState>((set, get) => ({
           }
         }
         const { [roomId]: _, ...roomSending } = s.roomSending;
+        const fresher = fresh.leader?.live ?? null;
+        const leaderItems = fresher && s.leaderLive?.runId === fresher.runId ? s.leaderLive.items : null;
         return {
           live,
+          leaderLive: fresher && { ...fresher, items: leaderItems?.length ? leaderItems : fresher.items.map(sanitizeTimelineItem) },
           roomSending: fresh.messages.length !== (s.roomThread?.messages.length ?? -1) ? roomSending : s.roomSending,
           roomThread: fresh,
         };
@@ -474,6 +492,7 @@ export const useBots = create<BotsState>((set, get) => ({
     set((s) => {
       let next: Reducible = {
         assistant: s.assistant,
+        leaderLive: s.leaderLive,
         live: s.live,
         sending: s.sending,
         roomSending: s.roomSending,
@@ -744,6 +763,7 @@ export async function subscribeBotEvents(): Promise<() => void> {
     if (payload.type === 'assistantChanged') {
       flush();
       void useBots.getState().loadAssistant();
+      if (useBots.getState().selectedRoom) void useBots.getState().loadRoomThread();
       return;
     }
     if (payload.type === 'globalPauseChanged' || payload.type === 'notificationsChanged') {

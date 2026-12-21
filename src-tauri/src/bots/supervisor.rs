@@ -1273,8 +1273,11 @@ pub async fn stop_all(studio: &Arc<Studio>) -> Result<()> {
     let runs = {
         let _gate = studio.bots.gate.lock();
         studio.bots.room_queues.lock().clear();
+        let mut leaders = vec![];
         if let Ok(rooms_list) = studio.db.list_bot_rooms() {
             for room in rooms_list {
+                // El Líder de la sala también se detiene si estaba respondiendo.
+                leaders.extend(studio.db.team_draft(&room.id).ok().flatten().and_then(|d| studio.run_in(&d.conversation_id)));
                 if let Ok(Some(run)) = studio.db.active_room_team_run(&room.id) {
                     let _ = studio.db.update_room_team_run(
                         &run.id,
@@ -1302,7 +1305,7 @@ pub async fn stop_all(studio: &Arc<Studio>) -> Result<()> {
                 settle_delegation_if_child(studio, &task, bot, ChildEnd { stopping: true, ..ChildEnd::cancelled() })?;
             }
         }
-        let mut runs = vec![];
+        let mut runs = leaders;
         for bot in &bots {
             runs.extend(stop_locked(studio, bot, Stop::All)?);
             studio.bots.changed(studio, &bot.id);

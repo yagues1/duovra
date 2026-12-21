@@ -552,7 +552,7 @@ pub fn accept_routine(proposed: Option<&ProposedRoutine>, folders: &[BotFolder])
     scheduler::validate_input(input, folders).ok()
 }
 
-fn clean_rel_files(raw: &[String]) -> Vec<String> {
+pub(super) fn clean_rel_files(raw: &[String]) -> Vec<String> {
     raw.iter()
         .take(MAX_DELEGATION_FILES)
         .filter_map(|f| {

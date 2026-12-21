@@ -54,6 +54,7 @@ import {
   nextRunLabel,
   roomConfig,
   roomNeeds,
+  roomTarget,
   routineScheduleLabel,
   shouldNotifyBot,
   shouldNotifyRoom,
@@ -1140,8 +1141,8 @@ describe('mejoras visuales y de UX en Bots (pasos humanos, subtítulo y creador 
       name: 'Comité Técnico',
       description: 'Evaluar arquitectura con rigor.',
       mode: 'team',
-      entryBotId: 'lia',
-      dynamics: 'Lía redacta el análisis y lo pasa a Nilo; si faltan pruebas, Nilo devuelve a Lía para corregir.',
+      leader: null,
+      dynamics: 'Lía redacta el análisis y Nilo lo revisa; si faltan pruebas, vuelve a Lía para corregir.',
       maxHandoffs: 10,
       blindIds: ['nilo'],
       folders: [{ path: 'C:/proyecto/docs', access: 'read' }],
@@ -1158,11 +1159,13 @@ describe('mejoras visuales y de UX en Bots (pasos humanos, subtítulo y creador 
       currentBotId: 'nilo',
       previousBotId: 'lia',
       currentInstruction: 'Revisa el RFC sin sesgo',
-      handoffCount: 1,
+      handoffCount: 2,
       maxHandoffs: 10,
-      pairCounts: { 'lia:nilo': 1 },
+      pairCounts: { lia: 1, nilo: 1 },
       turns: [
-        { turnIndex: 0, botId: 'lia', botName: 'Lía', content: 'Ok análisis inicial', artifacts: [], instruction: null, fromBotId: null, action: 'handoff', toBotId: 'nilo', completedAt: 10 },
+        { turnIndex: 0, botId: 'leader', botName: 'Líder', content: '', artifacts: [], instruction: 'Analiza el RFC', fromBotId: null, action: 'dispatch', toBotId: 'lia', completedAt: 5 },
+        { turnIndex: 1, botId: 'lia', botName: 'Lía', content: 'Ok análisis inicial', artifacts: [], instruction: null, fromBotId: 'leader', action: 'result', toBotId: 'leader', completedAt: 10 },
+        { turnIndex: 2, botId: 'leader', botName: 'Líder', content: '', artifacts: [], instruction: 'Revisa el RFC sin sesgo', fromBotId: 'lia', action: 'dispatch', toBotId: 'nilo', completedAt: 12 },
       ],
       state: 'paused',
       pauseReason: 'question',
@@ -1184,7 +1187,7 @@ describe('mejoras visuales y de UX en Bots (pasos humanos, subtítulo y creador 
       />,
     );
     expect(roomHtml).toContain('Detener');
-    expect(roomHtml).toContain('Nilo (relevo de Lía)');
+    expect(roomHtml).toContain('Líder → Nilo');
     expect(roomHtml).toContain('Espera tu respuesta');
     expect(roomHtml).toContain('Responde para continuar el encargo…');
     expect(roomHtml).not.toContain('Ejecutar flujo');
@@ -1203,8 +1206,11 @@ describe('mejoras visuales y de UX en Bots (pasos humanos, subtítulo y creador 
     expect(inspectorHtml).toContain('Contexto del departamento');
     expect(inspectorHtml).toContain('Evaluar arquitectura con rigor.');
     expect(inspectorHtml).toContain('Dinámica del equipo');
-    expect(inspectorHtml).toContain('Bot de entrada');
-    expect(inspectorHtml).toContain('Límite de relevos');
+    expect(inspectorHtml).toContain('Equipo con Líder');
+    expect(inspectorHtml).toContain('Líder de la sala');
+    expect(inspectorHtml).toContain('Límite de delegaciones');
+    expect(inspectorHtml).not.toContain('Bot de entrada');
+    expect(inspectorHtml).not.toContain('Configurar con asistente');
     expect(inspectorHtml).toContain('Sin sesgo');
     expect(inspectorHtml).toContain('Carpetas compartidas');
     expect(inspectorHtml).toContain('C:/proyecto/docs');
@@ -1283,8 +1289,8 @@ describe('salas en vivo: pasos, barra cooperativa y errores', () => {
     id: 'room-1',
     name: 'Equipo',
     mode: 'team',
-    entryBotId: 'lia',
-    dynamics: 'Comparador analiza y pasa a Juez; Juez devuelve si falta rigor.',
+    leader: null,
+    dynamics: 'Comparador analiza y Juez revisa; si falta rigor, vuelve a Comparador.',
     maxHandoffs: 10,
     memberIds: ['lia', 'nilo'],
     createdAt: 1,
@@ -1402,12 +1408,15 @@ describe('salas en vivo: pasos, barra cooperativa y errores', () => {
       previousBotId: 'nilo',
       handoffCount: 2,
       turns: [
-        { turnIndex: 0, botId: 'lia', botName: 'Comparador', content: 'v1', artifacts: [], instruction: null, fromBotId: null, action: 'handoff', toBotId: 'nilo', completedAt: 10 },
-        { turnIndex: 1, botId: 'nilo', botName: 'Juez', content: 'Falta detalle', artifacts: [], instruction: 'Corrige', fromBotId: 'lia', action: 'handoff', toBotId: 'lia', completedAt: 20 },
+        { turnIndex: 0, botId: 'leader', botName: 'Líder', content: '', artifacts: [], instruction: 'Compara', fromBotId: null, action: 'dispatch', toBotId: 'lia', completedAt: 5 },
+        { turnIndex: 1, botId: 'lia', botName: 'Comparador', content: 'v1', artifacts: [], instruction: null, fromBotId: 'leader', action: 'result', toBotId: 'leader', completedAt: 10 },
+        { turnIndex: 2, botId: 'leader', botName: 'Líder', content: '', artifacts: [], instruction: 'Revisa', fromBotId: 'lia', action: 'dispatch', toBotId: 'nilo', completedAt: 12 },
+        { turnIndex: 3, botId: 'nilo', botName: 'Juez', content: 'Falta detalle', artifacts: [], instruction: null, fromBotId: 'leader', action: 'result', toBotId: 'leader', completedAt: 20 },
+        { turnIndex: 4, botId: 'leader', botName: 'Líder', content: '', artifacts: [], instruction: 'Corrige', fromBotId: 'nilo', action: 'dispatch', toBotId: 'lia', completedAt: 22 },
       ],
     });
     const out = html({ teamRun: returned }, { lia: live({ taskId: 't-lia', items: [{ ...read, status: 'running' }] }) });
-    expect(out).toContain('Comparador (corrigiendo tras revisión de Juez)');
+    expect(out).toContain('Líder → Comparador (corrigiendo tras revisión de Juez)');
     expect(out).toContain('Leyendo notas.md');
     expect(out.match(/Detener<\/button>/g)).toHaveLength(1);
     expect(out).not.toContain('room-wf-banner');
@@ -1416,12 +1425,17 @@ describe('salas en vivo: pasos, barra cooperativa y errores', () => {
 
   it('la barra dice por qué espera o se pausa el equipo cooperativo', () => {
     const bar = (patch: Partial<BotRoomTeamRun>, ctx: Partial<Parameters<typeof teamRunBar>[1]> = {}) => teamRunBar(makeRun(patch), { messages: [], nameOf, ...ctx });
-    expect(bar({})).toMatchObject({ botId: 'nilo', actor: 'Juez (relevo de Comparador)', tone: 'running', status: 'Pensando…', stoppable: true });
+    expect(bar({})).toMatchObject({ botId: 'nilo', actor: 'Líder → Juez', tone: 'running', status: 'Pensando…', stoppable: true });
+    // Mientras el Líder decide, la barra es suya y sigue lo que va escribiendo.
+    const deciding = bar({ currentBotId: 'leader' }, { leaderLive: { items: [{ id: 't', kind: 'text', status: 'running', text: 'Reviso' }] } });
+    expect(deciding).toMatchObject({ botId: 'leader', actor: 'Líder', tone: 'running', stoppable: true });
+    expect(bar({ currentBotId: 'leader' })).toMatchObject({ actor: 'Líder', status: 'Pensando…' });
+    expect(bar({ state: 'paused', pauseReason: 'retry_limit', currentBotId: 'leader' })).toMatchObject({ tone: 'waiting', status: 'Pausado para evitar un bucle', stoppable: true });
     expect(bar({ state: 'paused', pauseReason: 'question' })).toMatchObject({ tone: 'waiting', status: 'Espera tu respuesta' });
     expect(bar({ state: 'paused', pauseReason: 'permission' })).toMatchObject({ tone: 'waiting', status: 'Pide permiso' });
     expect(bar({ state: 'paused', pauseReason: 'paused' })).toMatchObject({ tone: 'waiting', status: 'Autonomía en pausa' });
     expect(bar({ state: 'paused', pauseReason: 'pair_loop' })).toMatchObject({ tone: 'waiting', status: 'Pausado para evitar un bucle' });
-    expect(bar({ state: 'paused', pauseReason: 'handoff_limit' })).toMatchObject({ tone: 'waiting', status: 'Alcanzó el límite de relevos' });
+    expect(bar({ state: 'paused', pauseReason: 'handoff_limit' })).toMatchObject({ tone: 'waiting', status: 'Alcanzó el límite de delegaciones' });
     expect(bar({ state: 'paused', pauseReason: 'self_handoff' })).toMatchObject({ tone: 'waiting', status: 'Espera tus indicaciones' });
     const summary = (task: Partial<BotTask>) => makeSummary({ bot: nilo, task: makeTask({ botId: 'nilo', source: 'room:room-1:team:tr:turn:1', ...task }) });
     expect(bar({}, { summary: summary({ state: 'queued' }) })).toMatchObject({ tone: 'waiting', status: 'En cola' });
@@ -1493,7 +1507,7 @@ describe('equipos: consultas en vivo, papeles y asistente', () => {
     name: 'Equipo',
     description: 'Informes breves',
     mode: 'team',
-    entryBotId: 'lia',
+    leader: null,
     dynamics: 'Lía redacta y pasa a Uma; si falta rigor, Uma devuelve a Lía.',
     maxHandoffs: 10,
     memberIds: ['lia', 'uma', 'nilo'],
@@ -1617,19 +1631,21 @@ describe('equipos: consultas en vivo, papeles y asistente', () => {
   });
 
   describe('papeles y configuración cooperativa', () => {
-    it('la ficha enseña el papel y el toggle Sin sesgo de cada miembro, y ofrece configurar con el asistente', () => {
+    it('la ficha enseña el papel y el toggle Sin sesgo de cada miembro, y como atajo lleva a pedir cambios al Líder', () => {
       const out = renderToStaticMarkup(
-        <BotRoomInspector room={room} roomThread={null} allBots={[lia, nilo, uma]} onAssistant={() => undefined} onJumpToBot={() => undefined} onOpenArtifact={() => undefined} onDeleted={() => undefined} onClose={() => undefined} />,
+        <BotRoomInspector room={room} roomThread={null} allBots={[lia, nilo, uma]} onAskLeader={() => undefined} onJumpToBot={() => undefined} onOpenArtifact={() => undefined} onDeleted={() => undefined} onClose={() => undefined} />,
       );
-      expect(out).toContain('Configurar con asistente');
+      expect(out).not.toContain('Configurar con asistente');
+      expect(out).not.toContain('Bot de entrada');
+      expect(out).toContain('Pedir cambios al Líder');
       const role = (name: string) => out.match(new RegExp(`aria-label="Papel de ${name}"[^>]*>(.*?)</button>`))?.[1].replace(/<[^>]+>/g, '');
-      expect([role('Lía'), role('Uma'), role('Nilo')]).toEqual(['Principal', 'Principal', 'Apoyo']);
+      expect([role('Lía'), role('Uma'), role('Nilo')]).toEqual(['Especialista', 'Especialista', 'Apoyo']);
       expect(out).toContain('aria-pressed="true" aria-label="Sin sesgo para Uma"');
       expect(out).toContain('aria-pressed="false" aria-label="Sin sesgo para Lía"');
       expect(out).toContain('«Sin sesgo» aísla al bot');
     });
 
-    it('quien pasa a apoyo o sale de la sala cede el bot de entrada al primer principal válido y limpia blindIds', () => {
+    it('la configuración conserva el Líder de la sala, limpia los papeles de quien sale y acota el límite de delegaciones', () => {
       expect(roomConfig(room, { name: 'Otro nombre' })).toEqual({
         name: 'Otro nombre',
         description: 'Informes breves',
@@ -1638,12 +1654,16 @@ describe('equipos: consultas en vivo, papeles y asistente', () => {
         memberIds: ['lia', 'uma', 'nilo'],
         supportIds: ['nilo'],
         blindIds: ['uma'],
-        entryBotId: 'lia',
+        leader: null,
         dynamics: 'Lía redacta y pasa a Uma; si falta rigor, Uma devuelve a Lía.',
         maxHandoffs: 10,
       });
-      expect(roomConfig(room, { supportIds: ['nilo', 'lia'] })).toMatchObject({ entryBotId: 'uma', supportIds: ['nilo', 'lia'] });
-      expect(roomConfig(room, { memberIds: ['lia', 'nilo'] })).toMatchObject({ memberIds: ['lia', 'nilo'], supportIds: ['nilo'], blindIds: [], entryBotId: 'lia' });
+      const leader = { agent: 'codex' as const, model: 'gpt-6-luna', effort: 'high' };
+      expect(roomConfig({ ...room, leader }).leader).toEqual(leader);
+      expect(roomConfig(room, { leader }).leader).toEqual(leader);
+      expect(roomConfig({ ...room, leader }, { leader: { ...leader, model: '  ' } }).leader).toBeNull();
+      expect(roomConfig({ ...room, leader }, { leader: null }).leader).toBeNull();
+      expect(roomConfig(room, { memberIds: ['lia', 'nilo'] })).toMatchObject({ memberIds: ['lia', 'nilo'], supportIds: ['nilo'], blindIds: [] });
       expect(roomConfig(room, { maxHandoffs: 99 }).maxHandoffs).toBe(20);
       expect(roomConfig(room, { maxHandoffs: 1 }).maxHandoffs).toBe(2);
       expect(roomConfig(room, { name: '  ' }).name).toBe('Equipo');
@@ -1659,6 +1679,55 @@ describe('equipos: consultas en vivo, papeles y asistente', () => {
       expect(composer('@todos ¿qué opináis?')).toContain('Para: @todos (2)');
       expect(composer('@Nilo ¿lo ves?')).toContain('Para: @Nilo');
     });
+
+    it('en modo Equipo, @Bot y el selector tienen prioridad sobre el Líder y soportan tildes, mayúsculas, espacios y autocompletado', () => {
+      const comp = makeBot({ id: 'comp', name: 'Comparador' });
+      const juez = makeBot({ id: 'juez', name: 'Juez' });
+      const juezNorte = makeBot({ id: 'jn', name: 'Juez Norte' });
+      const alvaro = makeBot({ id: 'alv', name: 'Álvaro' });
+      const members = [comp, juez, juezNorte, alvaro];
+      const teamRoom: BotRoom = { ...room, id: 'room-mentions', mode: 'team', memberIds: members.map((m) => m.id), supportIds: [], blindIds: [] };
+
+      // Sin mención ni selector en modo Equipo: responde el Líder.
+      const toLeader = roomTarget({ text: 'Prepara una comparativa', members, principals: members, team: true, chosen: null, lastSpeaker: 'comp' });
+      expect(toLeader).toMatchObject({ toLeader: true, recipientId: null, all: false, mentioned: [], label: 'Para: Líder' });
+
+      // Mención explícita `@Juez revisa esto` en modo Equipo: ejecuta a Juez y NO al Líder, incluso si otro bot está elegido.
+      const toJuez = roomTarget({ text: '@Juez revisa esto', members, principals: members, team: true, chosen: 'comp', lastSpeaker: 'comp' });
+      expect(toJuez.toLeader).toBe(false);
+      expect(toJuez.mentioned.map((b) => b.id)).toEqual(['juez']);
+      expect(toJuez.recipientId).toBeNull();
+      expect(toJuez.label).toBe('Para: @Juez');
+
+      // Mayúsculas, tildes, espacios múltiples, nombres compuestos y autocompletado `@`.
+      expect(extractMentionedBots('@JUEZ revisa', members).bots.map((b) => b.id)).toEqual(['juez']);
+      expect(extractMentionedBots('@juez  norte y @Juez', members).bots.map((b) => b.id)).toEqual(['jn', 'juez']);
+      expect(extractMentionedBots('@ALVARO y @álvaro', members).bots.map((b) => b.id)).toEqual(['alv']);
+      expect(extractMentionedBots('correo@juez.es @Jueza', members).bots).toEqual([]);
+      const auto = filterMentionOptions(members, 'norte', true).find((o) => o.kind === 'bot');
+      expect(auto?.insert).toBe('@Juez Norte ');
+      expect(extractMentionedBots(`${auto!.insert}revisa esto`, members).bots.map((b) => b.id)).toEqual(['jn']);
+
+      // Selector inferior en modo Equipo: elegir a Juez no se sobrescribe por el modo Equipo.
+      const chosenJuez = roomTarget({ text: 'revisa esto', members, principals: members, team: true, chosen: 'juez', lastSpeaker: 'comp' });
+      expect(chosenJuez).toMatchObject({ toLeader: false, recipientId: 'juez', label: 'Para: @Juez' });
+
+      // Render del compositor en sala en modo Equipo: coherente con Líder, mención explícita y selector.
+      const renderComposer = (text: string, recipientBotId: string | null = null) =>
+        withState({ roomDrafts: { [teamRoom.id]: { text, files: [], recipientBotId } } }, () => renderToStaticMarkup(
+          <BotRoomThread room={teamRoom} roomThread={{ room: teamRoom, messages: [], delegations: [], live: {} }} allBots={members} liveMap={{}} inspector={false}
+            onInspector={() => undefined} onJumpToBot={() => undefined} onOpenArtifact={() => undefined} onBack={() => undefined} />,
+        ));
+      expect(renderComposer('')).toContain('Para: Líder');
+      expect(renderComposer('')).toContain('Escribe al Líder o menciona @bot…');
+      const mentionedHtml = renderComposer('@Juez revisa esto', null);
+      expect(mentionedHtml).toContain('Para: @Juez');
+      expect(mentionedHtml).toContain('data-explicit="true"');
+      expect(mentionedHtml).not.toContain('Para: Líder');
+      const selectedHtml = renderComposer('revisa esto', 'juez');
+      expect(selectedHtml).toContain('Para: @Juez');
+      expect(selectedHtml).not.toContain('Para: Líder');
+    });
   });
 
   describe('asistente de equipos', () => {
@@ -1666,7 +1735,6 @@ describe('equipos: consultas en vivo, papeles y asistente', () => {
       name: 'Investigación',
       context: 'Informes breves con fuentes.',
       mode: 'team',
-      entryBot: 'Lía',
       dynamics: 'Lía redacta la propuesta y la pasa a Contraste; si faltan pruebas, Contraste la devuelve a Lía para corregir.',
       maxHandoffs: 10,
       bots: [
@@ -1681,12 +1749,12 @@ describe('equipos: consultas en vivo, papeles y asistente', () => {
     const chat = (patch: Partial<TeamAssistant> = {}): TeamAssistant => ({ roomId: null, loaded: true, messages: [], live: null, appliedMessageId: null, sending: null, ...patch });
     const haiku = { agent: 'claude' as const, model: 'haiku', effort: 'medium' };
     const catalogs = { claude: { models: [{ id: 'haiku', label: 'Haiku 5.5', isDefault: true, efforts: ['medium'], defaultEffort: 'medium' }] }, codex: { models: [] } };
-    const view = (assistant: TeamAssistant, target: BotRoom | null = null, bots = [lia, nilo]) => {
+    const view = (assistant: TeamAssistant, bots = [lia, nilo]) => {
       const store = useStore.getInitialState();
       const before = store.catalogs;
       store.catalogs = catalogs as never;
       try {
-        return withState({ assistant }, () => renderToStaticMarkup(<BotRoomAssistant room={target} allBots={bots} onManual={() => undefined} onClose={() => undefined} />));
+        return withState({ assistant }, () => renderToStaticMarkup(<BotRoomAssistant allBots={bots} onManual={() => undefined} onClose={() => undefined} />));
       } finally { store.catalogs = before; }
     };
 
@@ -1699,14 +1767,11 @@ describe('equipos: consultas en vivo, papeles y asistente', () => {
       expect(out).toContain('Haiku 5.5');
       expect(out).not.toContain('Empezar de cero');
       // El formulario necesita dos bots; el asistente crea los que falten.
-      expect(view(chat(), null, [])).not.toContain('Configurar manualmente');
-
-      const editing = view(chat({ roomId: room.id }), room);
-      expect(editing).toContain('¿Qué quieres cambiar de «Equipo»?');
-      expect(editing).toContain('Configurar manualmente');
+      expect(view(chat(), [])).not.toContain('Configurar manualmente');
+      expect(out).toContain('Soy el Líder del equipo.');
     });
 
-    it('la propuesta cooperativa se enseña entera antes de aplicarla: bots, entrada, apoyo, sin sesgo, dinámica y quién sale', () => {
+    it('la propuesta cooperativa se enseña entera antes de aplicarla: bots, apoyo, sin sesgo, dinámica y quién sale', () => {
       const out = view(chat({ messages: [mine, note({ plan })] }));
       const text = out.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
       expect(text).toContain('Un equipo de investigación');
@@ -1716,13 +1781,13 @@ describe('equipos: consultas en vivo, papeles y asistente', () => {
       expect(out.match(/data-action="(\w+)"/g)).toEqual(['data-action="keep"', 'data-action="create"', 'data-action="update"']);
       expect(text).toMatch(/Contraste Nuevo/);
       expect(text).toMatch(/Nilo Cambia/);
-      expect(text).toContain('Entrada');
+      expect(text).not.toContain('Entrada');
       expect(text).toContain('Sin sesgo');
       expect(text.match(/Apoyo/g)).toHaveLength(1);
       expect(text).toContain('Busca fallos.');
       expect(text).toContain('Dinámica del equipo');
       expect(text).toContain('Contraste la devuelve a Lía');
-      expect(text).toContain('Hasta 10 relevos por encargo');
+      expect(text).toContain('Coordina el Líder · Hasta 10 delegaciones por encargo');
       expect(text).toContain('Uma sale de la sala. El bot no se borra.');
       expect(text).toContain('Sus instrucciones cambian también fuera de esta sala');
       expect(text).toContain('Aplicar equipo');
@@ -1732,10 +1797,27 @@ describe('equipos: consultas en vivo, papeles y asistente', () => {
       expect(text).toContain('Su espacio');
     });
 
-    it('en una sala que ya existe se aplican cambios, y lo aplicado no se vuelve a ofrecer', () => {
-      const shown = chat({ roomId: room.id, messages: [mine, note({ plan })] });
-      expect(view(shown, room)).toContain('Aplicar cambios');
-      const applied = view({ ...shown, appliedMessageId: 'a1' }, room);
+    it('en una sala que ya existe, el Líder propone cambios en el hilo de la sala, y lo aplicado no se vuelve a ofrecer', () => {
+      const thread = (appliedMessageId: string | null) => {
+        const store = useStore.getInitialState();
+        const before = store.catalogs;
+        store.catalogs = catalogs as never;
+        try {
+          return withState({ selectedRoom: room.id, leaderLive: null }, () => renderToStaticMarkup(
+            <BotRoomThread room={room} roomThread={{ room, messages: [], delegations: [], live: {}, leader: { messages: [mine, note({ plan })], live: null, appliedMessageId } }}
+              allBots={[lia, nilo, uma]} liveMap={{}} inspector={false}
+              onInspector={() => undefined} onJumpToBot={() => undefined} onOpenArtifact={() => undefined} onBack={() => undefined} />,
+          ));
+        } finally { store.catalogs = before; }
+      };
+      const shown = thread(null);
+      const text = shown.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+      expect(text).toContain('Un equipo de investigación');
+      expect(text).toContain('Líder');
+      expect(text).toContain('Este es el equipo.');
+      expect(shown).toContain('Aplicar cambios');
+      expect(shown).not.toContain('Aplicar equipo');
+      const applied = thread('a1');
       expect(applied).toContain('Aplicado');
       expect(applied).not.toContain('Aplicar cambios');
     });
@@ -1750,6 +1832,10 @@ describe('equipos: consultas en vivo, papeles y asistente', () => {
         expect(out).not.toContain('&quot;name');
       }
       expect(writing('Aquí va.\n```duovra-team\n{"name":"Inv')).toContain('Preparando el equipo…');
+      const leader = writing('Aquí va.\n```duovra-leader\n{"action":"propose_team"');
+      expect(leader).toContain('Aquí va.');
+      expect(leader).not.toContain('duovra-leader');
+      expect(leader).toContain('Preparando el equipo…');
       expect(writing('')).toContain('Pensando…');
       expect(writing('')).toContain('Detener');
     });

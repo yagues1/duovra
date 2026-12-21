@@ -8,6 +8,7 @@ pub mod assistant;
 pub mod commands;
 mod failover;
 mod home;
+pub mod leader;
 mod limits;
 pub mod policy;
 mod protocol;
@@ -454,6 +455,12 @@ pub fn finished(studio: &Arc<Studio>, run: &Run, status: &str, message: &Message
     let Some(launch) = &run.bot else { return };
     if launch.assistant.is_some() {
         studio.bots.emit_global(studio, json!({ "type": "assistantChanged" }));
+        // El turno del Líder de una sala puede mover su encargo: encargar trabajo, esperar o cerrar.
+        let (studio, conversation, status) = (studio.clone(), run.conversation_id.clone(), status.to_owned());
+        let (content, error) = (message.content.clone(), message.error.clone());
+        tauri::async_runtime::spawn(async move {
+            rooms::on_leader_settled(&studio, &conversation, &status, &content, error.as_deref());
+        });
         return;
     }
     let mut live = studio.bots.live.lock().remove(&run.id).unwrap_or_default();

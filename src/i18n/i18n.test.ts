@@ -142,6 +142,11 @@ describe('trBackend', () => {
     setLocale('en');
     const missing = [...messages].filter(([text]) => trBackend(text) === text).map(([text, file]) => `${file}: ${text}`);
     expect(missing).toEqual([]);
+    // Avisos del Líder generados con format! en rooms.rs (también llegan a la interfaz vía trBackend).
+    expect(trBackend('El Líder no pudo terminar su turno.')).toBe('The Leader could not finish its turn.');
+    expect(trBackend('El Líder intentó encargar el trabajo a «Fantasma», que no forma parte de esta sala. Responde para indicar cómo seguir o detén el encargo.')).toContain('“Fantasma”');
+    expect(trBackend('El Líder se ha pausado al alcanzar el límite de 10 delegaciones en este encargo. Responde para continuar o detén el encargo.')).toContain('limit of 10 dispatches');
+    expect(trBackend('El Líder se ha pausado: ya encargó 3 veces trabajo a Comparador en este encargo. Responde para indicar cómo seguir o detén el encargo.')).toContain('Comparador 3 times');
   });
 
   it('conserva el nombre y la causa en los errores de archivos de Bots', () => {

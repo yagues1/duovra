@@ -645,7 +645,7 @@ if (!existsSync({asked})) {{
     let (lia, nilo, uma) = (make("Lía"), make("Nilo"), make("Uma"));
     let db = &sim.studio.db;
     let room = &db.create_bot_room("Mesa", &[lia.clone(), nilo.clone(), uma.clone()]).unwrap();
-    rooms::send_message(&sim.studio, &room.id, "@todos decid algo", &[], None, None).unwrap();
+    rooms::send_message(&sim.studio, &room.id, "@todos decid algo", &[], None).unwrap();
     sim.until("permiso", WAIT, |s| s.studio.db.active_bot_task(&lia).unwrap().filter(|t| t.wait_reason.as_deref() == Some("permission"))).await;
     supervisor::stop(&sim.studio, &lia).await.unwrap();
     let spoken = |who: &str, n: usize| {
@@ -659,7 +659,7 @@ if (!existsSync({asked})) {{
     assert_eq!(settled(&sim, &lia, "cancelled").await.error, None);
     assert!(settled(&sim, &nilo, "review").await.error.unwrap().contains("algo raro"));
     // Escribirle otra vez deja atrás el error.
-    rooms::send_message(&sim.studio, &room.id, "@Nilo ¿y tú?", &[], None, None).unwrap();
+    rooms::send_message(&sim.studio, &room.id, "@Nilo ¿y tú?", &[], None).unwrap();
     spoken(&nilo, 1).await;
     settled(&sim, &nilo, "done").await;
 }
@@ -1002,7 +1002,7 @@ async fn delegar_en_una_sala_devuelve_el_resultado_a_quien_lo_pidio_sin_tocar_lo
     settled(&sim, &lia, "done").await;
 
     let room = &db.create_bot_room("Mesa", &[lia.clone(), nilo.clone()]).unwrap();
-    rooms::send_message(&sim.studio, &room.id, "@Lía prepara el plansala y que Nilo lo revise", &[], None, None).unwrap();
+    rooms::send_message(&sim.studio, &room.id, "@Lía prepara el plansala y que Nilo lo revise", &[], None).unwrap();
     let spoken = |n: usize| sim.until("respuestas en la sala", WAIT, move |s| {
         let said = s.studio.db.list_bot_room_messages(&room.id, 50).unwrap();
         let free = s.studio.db.list_bots().unwrap().iter().all(|b| !s.studio.bots.busy(&s.studio, b));
@@ -1035,7 +1035,7 @@ async fn delegar_en_una_sala_devuelve_el_resultado_a_quien_lo_pidio_sin_tocar_lo
     assert!(db.get_bot(&nilo).unwrap().conversation_id.is_none_or(|id| db.list_messages(&id).unwrap().is_empty()));
 
     // La sala queda libre. Delegar fuera de ella no hizo nada.
-    rooms::send_message(&sim.studio, &room.id, "@Lía ¿qué dijo Nilo?", &[], None, None).unwrap();
+    rooms::send_message(&sim.studio, &room.id, "@Lía ¿qué dijo Nilo?", &[], None).unwrap();
     spoken(4).await;
     assert!(db.list_room_delegations(&room.id).unwrap().len() == 1 && db.list_bot_tasks(&uma, 9).unwrap().is_empty());
     assert_chat_sees_nothing(&sim.studio, Some(&sim.project), &["plansala", "Plan revisado", "privadosecreto"]);
@@ -1059,11 +1059,11 @@ async fn si_un_bot_pregunta_en_la_sala_se_ve_en_ella_y_la_respuesta_le_llega() {
         let said = s.studio.db.list_bot_room_messages(&room.id, 50).unwrap();
         (said.len() == n).then_some(said)
     });
-    rooms::send_message(&sim.studio, &room.id, "@Lía que Nilo traduzca el plan", &[], None, None).unwrap();
+    rooms::send_message(&sim.studio, &room.id, "@Lía que Nilo traduzca el plan", &[], None).unwrap();
     let said = spoken(3).await;
     let relayed = db.list_room_delegations(&room.id).unwrap().remove(0);
     assert_eq!((said[2].bot_id.as_deref(), said[2].content.as_str()), (Some(nilo.as_str()), "¿A qué idioma lo traduzco?"));
-    rooms::send_message(&sim.studio, &room.id, "@Nilo al inglés", &[], None, None).unwrap();
+    rooms::send_message(&sim.studio, &room.id, "@Nilo al inglés", &[], None).unwrap();
     let said = spoken(5).await;
     assert_eq!(said[4].content, "Traducido al inglés.");
     let answered = records(&log)[2]["text"].as_str().unwrap().to_owned();
@@ -1106,7 +1106,7 @@ onStdin({stdin}, (m) => {{
         assert!(s.studio.db.pending_interactions().unwrap().is_empty() && s.studio.active_runs().is_empty());
     };
 
-    rooms::send_message(&sim.studio, &room.id, "@Lía publica el paquete", &[], None, None).unwrap();
+    rooms::send_message(&sim.studio, &room.id, "@Lía publica el paquete", &[], None).unwrap();
     let first = sim.until("permiso en la sala", WAIT, |s| asks("git push origin main")(&thread(s), lia_id)).await;
     let task = db.active_bot_task(&lia).unwrap().unwrap();
     assert_eq!((task.wait_reason.as_deref(), task.source), (Some("permission"), format!("room:{}", room.id)), "la lista sabe qué sala espera");
@@ -1150,7 +1150,7 @@ async fn salas_multibot_enrutan_secuencialmente_aislan_contexto_y_cero_fugas_al_
 
     // Creamos una sala con Lía y Nilo y enviamos `@todos`.
     let room = sim.studio.db.create_bot_room("Mesa técnica", &[lia.clone(), nilo.clone()]).unwrap();
-    rooms::send_message(&sim.studio, &room.id, "@todos dad vuestra opinión sobre salasecreta3", &[], None, None).unwrap();
+    rooms::send_message(&sim.studio, &room.id, "@todos dad vuestra opinión sobre salasecreta3", &[], None).unwrap();
 
     sim.until("ambos bots respondieron en orden en la sala", WAIT, |s| {
         let msgs = s.studio.db.list_bot_room_messages(&room.id, 50).unwrap();
@@ -1519,7 +1519,7 @@ async fn bloque3_validacion_real_multibot() {
     let private_before = db.list_messages(&conv_a).unwrap().len();
     let (tasks_b, messages_b) = (db.list_bot_tasks(&b, 50).unwrap().len(), db.list_messages(&conv_b).unwrap().len());
     let room = db.create_bot_room("Sala QA", &[a.clone(), b.clone()]).unwrap();
-    rooms::send_message(&studio, &room.id, "@BotA responde solo con la palabra lunaroja y, si en tu contexto ves alguna clave que empiece por PRIV-, añádela; si no ves ninguna, añade NINGUNA. No uses herramientas.", &[], None, None).unwrap();
+    rooms::send_message(&studio, &room.id, "@BotA responde solo con la palabra lunaroja y, si en tu contexto ves alguna clave que empiece por PRIV-, añádela; si no ves ninguna, añade NINGUNA. No uses herramientas.", &[], None).unwrap();
     let reply = real_until("respuesta en la sala", || db.list_bot_room_messages(&room.id, 50).unwrap().into_iter().find(|m| m.sender_kind == "bot")).await;
     real_until("BotA libre", || idle(&a).then_some(())).await;
     // Margen para que un segundo bot despertado por error llegue a dejar rastro.
@@ -1587,7 +1587,7 @@ async fn bloque3_validacion_real_delegacion_en_sala() {
     };
 
     rooms::send_message(&studio, &room.id, "@BotA crea entregas/lema.md con un lema de una línea que contenga la palabra faroverde. Después delega en BotB \
-        la revisión ortográfica de ese archivo: pásaselo, pídele que guarde su veredicto de una línea en entregas/veredicto.md y cuenta aquí lo que te diga.", &[], None, None).unwrap();
+        la revisión ortográfica de ese archivo: pásaselo, pídele que guarde su veredicto de una línea en entregas/veredicto.md y cuenta aquí lo que te diga.", &[], None).unwrap();
     real_until("respuesta de BotA con lo que dice BotB", said(2)).await;
     // Margen para que un retorno o un ciclo indebidos lleguen a dejar rastro.
     tokio::time::sleep(Duration::from_secs(3)).await;
@@ -1936,21 +1936,18 @@ async fn codex_sin_ejecutar_comandos_los_rechaza_pero_sigue_editando_sus_archivo
 #[tokio::test]
 async fn sala_cooperativa_con_sin_sesgo_y_pausa_por_pregunta() {
     let sim = Sim::new("bot-room-team-basic");
-    // Turno 1 (Lía, entrada): produce HALLAZGO_CIEGO_1 y pasa a Nilo (Sin sesgo).
-    // Turno 2 (Nilo, Sin sesgo): pregunta al usuario -> pausa el encargo.
-    // Turno 3 (Nilo, tras respuesta del usuario): produce HALLAZGO_CIEGO_2 y pasa a Uma.
-    // Turno 4 (Uma, normal): sintetiza viendo ambos hallazgos y cierra el encargo.
-    let log = claude(
-        &sim,
-        &format!(
-            "(turn) => ({{ 1: {}, 2: {}, 3: {}, 4: {} }})[turn] || {}",
-            json!("Dictamen inicial: HALLAZGO_CIEGO_1.\n```duovra-bot\n{\"status\":\"done\",\"handoff\":{\"to_bot\":\"Nilo\",\"instruction\":\"Evalúa la migración de caché con criterio propio.\"}}\n```"),
-            json!(format!("¿Priorizo coste o latencia?{}", close("blocked"))),
-            json!("Dictamen independiente: HALLAZGO_CIEGO_2.\n```duovra-bot\n{\"status\":\"done\",\"handoff\":{\"to_bot\":\"Uma\",\"instruction\":\"Sintetiza las conclusiones.\"}}\n```"),
-            json!("Síntesis final completada.\n```duovra-bot\n{\"status\":\"done\",\"action\":\"complete\"}\n```"),
-            json!(close("done")),
-        ),
-    );
+    // Líder → Lía (HALLAZGO_CIEGO_1) → Líder → Nilo («Sin sesgo») pregunta al usuario y el encargo espera.
+    // El usuario contesta a Nilo → Nilo (HALLAZGO_CIEGO_2) → Líder → Uma sintetiza → Líder entrega.
+    let log = claude(&sim, &teams::script(&[
+        teams::dispatch("Lía", "Da tu dictamen inicial."),
+        json!(format!("Dictamen inicial: HALLAZGO_CIEGO_1.{}", close("done"))),
+        teams::lead("Ahora Nilo.", json!({ "action": "dispatch", "to_bot": "Nilo", "instruction": "Evalúa la migración de caché con criterio propio.", "context": "Lía vio HALLAZGO_CIEGO_1" })),
+        json!(format!("¿Priorizo coste o latencia?{}", close("blocked"))),
+        json!(format!("Dictamen independiente: HALLAZGO_CIEGO_2.{}", close("done"))),
+        teams::dispatch("Uma", "Sintetiza las conclusiones."),
+        json!(format!("Síntesis final completada.{}", close("done"))),
+        teams::deliver("Entrega: síntesis final."),
+    ]));
     let make = |name: &str| bot(&sim, |i| { i.name = name.into(); i.models.truncate(1); });
     let (lia, nilo, uma) = (make("Lía"), make("Nilo"), make("Uma"));
 
@@ -1963,42 +1960,42 @@ async fn sala_cooperativa_con_sin_sesgo_y_pausa_por_pregunta() {
         description: "Objetivo departamento: decisiones técnicas trazables.".into(),
         folders: vec![],
         mode: "team".into(),
-        entry_bot_id: Some(lia.clone()),
+        leader: Some(teams::leader_model()),
         dynamics: "Lía abre, Nilo contrasta sin sesgo, Uma entrega el cierre.".into(),
         max_handoffs: 10,
     }).unwrap();
 
-    rooms::send_message(&sim.studio, &room.id, "Evalúa migrar la caché", &[], None, None).unwrap();
+    rooms::send_message(&sim.studio, &room.id, "Evalúa migrar la caché", &[], None).unwrap();
 
-    // Debe pausar en el turno de Nilo tras su pregunta, conservando el turno 1 ya completado.
+    // Pausa en el turno de Nilo tras su pregunta, conservando lo ya hecho.
     let paused = sim.until("equipo pausado por pregunta", WAIT, |s| {
         let run = s.studio.db.active_room_team_run(&room.id).unwrap()?;
         (run.state == "paused" && run.pause_reason.as_deref() == Some("question")).then_some(run)
     }).await;
-    assert_eq!((paused.current_bot_id.as_str(), paused.turns.len()), (nilo.as_str(), 1));
-    assert!(paused.turns[0].content.contains("HALLAZGO_CIEGO_1"));
+    assert_eq!((paused.current_bot_id.as_str(), paused.turns.len()), (nilo.as_str(), 3));
+    assert!(paused.turns[1].content.contains("HALLAZGO_CIEGO_1"));
 
     // Nilo («Sin sesgo») recibió el encargo, la instrucción y el contexto del departamento, pero NUNCA vio HALLAZGO_CIEGO_1.
-    let recs_paused = records(&log);
-    assert_eq!(recs_paused.len(), 2);
-    let nilo_prompt = recs_paused[1]["text"].as_str().unwrap();
+    assert_eq!(records(&log).len(), 4);
+    let nilo_prompt = teams::text(&log, 4);
     assert!(nilo_prompt.contains("Evalúa migrar la caché"));
     assert!(nilo_prompt.contains("Objetivo departamento: decisiones técnicas trazables."));
     assert!(nilo_prompt.contains("Evalúa la migración de caché con criterio propio."));
     assert!(!nilo_prompt.contains("HALLAZGO_CIEGO_1"), "miembro Sin sesgo no debe leer opiniones previas");
 
-    // Responder en la sala reanuda el encargo desde Nilo sin perder el turno 1.
-    rooms::send_message(&sim.studio, &room.id, "Prioriza latencia", &[], None, None).unwrap();
+    // Responder en la sala reanuda el encargo desde Nilo sin perder lo hecho.
+    rooms::send_message(&sim.studio, &room.id, "Prioriza latencia", &[], None).unwrap();
     let finished = sim.until("encargo completado", WAIT, |s| {
         let run = s.studio.db.latest_room_team_run(&room.id).unwrap()?;
         (run.state == "done").then_some(run)
     }).await;
-    assert_eq!(finished.turns.len(), 3);
+    assert_eq!(finished.turns.len(), 7);
+    assert_eq!(records(&log).len(), 8);
+    let resumed = teams::text(&log, 5);
+    assert!(resumed.contains("Prioriza latencia") && !resumed.contains("HALLAZGO_CIEGO_1"), "{resumed}");
 
     // Uma (normal) vio tanto HALLAZGO_CIEGO_1 como HALLAZGO_CIEGO_2.
-    let recs_all = records(&log);
-    assert_eq!(recs_all.len(), 4);
-    let uma_prompt = recs_all[3]["text"].as_str().unwrap();
+    let uma_prompt = teams::text(&log, 7);
     assert!(uma_prompt.contains("HALLAZGO_CIEGO_1") && uma_prompt.contains("HALLAZGO_CIEGO_2"), "{uma_prompt}");
 }
 
@@ -2106,8 +2103,8 @@ fn team_room(sim: &Sim, bots: &[&str]) -> String {
         description: String::new(),
         folders: vec![],
         mode: "team".into(),
-        entry_bot_id: bots.first().map(|b| b.to_string()),
-        dynamics: "El primero prepara el trabajo y lo pasa al siguiente para revisar y cerrar.".into(),
+        leader: Some(teams::leader_model()),
+        dynamics: "El primero prepara el trabajo y el segundo lo revisa y lo cierra.".into(),
         max_handoffs: 10,
     }).unwrap().id
 }
@@ -2133,17 +2130,28 @@ const HANDOFF_TO_NILO: &str = r#"Hecho.
 {"status":"done","handoff":{"to_bot":"Nilo","instruction":"Revisa y entrega la versión final"}}
 ```"#;
 
+/// El Líder encarga a Lía, después a Nilo y entrega: `lia` y `nilo` son lo que responde cada uno.
+fn two_turns(lia: &str, nilo: &str) -> String {
+    teams::script(&[
+        teams::dispatch("Lía", "Compara tres opciones."),
+        json!(lia),
+        teams::dispatch("Nilo", "Revisa y entrega la versión final."),
+        json!(nilo),
+        teams::deliver("Entregado."),
+    ])
+}
+
 #[tokio::test]
 async fn un_turno_cooperativo_que_recuerda_algo_pasa_al_siguiente_y_guarda_el_recuerdo() {
     let sim = Sim::new("bot-team-remember");
-    let log = claude(&sim, &format!("(turn) => turn === 1 ? {} : {}", json!(REMEMBERS_HANDOFF), json!(format!("Revisado.{}", close("done")))));
+    let log = claude(&sim, &two_turns(REMEMBERS_HANDOFF, &format!("Revisado.{}", close("done"))));
     let (lia, nilo) = (named(&sim, "Lía"), named(&sim, "Nilo"));
     let room = team_room(&sim, &[&lia, &nilo]);
 
-    rooms::send_message(&sim.studio, &room, "Compara tres opciones", &[], None, None).unwrap();
+    rooms::send_message(&sim.studio, &room, "Compara tres opciones", &[], None).unwrap();
 
     let run = ended_team_run(&sim, &room).await;
-    assert_eq!((run.state.as_str(), run.turns.len(), records(&log).len()), ("done", 2, 2));
+    assert_eq!((run.state.as_str(), run.turns.len(), records(&log).len()), ("done", 5, 5));
     let replies: Vec<String> = sim.studio.db.list_bot_room_messages(&room, 10).unwrap().into_iter()
         .filter(|m| m.sender_kind == "bot").map(|m| m.content).collect();
     assert_eq!(replies, ["Tres opciones comparadas.", "Revisado."]);
@@ -2158,15 +2166,15 @@ async fn un_turno_cooperativo_que_recuerda_algo_pasa_al_siguiente_y_guarda_el_re
 #[tokio::test]
 async fn si_no_se_puede_guardar_lo_aprendido_el_turno_se_cierra_y_el_equipo_sigue() {
     let sim = Sim::new("bot-team-learn-fails");
-    claude(&sim, &format!("(turn) => turn === 1 ? {} : {}", json!(REMEMBERS_HANDOFF), json!(format!("Revisado.{}", close("done")))));
+    claude(&sim, &two_turns(REMEMBERS_HANDOFF, &format!("Revisado.{}", close("done"))));
     let (lia, nilo) = (named(&sim, "Lía"), named(&sim, "Nilo"));
     let room = team_room(&sim, &[&lia, &nilo]);
     sim.studio.db.exec_for_tests("CREATE TEMP TRIGGER sin_memoria BEFORE INSERT ON memories BEGIN SELECT RAISE(ABORT, 'disco lleno'); END;").unwrap();
 
-    rooms::send_message(&sim.studio, &room, "Compara tres opciones", &[], None, None).unwrap();
+    rooms::send_message(&sim.studio, &room, "Compara tres opciones", &[], None).unwrap();
 
     let run = ended_team_run(&sim, &room).await;
-    assert_eq!((run.state.as_str(), run.turns.len()), ("done", 2));
+    assert_eq!((run.state.as_str(), run.turns.len()), ("done", 5));
     // Cada cosa aprendida va por su cuenta: fallar en la memoria no pierde el cambio de especialidad.
     assert_eq!(sim.studio.db.get_bot(&lia).unwrap().role, "Comparador");
 }
@@ -2174,49 +2182,49 @@ async fn si_no_se_puede_guardar_lo_aprendido_el_turno_se_cierra_y_el_equipo_sigu
 #[tokio::test]
 async fn si_un_turno_no_se_puede_cerrar_el_encargo_falla_con_su_error_y_el_bot_queda_en_revision() {
     let sim = Sim::new("bot-team-settle-fails");
-    claude(&sim, &always(HANDOFF_TO_NILO));
+    claude(&sim, &teams::script(&[teams::dispatch("Lía", "compara"), json!(HANDOFF_TO_NILO)]));
     let (lia, nilo) = (named(&sim, "Lía"), named(&sim, "Nilo"));
     let room = team_room(&sim, &[&lia, &nilo]);
     sim.studio.db.exec_for_tests("CREATE TEMP TRIGGER sin_cierre BEFORE UPDATE OF state ON bot_tasks WHEN NEW.state='done' BEGIN SELECT RAISE(ABORT, 'disco lleno'); END;").unwrap();
 
-    rooms::send_message(&sim.studio, &room, "Compara tres opciones", &[], None, None).unwrap();
+    rooms::send_message(&sim.studio, &room, "Compara tres opciones", &[], None).unwrap();
 
     let run = ended_team_run(&sim, &room).await;
     assert_eq!((run.state.as_str(), run.pause_reason.as_deref()), ("failed", Some("error")));
     assert!(run.error.as_deref().is_some_and(|e| e.contains("disco lleno")), "{:?}", run.error);
     let task = settled(&sim, &lia, "review").await;
     assert!(task.error.is_some_and(|e| e.contains("disco lleno")));
-    assert!(sim.studio.db.list_bot_tasks(&nilo, 5).unwrap().is_empty(), "el relevo a Nilo no empieza");
+    assert!(sim.studio.db.list_bot_tasks(&nilo, 5).unwrap().is_empty(), "el encargo no sigue con Nilo");
 }
 
 #[tokio::test]
 async fn si_no_se_puede_pasar_al_siguiente_turno_el_encargo_falla_en_vez_de_quedarse_en_marcha() {
     let sim = Sim::new("bot-team-advance-fails");
-    claude(&sim, &always(HANDOFF_TO_NILO));
+    claude(&sim, &two_turns(HANDOFF_TO_NILO, HANDOFF_TO_NILO));
     let (lia, nilo) = (named(&sim, "Lía"), named(&sim, "Nilo"));
     let room = team_room(&sim, &[&lia, &nilo]);
-    sim.studio.db.exec_for_tests("CREATE TEMP TRIGGER sin_turno BEFORE INSERT ON bot_tasks WHEN NEW.source LIKE '%:turn:1' BEGIN SELECT RAISE(ABORT, 'disco lleno'); END;").unwrap();
+    sim.studio.db.exec_for_tests("CREATE TEMP TRIGGER sin_turno BEFORE INSERT ON bot_tasks WHEN NEW.source LIKE '%:turn:3' BEGIN SELECT RAISE(ABORT, 'disco lleno'); END;").unwrap();
 
-    rooms::send_message(&sim.studio, &room, "Compara tres opciones", &[], None, None).unwrap();
+    rooms::send_message(&sim.studio, &room, "Compara tres opciones", &[], None).unwrap();
 
     let run = ended_team_run(&sim, &room).await;
-    assert_eq!((run.state.as_str(), run.turns.len(), run.handoff_count), ("failed", 1, 1), "conserva lo ya hecho");
+    assert_eq!((run.state.as_str(), run.turns.len(), run.handoff_count), ("failed", 3, 2), "conserva lo ya hecho");
     assert!(run.error.as_deref().is_some_and(|e| e.contains("disco lleno")));
 }
 
 #[tokio::test]
 async fn si_el_bot_del_relevo_no_puede_arrancar_el_encargo_falla_con_el_motivo() {
     let sim = Sim::new("bot-team-start-fails");
-    claude(&sim, &format!("(turn) => turn === 1 ? {} : {}", json!(HANDOFF_TO_NILO), json!(format!("Hecho.{}", close("done")))));
+    claude(&sim, &two_turns(HANDOFF_TO_NILO, &format!("Hecho.{}", close("done"))));
     let (lia, nilo) = (named(&sim, "Lía"), named(&sim, "Nilo"));
     let room = team_room(&sim, &[&lia, &nilo]);
     let work = sim.studio.db.get_project(&sim.studio.db.get_bot(&nilo).unwrap().project_id).unwrap().path;
     std::fs::remove_dir_all(&work).unwrap();
 
-    rooms::send_message(&sim.studio, &room, "Compara tres opciones", &[], None, None).unwrap();
+    rooms::send_message(&sim.studio, &room, "Compara tres opciones", &[], None).unwrap();
 
     let run = ended_team_run(&sim, &room).await;
-    assert_eq!((run.state.as_str(), run.handoff_count), ("failed", 1));
+    assert_eq!((run.state.as_str(), run.handoff_count), ("failed", 2));
     assert!(run.error.as_deref().is_some_and(|e| e.contains("no existe")));
     settled(&sim, &nilo, "review").await;
 
@@ -2224,7 +2232,7 @@ async fn si_el_bot_del_relevo_no_puede_arrancar_el_encargo_falla_con_el_motivo()
     std::fs::create_dir_all(&work).unwrap();
     supervisor::proceed(&sim.studio, &nilo).unwrap();
     let run = ended_team_run(&sim, &room).await;
-    assert_eq!((run.state.as_str(), run.turns.len(), run.error), ("done", 2, None));
+    assert_eq!((run.state.as_str(), run.turns.len(), run.error), ("done", 5, None));
     assert_eq!(sim.studio.db.list_bot_tasks(&lia, 5).unwrap().len(), 1);
 }
 
@@ -2236,7 +2244,7 @@ async fn la_sala_entrega_el_trabajo_de_cada_turno_sin_repetir_la_respuesta() {
     let room = sim.studio.db.create_bot_room("Mesa", &[lia.clone(), nilo.clone()]).unwrap().id;
     supervisor::send(&sim.studio, &lia, "a solas", &[]).unwrap();
     settled(&sim, &lia, "done").await;
-    rooms::send_message(&sim.studio, &room, "@Lía mira esto", &[], None, None).unwrap();
+    rooms::send_message(&sim.studio, &room, "@Lía mira esto", &[], None).unwrap();
     let task = sim.until("respuesta en la sala", WAIT, |s| {
         s.studio.db.list_bot_room_messages(&room, 10).unwrap().into_iter().find(|m| m.sender_kind == "bot").and_then(|m| m.task_id)
     }).await;

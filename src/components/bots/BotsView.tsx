@@ -57,7 +57,6 @@ export function BotsView() {
   const [pane, setPane] = useState<'team' | 'thread'>('team');
   const current = bots.find((b) => b.bot.id === selected);
   const currentRoom = rooms.find((r) => r.id === selectedRoom);
-  const assistantRoom = assistant?.roomId ? (rooms.find((r) => r.id === assistant.roomId) ?? null) : null;
   const allBots = useMemo(() => bots.map((b) => b.bot), [bots]);
 
   useEffect(() => {
@@ -98,22 +97,22 @@ export function BotsView() {
     setCreating(true);
     setPane('thread');
   };
-  const startRoomAssistant = (roomId: string | null) => {
+  /** Equipo nuevo: se diseña hablando con el que será su Líder. */
+  const startNewTeam = () => {
     setCreating(false);
     setInspector(false);
-    openAssistant(roomId);
+    openAssistant(null);
     setPane('thread');
   };
   const openManualRoom = () => {
-    const targetRoomId = assistant?.roomId ?? null;
     closeAssistant();
-    if (targetRoomId) {
-      selectRoom(targetRoomId);
-      setInspector(true);
-      setPane('thread');
-    } else if (allBots.length >= 2) {
-      setCreatingRoom(true);
-    }
+    if (allBots.length >= 2) setCreatingRoom(true);
+  };
+  /** Desde la ficha: de vuelta al hilo, con el cursor listo para escribirle al Líder. */
+  const askLeader = () => {
+    setInspector(false);
+    if (currentRoom) useBots.getState().setRoomDraft(currentRoom.id, { recipientBotId: null });
+    requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('.bt-room .composer-input')?.focus());
   };
   const editor = editing && (
     <BotCreator
@@ -136,7 +135,6 @@ export function BotsView() {
       return (
         <div className="bots" data-pane="thread">
           <BotRoomAssistant
-            room={null}
             allBots={allBots}
             onManual={openManualRoom}
             onClose={closeAssistant}
@@ -161,7 +159,7 @@ export function BotsView() {
           <p>{tr('Cada bot tiene su memoria, su estilo y su carpeta de trabajo. Charla con él y déjalo avanzar a su ritmo.')}</p>
           <div className="bots-empty-actions">
             <button type="button" className="btn btn-primary" onClick={startCreatingBot}><Plus size={14} aria-hidden /> {tr('Crear bot')}</button>
-            <button type="button" className="btn" onClick={() => startRoomAssistant(null)}><Users size={14} aria-hidden /> {tr('Crear equipo')}</button>
+            <button type="button" className="btn" onClick={() => startNewTeam()}><Users size={14} aria-hidden /> {tr('Crear equipo')}</button>
           </div>
         </div>}
         {editor}
@@ -176,7 +174,7 @@ export function BotsView() {
       <TeamColumn
         creating={creating || Boolean(assistant)}
         onCreateBot={startCreatingBot}
-        onCreateRoom={() => startRoomAssistant(null)}
+        onCreateRoom={() => startNewTeam()}
         onPickBot={(id) => { setCreating(false); select(id); setPane('thread'); }}
         onPickRoom={(id) => { setCreating(false); selectRoom(id); setPane('thread'); }}
       />
@@ -188,8 +186,7 @@ export function BotsView() {
         />
       ) : assistant ? (
         <BotRoomAssistant
-          key={assistant.roomId ?? 'new'}
-          room={assistantRoom}
+          key="new"
           allBots={allBots}
           onManual={openManualRoom}
           onBack={() => { closeAssistant(); setPane('team'); }}
@@ -269,7 +266,7 @@ export function BotsView() {
                 room={currentRoom}
                 roomThread={roomThread?.room.id === currentRoom.id ? roomThread : null}
                 allBots={allBots}
-                onAssistant={() => startRoomAssistant(currentRoom.id)}
+                onAskLeader={askLeader}
                 onJumpToBot={jumpToBot}
                 onOpenArtifact={openBotArtifact}
                 onDeleted={() => {
