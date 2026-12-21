@@ -195,7 +195,7 @@ export interface BotRoomMessage {
   createdAt: number;
 }
 export interface BotRoomMessageSummary {
-  senderKind: 'user' | 'bot' | 'system';
+  senderKind: 'user' | 'bot' | 'system' | 'leader';
   botId: string | null;
   content: string;
   createdAt: number;
@@ -259,6 +259,10 @@ export interface BotRoomConfigInput {
   mode: RoomMode;
   /** Modelo del Líder de la sala. `null`: hereda el predeterminado de Ajustes → Bots. */
   leader: BotModel | null;
+  /** Apariencia `<Buddy>` persistida en `leader_json.appearance`. `null`: aspecto determinista. */
+  leaderAppearance?: Avatar | null;
+  /** Nombre visible opcional del Líder en `leader_json.name` (por defecto `Líder`). */
+  leaderName?: string | null;
   dynamics: string;
   maxHandoffs: number;
 }
@@ -306,6 +310,8 @@ export interface BotRoom {
   description?: string;
   mode?: RoomMode;
   leader?: BotModel | null;
+  leaderAppearance?: Avatar | null;
+  leaderName?: string | null;
   dynamics?: string;
   maxHandoffs?: number;
   folders?: BotFolder[];
@@ -341,7 +347,9 @@ export interface TeamPlan {
 }
 export interface TeamMessage {
   id: string;
+  seq?: number;
   role: 'user' | 'assistant';
+  action?: 'reply' | 'propose_team' | 'dispatch' | 'complete';
   content: string;
   status: string;
   error: string | null;
@@ -349,6 +357,9 @@ export interface TeamMessage {
   /** Solo el último mensaje con propuesta la trae. */
   plan: TeamPlan | null;
   planError: string | null;
+  /** En entregas finales (`complete`), encargo y archivos entregados por el equipo. */
+  runId?: string | null;
+  artifacts?: BotRoomArtifact[];
 }
 export interface TeamLive { runId: string; messageId: string; items: TimelineItem[] }
 export interface TeamAssistantState { messages: TeamMessage[]; live: TeamLive | null; appliedMessageId: string | null }
@@ -438,8 +449,10 @@ export const botsApi = {
   updateMemory: (botId: string, memoryId: string, content: string) => invoke<Memory>('bot_memory_update', { botId, memoryId, content }),
   deleteMemory: (botId: string, memoryId: string) => invoke<void>('bot_memory_delete', { botId, memoryId }),
   files: (botId: string) => invoke<BotFile[]>('bot_files', { botId }),
-  reveal: (botId: string, path?: string) => invoke<void>('bot_reveal', { botId, path: path ?? null }),
-  readArtifact: (botId: string, path: string) => invoke<BotArtifactContent>('bot_artifact_read', { botId, path }),
+  reveal: (botId: string, path?: string, ref?: { roomId: string; runId: string }) =>
+    invoke<void>('bot_reveal', { botId, path: path ?? null, roomId: ref?.roomId ?? null, runId: ref?.runId ?? null }),
+  readArtifact: (botId: string, path: string, ref?: { roomId: string; runId: string }) =>
+    invoke<BotArtifactContent>('bot_artifact_read', { botId, path, roomId: ref?.roomId ?? null, runId: ref?.runId ?? null }),
   quota: (botId: string) => invoke<BotQuota[]>('bot_quota', { botId }),
   createRoutine: (botId: string, input: BotRoutineInput) => invoke<BotRoutine>('bot_routine_create', { botId, input }),
   updateRoutine: (routineId: string, input: BotRoutineInput) => invoke<BotRoutine>('bot_routine_update', { routineId, input }),

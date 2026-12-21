@@ -2,12 +2,13 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { Bell, BellOff, Bot as BotIcon, Pause, Play, Plus, Square, Users } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { botsApi, type Bot, type BotRoom, type BotSummary } from '../../lib/bots/api';
-import { BUDDY_COLORS } from '../../lib/bots/buddy';
-import { botMoment, botMood, isBusy, roomNeeds, teamSubtitle, type BotMoment } from '../../lib/bots/present';
+import { BUDDY_COLORS, leaderAvatar } from '../../lib/bots/buddy';
+import { LEADER_ID, botMoment, botMood, isBusy, leaderDisplayName, leaderMood, roomNeeds, teamSubtitle, type BotMoment } from '../../lib/bots/present';
 import { fmtShortRelative } from '../../lib/format';
 import { useLayout } from '../../hooks/useLayout';
 import { useBots } from '../../state/bots';
 import { tr, useTr } from '../../i18n';
+import { trBackend } from '../../i18n/backend';
 import { MenuItem, Popover } from '../ui/Popover';
 import { ArtifactViewer } from './ArtifactViewer';
 import { BotCreator, type BotConfigTab } from './BotCreator';
@@ -18,7 +19,7 @@ import { BotRoomCreator } from './BotRoomCreator';
 import { BotRoomInspector } from './BotRoomInspector';
 import { AvatarStack, BotRoomThread } from './BotRoomThread';
 import { BotThread } from './BotThread';
-import { Buddy } from './Buddy';
+import { Buddy, type BuddyMood } from './Buddy';
 
 /** Por debajo de este ancho la ficha se abre como cajón sobre la conversación. */
 const INSPECTOR_INLINE = 1180;
@@ -49,7 +50,7 @@ export function BotsView() {
   // Cerrado por defecto para que el hilo respire; se abre desde la cabecera flotante del bot o la sala.
   const [inspector, setInspector] = useState(false);
   const [inspectorTarget, setInspectorTarget] = useState<{ tab: InspectorTab; identityView?: IdentityView; seq: number }>({ tab: 'activity', seq: 0 });
-  const [artifact, setArtifact] = useState<{ botId: string; path: string; workDir: string } | null>(null);
+  const [artifact, setArtifact] = useState<{ botId: string; path: string; workDir: string; roomRef?: { roomId: string; runId: string } } | null>(null);
   const [creating, setCreating] = useState(false);
   const [creatingRoom, setCreatingRoom] = useState(false);
   const [editing, setEditing] = useState<{ bot: Bot; tab: BotConfigTab } | null>(null);
@@ -82,9 +83,9 @@ export function BotsView() {
     setInspectorTarget((prev) => ({ tab: 'identity', identityView: 'soul', seq: prev.seq + 1 }));
     setInspector(true);
   };
-  const openBotArtifact = (botId: string, path: string) => {
+  const openBotArtifact = (botId: string, path: string, roomRef?: { roomId: string; runId: string }) => {
     const found = bots.find((b) => b.bot.id === botId);
-    setArtifact({ botId, path, workDir: found?.workDir ?? '' });
+    setArtifact({ botId, path, workDir: found?.workDir ?? '', roomRef });
   };
   const jumpToBot = (botId: string) => {
     setCreating(false);
@@ -284,6 +285,7 @@ export function BotsView() {
           botId={artifact.botId}
           path={artifact.path}
           workDir={artifact.workDir}
+          roomRef={artifact.roomRef}
           onClose={() => setArtifact(null)}
         />
       )}
@@ -316,6 +318,8 @@ function TeamColumn({
   const bots = useBots((s) => s.bots);
   const rooms = useBots((s) => s.rooms);
   const live = useBots((s) => s.live);
+  const leaderLive = useBots((s) => s.leaderLive);
+  const roomThread = useBots((s) => s.roomThread);
   const selected = useBots((s) => s.selected);
   const selectedRoom = useBots((s) => s.selectedRoom);
   const globalPaused = useBots((s) => s.globalPaused);
@@ -424,17 +428,33 @@ function TeamColumn({
           <section className="team-rooms" aria-label={tr('Salas')}>
             <h3 className="team-section-label">{tr('Salas')}</h3>
             <ul>
-              {rooms.map((room) => (
-                <li key={room.id}>
-                  <RoomRow
-                    room={room}
-                    botById={botById}
-                    needs={roomNeeds(room, bots, live)}
-                    current={!creating && room.id === selectedRoom}
-                    onPick={onPickRoom}
-                  />
-                </li>
-              ))}
+              {rooms.map((room) => {
+                const needs = roomNeeds(room, bots, live);
+                const openThread = roomThread?.room.id === room.id ? roomThread : null;
+                const roomBusyLive = Object.values(live).some((l) => l.roomId === room.id);
+                const roomLeaderMood: BuddyMood = room.mode === 'team'
+                  ? leaderMood({
+                      leaderLive: selectedRoom === room.id ? leaderLive : null,
+                      teamRun: openThread?.teamRun,
+                      messages: openThread?.messages ?? [],
+                      leaderMessages: openThread?.leader?.messages ?? [],
+                      needs,
+                    })
+                  : 'idle';
+                const effectiveMood: BuddyMood = roomLeaderMood === 'idle' && roomBusyLive ? 'working' : roomLeaderMood;
+                return (
+                  <li key={room.id}>
+                    <RoomRow
+                      room={room}
+                      botById={botById}
+                      needs={needs}
+                      leaderMood={effectiveMood}
+                      current={!creating && room.id === selectedRoom}
+                      onPick={onPickRoom}
+                    />
+                  </li>
+                );
+              })}
             </ul>
           </section>
         )}
@@ -454,34 +474,49 @@ export function RoomRow({
   room,
   botById,
   needs,
+  leaderMood: roomLeaderMood = 'idle',
   current,
   onPick,
 }: {
   room: BotRoom;
   botById: Map<string, Bot>;
   needs: ReturnType<typeof roomNeeds>;
+  leaderMood?: BuddyMood;
   current: boolean;
   onPick: (id: string) => void;
 }) {
   const members = room.memberIds.map((id) => botById.get(id)).filter((b): b is Bot => !!b);
+  const leaderTitle = leaderDisplayName(room);
   const last = room.lastMessage;
   const senderLabel = last
     ? last.senderKind === 'user'
       ? tr('Tú')
-      : last.botId
-        ? (botById.get(last.botId)?.name ?? tr('Bot'))
-        : ''
+      : last.senderKind === 'leader' || last.botId === LEADER_ID
+        ? leaderTitle
+        : last.botId
+          ? (botById.get(last.botId)?.name ?? tr('Bot'))
+          : ''
+    : '';
+  const preview = last
+    ? (last.senderKind === 'system' || last.content === 'Propuesta de equipo' ? trBackend(last.content) : last.content)
+        .replace(/\s+/g, ' ')
+        .trim()
     : '';
   const subtitle = needs
     ? tr('{name} pide permiso', { name: botById.get(needs)?.name ?? tr('Bot') })
     : last
-    ? `${senderLabel ? `${senderLabel}: ` : ''}${last.content.replace(/\s+/g, ' ').trim()}`
-    : tr('{n} bots', { n: members.length });
+      ? `${senderLabel ? `${senderLabel}: ` : ''}${preview}`
+      : tr('{n} bots', { n: members.length });
 
   return (
     <div className="team-item room-item" data-moment={needs ? 'needs' : undefined} data-current={current || undefined}>
       <button type="button" className="team-row room-row" aria-current={current || undefined} onClick={() => onPick(room.id)}>
-        <AvatarStack bots={members} size={24} max={3} />
+        <AvatarStack
+          bots={members}
+          leader={room.mode === 'team' ? { avatar: leaderAvatar(room), name: leaderTitle, mood: needs ? 'waiting' : roomLeaderMood } : null}
+          size={24}
+          max={3}
+        />
         <span className="team-text">
           <span className="team-title">
             <strong>{room.name}</strong>

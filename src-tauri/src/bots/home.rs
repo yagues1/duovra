@@ -123,6 +123,24 @@ pub fn create_room_run_dir(data: &Path, room_id: &str, run_id: &str) -> Result<P
     Ok(plain(real_dir))
 }
 
+/// Verifica que la carpeta de encargo pertenezca a `<datos>/rooms/<room_id>/runs/<run_id>` sin enlaces.
+pub fn verify_room_run_dir(data: &Path, room_id: &str, run_id: &str) -> Result<PathBuf> {
+    if uuid::Uuid::parse_str(room_id).is_err() || uuid::Uuid::parse_str(run_id).is_err() {
+        bail!("Identificador de encargo no válido.");
+    }
+    let dir = room_run_dir(data, room_id, run_id);
+    let meta = std::fs::symlink_metadata(&dir).map_err(|_| anyhow!("La carpeta del encargo no existe."))?;
+    if !meta.is_dir() || meta.file_type().is_symlink() {
+        bail!("La carpeta del encargo no es válida.");
+    }
+    let real_root = std::fs::canonicalize(rooms_root(data))?;
+    let real_dir = std::fs::canonicalize(&dir)?;
+    if !real_dir.starts_with(&real_root) {
+        bail!("La carpeta del encargo no es válida.");
+    }
+    Ok(real_dir)
+}
+
 /// Borra la carpeta de un encargo que no llegó a ejecutarse (conversación con el Líder sin delegaciones).
 pub fn remove_room_run_dir(data: &Path, room_id: &str, run_id: &str) -> Result<()> {
     if uuid::Uuid::parse_str(room_id).is_err() || uuid::Uuid::parse_str(run_id).is_err() {

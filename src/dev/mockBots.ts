@@ -261,8 +261,7 @@ function flowScene(failed: boolean) {
     state: 'running', pauseReason: null, pauseDetail: null, activeTaskId: t.id, createdAt: now - 5e5, finishedAt: null,
   };
   leaderSaid[room.id] = [
-    { id: 'ld-1', role: 'assistant', content: 'Lía prepara la comparativa y después Uma la revisa sin sesgo.', status: 'done', error: null, createdAt: now - 5e5, plan: null, planError: null },
-    { id: 'ld-2', role: 'assistant', content: 'Lía ya tiene la propuesta. Se la paso a Uma para que compruebe los números y la licencia.', status: 'done', error: null, createdAt: now - 3e5, plan: null, planError: null },
+    { id: 'ld-1', seq: 2, role: 'assistant', action: 'reply', content: 'Lía prepara la comparativa y después Uma la revisa sin sesgo.', status: 'done', error: null, createdAt: now - 5e5, plan: null, planError: null },
   ];
   const ask = { id: uid('i'), kind: 'tool', tool: 'Task', status: 'completed', input: { description: 'Comparar el tamaño de cada librería' } };
   const web = { id: uid('i'), kind: 'web_search', status: 'completed', query: 'uplot bundle size' };

@@ -1,4 +1,4 @@
-import { Check, FileText, FolderPlus, Pencil, Plus, Sparkles, Trash2, X } from 'lucide-react';
+import { Check, FileText, FolderPlus, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { useEffect, useId, useMemo, useState, type CSSProperties } from 'react';
 import {
   botsApi,
@@ -12,8 +12,8 @@ import {
   type BotRoomThread,
   type RoomMode,
 } from '../../lib/bots/api';
-import { BUDDY_COLORS } from '../../lib/bots/buddy';
-import { isPreviewableArtifact, roomConfig } from '../../lib/bots/present';
+import { BUDDY_COLORS, leaderAvatar } from '../../lib/bots/buddy';
+import { isPreviewableArtifact, leaderDisplayName, leaderMood, roomConfig } from '../../lib/bots/present';
 import { fmtTime } from '../../lib/format';
 import { useBots } from '../../state/bots';
 import { tr, useTr } from '../../i18n';
@@ -100,6 +100,18 @@ export function BotRoomInspector({
   }, [roomThread, botById]);
 
   const currentMode: RoomMode = room.mode === 'team' ? 'team' : 'free';
+  const leaderLive = useBots((s) => (s.selectedRoom === room.id ? s.leaderLive : null));
+  const leaderBuddy = useMemo(() => leaderAvatar(room), [room]);
+  const leaderTitle = leaderDisplayName(room);
+  const currentLeaderMood = useMemo(
+    () => leaderMood({
+      leaderLive,
+      teamRun: roomThread?.teamRun,
+      messages: roomThread?.messages ?? [],
+      leaderMessages: roomThread?.leader?.messages ?? [],
+    }),
+    [leaderLive, roomThread],
+  );
   const inheritedLeader = useMemo(() => defaultModelFromSettings(models, globalSettings), [models, globalSettings]);
   const leaderModel = room.leader ?? inheritedLeader;
 
@@ -175,7 +187,12 @@ export function BotRoomInspector({
         </button>
 
         <div className="room-inspector-stack">
-          <AvatarStack bots={members} size={42} max={5} />
+          <AvatarStack
+            bots={members}
+            leader={currentMode === 'team' ? { avatar: leaderBuddy, name: leaderTitle, mood: currentLeaderMood } : null}
+            size={42}
+            max={6}
+          />
         </div>
 
         {renaming ? (
@@ -215,7 +232,7 @@ export function BotRoomInspector({
 
         {onAskLeader && currentMode === 'team' && (
           <button type="button" className="btn-link room-ask-leader" onClick={onAskLeader}>
-            <Sparkles size={12} aria-hidden /> {tr('Pedir cambios al Líder')}
+            <Buddy avatar={leaderBuddy} variant="avatar" size={16} mood={currentLeaderMood} still /> {tr('Pedir cambios al Líder')}
           </button>
         )}
 

@@ -580,6 +580,15 @@ pub fn clean_room_config(mut input: BotRoomConfigInput) -> Result<BotRoomConfigI
         }
         _ => None,
     };
+    input.leader_appearance = match input.leader_appearance.take() {
+        Some(val) if !val.is_null() => Some(commands::clean_avatar(&val)?),
+        _ => None,
+    };
+    input.leader_name = input
+        .leader_name
+        .take()
+        .map(|s| s.trim().chars().take(40).collect::<String>())
+        .filter(|s| !s.is_empty());
     Ok(input)
 }
 
@@ -1146,16 +1155,26 @@ fn settle_team_turn(
 }
 
 /// Cierre de un turno del Líder (ya guardado): lee su decisión y mueve el encargo de la sala. Sin `gate`.
-pub(super) fn on_leader_settled(studio: &Arc<Studio>, conversation_id: &str, status: &str, content: &str, error: Option<&str>) {
+pub(super) fn on_leader_settled(
+    studio: &Arc<Studio>,
+    conversation_id: &str,
+    message_id: &str,
+    status: &str,
+    content: &str,
+    error: Option<&str>,
+) {
     let _gate = studio.bots.gate.lock();
     let Ok(Some(key)) = studio.db.team_draft_of_conversation(conversation_id) else { return };
     if key == NEW_TEAM {
         return;
     }
+    if status == "done" && !matches!(leader::decision(content), LeaderDecision::Dispatch { .. }) {
+        let _ = studio.db.touch_bot_room(&key);
+    }
     if let Ok(Some(run)) = studio.db.active_room_team_run(&key) {
         if run.current_bot_id == LEADER && run.state == "running" {
             let id = run.id.clone();
-            if let Err(err) = settle_leader(studio, run, status, content, error) {
+            if let Err(err) = settle_leader(studio, run, message_id, status, content, error) {
                 fail_team_run_locked(studio, &key, &id, &format!("{TURN_NOT_STARTED} {}", supervisor::reason_of(&err)));
             }
         }
@@ -1163,7 +1182,14 @@ pub(super) fn on_leader_settled(studio: &Arc<Studio>, conversation_id: &str, sta
     studio.bots.room_changed(studio, &key);
 }
 
-fn settle_leader(studio: &Arc<Studio>, mut run: BotRoomTeamRun, status: &str, content: &str, error: Option<&str>) -> Result<()> {
+fn settle_leader(
+    studio: &Arc<Studio>,
+    mut run: BotRoomTeamRun,
+    message_id: &str,
+    status: &str,
+    content: &str,
+    error: Option<&str>,
+) -> Result<()> {
     match status {
         "done" => {}
         "failed" if has_work(&run) => {
@@ -1186,7 +1212,7 @@ fn settle_leader(studio: &Arc<Studio>, mut run: BotRoomTeamRun, status: &str, co
         content: leader::visible(content),
         summary: None,
         artifacts: vec![],
-        message_id: None,
+        message_id: Some(message_id.to_owned()),
         completed_at: now_ms(),
     };
     let (to_bot, instruction, context, files) = match decision {
@@ -1490,6 +1516,7 @@ mod tests {
                 leader: None,
                 dynamics: "Comparador prepara, Juez revisa sin sesgo, Editor cierra.".into(),
                 max_handoffs: 10,
+                ..Default::default()
             })
             .unwrap();
         let mut run = db

@@ -228,6 +228,7 @@ fn config(plan: &TeamPlan, ids: &HashMap<String, String>) -> Result<BotRoomConfi
         leader: None,
         dynamics: plan.dynamics.clone(),
         max_handoffs: plan.max_handoffs,
+        ..Default::default()
     })
 }
 
@@ -295,14 +296,16 @@ pub fn state(studio: &Studio, room: Option<&str>) -> Result<Value> {
                     Err(err) => (None, Some(err.to_string())),
                 }
             };
-            let content = if m.role == "assistant" {
-                leader::visible(&m.content)
+            let (content, action) = if m.role == "assistant" {
+                (leader::visible(&m.content), Some(leader::decision(&m.content).key()))
             } else {
-                m.content.clone()
+                (m.content.clone(), None)
             };
             json!({
                 "id": m.id,
+                "seq": m.seq,
                 "role": m.role,
+                "action": action,
                 "content": content,
                 "status": m.status,
                 "error": m.error,
@@ -394,15 +397,21 @@ pub fn apply(studio: &Arc<Studio>, room: Option<&str>, message_id: &str, model: 
     let ids = created.iter().map(|(id, input)| (key(&input.name), id.clone())).collect();
     let mut next = config(&plan, &ids)?;
     next.folders = current.as_ref().map(|r| r.folders.clone()).unwrap_or_default();
-    // La sala conserva su Líder. En un equipo nuevo sigue el modelo con el que se ha hablado, salvo que sea
-    // el predeterminado: entonces lo hereda de Ajustes → Bots también en adelante.
-    next.leader = match &current {
-        Some(room) => room.leader.clone(),
+    // La sala conserva su Líder (modelo, apariencia y nombre). En un equipo nuevo sigue el modelo con el que
+    // se ha hablado, salvo que sea el predeterminado, y guarda la mascota predeterminada del Líder.
+    match &current {
+        Some(room) => {
+            next.leader = room.leader.clone();
+            next.leader_appearance = room.leader_appearance.clone();
+            next.leader_name = room.leader_name.clone();
+        }
         None => {
             let same = model.agent == defaults.default_agent && model.model == defaults.default_model;
-            (!same && !model.model.trim().is_empty()).then(|| model.clone())
+            next.leader = (!same && !model.model.trim().is_empty()).then(|| model.clone());
+            next.leader_appearance = Some(json!({ "v": 1, "shape": "egg", "color": "indigo", "detail": "antenna" }));
+            next.leader_name = None;
         }
-    };
+    }
     let souls: Vec<_> = plan
         .bots
         .iter()

@@ -509,10 +509,10 @@ pub fn finished(studio: &Arc<Studio>, run: &Run, status: &str, message: &Message
     if launch.assistant.is_some() {
         studio.bots.emit_global(studio, json!({ "type": "assistantChanged" }));
         // El turno del Líder de una sala puede mover su encargo: encargar trabajo, esperar o cerrar.
-        let (studio, conversation, status) = (studio.clone(), run.conversation_id.clone(), status.to_owned());
+        let (studio, conversation, status, message_id) = (studio.clone(), run.conversation_id.clone(), status.to_owned(), message.id.clone());
         let (content, error) = (message.content.clone(), message.error.clone());
         tauri::async_runtime::spawn(async move {
-            rooms::on_leader_settled(&studio, &conversation, &status, &content, error.as_deref());
+            rooms::on_leader_settled(&studio, &conversation, &message_id, &status, &content, error.as_deref());
         });
         return;
     }

@@ -267,6 +267,51 @@ const SHAPE: Record<BuddyShape, BuddyGeometry> = {
 
 export const buddyShape = (shape: BuddyShape): BuddyGeometry => SHAPE[shape] ?? SHAPE.circle;
 
+/** Mascota predeterminada del Líder al crear un equipo nuevo. */
+export const DEFAULT_LEADER_AVATAR: Avatar = { v: 1, shape: 'egg', color: 'indigo', detail: 'antenna' };
+
+/** Combinaciones atractivas y deterministas para salas creadas antes de persistir `appearance`. */
+const LEADER_PRESETS: readonly Avatar[] = [
+  { v: 1, shape: 'egg', color: 'indigo', detail: 'antenna' },
+  { v: 1, shape: 'circle', color: 'lagoon', detail: 'cheeks' },
+  { v: 1, shape: 'clover', color: 'plum', detail: 'tuft' },
+  { v: 1, shape: 'wave', color: 'jade', detail: 'antenna' },
+  { v: 1, shape: 'pebble', color: 'slate', detail: 'cheeks' },
+  { v: 1, shape: 'egg', color: 'mustard', detail: 'tuft' },
+];
+
+export function isValidAvatar(value: unknown): value is Avatar {
+  if (!value || typeof value !== 'object') return false;
+  const candidate = value as Partial<Avatar>;
+  return (
+    typeof candidate.shape === 'string'
+    && (BUDDY_SHAPES as readonly string[]).includes(candidate.shape)
+    && typeof candidate.color === 'string'
+    && Object.hasOwn(BUDDY_COLORS, candidate.color)
+    && typeof candidate.detail === 'string'
+    && (BUDDY_DETAILS as readonly string[]).includes(candidate.detail)
+  );
+}
+
+/** Aspecto por defecto determinista para el Líder de una sala sin `appearance` persistida. */
+export function defaultLeaderAvatar(roomId?: string | null): Avatar {
+  if (!roomId) return DEFAULT_LEADER_AVATAR;
+  let hash = 2166136261;
+  for (let i = 0; i < roomId.length; i++) {
+    hash ^= roomId.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return LEADER_PRESETS[(hash >>> 0) % LEADER_PRESETS.length];
+}
+
+/** Mascota efectiva del Líder de una sala: la persistida si es válida, o su aspecto determinista. */
+export function leaderAvatar(room?: { id?: string; leaderAppearance?: Avatar | null } | null): Avatar {
+  if (room?.leaderAppearance && isValidAvatar(room.leaderAppearance)) {
+    return room.leaderAppearance;
+  }
+  return defaultLeaderAvatar(room?.id);
+}
+
 const pick = <T,>(list: readonly T[], random: () => number): T => list[Math.min(list.length - 1, Math.floor(random() * list.length))];
 
 /** «Sorpréndeme»: otra combinación, nunca la que ya se está viendo. */

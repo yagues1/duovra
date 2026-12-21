@@ -1963,6 +1963,7 @@ async fn sala_cooperativa_con_sin_sesgo_y_pausa_por_pregunta() {
         leader: Some(teams::leader_model()),
         dynamics: "Lía abre, Nilo contrasta sin sesgo, Uma entrega el cierre.".into(),
         max_handoffs: 10,
+        ..Default::default()
     }).unwrap();
 
     rooms::send_message(&sim.studio, &room.id, "Evalúa migrar la caché", &[], None).unwrap();
@@ -2109,6 +2110,7 @@ fn team_room(sim: &Sim, bots: &[&str]) -> String {
         leader: Some(teams::leader_model()),
         dynamics: "El primero prepara el trabajo y el segundo lo revisa y lo cierra.".into(),
         max_handoffs: 10,
+        ..Default::default()
     }).unwrap().id
 }
 

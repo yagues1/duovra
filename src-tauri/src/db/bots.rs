@@ -808,6 +808,12 @@ pub struct BotRoomConfigInput {
     /// Modelo del Líder de la sala. `None`: el predeterminado de `Ajustes → Bots`.
     #[serde(default)]
     pub leader: Option<BotModel>,
+    /// Aspecto visual `<Buddy>` del Líder guardado en `leader_json.appearance`. `None`: aspecto determinista.
+    #[serde(default)]
+    pub leader_appearance: Option<Value>,
+    /// Nombre visible opcional del Líder guardado en `leader_json.name` (por defecto `Líder`).
+    #[serde(default)]
+    pub leader_name: Option<String>,
     #[serde(default)]
     pub dynamics: String,
     #[serde(default = "default_max_handoffs")]
@@ -825,6 +831,8 @@ impl Default for BotRoomConfigInput {
             folders: vec![],
             mode: default_room_mode(),
             leader: None,
+            leader_appearance: None,
+            leader_name: None,
             dynamics: String::new(),
             max_handoffs: DEFAULT_MAX_HANDOFFS,
         }
@@ -866,6 +874,10 @@ pub struct BotRoom {
     pub mode: String,
     /// Modelo propio del Líder. `None`: hereda el predeterminado de `Ajustes → Bots`.
     pub leader: Option<BotModel>,
+    /// Apariencia `<Buddy>` persistida del Líder (`leader_json.appearance`). `None`: aspecto por defecto.
+    pub leader_appearance: Option<Value>,
+    /// Nombre visible opcional del Líder (`leader_json.name`). `None`: `Líder`.
+    pub leader_name: Option<String>,
     pub dynamics: String,
     pub max_handoffs: i64,
     pub folders: Vec<BotFolder>,
@@ -1116,6 +1128,66 @@ fn map_team_run(r: &Row) -> rusqlite::Result<BotRoomTeamRun> {
     })
 }
 
+fn parse_leader_json(raw: Option<String>) -> (Option<BotModel>, Option<Value>, Option<String>) {
+    let Some(raw) = raw else { return (None, None, None) };
+    let Ok(val) = serde_json::from_str::<Value>(&raw) else { return (None, None, None) };
+    let model = val
+        .get("agent")
+        .and_then(Value::as_str)
+        .zip(val.get("model").and_then(Value::as_str))
+        .filter(|(_, m)| !m.trim().is_empty())
+        .map(|(agent, model)| BotModel {
+            agent: agent.to_owned(),
+            model: model.to_owned(),
+            effort: val.get("effort").and_then(Value::as_str).map(str::to_owned),
+            account_id: val.get("accountId").and_then(Value::as_str).map(str::to_owned),
+        });
+    let appearance = val.get("appearance").filter(|v| v.is_object()).cloned();
+    let name = val
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    (model, appearance, name)
+}
+
+fn latest_visible_leader_message(c: &Connection, room_id: &str) -> rusqlite::Result<Option<BotRoomMessageSummary>> {
+    let mut stmt = c.prepare_cached(
+        "SELECT m.content, COALESCE(m.completed_at, m.created_at) AS at
+         FROM bot_team_drafts d
+         JOIN messages m ON m.conversation_id = d.conversation_id
+         WHERE d.id = ?1 AND m.role = 'assistant' AND m.status = 'done'
+         ORDER BY m.seq DESC
+         LIMIT 30",
+    )?;
+    let rows = stmt
+        .query_map([room_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for (raw, at) in rows {
+        let decision = crate::bots::leader::decision(&raw);
+        if matches!(decision, crate::bots::leader::LeaderDecision::Dispatch { .. }) {
+            continue;
+        }
+        let visible = crate::bots::leader::visible(&raw);
+        let text = visible.trim();
+        let preview = if !text.is_empty() {
+            text.to_owned()
+        } else if decision == crate::bots::leader::LeaderDecision::ProposeTeam {
+            "Propuesta de equipo".to_owned()
+        } else {
+            continue;
+        };
+        return Ok(Some(BotRoomMessageSummary {
+            sender_kind: "leader".to_owned(),
+            bot_id: Some(crate::bots::leader::LEADER.to_owned()),
+            content: preview,
+            created_at: at,
+        }));
+    }
+    Ok(None)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn complete_room(
     c: &Connection,
@@ -1140,7 +1212,7 @@ fn complete_room(
         .prepare_cached("SELECT path,access FROM bot_room_folders WHERE room_id=?1 ORDER BY rowid")?
         .query_map([&id], |r| Ok(BotFolder { path: r.get(0)?, access: r.get(1)? }))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    let last_message = c
+    let room_msg = c
         .prepare_cached("SELECT sender_kind,bot_id,content,created_at FROM bot_room_messages WHERE room_id=?1 ORDER BY created_at DESC, rowid DESC LIMIT 1")?
         .query_row([&id], |r| {
             Ok(BotRoomMessageSummary {
@@ -1151,13 +1223,20 @@ fn complete_room(
             })
         })
         .optional()?;
-    let leader = leader_json.and_then(|raw| serde_json::from_str::<BotModel>(&raw).ok()).filter(|m| !m.model.trim().is_empty());
+    let leader_msg = latest_visible_leader_message(c, &id)?;
+    let last_message = match (room_msg, leader_msg) {
+        (Some(r), Some(l)) => if l.created_at >= r.created_at { Some(l) } else { Some(r) },
+        (r, l) => r.or(l),
+    };
+    let (leader, leader_appearance, leader_name) = parse_leader_json(leader_json);
     Ok(BotRoom {
         id,
         name,
         description,
         mode: if mode == "team" { "team".to_owned() } else { "free".to_owned() },
         leader,
+        leader_appearance,
+        leader_name,
         dynamics,
         max_handoffs: max_handoffs.clamp(MIN_MAX_HANDOFFS, MAX_MAX_HANDOFFS),
         folders,
@@ -1269,7 +1348,28 @@ fn room_mode(input: &BotRoomConfigInput) -> &'static str {
 }
 
 fn leader_json(input: &BotRoomConfigInput) -> Option<String> {
-    input.leader.as_ref().filter(|m| !m.model.trim().is_empty()).map(|m| json!(m).to_string())
+    let mut map = serde_json::Map::new();
+    if let Some(m) = input.leader.as_ref().filter(|m| !m.model.trim().is_empty()) {
+        map.insert("agent".into(), json!(m.agent));
+        map.insert("model".into(), json!(m.model));
+        if let Some(effort) = &m.effort {
+            map.insert("effort".into(), json!(effort));
+        }
+        if let Some(account_id) = &m.account_id {
+            map.insert("accountId".into(), json!(account_id));
+        }
+    }
+    if let Some(appearance) = input.leader_appearance.as_ref().filter(|v| v.is_object()) {
+        map.insert("appearance".into(), appearance.clone());
+    }
+    if let Some(name) = input.leader_name.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        map.insert("name".into(), json!(name));
+    }
+    if map.is_empty() {
+        None
+    } else {
+        Some(Value::Object(map).to_string())
+    }
 }
 
 fn insert_room(c: &Connection, id: &str, input: &BotRoomConfigInput) -> Result<()> {
@@ -2114,6 +2214,11 @@ impl Db {
         self.get_bot_room(room_id)
     }
 
+    pub fn touch_bot_room(&self, room_id: &str) -> Result<()> {
+        self.conn.lock().execute("UPDATE bot_rooms SET updated_at=?2 WHERE id=?1", params![room_id, now_ms()])?;
+        Ok(())
+    }
+
     // ---------- Asistente de equipos (1.0.36) ----------
 
     pub fn team_draft(&self, id: &str) -> Result<Option<TeamDraft>> {
@@ -2651,6 +2756,7 @@ pub(crate) mod tests {
                     leader: None,
                     dynamics: "Comparador prepara, Juez revisa.".into(),
                     max_handoffs: 14,
+                    ..Default::default()
                 })
                 .unwrap();
             room_id = room.id;
@@ -2723,5 +2829,94 @@ pub(crate) mod tests {
         assert_eq!(version, crate::db::SCHEMA_VERSION);
         drop(db);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn leader_json_guarda_apariencia_nombre_y_modelo_y_last_message_incluye_lider() {
+        let db = Db::open_memory().unwrap();
+        let a = db.create_bot("a", "C:/bots/a/work", &input("Lía")).unwrap();
+        let b = db.create_bot("b", "C:/bots/b/work", &input("Nilo")).unwrap();
+        let appearance = json!({ "v": 1, "shape": "wave", "color": "lagoon", "detail": "cheeks" });
+
+        // 1) Guarda apariencia y nombre en leader_json incluso heredando el modelo predeterminado (`leader: None`).
+        let room = db
+            .create_bot_room_with_config(&BotRoomConfigInput {
+                name: "Comité".into(),
+                member_ids: vec![a.id.clone(), b.id.clone()],
+                mode: "team".into(),
+                leader: None,
+                leader_appearance: Some(appearance.clone()),
+                leader_name: Some("Estratega".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(room.leader, None);
+        assert_eq!(room.leader_appearance, Some(appearance.clone()));
+        assert_eq!(room.leader_name.as_deref(), Some("Estratega"));
+
+        // 2) También persiste junto con un modelo propio y sigue leyendo filas legadas sin appearance/name.
+        let model = BotModel { agent: "claude".into(), model: "haiku".into(), effort: Some("medium".into()), account_id: None };
+        let updated = db
+            .update_bot_room_config(&room.id, &BotRoomConfigInput {
+                name: "Comité".into(),
+                member_ids: vec![a.id.clone(), b.id.clone()],
+                mode: "team".into(),
+                leader: Some(model.clone()),
+                leader_appearance: Some(appearance.clone()),
+                leader_name: Some("Capitán".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(updated.leader, Some(model.clone()));
+        assert_eq!(updated.leader_appearance, Some(appearance));
+        assert_eq!(updated.leader_name.as_deref(), Some("Capitán"));
+
+        // Simula una fila legada de 1.0.35/1.0.36 sin appearance ni name en leader_json.
+        db.exec_for_tests(&format!(
+            "UPDATE bot_rooms SET leader_json='{{\"agent\":\"claude\",\"model\":\"haiku\",\"effort\":\"medium\"}}' WHERE id='{}'",
+            room.id
+        )).unwrap();
+        let legacy = db.get_bot_room(&room.id).unwrap();
+        assert_eq!(legacy.leader, Some(model));
+        assert_eq!(legacy.leader_appearance, None);
+        assert_eq!(legacy.leader_name, None);
+
+        // 3) `list_bot_rooms().last_message` refleja la última respuesta visible del Líder e ignora `dispatch`.
+        db.add_bot_room_message(&room.id, "user", None, None, "Analiza estas opciones", &[], &[]).unwrap();
+        let draft = db.ensure_team_draft(&room.id, "C:/bots/asistente/work").unwrap();
+        db.insert_message(
+            &new_id(),
+            &draft.conversation_id,
+            "assistant",
+            Some("claude"),
+            Some("haiku"),
+            None,
+            "Se lo paso a Lía.\n```duovra-leader\n{\"action\":\"dispatch\",\"to_bot\":\"Lía\",\"instruction\":\"analiza\"}\n```",
+            "done",
+            &json!({}),
+            &json!([]),
+        ).unwrap();
+        // Un `dispatch` intermedio NO reemplaza el último mensaje visible en la barra lateral.
+        let rooms_during = db.list_bot_rooms().unwrap();
+        assert_eq!(rooms_during[0].last_message.as_ref().map(|m| (m.sender_kind.as_str(), m.content.as_str())), Some(("user", "Analiza estas opciones")));
+
+        // La entrega final (`complete`) del Líder SÍ pasa a ser el `last_message` real de la sala.
+        db.insert_message(
+            &new_id(),
+            &draft.conversation_id,
+            "assistant",
+            Some("claude"),
+            Some("haiku"),
+            None,
+            "Veredicto final listo.\n```duovra-leader\n{\"action\":\"complete\"}\n```",
+            "done",
+            &json!({}),
+            &json!([]),
+        ).unwrap();
+        let rooms_after = db.list_bot_rooms().unwrap();
+        let last = rooms_after[0].last_message.as_ref().expect("last_message del Líder");
+        assert_eq!(last.sender_kind, "leader");
+        assert_eq!(last.bot_id.as_deref(), Some("leader"));
+        assert_eq!(last.content, "Veredicto final listo.");
     }
 }

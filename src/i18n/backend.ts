@@ -64,6 +64,7 @@ const BACKEND_EN: Record<string, string> = {
   'La propuesta repite el nombre de un bot.': 'The proposal repeats a bot name.',
   'Esa propuesta ya no existe.': 'That proposal no longer exists.',
   'Este equipo ya está aplicado.': 'This team has already been applied.',
+  'Propuesta de equipo': 'Team proposal',
   'No se pudo abrir el Líder del equipo.': 'The team Leader could not be opened.',
   'Una sala necesita al menos un bot principal.': 'A room needs at least one principal bot.',
   'Está esperando la respuesta de otro bot.': 'Waiting for another bot’s reply.',

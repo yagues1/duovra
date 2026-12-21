@@ -691,7 +691,7 @@ export async function subscribeBotEvents(): Promise<() => void> {
       const prev = prevRooms.get(room.id);
       if (
         room.lastMessage
-        && room.lastMessage.senderKind === 'bot'
+        && (room.lastMessage.senderKind === 'bot' || room.lastMessage.senderKind === 'leader')
         && room.lastMessage.createdAt !== prev?.lastMessage?.createdAt
       ) {
         maybeNotifyRoom(room.id, room.name, `room:reply:${room.id}:${room.lastMessage.createdAt}`);

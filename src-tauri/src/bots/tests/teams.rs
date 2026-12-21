@@ -238,9 +238,17 @@ async fn el_lider_coordina_el_ciclo_completo_y_cada_resultado_vuelve_a_el() {
     assert!(bot_says(&sim, &room).is_empty(), "los turnos intermedios no se insertan como mensajes públicos");
     let thread = commands::room_thread(&sim.studio, &room).unwrap();
     assert_eq!(thread["teamRuns"].as_array().unwrap().len(), 1);
+    // El hilo principal muestra solo la entrega final del Líder (sin los 5 mensajes intermedios `dispatch`).
     let said = leader_said(&sim, &room);
-    assert_eq!((said.len(), said.last().map(String::as_str)), (6, Some("Entrega final: GCP gana en latencia y AWS en coste.")));
+    assert_eq!(said, ["Entrega final: GCP gana en latencia y AWS en coste."]);
     assert!(said.iter().all(|s| !s.contains("duovra-leader")));
+    let rooms = sim.studio.db.list_bot_rooms().unwrap();
+    let listed = rooms.iter().find(|r| r.id == room).unwrap();
+    assert_eq!(
+        listed.last_message.as_ref().map(|m| (m.sender_kind.as_str(), m.content.as_str())),
+        Some(("leader", "Entrega final: GCP gana en latencia y AWS en coste.")),
+        "lastMessage en la barra lateral refleja la respuesta final del Líder"
+    );
     let handoffs = events.seen.lock().iter().filter(|(_, v)| v["type"] == "team_run_handoff" && v["roomId"] == room.as_str() && v["fromBotId"] == "leader").count();
     assert_eq!(handoffs, 5);
     for id in [&comp, &juez, &informante] {
@@ -1136,5 +1144,68 @@ async fn bloque_a_6_room_thread_devuelve_team_runs_sin_perder_mensajes_del_lider
         !leader_msgs.iter().any(|m| m["content"].as_str().is_some_and(|c| c.trim_start().starts_with("<duovra"))),
         "no aparecen mensajes internos <duovra_team_result> en el hilo visible del Líder"
     );
+    assert!(
+        !leader_msgs.iter().any(|m| m["content"].as_str().is_some_and(|c| c.contains("Despacho interno"))),
+        "no aparecen mensajes intermedios de coordinación (dispatch) en el hilo principal"
+    );
     assert!(bot_says(&sim, &room).is_empty(), "los turnos intermedios no llenan bot_room_messages");
+}
+
+#[tokio::test]
+async fn bloque_b_room_thread_filtra_cabeceras_vacias_y_adjunta_archivos_a_la_entrega_final() {
+    let sim = Sim::new("bot-block-b-minimal-thread");
+    // Turno 1 (Líder): dispatch SIN texto visible (cabecera vacía).
+    // Turno 2 (Autor): crea `entregas/veredicto.md` en `run_dir`.
+    // Turno 3 (Líder): entrega final (`complete`).
+    let replies = json!([
+        json!("```duovra-leader\n{\"action\":\"dispatch\",\"to_bot\":\"Autor\",\"instruction\":\"Crea veredicto.md\"}\n```"),
+        says("Informe guardado en entregas/veredicto.md."),
+        deliver("Veredicto final: ver `entregas/veredicto.md`."),
+    ]);
+    claude(&sim, &format!(
+        "(turn) => {{ if (turn === 2) appendFileSync('entregas/veredicto.md', '# Veredicto\\n\\nListo.'); return {replies}[turn - 1]; }}"
+    ));
+    let (autor, juez) = (specialist(&sim, "Autor", "Redacción"), specialist(&sim, "Juez", "Revisión"));
+    let mut cfg = team(&[&autor, &juez], &[], true);
+    cfg.leader_appearance = Some(json!({ "v": 1, "shape": "clover", "color": "plum", "detail": "tuft" }));
+    cfg.leader_name = Some("Director".into());
+    let room = room_of(&sim, cfg);
+
+    rooms::send_message(&sim.studio, &room, "Prepara el veredicto", &[], None).unwrap();
+    let run = team_run_in(&sim, &room, "done").await;
+    leader_idle(&sim, &room).await;
+
+    // Inserta una respuesta vacía del Líder (como SEQ 04 sin contenido ni plan) para verificar que se filtra.
+    let draft = sim.studio.db.team_draft(&room).unwrap().unwrap();
+    sim.studio.db.insert_message(
+        &crate::util::new_id(),
+        &draft.conversation_id,
+        "assistant",
+        Some("claude"),
+        Some("haiku"),
+        None,
+        "   \n```duovra-leader\n{\"action\":\"reply\"}\n```",
+        "done",
+        &json!({}),
+        &json!([]),
+    ).unwrap();
+
+    let thread = commands::room_thread(&sim.studio, &room).unwrap();
+    assert_eq!(thread["room"]["leaderName"], "Director");
+    assert_eq!(thread["room"]["leaderAppearance"]["shape"], "clover");
+
+    let leader_msgs = thread["leader"]["messages"].as_array().unwrap();
+    assert_eq!(leader_msgs.len(), 1, "solo aparece la entrega final real, sin dispatch ni cabeceras vacías: {leader_msgs:?}");
+    let delivery = &leader_msgs[0];
+    assert_eq!(delivery["action"], "complete");
+    assert_eq!(delivery["content"], "Veredicto final: ver `entregas/veredicto.md`.");
+    assert_eq!(delivery["runId"], run.id.as_str());
+    let arts = delivery["artifacts"].as_array().expect("entrega incluye chips de archivos entregados");
+    assert_eq!(arts.len(), 1);
+    assert_eq!(arts[0]["path"], "entregas/veredicto.md");
+
+    // Verificar lectura segura del archivo en `run_dir`.
+    let safe_dir = home::verify_room_run_dir(&sim.studio.db.data_dir().unwrap(), &room, &run.id).unwrap();
+    let read = home::read_artifact(&safe_dir, "entregas/veredicto.md").unwrap();
+    assert!(read["content"].as_str().unwrap().contains("# Veredicto"));
 }

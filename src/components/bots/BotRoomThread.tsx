@@ -1,8 +1,8 @@
-import { ArrowDown, ArrowUp, ChevronDown, ChevronLeft, FileCode2, FileSpreadsheet, FileText, Paperclip, Sparkles, Square, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronDown, ChevronLeft, FileCode2, FileSpreadsheet, FileText, Paperclip, Square, X } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { botsApi, type Bot, type BotDelegation, type BotLive, type BotRoom, type BotRoomMessage, type BotRoomTeamRun, type BotRoomThread as RoomThreadData, type TeamMessage } from '../../lib/bots/api';
-import { BUDDY_COLORS } from '../../lib/bots/buddy';
-import { assistantDraft, canContinue, findMentionQuery, isPreviewableArtifact, isRoomTask, levelName, liveLine, roomNeeds, roomTarget, roomWork, taskLine, teamRunBar, withoutReply, type TeamRunBar } from '../../lib/bots/present';
+import { botsApi, type Bot, type BotDelegation, type BotLive, type BotRoom, type BotRoomMessage, type BotRoomTeamRun, type BotRoomThread as RoomThreadData } from '../../lib/bots/api';
+import { BUDDY_COLORS, leaderAvatar, type Avatar } from '../../lib/bots/buddy';
+import { LEADER_ID, canContinue, findMentionQuery, isPreviewableArtifact, isRoomTask, leaderDisplayName, leaderMood, levelName, liveLine, roomNeeds, roomTarget, roomTimeline, roomWork, taskLine, teamRunBar, withoutReply, type TeamRunBar } from '../../lib/bots/present';
 import { layoutTurn } from '../../lib/turnActivity';
 import { basename, fmtTime } from '../../lib/format';
 import { api } from '../../lib/ipc';
@@ -11,7 +11,7 @@ import { tr, useTr } from '../../i18n';
 import { trBackend } from '../../i18n/backend';
 import { Markdown } from '../chat/Markdown';
 import { MenuItem, Popover } from '../ui/Popover';
-import { AssistantBubble } from './BotRoomAssistant';
+import { AssistantBubble, LeaderSender } from './BotRoomAssistant';
 import { shouldShowJumpBottom } from './BotThread';
 import { Buddy, type BuddyMood } from './Buddy';
 import { DelegationCard } from './DelegationCard';
@@ -31,16 +31,55 @@ function artifactIcon(path: string) {
   return <FileText size={12} aria-hidden />;
 }
 
-/** Avatares circulares solapados con recorte `<clipPath>` estricto. */
-export function AvatarStack({ bots, size = 26, max = 4 }: { bots: readonly Bot[]; size?: number; max?: number }) {
-  const shown = bots.slice(0, max);
+export interface LeaderBadge {
+  avatar: Avatar;
+  name: string;
+  mood?: BuddyMood;
+}
+
+/** Avatares circulares solapados con recorte `<clipPath>` estricto. En modo equipo, el Líder va primero. */
+export function AvatarStack({
+  bots,
+  leader,
+  size = 26,
+  max = 4,
+}: {
+  bots: readonly Bot[];
+  leader?: LeaderBadge | null;
+  size?: number;
+  max?: number;
+}) {
+  const botSlots = leader ? Math.max(1, max - 1) : max;
+  const shown = bots.slice(0, botSlots);
   const extra = bots.length - shown.length;
+  const totalShown = shown.length + (leader ? 1 : 0);
+  const leaderTip = leader
+    ? (leader.name === tr('Líder')
+      ? tr('Líder del equipo')
+      : tr('{name} · Líder del equipo', { name: leader.name }))
+    : undefined;
   return (
-    <span className="room-avatar-stack" aria-hidden>
+    <span className="room-avatar-stack">
+      {leader && (
+        <span
+          className="room-avatar-item room-avatar-leader"
+          data-leader="true"
+          aria-label={leaderTip}
+          style={{
+            '--bot': BUDDY_COLORS[leader.avatar.color],
+            width: size,
+            height: size,
+            zIndex: totalShown,
+          } as CSSProperties}
+        >
+          <Buddy avatar={leader.avatar} variant="avatar" size={size} mood={leader.mood ?? 'idle'} still={size < 32} />
+        </span>
+      )}
       {shown.map((bot, idx) => (
         <span
           key={bot.id}
           className="room-avatar-item"
+          aria-hidden
           style={{
             '--bot': BUDDY_COLORS[bot.avatar.color],
             width: size,
@@ -52,7 +91,7 @@ export function AvatarStack({ bots, size = 26, max = 4 }: { bots: readonly Bot[]
         </span>
       ))}
       {extra > 0 && (
-        <span className="room-avatar-extra" style={{ width: size, height: size }}>
+        <span className="room-avatar-extra" aria-hidden style={{ width: size, height: size }}>
           +{extra}
         </span>
       )}
@@ -78,7 +117,7 @@ export function BotRoomThread({
   inspector: boolean;
   onInspector: () => void;
   onJumpToBot: (botId: string) => void;
-  onOpenArtifact: (botId: string, path: string) => void;
+  onOpenArtifact: (botId: string, path: string, roomRef?: { roomId: string; runId: string }) => void;
   onBack: () => void;
 }) {
   useTr();
@@ -104,14 +143,19 @@ export function BotRoomThread({
   const [stoppingRun, setStoppingRun] = useState(false);
   const isTeamRoom = room.mode === 'team';
 
-  // El Líder: lo que ha dicho, su turno en vivo y sus propuestas de cambio del equipo.
+  // El Líder: su identidad `<Buddy>`, lo que ha dicho, su turno en vivo y sus propuestas de cambio del equipo.
   const leader = roomThread?.leader ?? null;
   const leaderLive = useBots((s) => (s.selectedRoom === room.id ? s.leaderLive : null));
+  const leaderBuddy = useMemo(() => leaderAvatar(room), [room]);
+  const leaderTitle = leaderDisplayName(room);
+  const currentLeaderMood = useMemo(
+    () => leaderMood({ leaderLive, teamRun, messages, leaderMessages: leader?.messages ?? [], needs }),
+    [leaderLive, teamRun, messages, leader?.messages, needs],
+  );
   const globalSettings = useBots((s) => s.globalSettings);
   const models = useBotModels();
   const defaultModel = useMemo(() => defaultModelFromSettings(models, globalSettings), [models, globalSettings]);
   const [applying, setApplying] = useState(false);
-  const leaderDraft = leaderLive ? assistantDraft(leaderLive.items) : null;
   const applyTeam = async (messageId: string) => {
     if (applying || !defaultModel) return;
     setApplying(true);
@@ -122,15 +166,11 @@ export function BotRoomThread({
     });
     setApplying(false);
   };
-  /** La sala y lo que ha dicho el Líder, en orden. */
-  const timeline = useMemo(() => {
-    const said = (leader?.messages ?? []).filter((m) => m.id !== leaderLive?.messageId);
-    const entries: Array<{ at: number; room?: number; leader?: TeamMessage }> = [
-      ...messages.map((m, idx) => ({ at: m.createdAt, room: idx })),
-      ...said.map((m) => ({ at: m.createdAt, leader: m })),
-    ];
-    return entries.sort((a, b) => a.at - b.at);
-  }, [messages, leader?.messages, leaderLive?.messageId]);
+  /** La sala y las respuestas visibles del Líder, en orden determinista. */
+  const timeline = useMemo(
+    () => roomTimeline(messages, leader?.messages ?? [], leaderLive?.messageId),
+    [messages, leader?.messages, leaderLive?.messageId],
+  );
 
   // Encargos de la sala que se pararon y esperan una decisión: se resuelven aquí mismo.
   const halted = summaries.filter(({ bot, task }) => task && room.memberIds.includes(bot.id) && isRoomTask(task, room.id) && canContinue(task, liveMap[bot.id]));
@@ -143,22 +183,46 @@ export function BotRoomThread({
 
   const activeBotId = teamRun?.currentBotId ?? '';
   const activeAsks = flow.waitingFor(flow.turns.find((turn) => turn.bot === activeBotId)?.taskId);
-  const bar = teamRunBar(teamRun, {
+  const teamBar = teamRunBar(teamRun, {
     messages,
     live: liveMap[activeBotId],
     leaderLive,
+    leaderName: leaderTitle,
+    blindIds: room.blindIds,
+    botById,
     summary: summaries.find((b) => b.bot.id === activeBotId),
-    asks: activeAsks && { name: nameOf(activeAsks.toBotId), live: flow.liveOf(activeAsks.childTaskId) },
+    asks: activeAsks && { botId: activeAsks.toBotId, name: nameOf(activeAsks.toBotId), live: flow.liveOf(activeAsks.childTaskId) },
     nameOf,
   });
+  // En modo Equipo, si responde una mención directa `@Bot` sin encargo activo, comparte la misma línea única de progreso.
+  const directTurn = isTeamRoom && !teamBar && flow.turns.length > 0 ? flow.turns[0] : null;
+  const directBot = directTurn ? botById.get(directTurn.bot) : undefined;
+  const directAsks = directTurn ? flow.waitingFor(directTurn.taskId) : undefined;
+  const directBar: TeamRunBar | null = directTurn && directBot ? (() => {
+    if (Object.keys(directTurn.live?.approvals ?? {}).length > 0) {
+      return { botId: directBot.id, actor: directBot.name, tone: 'waiting', status: tr('{name} pide permiso', { name: directBot.name }), stoppable: true };
+    }
+    if (directAsks) {
+      const helperName = nameOf(directAsks.toBotId);
+      if (Object.keys(flow.liveOf(directAsks.childTaskId)?.approvals ?? {}).length > 0) {
+        return { botId: directAsks.toBotId, actor: helperName, tone: 'waiting', status: tr('{name} pide permiso', { name: helperName }), stoppable: true };
+      }
+      return { botId: directBot.id, actor: directBot.name, tone: 'running', status: tr('{name} consultando a {helper}…', { name: directBot.name, helper: helperName }), stoppable: true };
+    }
+    return { botId: directBot.id, actor: directBot.name, tone: 'running', status: tr('{name} trabajando…', { name: directBot.name }), stoppable: true };
+  })() : null;
+  const bar = teamBar ?? directBar;
+  const barAvatar = bar
+    ? (bar.botId === LEADER_ID ? leaderBuddy : (botById.get(bar.botId)?.avatar ?? leaderBuddy))
+    : leaderBuddy;
 
   const workOf = (taskId: string | null | undefined, live?: BotLive) => [
     ...(roomThread?.turns ?? []).filter((turn) => turn.taskId === taskId && turn.messageId !== live?.messageId).flatMap((turn) => turn.items),
     ...(live?.items ?? []),
   ];
-  const openArtifact = (botId: string, path: string) => {
-    if (isPreviewableArtifact(path)) onOpenArtifact(botId, path);
-    else void act(() => botsApi.reveal(botId, path));
+  const openArtifact = (botId: string, path: string, roomRef?: { roomId: string; runId: string }) => {
+    if (isPreviewableArtifact(path)) onOpenArtifact(botId, path, roomRef);
+    else void act(() => botsApi.reveal(botId, path, roomRef));
   };
   /** En qué anda el consultado: su turno, lo que consulta él o por qué aún no ha empezado. */
   const helperStatus = (del: BotDelegation): string => {
@@ -226,7 +290,7 @@ export function BotRoomThread({
       const next = shouldShowJumpBottom(el);
       setShowJump((prev) => (prev === next ? prev : next));
     }
-  }, [messages.length, delegations.length, flow, sending, teamRun?.state, teamRun?.handoffCount, timeline.length, leaderDraft?.text]);
+  }, [messages.length, delegations.length, flow, sending, teamRun?.state, teamRun?.handoffCount, timeline.length, bar?.status]);
 
   const scrollToBottom = () => {
     const el = scroller.current;
@@ -237,30 +301,35 @@ export function BotRoomThread({
     el.scrollTo({ top: el.scrollHeight, behavior: reduced ? 'auto' : 'smooth' });
   };
 
-  const stopTeamRun = async () => {
+  const stopActive = async () => {
     if (stoppingRun) return;
     setStoppingRun(true);
     await act(async () => {
-      await botsApi.stopRoomTeamRun(room.id);
+      if (teamBar) {
+        await botsApi.stopRoomTeamRun(room.id);
+      } else if (directBar) {
+        await botsApi.stop(directBar.botId);
+      }
       await useBots.getState().loadRoomThread();
       await useBots.getState().load();
     });
     setStoppingRun(false);
   };
 
+  // Estado estable en la cabecera: nunca duplica el progreso en vivo (evita el triple indicador).
   const statusLine = globalPaused
     ? tr('Autonomía en pausa')
     : needs
       ? tr('{name} pide permiso', { name: botById.get(needs)?.name ?? tr('Bot') })
-      : activeRun
-        ? activeRun.state === 'paused' ? tr('Equipo en pausa') : tr('Equipo trabajando')
-        : leaderLive
-          ? tr('El Líder está respondiendo…')
-          : flow.turns.length > 0
-          ? tr('{name} trabajando…', { name: nameOf(flow.turns[0].bot) })
-          : room.mode === 'team'
-            ? tr('Modo equipo · {n} bots', { n: members.length })
-            : tr('{n} bots', { n: members.length });
+      : isTeamRoom
+        ? tr('Modo equipo · {n} bots', { n: members.length })
+        : tr('{n} bots', { n: members.length });
+
+  // Evita duplicar la burbuja optimista si el mensaje ya llegó en `messages`.
+  const showSendingBubble = !!sending && !(
+    messages.at(-1)?.senderKind === 'user'
+    && messages.at(-1)?.content.trim() === sending.text.trim()
+  );
 
   return (
     <section className="bt bt-room surface-panel" aria-label={tr('Sala {name}', { name: room.name })}>
@@ -278,7 +347,12 @@ export function BotRoomThread({
           aria-label={tr('Abrir ficha de la sala {name}', { name: room.name })}
           onClick={onInspector}
         >
-          <AvatarStack bots={members} size={32} max={5} />
+          <AvatarStack
+            bots={members}
+            leader={isTeamRoom ? { avatar: leaderBuddy, name: leaderTitle, mood: currentLeaderMood } : null}
+            size={32}
+            max={6}
+          />
           <span className="bt-identity-meta">
             <span className="bt-identity-pill">
               <h1>{room.name}</h1>
@@ -321,13 +395,24 @@ export function BotRoomThread({
           )}
 
           {timeline.map((entry, at) => {
-            if (entry.leader) {
-              const said = entry.leader;
+            if (entry.kind === 'leader') {
+              const said = entry.message;
+              const failed = said.status === 'error' || (Boolean(said.error) && !said.content.trim()) || Boolean(said.planError);
+              const waitingPlan = Boolean(said.plan) && leader?.appliedMessageId !== said.id;
+              const roomRef = said.runId ? { roomId: room.id, runId: said.runId } : undefined;
               return (
                 <div key={said.id} className="room-entry">
                   {said.role === 'assistant' ? (
-                    <div className="room-bot-msg room-leader-msg">
-                      <LeaderSender at={said.createdAt} />
+                    <div
+                      className="room-bot-msg room-leader-msg"
+                      style={{ '--bot': BUDDY_COLORS[leaderBuddy.color] } as CSSProperties}
+                    >
+                      <LeaderSender
+                        avatar={leaderBuddy}
+                        name={leaderTitle}
+                        at={said.createdAt}
+                        mood={failed ? 'error' : waitingPlan ? 'waiting' : 'idle'}
+                      />
                       <AssistantBubble
                         message={said}
                         existing
@@ -340,15 +425,45 @@ export function BotRoomThread({
                         onApply={() => void applyTeam(said.id)}
                         onFix={(reason) => useBots.getState().setRoomDraft(room.id, { text: tr('Corrige la propuesta: {reason}', { reason }), recipientBotId: null })}
                       />
+                      {said.artifacts && said.artifacts.length > 0 && (
+                        <div className="del-artifacts" aria-label={tr('Archivos generados')}>
+                          {said.artifacts.map((art) => {
+                            const name = art.path.split('/').pop() ?? art.path;
+                            return (
+                              <button
+                                key={`${art.botId}-${art.path}`}
+                                type="button"
+                                className="del-artifact-chip"
+                                onClick={() => openArtifact(art.botId, art.path, roomRef)}
+                              >
+                                {artifactIcon(art.path)}
+                                <span>{name}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
                   ) : (
-                    <AssistantBubble message={said} existing applied={false} applying={false} busy hasModel={false} modelName="" defaultLevel="" onApply={() => undefined} onFix={() => undefined} />
+                    <AssistantBubble
+                      message={said}
+                      existing
+                      turnBreak={at > 0}
+                      applied={false}
+                      applying={false}
+                      busy
+                      hasModel={false}
+                      modelName=""
+                      defaultLevel=""
+                      onApply={() => undefined}
+                      onFix={() => undefined}
+                    />
                   )}
                 </div>
               );
             }
-            const idx = entry.room!;
-            const msg = messages[idx];
+            const idx = entry.index;
+            const msg = entry.message;
             const author = msg.botId ? botById.get(msg.botId) : undefined;
             const closes = !!msg.taskId && messages.findLastIndex((m) => m.taskId === msg.taskId) === idx;
             return (
@@ -357,7 +472,7 @@ export function BotRoomThread({
                   message={msg}
                   bot={author}
                   turnBreak={at > 0 && msg.senderKind === 'user'}
-                  work={author && closes ? work(author, msg.taskId) : null}
+                  work={!isTeamRoom && author && closes ? work(author, msg.taskId) : null}
                   onJumpToBot={onJumpToBot}
                   onOpenArtifact={openArtifact}
                 />
@@ -374,7 +489,7 @@ export function BotRoomThread({
             );
           })}
 
-          {flow.orphan.map((del) => (
+          {!isTeamRoom && flow.orphan.map((del) => (
             <DelegationCard
               key={del.id}
               delegation={del}
@@ -384,66 +499,79 @@ export function BotRoomThread({
             />
           ))}
 
-          {leaderLive && (
-            <div className="room-live-turn room-leader-msg">
-              <LeaderSender />
-              {leaderDraft?.text.trim() ? (
-                <article className="bt-msg selectable" data-role="bot">
-                  <Markdown text={leaderDraft.text} streaming basePath="" />
-                </article>
-              ) : null}
-              {(leaderDraft?.drafting || !leaderDraft?.text.trim()) && (
-                <div className="work-inline" role="status">
-                  <span className="work-pulse" aria-hidden />
-                  <span className="work-inline-text">{leaderDraft?.drafting ? tr('Preparando el equipo…') : tr('Pensando…')}</span>
-                </div>
-              )}
-            </div>
-          )}
-
-          {sending && !flow.turns.length && !leaderLive && (
-            <div className="work-flow">
-              <div className="work-inline" role="status">
-                <span className="work-pulse" aria-hidden />
-                <span className="work-inline-text">{tr('Enviando a la sala…')}</span>
-              </div>
-            </div>
-          )}
-
-          {flow.turns.map(({ bot: botId, live, taskId }) => {
-            const bot = botById.get(botId);
-            if (!bot) return null;
-            const answer = live?.items.length ? layoutTurn(live.items, true).answer?.text : null;
-            const text = withoutReply(answer ?? '', true);
-            const asks = flow.waitingFor(taskId);
-            const approvals = [
-              ...Object.entries(live?.approvals ?? {}).map(([id, info]) => <Approval key={id} id={id} info={info} botName={bot.name} />),
-              ...helperApprovals(taskId),
-            ];
-            return (
-              <div
-                key={bot.id}
-                className="room-live-turn"
-                style={{ '--bot': BUDDY_COLORS[bot.avatar.color] } as CSSProperties}
-              >
-                <RoomSender bot={bot} mood={approvals.length ? 'waiting' : 'working'} onJumpToBot={onJumpToBot} />
-                {work(bot, taskId, live, true)}
-                {text.trim() ? (
-                  <article className="bt-msg selectable" data-role="bot">
-                    <Markdown text={text} streaming basePath="" />
-                  </article>
-                ) : !approvals.length && (
-                  <div className="work-inline" role="status">
-                    <span className="work-pulse" aria-hidden />
-                    <span className="work-inline-text">
-                      {live ? liveLine(live.items) : asks ? tr('Esperando la respuesta de {name}…', { name: nameOf(asks.toBotId) }) : tr('Pensando…')}
-                    </span>
-                  </div>
+          {showSendingBubble && (
+            <div className="room-entry">
+              <article className="bt-msg bt-sending" data-role="user" data-turn={timeline.length > 0 || undefined} aria-label={tr('Tú')}>
+                {sending.text && <p className="selectable">{sending.text}</p>}
+                {sending.files.length > 0 && (
+                  <ul className="bubble-files">
+                    {sending.files.map((path) => (
+                      <li key={path}><Paperclip size={11} aria-hidden /> {basename(path)}</li>
+                    ))}
+                  </ul>
                 )}
-                {approvals}
-              </div>
-            );
-          })}
+              </article>
+            </div>
+          )}
+
+          {isTeamRoom ? (
+            /* Modo Equipo minimalista: en el hilo nunca se renderizan pasos internos ni respuestas intermedias;
+               solo permisos pendientes (`<Approval>`) cuando requieren intervención del usuario. */
+            flow.turns.map(({ bot: botId, live, taskId }) => {
+              const bot = botById.get(botId);
+              if (!bot) return null;
+              const approvals = [
+                ...Object.entries(live?.approvals ?? {}).map(([id, info]) => <Approval key={id} id={id} info={info} botName={bot.name} />),
+                ...helperApprovals(taskId),
+              ];
+              if (!approvals.length) return null;
+              return (
+                <div
+                  key={bot.id}
+                  className="room-live-turn"
+                  style={{ '--bot': BUDDY_COLORS[bot.avatar.color] } as CSSProperties}
+                >
+                  <RoomSender bot={bot} mood="waiting" onJumpToBot={onJumpToBot} />
+                  {approvals}
+                </div>
+              );
+            })
+          ) : (
+            flow.turns.map(({ bot: botId, live, taskId }) => {
+              const bot = botById.get(botId);
+              if (!bot) return null;
+              const answer = live?.items.length ? layoutTurn(live.items, true).answer?.text : null;
+              const text = withoutReply(answer ?? '', true);
+              const asks = flow.waitingFor(taskId);
+              const approvals = [
+                ...Object.entries(live?.approvals ?? {}).map(([id, info]) => <Approval key={id} id={id} info={info} botName={bot.name} />),
+                ...helperApprovals(taskId),
+              ];
+              return (
+                <div
+                  key={bot.id}
+                  className="room-live-turn"
+                  style={{ '--bot': BUDDY_COLORS[bot.avatar.color] } as CSSProperties}
+                >
+                  <RoomSender bot={bot} mood={approvals.length ? 'waiting' : 'working'} onJumpToBot={onJumpToBot} />
+                  {work(bot, taskId, live, true)}
+                  {text.trim() ? (
+                    <article className="bt-msg selectable" data-role="bot">
+                      <Markdown text={text} streaming basePath="" />
+                    </article>
+                  ) : !approvals.length && (
+                    <div className="work-inline" role="status">
+                      <span className="work-pulse" aria-hidden />
+                      <span className="work-inline-text">
+                        {live ? liveLine(live.items) : asks ? tr('Esperando la respuesta de {name}…', { name: nameOf(asks.toBotId) }) : tr('Pensando…')}
+                      </span>
+                    </div>
+                  )}
+                  {approvals}
+                </div>
+              );
+            })
+          )}
 
           {halted.map(({ bot, task }) => (
             <div
@@ -452,7 +580,7 @@ export function BotRoomThread({
               style={{ '--bot': BUDDY_COLORS[bot.avatar.color] } as CSSProperties}
             >
               <RoomSender bot={bot} mood={task!.error ? 'error' : 'waiting'} onJumpToBot={onJumpToBot} />
-              {!messages.some((m) => m.taskId === task!.id) && work(bot, task!.id)}
+              {!isTeamRoom && !messages.some((m) => m.taskId === task!.id) && work(bot, task!.id)}
               <TaskPause task={task!} bot={bot} />
             </div>
           ))}
@@ -464,10 +592,13 @@ export function BotRoomThread({
         members={members}
         principals={principals}
         defaultBotId={lastSpeakerId}
+        leaderBuddy={leaderBuddy}
+        leaderTitle={leaderTitle}
+        leaderMood={currentLeaderMood}
         activeRun={activeRun}
         leaderBusy={!!leaderLive}
         globalPaused={globalPaused}
-        bar={bar && <TeamLine bar={bar} stopping={stoppingRun} onStop={() => void stopTeamRun()} />}
+        bar={bar && <RoomProgress bar={bar} avatar={barAvatar} stopping={stoppingRun} onStop={() => void stopActive()} />}
         showJumpBottom={showJump}
         onJumpBottom={scrollToBottom}
         onSent={() => {
@@ -483,19 +614,36 @@ export function BotRoomThread({
   );
 }
 
-/** Barra de estado activa en una sola línea discreta: bot activo (y motivo si viene de relevo) + botón Detener. */
-function TeamLine({ bar, stopping, onStop }: { bar: TeamRunBar; stopping: boolean; onStop: () => void }) {
+/** Línea única y discreta de progreso activo (sin borde de tarjeta ni caja pesada): `<Buddy>` + estado + Detener. */
+function RoomProgress({
+  bar,
+  avatar,
+  stopping,
+  onStop,
+}: {
+  bar: TeamRunBar;
+  avatar: Avatar;
+  stopping: boolean;
+  onStop: () => void;
+}) {
+  const mood: BuddyMood = bar.tone === 'error' ? 'error' : bar.tone === 'waiting' ? 'waiting' : 'working';
   return (
-    <section className="wf-line" data-tone={bar.tone} aria-label={tr('Estado del equipo')}>
-      <span className="wf-dot" aria-hidden />
-      <strong>{bar.actor}</strong>
-      <span className="wf-status" role="status">{bar.status}</span>
+    <div
+      className="room-progress"
+      data-tone={bar.tone}
+      style={{ '--bot': BUDDY_COLORS[avatar.color] } as CSSProperties}
+      aria-label={tr('Estado del equipo')}
+    >
+      <span className="room-progress-avatar" aria-hidden>
+        <Buddy avatar={avatar} variant="avatar" size={20} mood={mood} />
+      </span>
+      <span className="room-progress-text" role="status">{bar.status}</span>
       {bar.stoppable && (
-        <button type="button" className="btn-link wf-stop" disabled={stopping} onClick={onStop}>
+        <button type="button" className="btn-link room-progress-stop" disabled={stopping} onClick={onStop}>
           <Square size={10} aria-hidden /> {tr('Detener')}
         </button>
       )}
-    </section>
+    </div>
   );
 }
 
@@ -514,19 +662,6 @@ function RoomSender({ bot, at, mood = 'idle', onJumpToBot }: { bot: Bot; at?: nu
         </span>
         <span className="room-sender-name">{bot.name}</span>
       </button>
-      {at !== undefined && <time className="room-sender-time">{fmtTime(at)}</time>}
-    </div>
-  );
-}
-
-/** El Líder de la sala, como remitente. No es un bot: no abre ninguna conversación. */
-function LeaderSender({ at }: { at?: number }) {
-  return (
-    <div className="room-sender">
-      <span className="room-sender-avatar room-leader-avatar" aria-hidden>
-        <Sparkles size={11} />
-      </span>
-      <span className="room-sender-name">{tr('Líder')}</span>
       {at !== undefined && <time className="room-sender-time">{fmtTime(at)}</time>}
     </div>
   );
@@ -599,6 +734,9 @@ function RoomComposer({
   members,
   principals,
   defaultBotId,
+  leaderBuddy,
+  leaderTitle,
+  leaderMood,
   activeRun,
   leaderBusy,
   globalPaused,
@@ -611,6 +749,9 @@ function RoomComposer({
   members: readonly Bot[];
   principals: readonly Bot[];
   defaultBotId: string | null;
+  leaderBuddy: Avatar;
+  leaderTitle: string;
+  leaderMood: BuddyMood;
   activeRun: BotRoomTeamRun | null;
   /** El Líder está respondiendo: no se le puede escribir hasta que acabe. */
   leaderBusy: boolean;
@@ -649,11 +790,12 @@ function RoomComposer({
 
   // En modo Equipo, sin mención ni bot elegido, responde el Líder; en modo libre, quien habló por última vez.
   const target = useMemo(
-    () => roomTarget({ text, members, principals, team: isTeamRoom, chosen: recipientBotId, lastSpeaker: defaultBotId }),
-    [text, members, principals, isTeamRoom, recipientBotId, defaultBotId],
+    () => roomTarget({ text, members, principals, team: isTeamRoom, chosen: recipientBotId, lastSpeaker: defaultBotId, leaderName: leaderTitle }),
+    [text, members, principals, isTeamRoom, recipientBotId, defaultBotId, leaderTitle],
   );
   const hasExplicitMention = target.all || target.mentioned.length > 0;
   const { toLeader, label: targetSummary } = target;
+  const pillAvatar = toLeader ? leaderBuddy : target.recipient?.avatar ?? null;
 
   const insertMention = (option: MentionOption) => {
     if (!mentionMatch) return;
@@ -811,6 +953,15 @@ function RoomComposer({
                       aria-controls={pickerOpen ? pickerId : undefined}
                       onClick={() => setPickerOpen((v) => !v)}
                     >
+                      {pillAvatar && (
+                        <span
+                          className="room-target-avatar"
+                          aria-hidden
+                          style={{ '--bot': BUDDY_COLORS[pillAvatar.color] } as CSSProperties}
+                        >
+                          <Buddy avatar={pillAvatar} variant="avatar" size={16} mood={toLeader ? leaderMood : 'idle'} still />
+                        </span>
+                      )}
                       <span>{targetSummary}</span>
                       <ChevronDown size={12} aria-hidden />
                     </button>
@@ -825,8 +976,8 @@ function RoomComposer({
                     >
                       {isTeamRoom && (
                         <MenuItem
-                          icon={<Sparkles size={14} aria-hidden />}
-                          label={tr('Líder')}
+                          icon={<Buddy avatar={leaderBuddy} variant="avatar" size={16} mood={leaderMood} still />}
+                          label={leaderTitle}
                           onSelect={() => {
                             setRoomDraft(room.id, { recipientBotId: null });
                             setPickerOpen(false);

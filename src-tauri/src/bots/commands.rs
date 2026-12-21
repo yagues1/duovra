@@ -26,8 +26,16 @@ pub struct BotFolders(pub PathGrants);
 
 pub(super) const SHAPES: [&str; 8] = ["circle", "capsule", "arch", "pebble", "egg", "clover", "triangle", "wave"];
 pub(super) const COLORS: [&str; 10] = ["bone", "slate", "pink", "coral", "mustard", "olive", "jade", "lagoon", "indigo", "plum"];
-const DETAILS: [&str; 6] = ["none", "antenna", "ears", "tuft", "freckles", "cheeks"];
+pub(super) const DETAILS: [&str; 6] = ["none", "antenna", "ears", "tuft", "freckles", "cheeks"];
 const PAGE: i64 = 50;
+
+pub(super) fn clean_avatar(avatar: &Value) -> Result<Value> {
+    let valid = |key: &str, options: &[&str]| avatar[key].as_str().is_some_and(|v| options.contains(&v));
+    if !valid("shape", &SHAPES) || !valid("color", &COLORS) || !valid("detail", &DETAILS) {
+        bail!("La mascota no es válida.");
+    }
+    Ok(json!({ "v": 1, "shape": avatar["shape"], "color": avatar["color"], "detail": avatar["detail"] }))
+}
 
 fn e(err: anyhow::Error) -> String {
     redact_secrets(&format!("{err:#}"))
@@ -59,11 +67,7 @@ pub(super) fn validate(studio: &Studio, mut input: BotInput, allowed: impl Fn(&s
     if input.name.is_empty() {
         bail!("Ponle un nombre al bot.");
     }
-    let avatar = |key: &str, options: &[&str]| input.avatar[key].as_str().is_some_and(|v| options.contains(&v));
-    if !avatar("shape", &SHAPES) || !avatar("color", &COLORS) || !avatar("detail", &DETAILS) {
-        bail!("La mascota no es válida.");
-    }
-    input.avatar = json!({ "v": 1, "shape": input.avatar["shape"], "color": input.avatar["color"], "detail": input.avatar["detail"] });
+    input.avatar = clean_avatar(&input.avatar)?;
     if input.models.is_empty() || input.models.len() > 4 {
         bail!("Elige un modelo principal y hasta tres de respaldo.");
     }
@@ -361,14 +365,27 @@ pub async fn bot_files(studio: S<'_>, bot_id: String) -> Res<Vec<Value>> {
     tauri::async_runtime::spawn_blocking(move || home::list(work.as_ref())).await.map_err(|err| err.to_string())
 }
 
-/// Muestra la carpeta `work` del bot, o uno de sus archivos, en el explorador. Nunca ejecuta nada
-/// y verifica estrictamente que la ruta pertenezca a `<datos>/bots/<id>/work`.
+/// Muestra la carpeta `work` del bot (o `run_dir` de un encargo de sala), o uno de sus archivos, en el
+/// explorador. Nunca ejecuta nada y verifica estrictamente los límites de carpeta.
 #[tauri::command]
-pub fn bot_reveal(app: AppHandle, studio: S<'_>, bot_id: String, path: Option<String>) -> Res<()> {
+pub fn bot_reveal(
+    app: AppHandle,
+    studio: S<'_>,
+    bot_id: String,
+    path: Option<String>,
+    room_id: Option<String>,
+    run_id: Option<String>,
+) -> Res<()> {
     use tauri_plugin_opener::OpenerExt;
     (|| {
-        let work_path = studio.db.get_bot(&bot_id).and_then(|b| studio.db.get_project(&b.project_id))?.path;
-        let safe_work = home::verify_work(&data_dir(&studio)?, &bot_id, work_path.as_ref())?;
+        let data = data_dir(&studio)?;
+        let safe_work = match (room_id.as_deref(), run_id.as_deref()) {
+            (Some(rid), Some(run)) => home::verify_room_run_dir(&data, rid, run)?,
+            _ => {
+                let work_path = studio.db.get_bot(&bot_id).and_then(|b| studio.db.get_project(&b.project_id))?.path;
+                home::verify_work(&data, &bot_id, work_path.as_ref())?
+            }
+        };
         match path {
             Some(path) => {
                 let target = home::file(&safe_work, &path)?;
@@ -559,14 +576,27 @@ pub fn bot_routine_proposal_dismiss(studio: S<'_>, proposal_id: String) -> Res<(
     })().map_err(e)
 }
 
-/// Lee de forma segura el contenido de un artefacto dentro de `work/` para el visor integrado.
+/// Lee de forma segura el contenido de un artefacto dentro de `work/` (o `run_dir`) para el visor integrado.
 #[tauri::command]
-pub async fn bot_artifact_read(studio: S<'_>, bot_id: String, path: String) -> Res<Value> {
+pub async fn bot_artifact_read(
+    studio: S<'_>,
+    bot_id: String,
+    path: String,
+    room_id: Option<String>,
+    run_id: Option<String>,
+) -> Res<Value> {
     let data = data_dir(&studio).map_err(e)?;
-    let work_path = studio.db.get_bot(&bot_id).and_then(|b| studio.db.get_project(&b.project_id)).map_err(e)?.path;
+    let work_path = if room_id.is_some() && run_id.is_some() {
+        None
+    } else {
+        Some(studio.db.get_bot(&bot_id).and_then(|b| studio.db.get_project(&b.project_id)).map_err(e)?.path)
+    };
     tauri::async_runtime::spawn_blocking(move || {
-        let safe_work = home::verify_work(&data, &bot_id, work_path.as_ref())?;
-        home::read_artifact(&safe_work, &path)
+        let safe_dir = match (room_id.as_deref(), run_id.as_deref()) {
+            (Some(rid), Some(run)) => home::verify_room_run_dir(&data, rid, run)?,
+            _ => home::verify_work(&data, &bot_id, work_path.as_deref().unwrap_or_default().as_ref())?,
+        };
+        home::read_artifact(&safe_dir, &path)
     })
     .await
     .map_err(|err| err.to_string())?
@@ -764,16 +794,76 @@ pub(super) fn room_thread(studio: &Studio, room_id: &str) -> Result<Value> {
     let turns: Vec<Value> = db.room_turns(room_id, ROOM_TURNS)?.iter()
         .map(|(task, bot, message, items)| json!({ "taskId": task, "botId": bot, "messageId": message, "items": room_work(items) }))
         .collect();
-    // Lo que ha dicho el Líder de la sala. Lo que el usuario le escribió ya está en la sala; solo se añade lo
-    // que le dijo antes de que la sala existiera, al diseñar el equipo.
+    // Lo que ha dicho el Líder de la sala: solo respuestas reales (`reply`, `propose_team`, `complete`),
+    // errores visibles y mensajes previos del usuario que no estén ya en `bot_room_messages`.
+    // Nunca se exponen mensajes intermedios de pura coordinación (`dispatch`) ni cabeceras vacías.
     let mut leader = assistant::state(studio, Some(room_id))?;
     if let Some(list) = leader["messages"].as_array_mut() {
         list.retain(|m| {
+            let role = m["role"].as_str().unwrap_or_default();
             let content = m["content"].as_str().unwrap_or_default();
-            m["role"] == "assistant"
-                || (!content.trim_start().starts_with("<duovra")
-                    && !messages.iter().any(|r| r.sender_kind == "user" && r.content == content))
+            if role == "user" {
+                return !content.trim().is_empty()
+                    && !content.trim_start().starts_with("<duovra")
+                    && !messages.iter().any(|r| r.sender_kind == "user" && r.content == content);
+            }
+            if role != "assistant" {
+                return false;
+            }
+            let status = m["status"].as_str().unwrap_or_default();
+            let action = m["action"].as_str().unwrap_or("reply");
+            if action == "dispatch" {
+                return false;
+            }
+            let has_error = status == "error" || m["error"].as_str().is_some_and(|e| !e.trim().is_empty());
+            if has_error {
+                return true;
+            }
+            if status != "done" {
+                return false;
+            }
+            !content.trim().is_empty() || m["plan"].is_object() || m["planError"].is_string()
         });
+
+        // Adjunta los archivos entregados en cada encargo completado a la entrega final del Líder.
+        for run in team_runs.iter().filter(|r| r.state == "done") {
+            let mut delivered: Vec<crate::db::bots::BotRoomArtifact> = vec![];
+            for turn in &run.turns {
+                for art in &turn.artifacts {
+                    if let Some(existing) = delivered.iter_mut().find(|a| a.path == art.path) {
+                        *existing = art.clone();
+                    } else {
+                        delivered.push(art.clone());
+                    }
+                }
+            }
+            if delivered.is_empty() {
+                continue;
+            }
+            let complete_turn = run.turns.iter().rfind(|t| t.bot_id == super::leader::LEADER && t.action == "complete");
+            let target_idx = complete_turn
+                .and_then(|t| t.message_id.as_deref())
+                .and_then(|mid| list.iter().position(|m| m["id"].as_str() == Some(mid)))
+                .or_else(|| {
+                    let at = complete_turn.map(|t| t.completed_at).or(run.finished_at)?;
+                    list.iter()
+                        .enumerate()
+                        .filter(|(_, m)| {
+                            m["role"] == "assistant"
+                                && m["action"] == "complete"
+                                && m.get("artifacts").is_none()
+                                && m["createdAt"].as_i64().is_some_and(|t| t <= at + 10_000)
+                        })
+                        .min_by_key(|(_, m)| (at - m["createdAt"].as_i64().unwrap_or(0)).abs())
+                        .map(|(i, _)| i)
+                });
+            if let Some(idx) = target_idx {
+                if let Some(obj) = list[idx].as_object_mut() {
+                    obj.insert("artifacts".into(), json!(delivered));
+                    obj.insert("runId".into(), json!(run.id));
+                }
+            }
+        }
     }
     Ok(json!({
         "room": room,

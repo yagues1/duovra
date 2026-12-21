@@ -129,11 +129,13 @@ export function ArtifactViewer({
   botId,
   path,
   workDir,
+  roomRef,
   onClose,
 }: {
   botId: string;
   path: string;
   workDir: string;
+  roomRef?: { roomId: string; runId: string };
   onClose: () => void;
 }) {
   useTr();
@@ -158,7 +160,7 @@ export function ArtifactViewer({
   useEffect(() => {
     let alive = true;
     setState({ loading: true });
-    botsApi.readArtifact(botId, path).then(
+    botsApi.readArtifact(botId, path, roomRef).then(
       (artifact) => {
         if (!alive) return;
         setState({ loading: false, artifact });
@@ -170,7 +172,7 @@ export function ArtifactViewer({
       },
     );
     return () => { alive = false; };
-  }, [botId, path]);
+  }, [botId, path, roomRef?.roomId, roomRef?.runId]);
 
   const copy = async () => {
     const text = state.artifact?.content;
@@ -221,7 +223,7 @@ export function ArtifactViewer({
             <button type="button" className="btn art-btn" disabled={!state.artifact} onClick={() => void copy()}>
               {copied ? <><Check size={13} aria-hidden /> {tr('Copiado')}</> : <><Copy size={13} aria-hidden /> {tr('Copiar')}</>}
             </button>
-            <button type="button" className="btn art-btn" onClick={() => void botsApi.reveal(botId, path)}>
+            <button type="button" className="btn art-btn" onClick={() => void botsApi.reveal(botId, path, roomRef)}>
               <ExternalLink size={13} aria-hidden /> {tr('Abrir en el sistema')}
             </button>
             <button type="button" className="btn-icon" aria-label={tr('Cerrar')} onClick={onClose}>

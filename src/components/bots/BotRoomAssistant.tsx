@@ -1,14 +1,38 @@
-import { ArrowUp, Check, ChevronLeft, RotateCcw, Sparkles, Square, X } from 'lucide-react';
+import { ArrowUp, Check, ChevronLeft, RotateCcw, Square, X } from 'lucide-react';
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { botsApi, type Bot, type TeamMessage, type TeamPlan } from '../../lib/bots/api';
-import { BUDDY_COLORS } from '../../lib/bots/buddy';
+import { BUDDY_COLORS, DEFAULT_LEADER_AVATAR, type Avatar } from '../../lib/bots/buddy';
 import { assistantDraft, humanReason, levelName } from '../../lib/bots/present';
+import { fmtTime } from '../../lib/format';
 import { useBots } from '../../state/bots';
 import { tr, useTr } from '../../i18n';
 import { trBackend } from '../../i18n/backend';
 import { Markdown } from '../chat/Markdown';
-import { Buddy } from './Buddy';
+import { Buddy, type BuddyMood } from './Buddy';
 import { defaultModelFromSettings, modelLabel, useBotModels } from './fields';
+
+/** El Líder de la sala, como remitente con su mascota `<Buddy>` viva y nombre visible. */
+export function LeaderSender({
+  avatar,
+  name,
+  at,
+  mood = 'idle',
+}: {
+  avatar: Avatar;
+  name: string;
+  at?: number;
+  mood?: BuddyMood;
+}) {
+  return (
+    <div className="room-sender">
+      <span className="room-sender-avatar room-leader-avatar" aria-hidden>
+        <Buddy avatar={avatar} variant="avatar" size={20} mood={mood} still />
+      </span>
+      <span className="room-sender-name">{name}</span>
+      {at !== undefined && <time className="room-sender-time">{fmtTime(at)}</time>}
+    </div>
+  );
+}
 
 /**
  * Equipo nuevo: se diseña hablando con el que será su Líder. Charla en pocas rondas, enseña una tarjeta con
@@ -49,6 +73,15 @@ export function BotRoomAssistant({
   const busy = Boolean(live || sending || applying);
   const canManual = allBots.length >= 2;
   const draft = live ? assistantDraft(live.items) : null;
+  const leaderBuddy = DEFAULT_LEADER_AVATAR;
+  const lastAssistant = [...messages].reverse().find((m) => m.role === 'assistant');
+  const assistantMood: BuddyMood = busy
+    ? 'working'
+    : lastAssistant && (lastAssistant.status === 'error' || (Boolean(lastAssistant.error) && !lastAssistant.content.trim()) || Boolean(lastAssistant.planError))
+      ? 'error'
+      : lastAssistant?.plan && assistant?.appliedMessageId !== lastAssistant.id
+        ? 'waiting'
+        : 'idle';
 
   useLayoutEffect(() => {
     const el = scroller.current;
@@ -103,9 +136,9 @@ export function BotRoomAssistant({
           )}
         </div>
 
-        <div className="ba-title">
-          <span className="ba-title-ico" aria-hidden>
-            <Sparkles size={15} />
+        <div className="ba-title" style={{ '--bot': BUDDY_COLORS[leaderBuddy.color] } as CSSProperties}>
+          <span className="ba-title-avatar" aria-hidden>
+            <Buddy avatar={leaderBuddy} variant="avatar" size={32} mood={assistantMood} />
           </span>
           <span className="ba-title-copy">
             <h1>{tr('Nuevo equipo')}</h1>
@@ -152,30 +185,63 @@ export function BotRoomAssistant({
             </div>
           )}
 
-          {messages.map((msg, idx) => (
-            <AssistantBubble
-              key={msg.id}
-              message={msg}
-              applied={assistant?.appliedMessageId === msg.id}
-              applying={applying}
-              busy={busy}
-              hasModel={Boolean(model)}
-              modelName={modelName}
-              defaultLevel={defaultLevel}
-              onApply={() => void handleApply(msg.id)}
-              onFix={(reason) => void sendText(tr('Corrige la propuesta: {reason}', { reason }))}
-              onRetry={() => retryMessage(idx)}
-            />
-          ))}
+          {messages.map((msg, idx) => {
+            if (msg.role === 'user') {
+              return (
+                <AssistantBubble
+                  key={msg.id}
+                  message={msg}
+                  turnBreak={idx > 0}
+                  applied={false}
+                  applying={false}
+                  busy={busy}
+                  hasModel={Boolean(model)}
+                  modelName={modelName}
+                  defaultLevel={defaultLevel}
+                  onApply={() => undefined}
+                  onFix={() => undefined}
+                />
+              );
+            }
+            const failed = msg.status === 'error' || (Boolean(msg.error) && !msg.content.trim()) || Boolean(msg.planError);
+            const waitingPlan = Boolean(msg.plan) && assistant?.appliedMessageId !== msg.id;
+            return (
+              <div
+                key={msg.id}
+                className="room-bot-msg room-leader-msg"
+                style={{ '--bot': BUDDY_COLORS[leaderBuddy.color] } as CSSProperties}
+              >
+                <LeaderSender
+                  avatar={leaderBuddy}
+                  name={tr('Líder')}
+                  at={msg.createdAt}
+                  mood={failed ? 'error' : waitingPlan ? 'waiting' : 'idle'}
+                />
+                <AssistantBubble
+                  message={msg}
+                  applied={assistant?.appliedMessageId === msg.id}
+                  applying={applying}
+                  busy={busy}
+                  hasModel={Boolean(model)}
+                  modelName={modelName}
+                  defaultLevel={defaultLevel}
+                  onApply={() => void handleApply(msg.id)}
+                  onFix={(reason) => void sendText(tr('Corrige la propuesta: {reason}', { reason }))}
+                  onRetry={() => retryMessage(idx)}
+                />
+              </div>
+            );
+          })}
 
           {sending && (
-            <article className="bt-msg" data-role="user" aria-label={tr('Tú')}>
+            <article className="bt-msg bt-sending" data-role="user" data-turn={messages.length > 0 || undefined} aria-label={tr('Tú')}>
               <p className="selectable">{sending}</p>
             </article>
           )}
 
           {(live || sending) && (
-            <div className="ba-live">
+            <div className="ba-live room-leader-msg" style={{ '--bot': BUDDY_COLORS[leaderBuddy.color] } as CSSProperties}>
+              <LeaderSender avatar={leaderBuddy} name={tr('Líder')} mood="working" />
               {draft?.text.trim() && (
                 <article className="bt-msg selectable" data-role="bot">
                   <Markdown text={draft.text} streaming basePath="" />
@@ -243,6 +309,7 @@ export function BotRoomAssistant({
 export function AssistantBubble({
   message,
   existing = false,
+  turnBreak = false,
   applied,
   applying,
   busy,
@@ -256,6 +323,7 @@ export function AssistantBubble({
   message: TeamMessage;
   /** Cambia una sala que ya existe. */
   existing?: boolean;
+  turnBreak?: boolean;
   applied: boolean;
   applying: boolean;
   busy: boolean;
@@ -269,8 +337,9 @@ export function AssistantBubble({
 }) {
   if (message.role === 'user') {
     return (
-      <article className="bt-msg" data-role="user" aria-label={tr('Tú')}>
+      <article className="bt-msg" data-role="user" data-turn={turnBreak || undefined} aria-label={tr('Tú')}>
         <p className="selectable">{message.content}</p>
+        <time>{fmtTime(message.createdAt)}</time>
       </article>
     );
   }
