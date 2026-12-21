@@ -75,34 +75,42 @@ export function Segmented<T extends string>({
   id,
   label,
   className = '',
+  disabled = false,
 }: {
   value: T;
-  options: { value: T; label: ReactNode }[];
+  options: { value: T; label: ReactNode; disabled?: boolean }[];
   onChange: (v: T) => void;
   id: string;
   label?: string;
   className?: string;
+  disabled?: boolean;
 }) {
   const labelledBy = useContext(FieldLabel);
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
   const selected = options.findIndex((o) => o.value === value);
   const keyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    if (disabled) return;
     const next = segmentedTarget(event.key, index, options.length);
     if (next < 0 || event.altKey || event.ctrlKey || event.metaKey) return;
     event.preventDefault();
+    if (options[next].disabled) return;
     refs.current[next]?.focus();
     if (options[next].value !== value) onChange(options[next].value);
   };
   return (
     <div className={`segmented ${className}`} role="radiogroup" aria-label={label} aria-labelledby={label ? undefined : labelledBy}>
-      {options.map((o, index) => (
-        <button key={o.value} ref={(el) => { refs.current[index] = el; }} type="button" role="radio" aria-checked={o.value === value}
-          tabIndex={index === (selected < 0 ? 0 : selected) ? 0 : -1} className="segmented-opt" data-on={o.value === value || undefined}
-          onClick={() => onChange(o.value)} onKeyDown={(event) => keyDown(event, index)}>
-          {o.value === value && <motion.span layoutId={`seg-${id}`} className="segmented-pill" transition={SPRING.pill} />}
-          <span className="relative">{o.label}</span>
-        </button>
-      ))}
+      {options.map((o, index) => {
+        const isDisabled = disabled || Boolean(o.disabled);
+        return (
+          <button key={o.value} ref={(el) => { refs.current[index] = el; }} type="button" role="radio" aria-checked={o.value === value}
+            disabled={isDisabled}
+            tabIndex={index === (selected < 0 ? 0 : selected) ? 0 : -1} className="segmented-opt" data-on={o.value === value || undefined}
+            onClick={() => { if (!isDisabled && o.value !== value) onChange(o.value); }} onKeyDown={(event) => keyDown(event, index)}>
+            {o.value === value && <motion.span layoutId={`seg-${id}`} className="segmented-pill" transition={SPRING.pill} />}
+            <span className="relative">{o.label}</span>
+          </button>
+        );
+      })}
     </div>
   );
 }

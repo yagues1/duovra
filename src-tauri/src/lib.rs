@@ -228,6 +228,7 @@ pub fn run() {
             bots::commands::bot_room_update_config,
             bots::commands::bot_room_delete,
             bots::commands::bot_room_thread,
+            bots::commands::bot_room_files,
             bots::commands::bot_team_assistant_get,
             bots::commands::bot_team_assistant_send,
             bots::commands::bot_team_assistant_stop,

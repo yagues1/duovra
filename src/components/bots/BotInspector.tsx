@@ -197,16 +197,18 @@ export function BotInspector({
   );
 }
 
-function IconSegmented<T extends string>({
+export function IconSegmented<T extends string>({
   value,
   options,
   label,
   onChange,
+  layoutId = 'bi-seg-pill',
 }: {
   value: T;
   options: { value: T; label: string; icon: ReactNode }[];
   label: string;
   onChange: (v: T) => void;
+  layoutId?: string;
 }) {
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
   const selected = options.findIndex((o) => o.value === value);
@@ -237,7 +239,7 @@ function IconSegmented<T extends string>({
             onClick={() => onChange(opt.value)}
             onKeyDown={(event) => onKeyDown(event, index)}
           >
-            {active && <motion.span layoutId="bi-seg-pill" className="bi-seg-pill" transition={SPRING.pill} />}
+            {active && <motion.span layoutId={layoutId} className="bi-seg-pill" transition={SPRING.pill} />}
             <span className="bi-seg-ico">{opt.icon}</span>
           </button>
         );

@@ -238,6 +238,57 @@ pub fn list_compact(dir: &Path) -> Vec<(String, u64)> {
     found
 }
 
+/// Comprueba si un archivo en la raíz de `run_dir` es un volcado interno de desborde del Líder.
+fn is_internal_run_dump(relative: &str) -> bool {
+    !relative.contains('/')
+        && relative.starts_with("dispatch-")
+        && (relative.ends_with("-instruction.md") || relative.ends_with("-context.md"))
+}
+
+/// Lista los entregables reales dentro de `run_dir` (`(ruta_relativa, tamaño_bytes, modified_ms)`),
+/// ordenados de más reciente a más antiguo. Omite enlaces simbólicos, `recibidos/`, carpetas ocultas,
+/// `SOUL.md`/`MEMORY.md` y archivos internos de desborde de instrucciones.
+pub fn list_run_deliverables(run_dir: &Path) -> Vec<(String, u64, i64)> {
+    let mut found = vec![];
+    let mut pending = vec![run_dir.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let Ok(kind) = entry.file_type() else { continue };
+            if kind.is_symlink() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if kind.is_dir() {
+                if !name.starts_with('.') && name != "node_modules" && name != "recibidos" && name != "inbox" {
+                    pending.push(entry.path());
+                }
+            } else if kind.is_file() {
+                if name.starts_with('.') {
+                    continue;
+                }
+                let Ok(meta) = entry.metadata() else { continue };
+                let path = entry.path();
+                let rel = path.strip_prefix(run_dir).unwrap_or(&path).to_string_lossy().replace('\\', "/");
+                if is_meta_file(&rel) || is_internal_run_dump(&rel) {
+                    continue;
+                }
+                let modified = meta
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map_or(0, |d| d.as_millis() as i64);
+                found.push((rel, meta.len(), modified));
+            }
+            if found.len() >= 2_000 {
+                pending.clear();
+                break;
+            }
+        }
+    }
+    found.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
+    found
+}
+
 /// Comprueba que una ruta relativa exista dentro de `run_dir` sin traversal ni symlinks.
 pub fn resolve_in_run_dir(run_dir: &Path, relative: &str) -> Option<String> {
     let clean = relative.trim().replace('\\', "/");

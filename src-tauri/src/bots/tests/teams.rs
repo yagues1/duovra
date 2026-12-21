@@ -1209,3 +1209,116 @@ async fn bloque_b_room_thread_filtra_cabeceras_vacias_y_adjunta_archivos_a_la_en
     let read = home::read_artifact(&safe_dir, "entregas/veredicto.md").unwrap();
     assert!(read["content"].as_str().unwrap().contains("# Veredicto"));
 }
+
+#[tokio::test]
+async fn bloque_c_room_files_lista_entregables_reales_de_run_dir_y_artefactos_con_autor_y_encargo() {
+    let sim = Sim::new("bot-block-c-room-files");
+    let replies = json!([
+        dispatch("Autor", "Genera entregas/informe.md y un anexo.txt"),
+        says("He dejado el informe en entregas/informe.md."),
+        deliver("Entrega completada."),
+    ]);
+    claude(&sim, &format!(
+        "(turn) => {{ if (turn === 2) {{ appendFileSync('entregas/informe.md', '# Informe 2026\\n\\nDetalle.'); appendFileSync('anexo.txt', 'Datos de apoyo'); }} return {replies}[turn - 1]; }}"
+    ));
+    let (autor, revisor) = (specialist(&sim, "Autor", "Redacción"), specialist(&sim, "Revisor", "Control"));
+    let room = room_of(&sim, team(&[&autor, &revisor], &[], true));
+
+    // Estado vacío antes de que existan entregables.
+    assert!(commands::room_files(&sim.studio, &room).unwrap().is_empty());
+
+    rooms::send_message(&sim.studio, &room, "Analiza el mercado 2026", &[], None).unwrap();
+    let run = team_run_in(&sim, &room, "done").await;
+    leader_idle(&sim, &room).await;
+
+    // En modo Equipo los turnos intermedios NO se publican en `bot_room_messages`.
+    assert!(bot_says(&sim, &room).is_empty());
+
+    // Añadimos un archivo en `recibidos/` y un volcado interno `dispatch-*.md` para confirmar que se filtran.
+    let run_dir = home::verify_room_run_dir(&sim.studio.db.data_dir().unwrap(), &room, &run.id).unwrap();
+    std::fs::write(run_dir.join("recibidos/entrada-usuario.txt"), "adjunto del usuario").unwrap();
+    std::fs::write(run_dir.join("dispatch-01-autor-instruction.md"), "volcado interno").unwrap();
+
+    // También probamos convivencia con un artefacto de mención directa en `bot_room_messages`.
+    sim.studio
+        .db
+        .add_bot_room_message(
+            &room,
+            "bot",
+            Some(&revisor),
+            None,
+            "Nota directa.",
+            &[],
+            &[crate::db::bots::BotRoomArtifact {
+                bot_id: revisor.clone(),
+                path: "entregas/nota-directa.md".into(),
+                size: 64,
+                modified_at: crate::util::now_ms() - 10_000,
+            }],
+        )
+        .unwrap();
+
+    let files = commands::room_files(&sim.studio, &room).unwrap();
+    let paths: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
+    assert!(paths.contains(&"entregas/informe.md"), "debe incluir entregable de run_dir: {files:?}");
+    assert!(paths.contains(&"anexo.txt"), "debe incluir archivo real en run_dir: {files:?}");
+    assert!(paths.contains(&"entregas/nota-directa.md"), "debe incluir artefactos de mensajes de sala: {files:?}");
+    assert!(!paths.iter().any(|p| p.starts_with("recibidos/")), "recibidos/ no es un entregable: {paths:?}");
+    assert!(!paths.contains(&"dispatch-01-autor-instruction.md"), "volcados internos no se listan: {paths:?}");
+
+    let informe = files.iter().find(|f| f.path == "entregas/informe.md").unwrap();
+    assert_eq!(informe.bot_id.as_deref(), Some(autor.as_str()));
+    assert_eq!(informe.bot_name.as_deref(), Some("Autor"));
+    assert_eq!(informe.run_id.as_deref(), Some(run.id.as_str()));
+    assert_eq!(informe.run_prompt.as_deref(), Some("Analiza el mercado 2026"));
+
+    let directa = files.iter().find(|f| f.path == "entregas/nota-directa.md").unwrap();
+    assert_eq!(directa.bot_id.as_deref(), Some(revisor.as_str()));
+    assert_eq!(directa.bot_name.as_deref(), Some("Revisor"));
+    assert_eq!(directa.run_id, None);
+
+    // Lectura segura del entregable en `run_dir` tal como hace `ArtifactViewer`.
+    let read = home::read_artifact(&run_dir, &informe.path).unwrap();
+    assert!(read["content"].as_str().unwrap().contains("# Informe 2026"));
+}
+
+#[test]
+fn bloque_c_actualizar_nombre_y_apariencia_del_lider_persiste_y_valida() {
+    let sim = Sim::new("bot-block-c-leader-identity");
+    let (lia, nilo) = (specialist(&sim, "Lía", "Análisis"), specialist(&sim, "Nilo", "Revisión"));
+    let room_id = room_of(&sim, team(&[&lia, &nilo], &[], true));
+
+    let initial = sim.studio.db.get_bot_room(&room_id).unwrap();
+    assert_eq!(initial.leader_name, None);
+    assert_eq!(initial.leader_appearance, None);
+
+    let mut cfg = team(&[&lia, &nilo], &[], true);
+    cfg.leader_name = Some("  Directora  ".into());
+    cfg.leader_appearance = Some(json!({ "shape": "wave", "color": "lagoon", "detail": "cheeks" }));
+    let valid = rooms::validate_room_config(&sim.studio, cfg, |_| true).unwrap();
+    let updated = sim.studio.db.update_bot_room_config(&room_id, &valid).unwrap();
+    assert_eq!(updated.leader_name.as_deref(), Some("Directora"));
+    assert_eq!(
+        updated.leader_appearance,
+        Some(json!({ "v": 1, "shape": "wave", "color": "lagoon", "detail": "cheeks" }))
+    );
+
+    let thread = commands::room_thread(&sim.studio, &room_id).unwrap();
+    assert_eq!(thread["room"]["leaderName"], "Directora");
+    assert_eq!(thread["room"]["leaderAppearance"]["shape"], "wave");
+    assert_eq!(thread["room"]["leaderAppearance"]["color"], "lagoon");
+
+    // Borrar el nombre (espacios) vuelve al predeterminado (`None`) manteniendo la apariencia.
+    let mut clear_name = team(&[&lia, &nilo], &[], true);
+    clear_name.leader_name = Some("   ".into());
+    clear_name.leader_appearance = updated.leader_appearance.clone();
+    let valid_clear = rooms::validate_room_config(&sim.studio, clear_name, |_| true).unwrap();
+    let cleared = sim.studio.db.update_bot_room_config(&room_id, &valid_clear).unwrap();
+    assert_eq!(cleared.leader_name, None);
+    assert_eq!(cleared.leader_appearance, updated.leader_appearance);
+
+    // Una apariencia inválida es rechazada en validación.
+    let mut bad_avatar = team(&[&lia, &nilo], &[], true);
+    bad_avatar.leader_appearance = Some(json!({ "shape": "hexagon", "color": "lagoon", "detail": "none" }));
+    assert!(rooms::validate_room_config(&sim.studio, bad_avatar, |_| true).is_err());
+}

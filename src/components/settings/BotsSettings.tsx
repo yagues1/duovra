@@ -184,7 +184,7 @@ export function BotsSettingsSection() {
 
         <Field
           label={tr('Profundidad máxima de delegación')}
-          hint={tr('Número máximo de relevos encadenados entre bots (rango seguro 1–6, por defecto 4). Los ciclos siempre quedan bloqueados.')}
+          hint={tr('Número máximo de delegaciones encadenadas entre bots (rango seguro 1–6, por defecto 4). Los ciclos siempre quedan bloqueados.')}
         >
           <Stepper
             label={tr('Profundidad máxima de delegación')}
@@ -210,11 +210,11 @@ export function BotsSettingsSection() {
         </Field>
 
         <Field
-          label={tr('Encargos y flujos completados')}
-          hint={tr('Avisa al terminar tareas largas, rutinas programadas, relevos o flujos de sala.')}
+          label={tr('Encargos y equipos completados')}
+          hint={tr('Avisa al terminar tareas largas, rutinas programadas, delegaciones o encargos de equipo.')}
         >
           <Switch
-            label={tr('Encargos y flujos completados')}
+            label={tr('Encargos y equipos completados')}
             checked={globalSettings.notificationsEnabled && globalSettings.notifyCompleted}
             disabled={!globalSettings.notificationsEnabled}
             onChange={(notifyCompleted) => update({ notifyCompleted })}
@@ -235,7 +235,7 @@ export function BotsSettingsSection() {
 
         <Field
           label={tr('Errores de Bots')}
-          hint={tr('Avisa cuando un turno, flujo o rutina se detiene por un error o límite de cuota.')}
+          hint={tr('Avisa cuando un turno, encargo de equipo o rutina se detiene por un error o límite de cuota.')}
         >
           <Switch
             label={tr('Errores de Bots')}

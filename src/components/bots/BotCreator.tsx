@@ -1,47 +1,17 @@
 import { ChevronLeft, ChevronRight, Dices, FolderPlus, Plus, X } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type CSSProperties } from 'react';
 import { botsApi, DEFAULT_BOT_GLOBAL_SETTINGS, DEFAULT_CAPABILITIES, type Bot, type BotGlobalSettings, type BotInput, type FallbackMode, type PermissionLevel } from '../../lib/bots/api';
-import { BUDDY_COLORS, BUDDY_DETAILS, BUDDY_SHAPES, buddyTone, randomAvatar, type Avatar, type BuddyColor, type BuddyDetail, type BuddyShape } from '../../lib/bots/buddy';
+import { BUDDY_COLORS, BUDDY_DETAILS, BUDDY_SHAPES, buddyTone, randomAvatar, type Avatar, type BuddyColor } from '../../lib/bots/buddy';
 import { LEVELS, levelName, levelSummary } from '../../lib/bots/present';
 import { useBots } from '../../state/bots';
 import { tr, useTr } from '../../i18n';
-import { segmentedTarget, Segmented } from '../ui/Controls';
+import { Segmented } from '../ui/Controls';
 import { BotDialog } from './BotDialog';
 import { Buddy } from './Buddy';
+import { BuddyLookRows, BuddySwatches, COLOR_NAME, DETAIL_NAME, SHAPE_NAME } from './BuddyPicker';
 import { CapabilitiesField, defaultModelFromSettings, firstModel, inputOf, ModelField, PermissionField, ProviderModelField, QuotaStopField, Stepper, useBotModels } from './fields';
 
 export type BotConfigTab = 'identity' | 'security';
-
-const SHAPE_NAME: Record<BuddyShape, () => string> = {
-  circle: () => tr('Capucha'),
-  capsule: () => tr('Osito'),
-  arch: () => tr('Gatito'),
-  pebble: () => tr('Mochi'),
-  egg: () => tr('Búho'),
-  clover: () => tr('Trébol'),
-  triangle: () => tr('Duende'),
-  wave: () => tr('Espíritu'),
-};
-const COLOR_NAME: Record<BuddyColor, () => string> = {
-  bone: () => tr('Crema'),
-  slate: () => tr('Pizarra'),
-  pink: () => tr('Rosa'),
-  coral: () => tr('Coral'),
-  mustard: () => tr('Ámbar'),
-  olive: () => tr('Salvia'),
-  jade: () => tr('Menta'),
-  lagoon: () => tr('Cielo'),
-  indigo: () => tr('Índigo'),
-  plum: () => tr('Violeta'),
-};
-const DETAIL_NAME: Record<BuddyDetail, () => string> = {
-  none: () => tr('Sin detalle'),
-  antenna: () => tr('Antena'),
-  ears: () => tr('Orejitas'),
-  tuft: () => tr('Brote'),
-  freckles: () => tr('Halo'),
-  cheeks: () => tr('Bufanda'),
-};
 
 const blank = (defaults: BotGlobalSettings = DEFAULT_BOT_GLOBAL_SETTINGS): BotInput => ({
   name: '',
@@ -184,7 +154,7 @@ export function BotCreator({ bot, onBack, onClose }: { bot?: Bot; initialTab?: B
                     <span className="bot-label">{tr('Forma')}</span>
                     <span className="bot-swatch-current">{shapeLabel}</span>
                   </div>
-                  <Swatches
+                  <BuddySwatches
                     className="bot-swatches-shapes bot-swatches-shapes-lg"
                     label={tr('Forma')}
                     value={draft.avatar.shape}
@@ -200,7 +170,7 @@ export function BotCreator({ bot, onBack, onClose }: { bot?: Bot; initialTab?: B
                     <span className="bot-label">{tr('Color')}</span>
                     <span className="bot-swatch-current">{colorLabel}</span>
                   </div>
-                  <Swatches
+                  <BuddySwatches
                     className="bot-swatches-colors bot-swatches-colors-lg"
                     label={tr('Color')}
                     value={draft.avatar.color}
@@ -227,7 +197,7 @@ export function BotCreator({ bot, onBack, onClose }: { bot?: Bot; initialTab?: B
                     <span className="bot-label">{tr('Detalle')}</span>
                     <span className="bot-swatch-current">{detailLabel}</span>
                   </div>
-                  <Swatches
+                  <BuddySwatches
                     className="bot-swatches-details bot-swatches-details-lg"
                     label={tr('Detalle')}
                     value={draft.avatar.detail}
@@ -318,55 +288,7 @@ export function BotCreator({ bot, onBack, onClose }: { bot?: Bot; initialTab?: B
               <Dices size={14} aria-hidden />
             </button>
           </div>
-          <div className="bot-look-rows">
-            <div className="bot-swatch-group">
-              <span className="bot-label">{tr('Forma')}</span>
-              <Swatches
-                className="bot-swatches-shapes"
-                label={tr('Forma')}
-                value={draft.avatar.shape}
-                options={BUDDY_SHAPES}
-                name={(v) => SHAPE_NAME[v]()}
-                onChange={(shape) => set({ avatar: { ...draft.avatar, shape } })}
-                render={(shape) => <Buddy avatar={{ ...draft.avatar, shape, detail: 'none' }} variant="full" size={28} still />}
-              />
-            </div>
-            <div className="bot-swatch-group">
-              <span className="bot-label">{tr('Color')}</span>
-              <Swatches
-                className="bot-swatches-colors"
-                label={tr('Color')}
-                value={draft.avatar.color}
-                options={Object.keys(BUDDY_COLORS) as BuddyColor[]}
-                name={(v) => COLOR_NAME[v]()}
-                onChange={(color) => set({ avatar: { ...draft.avatar, color } })}
-                render={(color) => {
-                  const tone = buddyTone(color);
-                  return (
-                    <span
-                      className="bot-dot"
-                      style={{
-                        background: `radial-gradient(circle at 34% 28%, ${tone.light}, ${tone.base} 56%, ${tone.shadow} 100%)`,
-                        boxShadow: `inset 0 0 0 1px ${tone.deep}66`,
-                      }}
-                    />
-                  );
-                }}
-              />
-            </div>
-            <div className="bot-swatch-group">
-              <span className="bot-label">{tr('Detalle')}</span>
-              <Swatches
-                className="bot-swatches-details"
-                label={tr('Detalle')}
-                value={draft.avatar.detail}
-                options={BUDDY_DETAILS}
-                name={(v) => DETAIL_NAME[v]()}
-                onChange={(detail) => set({ avatar: { ...draft.avatar, detail } as Avatar })}
-                render={(detail) => <Buddy avatar={{ ...draft.avatar, detail }} variant="avatar" size={24} still />}
-              />
-            </div>
-          </div>
+          <BuddyLookRows value={draft.avatar} onChange={(avatar) => set({ avatar })} />
         </div>
 
         <label className="bot-field">
@@ -475,35 +397,5 @@ export function BotCreator({ bot, onBack, onClose }: { bot?: Bot; initialTab?: B
         </details>
       </div>
     </BotDialog>
-  );
-}
-
-/** Rejilla de muestras con el patrón de grupo de radio: un punto de entrada y flechas para elegir. */
-function Swatches<T extends string>({ className = '', label, value, options, name, render, onChange }: {
-  className?: string; label: string; value: T; options: readonly T[]; name: (v: T) => string; render: (v: T) => React.ReactNode; onChange: (v: T) => void;
-}) {
-  return (
-    <div className={`bot-swatches ${className}`.trim()} role="radiogroup" aria-label={label}>
-      {options.map((option, i) => (
-        <button
-          key={option}
-          type="button"
-          role="radio"
-          aria-checked={option === value}
-          aria-label={name(option)}
-          tabIndex={option === value ? 0 : -1}
-          onClick={() => onChange(option)}
-          onKeyDown={(event) => {
-            const next = segmentedTarget(event.key, i, options.length);
-            if (next < 0) return;
-            event.preventDefault();
-            (event.currentTarget.parentElement?.children[next] as HTMLElement | undefined)?.focus();
-            onChange(options[next]);
-          }}
-        >
-          {render(option)}
-        </button>
-      ))}
-    </div>
   );
 }

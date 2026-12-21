@@ -275,7 +275,7 @@ CREATE VIEW IF NOT EXISTS hidden_projects AS
   SELECT project_id FROM bots UNION ALL SELECT project_id FROM bot_team_drafts;
 "#;
 
-/// Identificador del asistente que todavía no tiene sala.
+/// Identificador del borrador del Líder que todavía no tiene sala.
 pub const NEW_TEAM: &str = "new";
 
 /// Las primeras versiones exigían al menos un turno y un minuto. `0` es «sin límite», así que la tabla se
@@ -839,7 +839,7 @@ impl Default for BotRoomConfigInput {
     }
 }
 
-/// Conversación con el asistente de equipos: de una sala o, con `NEW_TEAM`, de la que se va a crear.
+/// Conversación con el Líder de equipo: de una sala o, con `NEW_TEAM`, de la que se va a crear.
 #[derive(Debug, Clone)]
 pub struct TeamDraft {
     pub id: String,
@@ -1543,8 +1543,8 @@ impl Db {
             .optional()?)
     }
 
-    /// Olvida las sesiones nativas de proveedor en una conversación (p. ej. al iniciar un paso
-    /// aislado de flujo en Sala para garantizar aislamiento anti-sesgo).
+    /// Olvida las sesiones nativas de proveedor en una conversación (p. ej. al iniciar un turno
+    /// aislado en modo Equipo para garantizar aislamiento anti-sesgo).
     pub fn clear_conversation_sessions(&self, conversation_id: &str, bot_id: &str) -> Result<()> {
         let mut c = self.conn.lock();
         let tx = c.transaction()?;
@@ -2219,7 +2219,7 @@ impl Db {
         Ok(())
     }
 
-    // ---------- Asistente de equipos (1.0.36) ----------
+    // ---------- Líder de equipo (1.0.36) ----------
 
     pub fn team_draft(&self, id: &str) -> Result<Option<TeamDraft>> {
         Ok(self.conn.lock().query_row(
@@ -2232,7 +2232,7 @@ impl Db {
         Ok(self.conn.lock().query_row("SELECT id FROM bot_team_drafts WHERE conversation_id=?1", [conversation_id], |r| r.get(0)).optional()?)
     }
 
-    /// Conversación del asistente; se crea con el primer mensaje. El borrador existe antes que ella: el Chat
+    /// Conversación del Líder; se crea con el primer mensaje. El borrador existe antes que ella: el Chat
     /// no llega a verla ni un instante.
     pub fn ensure_team_draft(&self, id: &str, work: &str) -> Result<TeamDraft> {
         if let Some(draft) = self.team_draft(id)? {

@@ -710,7 +710,7 @@ pub fn bot_room_delete(studio: S<'_>, room_id: String) -> Res<()> {
     .map_err(e)
 }
 
-// ---------- Asistente de equipos (1.0.36). Sin `room_id`, la sala todavía no existe ----------
+// ---------- Líder de equipo (1.0.36). Sin `room_id`, la sala todavía no existe ----------
 
 #[tauri::command]
 pub fn bot_team_assistant_get(studio: S<'_>, room_id: Option<String>) -> Res<Value> {
@@ -737,6 +737,192 @@ pub fn bot_team_assistant_apply(studio: S<'_>, room_id: Option<String>, message_
 #[tauri::command]
 pub fn bot_team_assistant_reset(studio: S<'_>, room_id: Option<String>) -> Res<()> {
     assistant::reset(&studio, room_id.as_deref()).map_err(e)
+}
+
+/// Entregable o archivo real de una sala (procedente de `run_dir` de `bot_room_team_runs` o de
+/// artefactos adjuntos a mensajes de la sala).
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BotRoomFile {
+    pub key: String,
+    pub path: String,
+    pub size: u64,
+    pub modified_at: i64,
+    pub bot_id: Option<String>,
+    pub bot_name: Option<String>,
+    pub run_id: Option<String>,
+    pub run_prompt: Option<String>,
+}
+
+fn normalize_rel_path(raw: &str) -> String {
+    raw.trim().replace('\\', "/").trim_start_matches("./").to_owned()
+}
+
+fn clip_run_prompt(prompt: &str) -> Option<String> {
+    let collapsed = prompt.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.is_empty() {
+        return None;
+    }
+    let mut chars = collapsed.chars();
+    let head: String = chars.by_ref().take(100).collect();
+    Some(if chars.next().is_some() { format!("{head}…") } else { head })
+}
+
+fn collect_room_files(
+    room_id: &str,
+    data: Option<&std::path::Path>,
+    team_runs: Vec<crate::db::bots::BotRoomTeamRun>,
+    messages: Vec<BotRoomMessage>,
+    bots_map: std::collections::HashMap<String, String>,
+) -> Vec<BotRoomFile> {
+    const MAX_ROOM_FILES: usize = 200;
+    let mut out: Vec<BotRoomFile> = vec![];
+    let mut seen: std::collections::HashSet<(Option<String>, String)> = std::collections::HashSet::new();
+
+    for run in team_runs {
+        let mut author_by_path: std::collections::HashMap<String, (String, String)> = std::collections::HashMap::new();
+        let mut fallback_author: Option<(String, String)> = None;
+        for turn in &run.turns {
+            if turn.bot_id != super::leader::LEADER && turn.bot_id != "user" {
+                let name = bots_map.get(&turn.bot_id).cloned().unwrap_or_else(|| turn.bot_name.clone());
+                fallback_author = Some((turn.bot_id.clone(), name));
+            }
+            for art in &turn.artifacts {
+                let rel = normalize_rel_path(&art.path);
+                if rel.is_empty() {
+                    continue;
+                }
+                let name = bots_map
+                    .get(&art.bot_id)
+                    .cloned()
+                    .unwrap_or_else(|| turn.bot_name.clone());
+                author_by_path.insert(rel, (art.bot_id.clone(), name));
+            }
+        }
+        if fallback_author.is_none() && run.current_bot_id != super::leader::LEADER && run.current_bot_id != "user" {
+            if let Some(name) = bots_map.get(&run.current_bot_id) {
+                fallback_author = Some((run.current_bot_id.clone(), name.clone()));
+            }
+        }
+        let run_prompt = clip_run_prompt(&run.prompt);
+
+        if let Some(safe_dir) = data.and_then(|d| home::verify_room_run_dir(d, room_id, &run.id).ok()) {
+            for (rel, size, modified_at) in home::list_run_deliverables(&safe_dir) {
+                if !seen.insert((Some(run.id.clone()), rel.clone())) {
+                    continue;
+                }
+                let (bot_id, bot_name) = author_by_path
+                    .get(&rel)
+                    .cloned()
+                    .or_else(|| fallback_author.clone())
+                    .map_or((None, None), |(id, name)| (Some(id), Some(name)));
+                out.push(BotRoomFile {
+                    key: format!("run:{}:{rel}", run.id),
+                    path: rel,
+                    size,
+                    modified_at: if modified_at > 0 { modified_at } else { run.finished_at.unwrap_or(run.created_at) },
+                    bot_id,
+                    bot_name,
+                    run_id: Some(run.id.clone()),
+                    run_prompt: run_prompt.clone(),
+                });
+            }
+        } else if run.run_dir.is_none() {
+            // Compatibilidad con encargos anteriores a `run_dir` cuyos artefactos viven en `bots/<id>/work/`.
+            for turn in run.turns.iter().rev() {
+                for art in &turn.artifacts {
+                    let rel = normalize_rel_path(&art.path);
+                    if rel.is_empty() {
+                        continue;
+                    }
+                    let dedup_path = format!("{}:{rel}", art.bot_id);
+                    if !seen.insert((None, dedup_path.clone())) {
+                        continue;
+                    }
+                    let bot_name = bots_map
+                        .get(&art.bot_id)
+                        .cloned()
+                        .or_else(|| Some(turn.bot_name.clone()));
+                    out.push(BotRoomFile {
+                        key: format!("bot:{dedup_path}"),
+                        path: rel,
+                        size: art.size.max(0) as u64,
+                        modified_at: art.modified_at.max(turn.completed_at),
+                        bot_id: Some(art.bot_id.clone()),
+                        bot_name,
+                        run_id: None,
+                        run_prompt: run_prompt.clone(),
+                    });
+                }
+            }
+        }
+    }
+
+    for msg in messages.iter().rev() {
+        for art in &msg.artifacts {
+            let rel = normalize_rel_path(&art.path);
+            if rel.is_empty() {
+                continue;
+            }
+            let dedup_path = format!("{}:{rel}", art.bot_id);
+            if !seen.insert((None, dedup_path.clone())) {
+                continue;
+            }
+            let bot_name = bots_map.get(&art.bot_id).cloned();
+            out.push(BotRoomFile {
+                key: format!("bot:{dedup_path}"),
+                path: rel,
+                size: art.size.max(0) as u64,
+                modified_at: art.modified_at.max(msg.created_at),
+                bot_id: Some(art.bot_id.clone()),
+                bot_name,
+                run_id: None,
+                run_prompt: None,
+            });
+        }
+    }
+
+    out.sort_by(|a, b| b.modified_at.cmp(&a.modified_at).then_with(|| a.path.cmp(&b.path)));
+    out.truncate(MAX_ROOM_FILES);
+    out
+}
+
+#[cfg(test)]
+pub(super) fn room_files(studio: &Studio, room_id: &str) -> Result<Vec<BotRoomFile>> {
+    let _ = studio.db.get_bot_room(room_id)?;
+    let team_runs = studio.db.list_room_team_runs(room_id, 60)?;
+    let messages = studio.db.list_bot_room_messages(room_id, 200)?;
+    let bots_map: std::collections::HashMap<String, String> = studio
+        .db
+        .list_bots()?
+        .into_iter()
+        .map(|b| (b.id, b.name))
+        .collect();
+    let data = data_dir(studio).ok();
+    Ok(collect_room_files(room_id, data.as_deref(), team_runs, messages, bots_map))
+}
+
+#[tauri::command]
+pub async fn bot_room_files(studio: S<'_>, room_id: String) -> Res<Vec<BotRoomFile>> {
+    let (team_runs, messages, bots_map, data) = (|| -> Result<_> {
+        let _ = studio.db.get_bot_room(&room_id)?;
+        let team_runs = studio.db.list_room_team_runs(&room_id, 60)?;
+        let messages = studio.db.list_bot_room_messages(&room_id, 200)?;
+        let bots_map: std::collections::HashMap<String, String> = studio
+            .db
+            .list_bots()?
+            .into_iter()
+            .map(|b| (b.id, b.name))
+            .collect();
+        let data = data_dir(&studio).ok();
+        Ok((team_runs, messages, bots_map, data))
+    })()
+    .map_err(e)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        collect_room_files(&room_id, data.as_deref(), team_runs, messages, bots_map)
+    })
+    .await
+    .map_err(|err| err.to_string())
 }
 
 #[tauri::command]

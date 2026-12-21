@@ -183,6 +183,16 @@ export interface BotRoomArtifact {
   size: number;
   modifiedAt: number;
 }
+export interface BotRoomFile {
+  key: string;
+  path: string;
+  size: number;
+  modifiedAt: number;
+  botId: string | null;
+  botName: string | null;
+  runId: string | null;
+  runPrompt: string | null;
+}
 export interface BotRoomMessage {
   id: string;
   roomId: string;
@@ -471,6 +481,7 @@ export const botsApi = {
   updateRoomConfig: (roomId: string, input: BotRoomConfigInput) => invoke<BotRoom>('bot_room_update_config', { roomId, input }),
   deleteRoom: (roomId: string) => invoke<void>('bot_room_delete', { roomId }),
   roomThread: (roomId: string) => invoke<BotRoomThread>('bot_room_thread', { roomId }),
+  roomFiles: (roomId: string) => invoke<BotRoomFile[]>('bot_room_files', { roomId }),
   /** Sin destinatario ni mención, en modo Equipo responde el Líder. */
   sendRoomMessage: (roomId: string, text: string, attachments: string[], recipientBotId?: string | null) =>
     invoke<BotRoomMessage>('bot_room_send', { roomId, text, attachments, recipientBotId: recipientBotId ?? null }),

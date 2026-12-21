@@ -6,7 +6,7 @@
  *   barras diarias, donut, comparativa por modelo, proyectos y herramientas).
  * - Bots: métricas aisladas de Bots (turnos/tareas, tiempo total y medio, mensajes y entregables,
  *   coste/tokens solo si existen, desglose por bot con su mascota, proveedor/modelo y actividad
- *   de Salas, Flujos, Delegaciones y Rutinas).
+ *   de Salas, Equipos, Delegaciones y Rutinas).
  * - Todo: resumen combinado de Chat + Bots sin alterar las consultas del Chat.
  *
  * Todos los números pasan por `statsFormat` (máx. 2 decimales).
@@ -21,7 +21,7 @@ import { localOffset } from '../../lib/stats';
 import { delta, fmtDelta, fmtNum, fmtPct, fmtUsd } from '../../lib/statsFormat';
 import {
   DEFAULT_FILTER, botsAsOverview, cacheEfficiency, combineStatsOverviews, dailySeries, kpiCards,
-  modelRows, projectRanking, providerSplit, valueOf,
+  modelRows, projectRanking, providerSplit, teamRunsOf, valueOf,
   type BotsStatsOverview, type DayPoint, type KpiCard, type ModelSort, type StatsFilter,
   type StatsOverview, type StatsRange, type StatsScope, type ToolCategory,
 } from '../../lib/statsOverview';
@@ -178,7 +178,7 @@ export function StatsView() {
         ) : scope === 'bots' ? (
           !state?.bots ? (
             <p className="sv-note" role="status">{tr('Cargando estadísticas…')}</p>
-          ) : state.bots.kpis.turns === 0 && state.bots.activity.roomMessages === 0 && state.bots.activity.workflows.total === 0 ? (
+          ) : state.bots.kpis.turns === 0 && state.bots.activity.roomMessages === 0 && teamRunsOf(state.bots.activity).total === 0 ? (
             <div className="sv-empty" role="status">
               <strong>{tr('Sin actividad de Bots en este periodo')}</strong>
               <p>{tr('Envía encargos a tus bots, usa una sala o amplía el periodo para ver métricas aquí.')}</p>
@@ -374,7 +374,7 @@ function BotsDashboard({ data, filter }: { data: BotsStatsOverview; filter: Stat
               : <ModelTable data={overview} />}
           </section>
           <section className="sv-panel" aria-labelledby="sv-bots-activity">
-            <h2 id="sv-bots-activity">{tr('Salas, flujos, delegaciones y rutinas')}</h2>
+            <h2 id="sv-bots-activity">{tr('Salas, equipos, delegaciones y rutinas')}</h2>
             <BotsActivityPanel activity={data.activity} />
           </section>
         </div>
@@ -505,6 +505,7 @@ function BotBreakdownList({ bots }: { bots: BotsStatsOverview['bots'] }) {
 }
 
 function BotsActivityPanel({ activity }: { activity: BotsStatsOverview['activity'] }) {
+  const teamRuns = teamRunsOf(activity);
   return (
     <div className="sv-activity-grid">
       <div className="sv-activity-tile">
@@ -513,11 +514,11 @@ function BotsActivityPanel({ activity }: { activity: BotsStatsOverview['activity
         <small>{tr('{n} salas con mensajes', { n: fmtNum(activity.activeRooms, 0) })}</small>
       </div>
       <div className="sv-activity-tile">
-        <span>{tr('Flujos ejecutados')}</span>
-        <strong>{fmtNum(activity.workflows.total, 0)}</strong>
+        <span>{tr('Encargos de equipo')}</span>
+        <strong>{fmtNum(teamRuns.total, 0)}</strong>
         <small>{tr('{done} completados · {stopped} detenidos', {
-          done: fmtNum(activity.workflows.completed, 0),
-          stopped: fmtNum(activity.workflows.stopped + activity.workflows.failed, 0),
+          done: fmtNum(teamRuns.completed, 0),
+          stopped: fmtNum(teamRuns.stopped + teamRuns.failed, 0),
         })}</small>
       </div>
       <div className="sv-activity-tile">

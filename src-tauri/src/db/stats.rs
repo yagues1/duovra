@@ -428,7 +428,7 @@ impl Db {
             params![since, until],
             |r| r.get(0),
         )?;
-        let workflows: Value = conn
+        let team_runs: Value = conn
             .query_row(
                 "SELECT json_object(
                    'total', COUNT(*),
@@ -491,7 +491,8 @@ impl Db {
             "activity": {
                 "activeRooms": active_rooms,
                 "roomMessages": room_messages,
-                "workflows": workflows,
+                "teamRuns": team_runs,
+                "workflows": team_runs,
                 "delegations": delegations,
                 "routines": { "enabled": enabled_routines, "runs": routine_runs },
             },
@@ -689,6 +690,7 @@ mod tests {
         assert_eq!(bots["hasTokenMetrics"], true);
         assert_eq!(bots["bots"].as_array().unwrap().len(), 2);
         assert_eq!(bots["activity"]["roomMessages"], 1);
+        assert_eq!(bots["activity"]["teamRuns"]["completed"], 1);
         assert_eq!(bots["activity"]["workflows"]["completed"], 1);
         assert_eq!(bots["activity"]["delegations"]["completed"], 1);
         assert_eq!(bots["activity"]["routines"]["enabled"], 1);

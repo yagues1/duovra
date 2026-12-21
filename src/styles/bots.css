@@ -1308,35 +1308,6 @@ button.work-file-chip:hover { border-color: var(--border-strong); background: va
   transform: translate(-50%, 0);
 }
 
-/* Pestañas con texto de la ficha de una sala: una sola fila */
-.bi-tabs {
-  display: grid;
-  grid-auto-columns: minmax(0, 1fr);
-  grid-auto-flow: column;
-  gap: 3px;
-  width: 100%;
-  max-width: 270px;
-  margin-top: 14px;
-  padding: 3px;
-  border: 1px solid var(--hairline);
-  border-radius: var(--p-radius-pill);
-  background: var(--surface-sunken);
-  box-shadow: var(--press-well);
-}
-.bi-tab {
-  height: 28px;
-  overflow: hidden;
-  border-radius: var(--p-radius-pill);
-  color: var(--text-tertiary);
-  font-size: var(--fs-xs);
-  font-weight: 540;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  transition: color var(--motion-quick) var(--motion-ease), background var(--motion-quick) var(--motion-ease);
-}
-.bi-tab:hover, .bi-tab:focus-visible { color: var(--text-primary); }
-.bi-tab[data-active] { background: var(--surface-raised); box-shadow: var(--press-up); color: var(--text-strong); }
-
 .bi-body { flex: 1; min-width: 0; min-height: 0; padding: 14px 14px 20px; overflow: hidden auto; }
 :is(.bi-stack, .bi-activity, .bi-day-group, .bi-act-list, .bi-card, .bi-routines, .bi-routine-list, .bi-routine-main) { grid-template-columns: minmax(0, 1fr); }
 .bi-stack { display: grid; gap: 11px; }
@@ -1654,7 +1625,6 @@ button.work-file-chip:hover { border-color: var(--border-strong); background: va
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.bi-files-chev { flex: none; color: var(--text-tertiary); }
 .bi-files-reveal { flex: none; width: 28px; height: 28px; border-radius: 8px; color: var(--text-secondary); }
 .bi-files-reveal:hover { color: var(--text-strong); }
 
@@ -1752,6 +1722,9 @@ button.work-file-chip:hover { border-color: var(--border-strong); background: va
 .bot-model .gselect { min-width: 0; }
 .bot-model .gselect:first-child { flex: 1; max-width: none; }
 .bot-model .gselect:nth-child(2) { flex: none; min-width: 132px; max-width: 190px; }
+.bi .bot-model { flex-direction: column; gap: 6px; }
+.bi .bot-model .gselect,
+.bi .bot-model .gselect:nth-child(2) { width: 100%; min-width: 0; max-width: none; }
 .bot-folder { display: flex; align-items: center; gap: 8px; }
 .bot-folder-path { flex: 1; min-width: 0; overflow: hidden; direction: rtl; font-family: var(--font-mono); font-size: var(--fs-xs); text-align: left; text-overflow: ellipsis; unicode-bidi: plaintext; white-space: nowrap; }
 .bot-check { display: flex; align-items: center; gap: 9px; color: var(--text-primary); font-size: var(--fs-sm); }
@@ -2407,8 +2380,10 @@ button.work-file-chip:hover { border-color: var(--border-strong); background: va
 
 /* Ficha derecha de sala y modo de delegación */
 .room-inspector-stack { margin-bottom: 10px; }
-.room-inspector-title { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; }
-.room-rename-form { display: flex; align-items: center; gap: 6px; width: 100%; max-width: 220px; }
+.room-inspector-title { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; min-width: 0; }
+.room-inspector-title .bi-name { flex: 0 1 auto; min-width: 0; }
+.room-inspector-title .btn-icon { flex: none; }
+.room-rename-form { display: flex; align-items: center; gap: 6px; width: 100%; max-width: 240px; }
 .room-member-list { display: grid; gap: 6px; }
 .room-member-row {
   display: flex;
@@ -2457,37 +2432,107 @@ button.work-file-chip:hover { border-color: var(--border-strong); background: va
 
 /* ---------- Salas cooperativas, contexto y carpetas compartidas (1.0.36) ---------- */
 .room-desc-input { min-height: 70px; font-size: var(--fs-xs); }
-.room-card-actions { display: flex; justify-content: flex-end; margin-top: 6px; }
-.room-folder-list { display: grid; gap: 6px; }
-.room-folder-row { padding: 4px 6px; border: 1px solid var(--hairline); border-radius: 9px; background: color-mix(in srgb, var(--surface-sunken) 52%, transparent); }
+.room-save-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+  color: var(--text-tertiary);
+  font-size: 10.5px;
+  font-weight: 520;
+}
+.room-save-state[data-state='saved'] { color: var(--success); }
+.room-save-state[data-state='error'] { color: var(--danger); }
 
-.room-team-fields { display: grid; gap: 10px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--hairline); }
+.room-leader-card { gap: 10px; }
+.room-leader-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.room-leader-avatar-btn {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--bot) 38%, var(--border));
+  border-radius: 50%;
+  background:
+    radial-gradient(80% 80% at 50% 24%, color-mix(in srgb, var(--bot) 26%, transparent), transparent 78%),
+    var(--surface-sunken);
+  transition: transform var(--motion-quick) var(--motion-ease), border-color var(--motion-quick) var(--motion-ease);
+}
+.room-leader-avatar-btn:hover {
+  transform: scale(1.04);
+  border-color: color-mix(in srgb, var(--bot) 60%, var(--border-strong));
+}
+.room-leader-name-wrap { display: grid; flex: 1; gap: 4px; min-width: 0; }
+.room-leader-name-input { min-height: 30px; padding: 4px 9px; font-size: var(--fs-sm); }
+.room-leader-subrow { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
+.room-look-toggle, .room-random-link { font-size: 11px; }
+.room-leader-picker {
+  padding-top: 8px;
+  border-top: 1px solid var(--hairline);
+}
+.room-leader-picker .bot-swatches-shapes { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.room-leader-picker .bot-swatches-colors { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.room-leader-picker .bot-swatches-details { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+
+.room-folder-list { display: grid; gap: 7px; }
+.room-folder-row {
+  display: grid;
+  gap: 6px;
+  padding: 7px 8px;
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--surface-sunken) 52%, transparent);
+}
+.room-folder-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.room-folder-top .btn-icon { flex: none; width: 24px; height: 24px; }
+.room-folder-access { min-width: 0; }
+
+.room-team-fields { display: grid; gap: 10px; }
 .room-field-block { display: grid; gap: 5px; }
 .room-field-label { color: var(--text-tertiary); font-size: 11px; font-weight: 580; }
 .room-handoff-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.room-handoff-label { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .room-handoff-input { width: 72px; text-align: center; font-variant-numeric: tabular-nums; }
 
-.room-member-card { flex-direction: column; align-items: stretch; gap: 6px; padding: 6px; border: 1px solid var(--hairline); border-radius: 10px; background: color-mix(in srgb, var(--surface-sunken) 48%, transparent); }
+.room-member-card { flex-direction: column; align-items: stretch; gap: 7px; padding: 7px 8px; border: 1px solid var(--hairline); border-radius: 10px; background: color-mix(in srgb, var(--surface-sunken) 48%, transparent); }
 .room-member-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.room-member-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding-left: 34px; }
-.room-blind-btn {
-  flex: none;
-  padding: 2px 8px;
+.room-member-controls { display: grid; gap: 6px; padding-top: 2px; }
+.room-role-seg .segmented-opt { min-height: 24px; font-size: 11px; }
+.room-role-seg .segmented-opt:disabled { opacity: .45; cursor: not-allowed; }
+.room-blind-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 3px 4px 1px;
+}
+.room-blind-label { color: var(--text-secondary); font-size: var(--fs-xs); font-weight: 520; }
+
+.room-leader-note {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
   border: 1px solid var(--hairline);
-  border-radius: var(--p-radius-pill);
-  background: transparent;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--surface-sunken) 48%, transparent);
+}
+.room-files-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-inline: 2px;
+}
+.room-files-bar .btn-icon { width: 24px; height: 24px; }
+.room-file-prompt {
+  overflow: hidden;
   color: var(--text-tertiary);
   font-size: 11px;
-  font-weight: 540;
-  transition: background var(--motion-quick) var(--motion-ease), border-color var(--motion-quick) var(--motion-ease), color var(--motion-quick) var(--motion-ease);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.room-blind-btn:hover:not(:disabled) { border-color: var(--border-strong); color: var(--text-primary); }
-.room-blind-btn[data-active] {
-  border-color: color-mix(in srgb, var(--warning) 42%, var(--hairline));
-  background: color-mix(in srgb, var(--warning) 14%, transparent);
-  color: var(--warning);
-}
-.room-blind-btn:disabled { opacity: .55; cursor: default; }
 
 /* Línea única y discreta de progreso activo en sala (sin borde de tarjeta ni caja pesada) */
 .room-progress {
@@ -2572,35 +2617,17 @@ button.work-file-chip:hover { border-color: var(--border-strong); background: va
 }
 .work-consult-body > .work-human-steps { margin-top: 4px; padding-left: 10px; border-left: 1px solid var(--hairline); }
 
-/* Atajo discreto para pedirle cambios al Líder desde la ficha. */
+/* Atajo discreto para pedirle cambios al Líder desde Ajustes de la ficha. */
 .room-ask-leader {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  margin-top: 4px;
+  gap: 6px;
+  justify-self: start;
   font-size: var(--fs-xs);
 }
 .room-leader-avatar {
   border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--hairline));
 }
-.room-role-btn {
-  flex: none;
-  padding: 2px 8px;
-  border: 1px solid var(--hairline);
-  border-radius: var(--p-radius-pill);
-  background: var(--surface-control);
-  color: var(--text-secondary);
-  font-size: 11px;
-  font-weight: 550;
-  transition: background var(--motion-quick) var(--motion-ease), border-color var(--motion-quick) var(--motion-ease), color var(--motion-quick) var(--motion-ease);
-}
-.room-role-btn:hover:not(:disabled) { border-color: var(--border-strong); background: var(--surface-hover); color: var(--text-strong); }
-.room-role-btn[data-role='support'] {
-  border-color: color-mix(in srgb, var(--accent) 36%, var(--hairline));
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-  color: var(--accent-strong);
-}
-.room-role-btn:disabled { opacity: .55; cursor: default; }
 
 .bots-empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 

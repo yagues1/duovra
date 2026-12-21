@@ -17,15 +17,24 @@ import { ArtifactPreviewBody, parseDelimitedTable } from '../../components/bots/
 import { BotCreator } from '../../components/bots/BotCreator';
 import { BotInspector } from '../../components/bots/BotInspector';
 import { BotRoomAssistant } from '../../components/bots/BotRoomAssistant';
-import { BotRoomInspector } from '../../components/bots/BotRoomInspector';
+import {
+  BotRoomInspector,
+  commitDraftState,
+  editDraftState,
+  fallbackRoomFiles,
+  initDraftState,
+  reconcileDraftState,
+} from '../../components/bots/BotRoomInspector';
 import { BotRoomThread } from '../../components/bots/BotRoomThread';
 import { RoomRow } from '../../components/bots/BotsView';
 import { BotThread as BotThreadView, JUMP_BOTTOM_THRESHOLD, shouldShowJumpBottom, welcomeGreeting } from '../../components/bots/BotThread';
 import { BotsSettingsSection } from '../../components/settings/BotsSettings';
 import { defaultModelFromSettings, ProviderModelField } from '../../components/bots/fields';
 import { StatsView } from '../../components/stats/StatsView';
-import { botsAsOverview, combineStatsOverviews, type BotsStatsOverview, type StatsOverview } from '../statsOverview';
+import { botsAsOverview, combineStatsOverviews, teamRunsOf, type BotsStatsOverview, type StatsOverview } from '../statsOverview';
 import { Buddy, type BuddyMood } from '../../components/bots/Buddy';
+import { BuddyLookRows } from '../../components/bots/BuddyPicker';
+import { segmentedTarget } from '../../components/ui/Controls';
 import { DelegationCard } from '../../components/bots/DelegationCard';
 import { CapabilitiesField, formatModelName, PermissionField } from '../../components/bots/fields';
 import { filterMentionOptions, MentionAutocomplete } from '../../components/bots/MentionAutocomplete';
@@ -56,6 +65,7 @@ import {
   liveLine,
   nextRunLabel,
   roomConfig,
+  roomInspectorStatus,
   roomNeeds,
   roomTarget,
   roomTimeline,
@@ -785,19 +795,32 @@ describe('componentes de Bots', () => {
     expect(roomHtml).toContain('resumen.md');
     expect(roomHtml).toContain('room-avatar-stack');
 
-    const roomInspectorHtml = renderToStaticMarkup(
+    const roomInspectorTeamHtml = renderToStaticMarkup(
       <BotRoomInspector
         room={room}
         roomThread={roomThread}
         allBots={bots}
+        initialTab="team"
         onJumpToBot={() => undefined}
         onOpenArtifact={() => undefined}
         onDeleted={() => undefined}
         onClose={() => undefined}
       />,
     );
-    expect(roomInspectorHtml).toContain('Miembros (2/5)');
-    expect(roomInspectorHtml).toContain('Eliminar sala');
+    expect(roomInspectorTeamHtml).toContain('Miembros (2/5)');
+    const roomInspectorSettingsHtml = renderToStaticMarkup(
+      <BotRoomInspector
+        room={room}
+        roomThread={roomThread}
+        allBots={bots}
+        initialTab="settings"
+        onJumpToBot={() => undefined}
+        onOpenArtifact={() => undefined}
+        onDeleted={() => undefined}
+        onClose={() => undefined}
+      />,
+    );
+    expect(roomInspectorSettingsHtml).toContain('Eliminar sala');
 
     // 4) 5.ª capacidad canDelegate + modo de delegación + notificaciones de sala.
     const capsHtml = renderToStaticMarkup(
@@ -1197,29 +1220,45 @@ describe('mejoras visuales y de UX en Bots (pasos humanos, subtítulo y creador 
     expect(roomHtml).not.toContain('Ejecutar flujo');
     expect(roomHtml).not.toContain('wf-line');
 
-    const inspectorHtml = renderToStaticMarkup(
+    const inspectorTeamHtml = renderToStaticMarkup(
       <BotRoomInspector
         room={room}
         roomThread={{ room, messages: [], delegations: [], live: {}, teamRun }}
         allBots={[lia, nilo]}
+        initialTab="team"
         onJumpToBot={() => undefined}
         onOpenArtifact={() => undefined}
         onDeleted={() => undefined}
         onClose={() => undefined}
       />,
     );
-    expect(inspectorHtml).toContain('Contexto del departamento');
-    expect(inspectorHtml).toContain('Evaluar arquitectura con rigor.');
-    expect(inspectorHtml).toContain('Dinámica del equipo');
-    expect(inspectorHtml).toContain('Equipo con Líder');
-    expect(inspectorHtml).toContain('Líder de la sala');
-    expect(inspectorHtml).toContain('Límite de delegaciones');
-    expect(inspectorHtml).not.toContain('Bot de entrada');
-    expect(inspectorHtml).not.toContain('Configurar con asistente');
-    expect(inspectorHtml).toContain('Sin sesgo');
-    expect(inspectorHtml).toContain('Carpetas compartidas');
-    expect(inspectorHtml).toContain('C:/proyecto/docs');
-    expect(inspectorHtml).not.toContain('Flujo de pasos');
+    expect(inspectorTeamHtml).toContain('Líder de la sala');
+    expect(inspectorTeamHtml).toContain('Sin sesgo');
+    expect(inspectorTeamHtml).not.toContain('Bot de entrada');
+    expect(inspectorTeamHtml).not.toContain('Configurar con asistente');
+    expect(inspectorTeamHtml).not.toContain('Flujo de pasos');
+
+    const inspectorSettingsHtml = renderToStaticMarkup(
+      <BotRoomInspector
+        room={room}
+        roomThread={{ room, messages: [], delegations: [], live: {}, teamRun }}
+        allBots={[lia, nilo]}
+        initialTab="settings"
+        onJumpToBot={() => undefined}
+        onOpenArtifact={() => undefined}
+        onDeleted={() => undefined}
+        onClose={() => undefined}
+      />,
+    );
+    expect(inspectorSettingsHtml).toContain('Contexto del departamento');
+    expect(inspectorSettingsHtml).toContain('Evaluar arquitectura con rigor.');
+    expect(inspectorSettingsHtml).toContain('Dinámica del equipo');
+    expect(inspectorSettingsHtml).toContain('Equipo con Líder');
+    expect(inspectorSettingsHtml).toContain('Límite de delegaciones');
+    expect(inspectorSettingsHtml).toContain('Carpetas compartidas');
+    expect(inspectorSettingsHtml).toContain('C:/proyecto/docs');
+    expect(inspectorSettingsHtml).not.toContain('Guardar contexto');
+    expect(inspectorSettingsHtml).not.toContain('Guardar dinámica');
   });
 
   it('1.0.35: <Buddy> genera IDs únicos en <defs> por instancia y no usa filtros feGaussianBlur', () => {
@@ -1493,13 +1532,15 @@ describe('salas en vivo: pasos, barra cooperativa y errores', () => {
     expect(elsewhere).not.toContain('Reintentar');
   });
 
-  it('la ficha tiene dos pestañas limpias: Equipo y Archivos (sin Flujo rígido ni Actividad)', () => {
+  it('la ficha tiene tres pestañas compactas con IconSegmented: Equipo, Ajustes y Archivos', () => {
     const out = renderToStaticMarkup(
       <BotRoomInspector room={room} roomThread={null} allBots={[lia, nilo]} onJumpToBot={() => undefined} onOpenArtifact={() => undefined} onDeleted={() => undefined} onClose={() => undefined} />,
     );
-    const tabs = [...out.matchAll(/role="tab"[^>]*>(.*?)<\/button>/g)].map((m) => m[1].replace(/<[^>]+>/g, ''));
-    expect(tabs).toEqual(['Equipo', 'Archivos']);
+    expect(out).toContain('class="bi-seg"');
+    const tabLabels = [...out.matchAll(/role="tab"[^>]*aria-label="([^"]+)"/g)].map((m) => m[1]);
+    expect(tabLabels).toEqual(['Equipo', 'Ajustes', 'Archivos']);
     expect(out).not.toContain('Actividad');
+    expect(out).not.toContain('bi-tabs');
   });
 
   it('recargar la sala retira un turno que ya no existe, pero no uno que acaba de empezar', async () => {
@@ -1671,18 +1712,26 @@ describe('equipos: consultas en vivo, papeles y asistente', () => {
   });
 
   describe('papeles y configuración cooperativa', () => {
-    it('la ficha enseña el papel y el toggle Sin sesgo de cada miembro, y como atajo lleva a pedir cambios al Líder', () => {
-      const out = renderToStaticMarkup(
-        <BotRoomInspector room={room} roomThread={null} allBots={[lia, nilo, uma]} onAskLeader={() => undefined} onJumpToBot={() => undefined} onOpenArtifact={() => undefined} onDeleted={() => undefined} onClose={() => undefined} />,
+    it('la ficha enseña el selector de papel Especialista/Apoyo y el switch Sin sesgo en Equipo, y el atajo discreto al Líder en Ajustes', () => {
+      const teamOut = renderToStaticMarkup(
+        <BotRoomInspector room={room} roomThread={null} allBots={[lia, nilo, uma]} initialTab="team" onAskLeader={() => undefined} onJumpToBot={() => undefined} onOpenArtifact={() => undefined} onDeleted={() => undefined} onClose={() => undefined} />,
       );
-      expect(out).not.toContain('Configurar con asistente');
-      expect(out).not.toContain('Bot de entrada');
-      expect(out).toContain('Pedir cambios al Líder');
-      const role = (name: string) => out.match(new RegExp(`aria-label="Papel de ${name}"[^>]*>(.*?)</button>`))?.[1].replace(/<[^>]+>/g, '');
-      expect([role('Lía'), role('Uma'), role('Nilo')]).toEqual(['Especialista', 'Especialista', 'Apoyo']);
-      expect(out).toContain('aria-pressed="true" aria-label="Sin sesgo para Uma"');
-      expect(out).toContain('aria-pressed="false" aria-label="Sin sesgo para Lía"');
-      expect(out).toContain('«Sin sesgo» aísla al bot');
+      expect(teamOut).not.toContain('Configurar con asistente');
+      expect(teamOut).not.toContain('Bot de entrada');
+      // El atajo al Líder no compite en la cabecera.
+      expect(teamOut).not.toContain('Pedir cambios al Líder');
+      expect(teamOut).toContain('role="radiogroup" aria-label="Papel de Lía"');
+      expect(teamOut).toContain('role="radiogroup" aria-label="Papel de Uma"');
+      expect(teamOut).toContain('role="radiogroup" aria-label="Papel de Nilo"');
+      expect(teamOut).toContain('role="switch" aria-checked="true" aria-label="Sin sesgo para Uma"');
+      expect(teamOut).toContain('role="switch" aria-checked="false" aria-label="Sin sesgo para Lía"');
+      expect(teamOut).toContain('«Sin sesgo» aísla al bot');
+
+      const settingsOut = renderToStaticMarkup(
+        <BotRoomInspector room={room} roomThread={null} allBots={[lia, nilo, uma]} initialTab="settings" onAskLeader={() => undefined} onJumpToBot={() => undefined} onOpenArtifact={() => undefined} onDeleted={() => undefined} onClose={() => undefined} />,
+      );
+      expect(settingsOut).toContain('Pedir cambios al Líder');
+      expect(settingsOut).toContain('room-leader-note');
     });
 
     it('la configuración conserva el Líder de la sala (modelo, apariencia y nombre), limpia los papeles de quien sale y acota el límite de delegaciones', () => {
@@ -2125,12 +2174,13 @@ describe('Bloque B: Líder con identidad Buddy, chat minimalista y arreglos visu
     expect(threadHtml).toContain('room-target-avatar');
     expect(threadHtml).toContain('comparativa.md');
 
-    // 2. Inspector de sala: AvatarStack con el Líder primero y botón «Pedir cambios al Líder» con <Buddy>.
-    const inspectorHtml = renderToStaticMarkup(
+    // 2. Inspector de sala: AvatarStack con el Líder primero en cabecera y atajo discreto «Pedir cambios al Líder» en Ajustes (sin competir en cabecera).
+    const inspectorTeamHtml = renderToStaticMarkup(
       <BotRoomInspector
         room={room}
         roomThread={null}
         allBots={[investigador, comparador, juez]}
+        initialTab="team"
         onAskLeader={() => undefined}
         onJumpToBot={() => undefined}
         onOpenArtifact={() => undefined}
@@ -2138,9 +2188,25 @@ describe('Bloque B: Líder con identidad Buddy, chat minimalista y arreglos visu
         onClose={() => undefined}
       />,
     );
-    expect(inspectorHtml).not.toContain('lucide-sparkles');
-    expect(inspectorHtml).toMatch(/<span class="room-avatar-stack"><span class="room-avatar-item room-avatar-leader" data-leader="true"/);
-    expect(inspectorHtml).toContain('Pedir cambios al Líder');
+    expect(inspectorTeamHtml).not.toContain('lucide-sparkles');
+    expect(inspectorTeamHtml).toMatch(/<span class="room-avatar-stack"><span class="room-avatar-item room-avatar-leader" data-leader="true"/);
+    expect(inspectorTeamHtml).not.toContain('Pedir cambios al Líder');
+
+    const inspectorSettingsHtml = renderToStaticMarkup(
+      <BotRoomInspector
+        room={room}
+        roomThread={null}
+        allBots={[investigador, comparador, juez]}
+        initialTab="settings"
+        onAskLeader={() => undefined}
+        onJumpToBot={() => undefined}
+        onOpenArtifact={() => undefined}
+        onDeleted={() => undefined}
+        onClose={() => undefined}
+      />,
+    );
+    expect(inspectorSettingsHtml).not.toContain('lucide-sparkles');
+    expect(inspectorSettingsHtml).toContain('Pedir cambios al Líder');
 
     // 3. Barra lateral izquierda (`RoomRow`): Líder primero en AvatarStack y vista previa `lastMessage` del Líder.
     const botById = new Map([investigador, comparador, juez].map((b) => [b.id, b]));
@@ -2420,5 +2486,403 @@ describe('Bloque B: Líder con identidad Buddy, chat minimalista y arreglos visu
     expect(isVisibleLeaderMessage(leaderMsg('x', { action: 'reply', content: '' }))).toBe(false);
     expect(isVisibleLeaderMessage(leaderMsg('x', { action: 'reply', content: '', status: 'error', error: 'Fallo' }))).toBe(true);
     expect(isVisibleLeaderMessage(leaderMsg('x', { action: 'complete', content: 'Entregado' }))).toBe(true);
+  });
+});
+
+describe('Bloque C: rediseño del inspector de sala, archivos reales y limpieza de textos/CSS', () => {
+  const autor = makeBot({
+    id: 'autor',
+    conversationId: 'conv-autor',
+    name: 'Autor',
+    role: 'Redacción técnica',
+    avatar: { v: 1, shape: 'arch', color: 'jade', detail: 'antenna' },
+  });
+  const juez = makeBot({
+    id: 'juez',
+    conversationId: 'conv-juez',
+    name: 'Juez',
+    role: 'Revisión independiente',
+    avatar: { v: 1, shape: 'capsule', color: 'mustard', detail: 'freckles' },
+  });
+  const apoyo = makeBot({
+    id: 'apoyo',
+    conversationId: 'conv-apoyo',
+    name: 'Tester',
+    role: 'Verificación rápida',
+    avatar: { v: 1, shape: 'pebble', color: 'coral', detail: 'none' },
+  });
+  const makeRoom = (patch: Partial<BotRoom> = {}): BotRoom => ({
+    id: 'room-bloque-c',
+    name: 'Departamento con un nombre muy largo que nunca debe aplastar el botón de renombrar',
+    description: 'Contexto inicial del departamento.',
+    mode: 'team',
+    leader: { agent: 'codex', model: 'gpt-6-luna', effort: 'high' },
+    leaderAppearance: { v: 1, shape: 'clover', color: 'lagoon', detail: 'tuft' },
+    leaderName: 'Directora',
+    dynamics: 'Autor redacta, Juez revisa sin sesgo y Tester valida datos.',
+    maxHandoffs: 12,
+    folders: [{ path: 'C:/proyectos/duovra/docs', access: 'read' }],
+    memberIds: ['autor', 'juez'],
+    supportIds: [],
+    blindIds: ['juez'],
+    createdAt: 1000,
+    updatedAt: 2000,
+    lastMessage: null,
+    ...patch,
+  });
+  const withState = <T,>(patch: Partial<ReturnType<typeof useBots.getState>>, render: () => T): T => {
+    const initial = useBots.getInitialState();
+    const before = Object.fromEntries(Object.keys(patch).map((k) => [k, initial[k as keyof typeof initial]]));
+    Object.assign(initial, patch);
+    try { return render(); } finally { Object.assign(initial, before); }
+  };
+
+  it('navega entre las 3 pestañas compactas (Equipo, Ajustes, Archivos) con IconSegmented y respeta accesibilidad sin title', () => {
+    const room = makeRoom();
+    const renderTab = (initialTab: 'team' | 'settings' | 'files') => renderToStaticMarkup(
+      <BotRoomInspector
+        room={room}
+        roomThread={null}
+        allBots={[autor, juez, apoyo]}
+        initialTab={initialTab}
+        onAskLeader={() => undefined}
+        onJumpToBot={() => undefined}
+        onOpenArtifact={() => undefined}
+        onDeleted={() => undefined}
+        onClose={() => undefined}
+      />,
+    );
+
+    const teamHtml = renderTab('team');
+    expect(teamHtml).toContain('class="bi-seg"');
+    expect([...teamHtml.matchAll(/role="tab"[^>]*aria-label="([^"]+)"/g)].map((m) => m[1])).toEqual(['Equipo', 'Ajustes', 'Archivos']);
+    expect(teamHtml).toContain('aria-selected="true" aria-label="Equipo"');
+    // El Líder aparece arriba del todo antes de Miembros, y Añadir bot muestra al bot disponible.
+    expect(teamHtml.indexOf('Líder de la sala')).toBeLessThan(teamHtml.indexOf('Miembros (2/5)'));
+    expect(teamHtml).toContain('Añadir bot');
+    expect(teamHtml).toContain('Tester');
+    // Controles interactivos diferenciados de chips pasivos (Segmented + role="switch").
+    expect(teamHtml).toContain('role="radiogroup" aria-label="Papel de Autor"');
+    expect(teamHtml).toContain('role="switch" aria-checked="true" aria-label="Sin sesgo para Juez"');
+    expect(teamHtml).not.toContain('room-role-btn');
+    expect(teamHtml).not.toContain('room-blind-btn');
+    expect(teamHtml).not.toMatch(/\stitle=/);
+
+    const settingsHtml = renderTab('settings');
+    expect(settingsHtml).toContain('aria-selected="true" aria-label="Ajustes"');
+    expect(settingsHtml).toContain('Modo de sala');
+    expect(settingsHtml).toContain('Contexto del departamento');
+    expect(settingsHtml).toContain('Dinámica del equipo');
+    expect(settingsHtml).toContain('Límite de delegaciones');
+    expect(settingsHtml).toContain('Carpetas compartidas');
+    expect(settingsHtml).toContain('room-folder-top');
+    expect(settingsHtml).toContain('room-folder-access');
+    expect(settingsHtml).toContain('room-leader-note');
+    expect(settingsHtml).toContain('Pedir cambios al Líder');
+    expect(settingsHtml).toContain('Eliminar sala');
+    expect(settingsHtml).not.toContain('Guardar contexto');
+    expect(settingsHtml).not.toContain('Guardar dinámica');
+    expect(settingsHtml).not.toMatch(/\stitle=/);
+
+    const filesHtml = renderTab('files');
+    expect(filesHtml).toContain('aria-selected="true" aria-label="Archivos"');
+    expect(filesHtml).toContain('Sin archivos en la sala.');
+    expect(filesHtml).not.toMatch(/\stitle=/);
+
+    // Navegación por teclado en IconSegmented (3 pestañas).
+    expect(segmentedTarget('ArrowRight', 0, 3)).toBe(1);
+    expect(segmentedTarget('ArrowRight', 1, 3)).toBe(2);
+    expect(segmentedTarget('ArrowRight', 2, 3)).toBe(0);
+    expect(segmentedTarget('ArrowLeft', 0, 3)).toBe(2);
+  });
+
+  it('cambiar room.updatedAt mientras el usuario edita Contexto o Dinámica no borra el borrador, y el guardado onBlur persiste', async () => {
+    // 1. Máquina de estados de borradores sincronizados.
+    let desc = initDraftState('room-1', 'Contexto inicial');
+    desc = editDraftState(desc, 'Contexto editado sin guardar');
+    expect(desc.dirty).toBe(true);
+
+    // Llega un mensaje nuevo en la sala: cambia `room.updatedAt`, pero `room.description` sigue igual -> no borra el borrador.
+    const afterUpdatedAt = reconcileDraftState(desc, 'room-1', 'Contexto inicial');
+    expect(afterUpdatedAt).toBe(desc);
+    expect(afterUpdatedAt.draft).toBe('Contexto editado sin guardar');
+
+    // Si el servidor cambia `description` mientras hay edición local sucia, conserva el borrador del usuario.
+    const afterConcurrentServerEdit = reconcileDraftState(desc, 'room-1', 'Actualizado desde el Líder');
+    expect(afterConcurrentServerEdit.draft).toBe('Contexto editado sin guardar');
+    expect(afterConcurrentServerEdit.confirmed).toBe('Actualizado desde el Líder');
+    expect(afterConcurrentServerEdit.dirty).toBe(true);
+
+    // Al guardar (`onBlur`), el valor confirmado y el borrador quedan sincronizados y limpios.
+    const committed = commitDraftState(afterConcurrentServerEdit, 'Contexto editado sin guardar');
+    expect(committed).toEqual({
+      roomId: 'room-1',
+      confirmed: 'Contexto editado sin guardar',
+      draft: 'Contexto editado sin guardar',
+      dirty: false,
+    });
+
+    // Sin cambios locales sucios, un cambio en servidor sí sincroniza el borrador.
+    const syncedClean = reconcileDraftState(committed, 'room-1', 'Cambio remoto limpio');
+    expect(syncedClean.draft).toBe('Cambio remoto limpio');
+    expect(syncedClean.dirty).toBe(false);
+
+    // Al cambiar de sala (`room.id`), se reinicia siempre al valor de la nueva sala.
+    const otherRoom = reconcileDraftState(editDraftState(syncedClean, 'Borrador temporal'), 'room-2', 'Otra sala');
+    expect(otherRoom).toEqual({ roomId: 'room-2', confirmed: 'Otra sala', draft: 'Otra sala', dirty: false });
+
+    // 2. Comprueba en el código de BotRoomInspector que los borradores NO dependen de `room.updatedAt` y guardan en `onBlur`.
+    const fs = await import(/* @vite-ignore */ ['node', 'fs'].join(':'));
+    const inspectorSource = fs.readFileSync('src/components/bots/BotRoomInspector.tsx', 'utf8') as string;
+    expect(inspectorSource).not.toMatch(/setNameDraft|setDescDraft|setDynamicsDraft|setMaxHandoffsDraft/);
+    expect(inspectorSource).toContain('onBlur={() => void commitDescription()}');
+    expect(inspectorSource).toContain('onBlur={() => void commitDynamics()}');
+    expect(inspectorSource).toContain('onBlur={() => void commitMaxHandoffs()}');
+    expect(inspectorSource).toContain('onBlur={() => void commitName()}');
+    expect(inspectorSource).toContain('onBlur={() => void commitLeaderName()}');
+
+    // 3. Persistencia IPC de `updateRoomConfig` conservando los demás campos.
+    transport.invoke.mockReset().mockResolvedValueOnce(makeRoom({ description: 'Nuevo contexto' }));
+    const payload = roomConfig(makeRoom(), { description: 'Nuevo contexto' });
+    await botsApi.updateRoomConfig('room-bloque-c', payload);
+    expect(transport.invoke).toHaveBeenCalledWith('bot_room_update_config', {
+      roomId: 'room-bloque-c',
+      input: expect.objectContaining({ description: 'Nuevo contexto', dynamics: 'Autor redacta, Juez revisa sin sesgo y Tester valida datos.' }),
+    });
+  });
+
+  it('bi-status refleja estados reales (working, waiting, error y reposo) sin data-tone fijo', () => {
+    const room = makeRoom();
+    const baseRun: BotRoomTeamRun = {
+      id: 'run-c',
+      roomId: room.id,
+      prompt: 'Analiza el plan',
+      attachments: [],
+      currentBotId: 'autor',
+      previousBotId: null,
+      currentInstruction: null,
+      handoffCount: 1,
+      maxHandoffs: 12,
+      botAttempts: { autor: 1 },
+      turns: [],
+      state: 'running',
+      pauseReason: null,
+      activeTaskId: 't-autor',
+      createdAt: 100,
+      finishedAt: null,
+    };
+    const renderStatus = (
+      roomThread: BotRoomThreadData | null,
+      state: Partial<ReturnType<typeof useBots.getState>> = {},
+    ) => withState({ selectedRoom: room.id, ...state }, () => renderToStaticMarkup(
+      <BotRoomInspector
+        room={room}
+        roomThread={roomThread}
+        allBots={[autor, juez]}
+        onJumpToBot={() => undefined}
+        onOpenArtifact={() => undefined}
+        onDeleted={() => undefined}
+        onClose={() => undefined}
+      />,
+    ));
+
+    // Reposo (online)
+    expect(roomInspectorStatus({ room, memberCount: 2 })).toEqual({ tone: 'online', label: 'Modo equipo · 2 bots' });
+    expect(renderStatus(null)).toContain('<span class="bi-status" data-tone="online">');
+
+    // Trabajando (working) por teamRun activo o turno del Líder en vivo
+    expect(roomInspectorStatus({ room, roomThread: { teamRun: baseRun, messages: [] } })).toEqual({ tone: 'working', label: 'Trabajando' });
+    expect(renderStatus({ room, messages: [], delegations: [], live: {}, teamRun: baseRun })).toContain('<span class="bi-status" data-tone="working">');
+    expect(renderStatus(null, { leaderLive: { runId: 'rl', messageId: 'ml', items: [] } })).toContain('<span class="bi-status" data-tone="working">');
+
+    // Esperando (waiting) por pausa, pregunta o solicitud de permiso
+    const pausedRun: BotRoomTeamRun = { ...baseRun, state: 'paused', pauseReason: 'question' };
+    expect(roomInspectorStatus({ room, roomThread: { teamRun: pausedRun, messages: [] } })).toEqual({ tone: 'waiting', label: 'Esperando' });
+    expect(renderStatus({ room, messages: [], delegations: [], live: {}, teamRun: pausedRun })).toContain('<span class="bi-status" data-tone="waiting">');
+    const approval: ApprovalInfo = { agent: 'claude', kind: 'command', command: 'npm test', reason: null, options: ['accept', 'decline'] };
+    expect(roomInspectorStatus({
+      room,
+      roomThread: { teamRun: baseRun, messages: [] },
+      liveMap: { autor: { runId: 'r1', messageId: 'm1', roomId: room.id, items: [], approvals: { ap1: approval } } },
+    })).toEqual({ tone: 'waiting', label: 'Esperando' });
+
+    // Error (error) por encargo fallido o fallo del Líder
+    const failedRun: BotRoomTeamRun = { ...baseRun, state: 'failed', error: 'Error de red', finishedAt: 200 };
+    expect(roomInspectorStatus({ room, roomThread: { teamRun: failedRun, messages: [] } })).toEqual({ tone: 'error', label: 'Requiere atención' });
+    expect(renderStatus({ room, messages: [], delegations: [], live: {}, teamRun: failedRun })).toContain('<span class="bi-status" data-tone="error">');
+    // Un mensaje posterior del usuario descarta el error del encargo anterior.
+    expect(roomInspectorStatus({
+      room,
+      roomThread: {
+        teamRun: failedRun,
+        messages: [{ id: 'u2', roomId: room.id, senderKind: 'user', botId: null, taskId: null, content: 'Seguimos', mentions: [], artifacts: [], createdAt: 300 }],
+      },
+    }).tone).toBe('online');
+  });
+
+  it('permite editar el nombre y apariencia <Buddy> del Líder, reflejándolo y persistiendo en updateRoomConfig', async () => {
+    const room = makeRoom({ leaderName: 'Directora', leaderAppearance: { v: 1, shape: 'wave', color: 'plum', detail: 'cheeks' } });
+    const html = renderToStaticMarkup(
+      <BotRoomInspector
+        room={room}
+        roomThread={null}
+        allBots={[autor, juez]}
+        initialTab="team"
+        onJumpToBot={() => undefined}
+        onOpenArtifact={() => undefined}
+        onDeleted={() => undefined}
+        onClose={() => undefined}
+      />,
+    );
+    expect(html).toContain('aria-label="Nombre del Líder"');
+    expect(html).toContain('value="Directora"');
+    expect(html).toContain('aria-label="Cambiar aspecto del Líder"');
+    expect(html).toContain('Cambiar aspecto');
+    expect(html).toContain('data-shape="wave"');
+
+    // El selector reutilizable `<BuddyLookRows>` ofrece las mismas 8 formas, 10 colores y 6 detalles que los bots.
+    const pickerHtml = renderToStaticMarkup(
+      <BuddyLookRows value={{ v: 1, shape: 'wave', color: 'plum', detail: 'cheeks' }} showRandom onChange={() => undefined} />,
+    );
+    expect(pickerHtml).toContain('aria-label="Forma"');
+    expect(pickerHtml).toContain('aria-label="Color"');
+    expect(pickerHtml).toContain('aria-label="Detalle"');
+    expect(pickerHtml).toContain('aria-label="Aspecto aleatorio"');
+
+    const nextAvatar: Avatar = { v: 1, shape: 'egg', color: 'jade', detail: 'ears' };
+    const cfg = roomConfig(room, { leaderName: 'Coordinadora', leaderAppearance: nextAvatar });
+    expect(cfg.leaderName).toBe('Coordinadora');
+    expect(cfg.leaderAppearance).toEqual(nextAvatar);
+
+    transport.invoke.mockReset().mockResolvedValueOnce({ ...room, leaderName: 'Coordinadora', leaderAppearance: nextAvatar });
+    await botsApi.updateRoomConfig(room.id, cfg);
+    expect(transport.invoke).toHaveBeenCalledWith('bot_room_update_config', {
+      roomId: room.id,
+      input: expect.objectContaining({ leaderName: 'Coordinadora', leaderAppearance: nextAvatar }),
+    });
+  });
+
+  it('la pestaña Archivos muestra entregables de run_dir aunque roomThread.messages esté vacío y consulta bot_room_files', async () => {
+    const room = makeRoom();
+    const runWithDeliverable: BotRoomTeamRun = {
+      id: 'run-files-1',
+      roomId: room.id,
+      prompt: 'Compara motores de búsqueda locales',
+      attachments: [],
+      currentBotId: 'leader',
+      previousBotId: 'autor',
+      currentInstruction: null,
+      handoffCount: 1,
+      maxHandoffs: 12,
+      botAttempts: { autor: 1 },
+      turns: [
+        {
+          turnIndex: 0,
+          botId: 'autor',
+          botName: 'Autor',
+          action: 'result',
+          content: 'Informe terminado',
+          artifacts: [{ botId: 'autor', path: 'entregas/buscadores.md', size: 1420, modifiedAt: 5000 }],
+          completedAt: 5000,
+        },
+      ],
+      state: 'done',
+      pauseReason: null,
+      activeTaskId: null,
+      runDir: 'C:/datos/rooms/room-bloque-c/runs/run-files-1',
+      createdAt: 4000,
+      finishedAt: 5100,
+    };
+    const thread: BotRoomThreadData = {
+      room,
+      // En modo Equipo, los turnos intermedios no viven en `messages`.
+      messages: [],
+      delegations: [],
+      live: {},
+      teamRun: runWithDeliverable,
+      teamRuns: [runWithDeliverable],
+    };
+
+    const botMap = new Map([[autor.id, autor], [juez.id, juez]]);
+    const fallback = fallbackRoomFiles(thread, botMap);
+    expect(fallback).toEqual([
+      expect.objectContaining({
+        path: 'entregas/buscadores.md',
+        botId: 'autor',
+        botName: 'Autor',
+        runId: 'run-files-1',
+        runPrompt: 'Compara motores de búsqueda locales',
+      }),
+    ]);
+
+    const filesHtml = renderToStaticMarkup(
+      <BotRoomInspector
+        room={room}
+        roomThread={thread}
+        allBots={[autor, juez]}
+        initialTab="files"
+        onJumpToBot={() => undefined}
+        onOpenArtifact={() => undefined}
+        onDeleted={() => undefined}
+        onClose={() => undefined}
+      />,
+    );
+    expect(filesHtml).toContain('1 entregable');
+    expect(filesHtml).toContain('buscadores.md');
+    expect(filesHtml).toContain('Autor · entregas/buscadores.md');
+    expect(filesHtml).toContain('Compara motores de búsqueda locales');
+
+    // Contrato IPC `botsApi.roomFiles` hacia `bot_room_files`.
+    transport.invoke.mockReset().mockResolvedValueOnce(fallback);
+    const listed = await botsApi.roomFiles(room.id);
+    expect(transport.invoke).toHaveBeenCalledWith('bot_room_files', { roomId: room.id });
+    expect(listed).toHaveLength(1);
+    expect(listed[0].runId).toBe('run-files-1');
+  });
+
+  it('limpia bots.css y alinea la terminología final en StatsView, statsOverview y BotsSettings', async () => {
+    const fs = await import(/* @vite-ignore */ ['node', 'fs'].join(':'));
+    const botsCss = fs.readFileSync('src/styles/bots.css', 'utf8') as string;
+    const teamFieldsRule = botsCss.match(/\.room-team-fields\s*\{[^}]*\}/)?.[0] ?? '';
+    expect(teamFieldsRule).not.toContain('border-top');
+    const titleRule = botsCss.match(/\.room-inspector-title\s*\{[^}]*\}/)?.[0] ?? '';
+    expect(titleRule).toContain('min-width: 0');
+    expect(botsCss).toContain('.bi .bot-model { flex-direction: column;');
+    expect(botsCss).toContain('.bi .bot-model .gselect:nth-child(2) { width: 100%; min-width: 0; max-width: none; }');
+    expect(botsCss).not.toContain('.bi-files-chev');
+    expect(botsCss).not.toContain('.room-role-btn');
+    expect(botsCss).not.toContain('.room-blind-btn');
+    expect(botsCss).not.toContain('.bi-tabs');
+
+    // BotsSettings: sin «flujos» ni «relevos».
+    const settingsHtml = renderToStaticMarkup(<BotsSettingsSection />);
+    expect(settingsHtml).toContain('delegaciones encadenadas entre bots');
+    expect(settingsHtml).toContain('Encargos y equipos completados');
+    expect(settingsHtml).toContain('delegaciones o encargos de equipo.');
+    expect(settingsHtml).toContain('turno, encargo de equipo o rutina');
+    expect(settingsHtml).not.toMatch(/flujos|relevos|turno, flujo/i);
+
+    // statsOverview: `teamRunsOf` prioriza `teamRuns` y mantiene compatibilidad con `workflows`.
+    expect(teamRunsOf({
+      activeRooms: 1,
+      roomMessages: 2,
+      teamRuns: { total: 3, completed: 2, stopped: 1, failed: 0, running: 0 },
+      delegations: { total: 0, completed: 0, failed: 0, cancelled: 0, pending: 0 },
+      routines: { enabled: 0, runs: 0 },
+    }).completed).toBe(2);
+    expect(teamRunsOf({
+      activeRooms: 1,
+      roomMessages: 2,
+      workflows: { total: 4, completed: 3, stopped: 1, failed: 0, running: 0 },
+      delegations: { total: 0, completed: 0, failed: 0, cancelled: 0, pending: 0 },
+      routines: { enabled: 0, runs: 0 },
+    }).completed).toBe(3);
+
+    // StatsView: usa «Encargos de equipo» y «Salas, equipos, delegaciones y rutinas».
+    const statsSource = fs.readFileSync('src/components/stats/StatsView.tsx', 'utf8') as string;
+    expect(statsSource).toContain("tr('Salas, equipos, delegaciones y rutinas')");
+    expect(statsSource).toContain("tr('Encargos de equipo')");
+    expect(statsSource).not.toContain('Flujos ejecutados');
+    expect(statsSource).not.toContain('Salas, flujos');
   });
 });

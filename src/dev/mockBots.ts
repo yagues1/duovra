@@ -403,6 +403,48 @@ export function mockBots(cmd: string, a: Row, query: URLSearchParams): unknown {
       emitFixture('bot-event', { type: 'roomChanged', roomId: a.roomId });
       return null;
     }
+    case 'bot_room_files': {
+      const files: Row[] = [];
+      const seen = new Set<string>();
+      const run = teamRuns[a.roomId];
+      if (run) {
+        for (const turn of run.turns ?? []) {
+          for (const art of turn.artifacts ?? []) {
+            const key = `run:${run.id}:${art.path}`;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            files.push({
+              key,
+              path: art.path,
+              size: art.size ?? 0,
+              modifiedAt: art.modifiedAt ?? turn.completedAt ?? now,
+              botId: art.botId ?? turn.botId ?? null,
+              botName: bots.find((x) => x.id === (art.botId ?? turn.botId))?.name ?? turn.botName ?? null,
+              runId: run.id,
+              runPrompt: run.prompt ?? null,
+            });
+          }
+        }
+      }
+      for (const msg of [...(roomMessages[a.roomId] ?? [])].reverse()) {
+        for (const art of msg.artifacts ?? []) {
+          const key = `bot:${art.botId}:${art.path}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          files.push({
+            key,
+            path: art.path,
+            size: art.size ?? 0,
+            modifiedAt: art.modifiedAt ?? msg.createdAt ?? now,
+            botId: art.botId,
+            botName: bots.find((x) => x.id === art.botId)?.name ?? null,
+            runId: null,
+            runPrompt: null,
+          });
+        }
+      }
+      return structuredClone(files.sort((x, y) => y.modifiedAt - x.modifiedAt));
+    }
     case 'bot_room_thread': {
       const r = rooms.find((x) => x.id === a.roomId);
       return structuredClone({

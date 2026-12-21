@@ -152,7 +152,7 @@ pub fn compose_bot_in(kind: &str, label_raw: &str, english: bool) -> Option<(Str
             "question" => (format!("{label} is waiting for your reply"), "Open Duovra to answer.".to_string()),
             "attention" => (format!("{label} needs your attention"), "Open Duovra to review and continue.".to_string()),
             "delegation_confirm" => (format!("{label} wants to delegate a task"), "Open Duovra to confirm or cancel.".to_string()),
-            "delegation_finished" => (format!("{label} completed a handoff"), "Open Duovra to review the result.".to_string()),
+            "delegation_finished" => (format!("{label} completed a delegation"), "Open Duovra to review the result.".to_string()),
             "room_reply" => (format!("New reply in {label}"), "Open Duovra to continue the conversation.".to_string()),
             "team_run_finished" | "workflow_finished" => (format!("Team finished in {label}"), "Open Duovra to review the room results.".to_string()),
             "team_run_failed" | "workflow_failed" => (format!("Team paused in {label}"), "Open Duovra to review the error.".to_string()),
@@ -167,7 +167,7 @@ pub fn compose_bot_in(kind: &str, label_raw: &str, english: bool) -> Option<(Str
         "question" => (format!("{label} espera tu respuesta"), "Abre Duovra para contestar.".to_string()),
         "attention" => (format!("{label} requiere tu atención"), "Abre Duovra para revisar y continuar.".to_string()),
         "delegation_confirm" => (format!("{label} propone delegar una tarea"), "Abre Duovra para confirmar o cancelar.".to_string()),
-        "delegation_finished" => (format!("{label} completó un relevo"), "Abre Duovra para revisar el resultado.".to_string()),
+        "delegation_finished" => (format!("{label} completó una delegación"), "Abre Duovra para revisar el resultado.".to_string()),
         "room_reply" => (format!("Nueva respuesta en {label}"), "Abre Duovra para ver la sala.".to_string()),
         "team_run_finished" | "workflow_finished" => (format!("Encargo completado en {label}"), "Abre Duovra para revisar el resultado de la sala.".to_string()),
         "team_run_failed" | "workflow_failed" => (format!("El equipo de {label} se detuvo"), "Abre Duovra para revisar el error.".to_string()),
@@ -332,6 +332,8 @@ mod tests {
         assert_eq!(body, "Open Duovra to approve or decline.");
         assert!(compose_bot_in("question", "Nilo", false).is_some());
         assert!(compose_bot_in("attention", "Nilo", true).is_some());
+        assert_eq!(compose_bot_in("delegation_finished", "Lía", false).unwrap().0, "Lía completó una delegación");
+        assert_eq!(compose_bot_in("delegation_finished", "Lía", true).unwrap().0, "Lía completed a delegation");
         assert!(compose_bot_in("desconocido", "Nilo", false).is_none());
     }
 }

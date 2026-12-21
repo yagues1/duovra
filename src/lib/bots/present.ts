@@ -6,7 +6,7 @@ import { AGENT_NAME, basename, fmtTime } from '../format';
 import { layoutTurn, operationKind } from '../turnActivity';
 import type { TimelineItem } from '../types';
 import type { BuddyMood } from '../../components/bots/Buddy';
-import { DEFAULT_MAX_HANDOFFS, MAX_MAX_HANDOFFS, MIN_MAX_HANDOFFS, type Bot, type BotAgent, type BotDelegation, type BotLimits, type BotLive, type BotRoom, type BotRoomConfigInput, type BotRoomMessage, type BotRoomTeamRun, type BotRoomTurn, type BotRoutine, type BotRun, type BotSummary, type BotTask, type BotThread, type PermissionLevel, type RoutineKind, type TeamMessage } from './api';
+import { DEFAULT_MAX_HANDOFFS, MAX_MAX_HANDOFFS, MIN_MAX_HANDOFFS, type Bot, type BotAgent, type BotDelegation, type BotLimits, type BotLive, type BotRoom, type BotRoomConfigInput, type BotRoomMessage, type BotRoomTeamRun, type BotRoomThread, type BotRoomTurn, type BotRoutine, type BotRun, type BotSummary, type BotTask, type BotThread, type PermissionLevel, type RoutineKind, type TeamMessage } from './api';
 
 const FENCE = '```duovra-bot';
 const TEAM_FENCE = '```duovra-team';
@@ -729,6 +729,68 @@ export function inspectorStatus(summary: BotSummary, live?: BotLive): {
   if (moment === 'working') return { tone: 'working', label: tr('Trabajando') };
   if (moment === 'needs' || moment === 'waiting') return { tone: 'waiting', label: tr('Esperando') };
   return { tone: 'online', label: tr('Online') };
+}
+
+/** Estado real de una sala/encargo para la cabecera de `BotRoomInspector` (`bi-status`). */
+export function roomInspectorStatus({
+  room,
+  roomThread,
+  summaries = [],
+  liveMap = {},
+  leaderLive = null,
+  globalPaused = false,
+  memberCount,
+}: {
+  room: Pick<BotRoom, 'id' | 'mode' | 'memberIds'>;
+  roomThread?: Pick<BotRoomThread, 'teamRun' | 'messages' | 'leader'> | null;
+  summaries?: readonly BotSummary[];
+  liveMap?: Record<string, BotLive>;
+  leaderLive?: { items: TimelineItem[] } | null;
+  globalPaused?: boolean;
+  memberCount?: number;
+}): {
+  tone: 'online' | 'working' | 'waiting' | 'error';
+  label: string;
+} {
+  const needs = roomNeeds(room, summaries, liveMap);
+  const teamRun = roomThread?.teamRun ?? null;
+  const messages = roomThread?.messages ?? [];
+  const leaderMessages = roomThread?.leader?.messages ?? [];
+  const roomBusyLive = Object.values(liveMap).some((l) => l.roomId === room.id);
+  const roomTasks = summaries
+    .filter(({ bot, task }) => task && room.memberIds.includes(bot.id) && isRoomTask(task, room.id))
+    .map(({ task }) => task!);
+  const hasErrorTask = roomTasks.some((t) => t.state === 'failed' || (t.state === 'review' && Boolean(t.error)));
+  const hasWaitingTask = roomTasks.some((t) => t.state === 'waiting' || t.state === 'review');
+  const hasFailedTeamRun = teamRun?.state === 'failed'
+    && !messages.some((m) => m.senderKind === 'user' && m.createdAt > (teamRun.finishedAt ?? 0));
+  const lastLeader = leaderMessages.at(-1);
+  const hasLeaderError = Boolean(
+    lastLeader
+    && lastLeader.role === 'assistant'
+    && (lastLeader.status === 'error' || (Boolean(lastLeader.error) && !lastLeader.content.trim()) || Boolean(lastLeader.planError)),
+  );
+
+  if (needs || teamRun?.state === 'paused') {
+    return { tone: 'waiting', label: tr('Esperando') };
+  }
+  if (leaderLive || teamRun?.state === 'running' || roomBusyLive) {
+    return { tone: 'working', label: tr('Trabajando') };
+  }
+  if (hasFailedTeamRun || hasErrorTask || hasLeaderError) {
+    return { tone: 'error', label: tr('Requiere atención') };
+  }
+  if (hasWaitingTask) {
+    return { tone: 'waiting', label: tr('Esperando') };
+  }
+  if (globalPaused) {
+    return { tone: 'waiting', label: tr('En pausa') };
+  }
+  const n = memberCount ?? room.memberIds.length;
+  return {
+    tone: 'online',
+    label: room.mode === 'team' ? tr('Modo equipo · {n} bots', { n }) : tr('Modo libre · {n} bots', { n }),
+  };
 }
 
 /** Por qué está parada una tarea y qué pasa después. */

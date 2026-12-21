@@ -54,12 +54,29 @@ export interface BotStatRow {
   lastUsedAt: number | null;
 }
 
+export interface TeamRunActivityStats {
+  total: number;
+  completed: number;
+  stopped: number;
+  failed: number;
+  running: number;
+}
+
 export interface BotsStatsActivity {
   activeRooms: number;
   roomMessages: number;
-  workflows: { total: number; completed: number; stopped: number; failed: number; running: number };
+  teamRuns?: TeamRunActivityStats;
+  /** Alias heredado del backend por compatibilidad con instantáneas y pruebas previas. */
+  workflows?: TeamRunActivityStats;
   delegations: { total: number; completed: number; failed: number; cancelled: number; pending: number };
   routines: { enabled: number; runs: number };
+}
+
+const EMPTY_TEAM_RUNS: TeamRunActivityStats = { total: 0, completed: 0, stopped: 0, failed: 0, running: 0 };
+
+/** Lectura compatible de encargos de equipo (`teamRuns`, con respaldo en `workflows`). */
+export function teamRunsOf(activity: BotsStatsActivity): TeamRunActivityStats {
+  return activity.teamRuns ?? activity.workflows ?? EMPTY_TEAM_RUNS;
 }
 
 export interface BotsStatsOverview {
