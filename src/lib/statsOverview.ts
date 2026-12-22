@@ -1,106 +1,72 @@
 /**
- * Estadísticas a pantalla completa (1.0.20): tipos del comando `stats_overview` y cálculos de
- * presentación. El backend filtra y agrupa (SQLite v2, solo lectura); aquí se aplica la tarifa API
- * de `pricing.ts`. Desde 1.0.21 el importe principal es siempre el coste real con caché aplicado
- * (`sin caché − ahorro por caché`); la eficiencia de la caché queda como dato secundario.
+ * Estadísticas a pantalla completa: tipos de `stats_overview` (Chat) y `bots_stats_overview` (Bots) y
+ * cálculos de presentación. El backend filtra y agrupa (SQLite, solo lectura); aquí se aplica la tarifa
+ * API de `pricing.ts` y se mide todo con la métrica elegida (coste, tokens o turnos).
+ *
+ * Tokens: «Total» es entrada nueva + salida, como en el resto de Duovra desde la 1.0.19. La caché
+ * (lectura + escritura) se reutiliza en cada turno y desproporcionaría el total, así que va aparte.
  */
+import type { Avatar } from './bots/buddy';
 import type { AgentId } from './types';
 import { rateFor } from './pricing';
-import { isProviderId } from './providers';
-import { delta } from './statsFormat';
+import { PROVIDER_IDS, isProviderId } from './providers';
+import { align, bucketLabel, grainFor, localOffset, step, type Grain } from './stats';
+import { delta, fmtNum, fmtTokensCompact, fmtUsd } from './statsFormat';
+import { fmt } from '../i18n';
 
 export type StatsRange = 'today' | '7d' | '30d' | 'all';
 export type StatsProvider = 'all' | AgentId;
 export type StatsScope = 'chat' | 'bots' | 'all';
+export type StatsMetric = 'cost' | 'tokens' | 'turns';
+export type TokenKind = 'total' | 'input' | 'output' | 'cache';
 
 export interface StatsFilter {
   range: StatsRange;
   provider: StatsProvider;
   projectId: string | null;
+  /** `proveedor/modelo`, o `null` para todos. */
+  model: string | null;
 }
 
-export const DEFAULT_FILTER: StatsFilter = { range: '7d', provider: 'all', projectId: null };
+/** Qué mide la vista: la métrica y, si son tokens, cuáles. */
+export interface StatsMeasure { metric: StatsMetric; tokens: TokenKind }
 
-export interface BotStatsKpis {
-  turns: number;
-  completed: number;
-  failed: number;
-  stopped: number;
-  finished: number;
-  durationMs: number;
-  durationCount: number;
-  avgSeconds: number | null;
-  reliability: number | null;
-  activeBots: number;
-  tasks: number;
-  tasksCompleted: number;
-  tasksFailed: number;
-  tasksStopped: number;
-  messages: number;
-  artifacts: number;
+export const DEFAULT_FILTER: StatsFilter = { range: '7d', provider: 'all', projectId: null, model: null };
+export const DEFAULT_MEASURE: StatsMeasure = { metric: 'cost', tokens: 'total' };
+
+export interface StatsQuery {
+  range: string; provider: string; projectId: string | null; model: string | null;
+  now: number; offsetMs: number; since: number | null; previousSince: number | null;
 }
 
-export interface BotStatRow {
-  botId: string;
-  name: string;
-  avatar: import('./bots/buddy').Avatar | null;
-  turns: number;
-  completed: number;
-  failed: number;
-  stopped: number;
-  durationMs: number;
-  avgSeconds: number | null;
-  artifacts: number;
-  lastUsedAt: number | null;
+/** Filtro para el backend. Los inicios se calculan por fecha local, no restando días de 24 horas. */
+export function statsQuery(filter: StatsFilter, now: number): StatsQuery {
+  const days = { today: 1, '7d': 7, '30d': 30, all: 0 }[filter.range];
+  const d = new Date(now);
+  const back = (n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() - n).getTime();
+  return {
+    ...filter, now, offsetMs: localOffset(now),
+    since: days ? back(days - 1) : null,
+    previousSince: days ? back(2 * days - 1) : null,
+  };
 }
 
-export interface TeamRunActivityStats {
-  total: number;
-  completed: number;
-  stopped: number;
-  failed: number;
-  running: number;
-}
+/* ── Contratos del backend ── */
 
-export interface BotsStatsActivity {
-  activeRooms: number;
-  roomMessages: number;
-  teamRuns?: TeamRunActivityStats;
-  /** Alias heredado del backend por compatibilidad con instantáneas y pruebas previas. */
-  workflows?: TeamRunActivityStats;
-  delegations: { total: number; completed: number; failed: number; cancelled: number; pending: number };
-  routines: { enabled: number; runs: number };
-}
-
-const EMPTY_TEAM_RUNS: TeamRunActivityStats = { total: 0, completed: 0, stopped: 0, failed: 0, running: 0 };
-
-/** Lectura compatible de encargos de equipo (`teamRuns`, con respaldo en `workflows`). */
-export function teamRunsOf(activity: BotsStatsActivity): TeamRunActivityStats {
-  return activity.teamRuns ?? activity.workflows ?? EMPTY_TEAM_RUNS;
-}
-
-export interface BotsStatsOverview {
-  range: { since: number; until: number; previousSince: number | null; previousUntil: number | null };
-  kpis: BotStatsKpis;
-  previousKpis: BotStatsKpis | null;
-  models: ModelRow[];
-  previousModels: ModelRow[] | null;
-  daily: (TokenRow & { day: number })[];
-  bots: BotStatRow[];
-  hasTokenMetrics: boolean;
-  activity: BotsStatsActivity;
-}
+export interface ModelRef { agent: AgentId; model: string }
+export const modelKey = (m: ModelRef) => `${m.agent}/${m.model}`;
 
 /** Tokens por tipo y turnos con dato, tal como los devuelve el backend. */
-export interface TokenRow {
-  agent: AgentId;
-  model: string;
+export interface TokenRow extends ModelRef {
   turns: number;
   fresh: number; freshCount: number;
   cacheRead: number; cacheWrite: number;
   output: number; outputCount: number;
   partial: number; legacy: number;
 }
+
+/** Fila de la serie temporal: `at` es el inicio de un intervalo UTC de 15 minutos. */
+export type TimedRow = TokenRow & { at: number };
 
 export interface ModelRow extends TokenRow {
   completed: number;
@@ -110,6 +76,8 @@ export interface ModelRow extends TokenRow {
   successRate: number | null;
   avgSeconds: number | null;
 }
+
+interface Range { since: number; until: number; previousSince: number | null; previousUntil: number | null }
 
 export interface Kpis {
   turns: number;
@@ -124,18 +92,88 @@ export interface Kpis {
 }
 
 export interface StatsOverview {
-  range: { since: number; until: number; previousSince: number | null; previousUntil: number | null };
+  range: Range;
   kpis: Kpis;
   previousKpis: Kpis | null;
   models: ModelRow[];
   previousModels: ModelRow[] | null;
-  daily: (TokenRow & { day: number })[];
+  availableModels: ModelRef[];
+  daily: TimedRow[];
   projects: { projectId: string; project: string; path: string; turns: number; sessions: number }[];
   projectModels: (TokenRow & { projectId: string })[];
   tools: { category: ToolCategory; count: number }[];
 }
 
 export type ToolCategory = 'terminal' | 'edit' | 'read' | 'search' | 'web' | 'plan' | 'subagent' | 'orchestrator' | 'other';
+
+/** Turnos, resultado, bloqueos de la guarda y tiempo sin esperas al usuario. */
+interface BotActivity {
+  turns: number;
+  completed: number;
+  failed: number;
+  stopped: number;
+  finished: number;
+  denied: number;
+  durationMs: number;
+  durationCount: number;
+  avgSeconds: number | null;
+}
+
+export interface BotStatsKpis extends BotActivity {
+  leaderTurns: number;
+  activeBots: number;
+  activeRooms: number;
+  tasks: number;
+  artifacts: number;
+  reliability: number | null;
+}
+
+interface BotGroup extends BotActivity { name: string; artifacts: number; lastUsedAt: number | null; successRate: number | null }
+/** `botId: 'leader'` reúne los turnos del Líder de todas las salas. */
+export interface BotStatRow extends BotGroup { botId: string; avatar: Avatar | null; tasks: number }
+/** `roomId`: una sala, o `direct` (chats individuales), `draft` (creación de equipos) o `deleted` (salas eliminadas). */
+export interface RoomStatRow extends BotGroup { roomId: string; bots: number; teamRuns: number }
+
+export interface TeamRunStats {
+  total: number;
+  completed: number;
+  paused: number;
+  stopped: number;
+  failed: number;
+  running: number;
+  /** Encargos que el Líder pasó a un miembro. */
+  dispatches: number;
+  /** Veces que el Líder volvió a encargar trabajo al mismo bot en un encargo. */
+  returns: number;
+}
+
+export type WorkOrigin = 'team' | 'room' | 'chat' | 'delegation' | 'routine';
+
+export interface BotsStatsOverview {
+  range: Range;
+  kpis: BotStatsKpis;
+  previousKpis: BotStatsKpis | null;
+  models: ModelRow[];
+  previousModels: ModelRow[] | null;
+  availableModels: ModelRef[];
+  daily: TimedRow[];
+  bots: BotStatRow[];
+  botModels: (TokenRow & { botId: string })[];
+  rooms: RoomStatRow[];
+  roomModels: (TokenRow & { roomId: string })[];
+  origins: { origin: WorkOrigin; tasks: number; turns: number; completed: number; failed: number; stopped: number }[];
+  teamRuns: TeamRunStats;
+  previousTeamRuns: TeamRunStats | null;
+  mentions: { rooms: number; chats: number };
+  delegations: { total: number; completed: number; failed: number; cancelled: number; pending: number };
+}
+
+/** ¿Hay algo que enseñar de Bots con estos filtros? */
+export function hasBotActivity(b: BotsStatsOverview): boolean {
+  return b.kpis.turns + b.teamRuns.total + b.delegations.total + b.mentions.rooms + b.mentions.chats > 0;
+}
+
+/* ── Medidas ── */
 
 export interface Value {
   /** Valor equivalente a tarifa API facturando toda la entrada como fresca (sin caché). */
@@ -148,19 +186,20 @@ export interface Value {
   priced: number;
 }
 
-const zero = (): Value => ({ noCache: 0, withCache: 0, saved: 0, priced: 0 });
+/** Turnos de la fila que registraron tokens. */
+const measuredTurns = (row: TokenRow) => Math.min(row.turns, Math.max(row.freshCount, row.outputCount));
 
 /** Valor equivalente de un conjunto de filas. Las filas sin tarifa o sin desglose no se estiman. */
 export function valueOf(rows: readonly TokenRow[]): Value {
-  const out = zero();
+  const out: Value = { noCache: 0, withCache: 0, saved: 0, priced: 0 };
   for (const row of rows) {
     if (!isProviderId(row.agent)) continue;
     const rate = rateFor(row.agent, row.model);
-    if (!rate || (row.freshCount === 0 && row.outputCount === 0)) continue;
+    if (!rate || !measuredTurns(row)) continue;
     const input = row.fresh + row.cacheRead + row.cacheWrite;
     out.noCache += (input * rate.input + row.output * rate.output) / 1_000_000;
     out.withCache += (row.fresh * rate.input + row.cacheRead * rate.cachedInput + row.cacheWrite * rate.cacheWrite + row.output * rate.output) / 1_000_000;
-    out.priced += row.turns;
+    out.priced += measuredTurns(row);
   }
   out.saved = Math.max(0, out.noCache - out.withCache);
   return out;
@@ -171,264 +210,222 @@ export function cacheEfficiency(v: Value): number | null {
   return v.noCache > 0 ? (v.saved / v.noCache) * 100 : null;
 }
 
-export interface KpiCard {
-  id: 'value' | 'turns' | 'reliability' | 'cache';
-  value: number | null;
-  previous: number | null;
-  delta: number | null;
+export type Tokens = Record<TokenKind, number> & { measured: number };
+
+/** Tokens de un conjunto de filas. `measured` son los turnos con dato: 0 significa «sin registro», no «cero tokens». */
+export function tokensOf(rows: readonly TokenRow[]): Tokens {
+  const out: Tokens = { total: 0, input: 0, output: 0, cache: 0, measured: 0 };
+  for (const row of rows) {
+    out.input += row.fresh;
+    out.output += row.output;
+    out.cache += row.cacheRead + row.cacheWrite;
+    out.measured += measuredTurns(row);
+  }
+  out.total = out.input + out.output;
+  return out;
 }
+
+const sumBy = <T,>(rows: readonly T[], pick: (row: T) => number) => rows.reduce((n, row) => n + pick(row), 0);
+export const turnsOf = (rows: readonly TokenRow[]) => sumBy(rows, (r) => r.turns);
+export const durationOf = (rows: readonly ModelRow[]) => sumBy(rows, (r) => r.durationMs);
+
+/** Medida de un conjunto de filas, o `null` si ningún turno tiene el dato (nunca un cero inventado). */
+export function measureOf(rows: readonly TokenRow[], by: StatsMeasure): number | null {
+  if (by.metric === 'turns') return turnsOf(rows);
+  if (by.metric === 'tokens') {
+    const t = tokensOf(rows);
+    return t.measured ? t[by.tokens] : null;
+  }
+  const v = valueOf(rows);
+  return v.priced ? v.withCache : null;
+}
+
+export function fmtMeasure(n: number | null, by: StatsMeasure): string {
+  return by.metric === 'cost' ? fmtUsd(n) : by.metric === 'tokens' ? fmtTokensCompact(n) : fmtNum(n, 0);
+}
+
+export interface Coverage {
+  turns: number;
+  /** Turnos que registraron tokens. */
+  measured: number;
+  /** Modelos con tokens registrados pero sin tarifa conocida: quedan fuera del coste. */
+  unpriced: string[];
+}
+
+export function coverageOf(rows: readonly TokenRow[]): Coverage {
+  const unpriced = rows.filter((r) => measuredTurns(r) && !(isProviderId(r.agent) && rateFor(r.agent, r.model))).map((r) => r.model || '—');
+  return { turns: turnsOf(rows), measured: tokensOf(rows).measured, unpriced: [...new Set(unpriced)] };
+}
+
+/** Porcentaje 0–100 de una parte, o `null` sin total. */
+export const shareOf = (part: number | null, total: number) => (part != null && total > 0 ? (part / total) * 100 : null);
+
+/** Valor, periodo anterior y variación. Sin periodo anterior no hay variación. */
+export interface Compared { value: number | null; previous: number | null; delta: number | null }
+export function compared(value: number | null, previous: number | null): Compared {
+  return { value, previous, delta: delta(value, previous) };
+}
+export function comparedMeasure(rows: readonly TokenRow[], previous: readonly TokenRow[] | null, by: StatsMeasure): Compared {
+  return compared(measureOf(rows, by), previous ? measureOf(previous, by) : null);
+}
+
+/* ── Serie temporal ── */
+
+export interface SeriesPoint<K extends string = string> { start: number; rows: Record<K, TokenRow[]> }
+export interface Series<K extends string = string> { grain: Grain; points: SeriesPoint<K>[] }
 
 /**
- * Las cuatro tarjetas superiores con su variación respecto al periodo anterior: coste real con
- * caché, turnos completados, fiabilidad y eficiencia de la caché.
+ * Serie continua por grupo (intervalos sin actividad incluidos): horas en «Hoy», días en 7 y 30 días, y
+ * días, semanas o meses en «Todo» según su duración, de modo que la gráfica siempre suma lo que los KPI.
  */
-export function kpiCards(o: StatsOverview): KpiCard[] {
-  const now = valueOf(o.models);
-  const before = o.previousModels ? valueOf(o.previousModels) : null;
-  const card = (id: KpiCard['id'], value: number | null, previous: number | null): KpiCard =>
-    ({ id, value, previous, delta: o.previousKpis ? delta(value, previous) : null });
-  return [
-    card('value', now.withCache, before?.withCache ?? null),
-    card('turns', o.kpis.completed, o.previousKpis?.completed ?? null),
-    card('reliability', o.kpis.reliability, o.previousKpis?.reliability ?? null),
-    card('cache', cacheEfficiency(now), before ? cacheEfficiency(before) : null),
-  ];
-}
-
-export interface DayPoint {
-  day: number;
-  /** Coste real con caché por proveedor. */
-  values: Record<AgentId, number>;
-  /** Valor sin caché por proveedor (base para la eficiencia de la caché del tooltip). */
-  noCache: Record<AgentId, number>;
-  turns: Record<AgentId, number>;
-}
-
-/**
- * Serie diaria continua (días sin actividad a cero) con el coste real con caché por proveedor.
- * El historial completo se limita a sus últimos 90 días para que la gráfica siga siendo legible.
- */
-export function dailySeries(o: StatsOverview, offsetMs: number, maxDays = 90): DayPoint[] {
-  const DAY = 86_400_000;
-  const dayOf = (t: number) => Math.floor((t + offsetMs) / DAY) * DAY - offsetMs;
-  const end = dayOf(o.range.until - 1);
-  const firstData = o.daily.reduce<number | null>((min, d) => (min == null || d.day < min ? d.day : min), null);
-  let start = o.range.since > 0 ? dayOf(o.range.since) : firstData ?? end;
-  start = Math.max(start, end - (maxDays - 1) * DAY);
-  const points: DayPoint[] = [];
-  const index = new Map<number, DayPoint>();
-  for (let t = start; t <= end; t += DAY) {
-    const p: DayPoint = { day: t, values: { claude: 0, codex: 0, google: 0 }, noCache: { claude: 0, codex: 0, google: 0 }, turns: { claude: 0, codex: 0, google: 0 } };
-    points.push(p);
-    index.set(t, p);
+export function buildSeries<K extends string>(groups: Record<K, readonly TimedRow[]>, range: StatsRange, bounds: { since: number; until: number }): Series<K> {
+  const keys = Object.keys(groups) as K[];
+  const now = bounds.until - 1;
+  let first = now;
+  for (const key of keys) for (const row of groups[key]) if (row.at < first) first = row.at;
+  const grain = range === 'today' ? 'hour' : grainFor(range === 'all' ? 'all' : '7d', first, now);
+  const points: SeriesPoint<K>[] = [];
+  const index = new Map<number, SeriesPoint<K>>();
+  for (let t = align(range === 'all' ? first : bounds.since, grain); t <= now; t = step(t, grain)) {
+    const point = { start: t, rows: Object.fromEntries(keys.map((k) => [k, []])) as unknown as Record<K, TokenRow[]> };
+    points.push(point);
+    index.set(t, point);
   }
-  for (const row of o.daily) {
-    const p = index.get(row.day);
-    if (!p || !isProviderId(row.agent)) continue;
-    const v = valueOf([row]);
-    p.values[row.agent] += v.withCache;
-    p.noCache[row.agent] += v.noCache;
-    p.turns[row.agent] += row.turns;
+  for (const key of keys) for (const row of groups[key]) index.get(align(row.at, grain))?.rows[key].push(row);
+  return { grain, points };
+}
+
+/** Grupos por proveedor, solo los que tienen turnos en el periodo. */
+export function byProvider(rows: readonly TimedRow[]): Partial<Record<AgentId, TimedRow[]>> {
+  const out: Partial<Record<AgentId, TimedRow[]>> = {};
+  for (const id of PROVIDER_IDS) {
+    const own = rows.filter((r) => r.agent === id);
+    if (own.length) out[id] = own;
   }
-  return points;
+  return out;
 }
 
-export interface ProjectStat { projectId: string; project: string; path: string; turns: number; sessions: number; value: number }
-
-export function projectRanking(o: StatsOverview): ProjectStat[] {
-  return o.projects.map((p) => ({ ...p, value: valueOf(o.projectModels.filter((m) => m.projectId === p.projectId)).withCache }))
-    .sort((a, b) => b.turns - a.turns || b.value - a.value || a.project.localeCompare(b.project));
+export function pointLabel(start: number, grain: Grain, long = false): string {
+  if (grain === 'day' && long) return fmt.date(start, { weekday: 'short', day: 'numeric', month: 'short' });
+  if (grain === 'week' && !long) return bucketLabel(start, 'day');
+  return bucketLabel(start, grain);
 }
 
-export type ModelSort = 'turns' | 'value' | 'success' | 'duration';
+/* ── Rankings ── */
 
-export interface ModelStatRow {
-  agent: AgentId; model: string; turns: number;
+/** Mayor medida primero; sin dato, al final; a igualdad, más turnos. */
+const byMeasure = <T extends { measure: number | null; turns: number }>(a: T, b: T) =>
+  (b.measure ?? -1) - (a.measure ?? -1) || b.turns - a.turns;
+
+export interface ProviderShare { agent: AgentId; turns: number; measure: number | null; share: number | null }
+
+export function providerSplit(models: readonly TokenRow[], by: StatsMeasure): ProviderShare[] {
+  const total = measureOf(models, by) ?? 0;
+  return PROVIDER_IDS.map((agent) => {
+    const rows = models.filter((m) => m.agent === agent);
+    const measure = measureOf(rows, by);
+    return { agent, turns: turnsOf(rows), measure, share: shareOf(measure, total) };
+  }).filter((p) => p.turns > 0).sort(byMeasure);
+}
+
+export interface ProjectStat { projectId: string; project: string; path: string; turns: number; sessions: number; measure: number | null }
+
+export function projectRanking(o: Pick<StatsOverview, 'projects' | 'projectModels'>, by: StatsMeasure): ProjectStat[] {
+  return o.projects.map((p) => ({ ...p, measure: measureOf(o.projectModels.filter((m) => m.projectId === p.projectId), by) }))
+    .sort((a, b) => byMeasure(a, b) || a.project.localeCompare(b.project));
+}
+
+/** Une a cada bot o sala su consumo (coste y tokens) y su peso en la medida elegida. */
+export type Ranked<T> = T & { cost: number | null; tokens: number | null; measure: number | null; share: number | null };
+export function rankGroups<T extends { turns: number }>(groups: readonly T[], rowsOf: (group: T) => readonly TokenRow[], by: StatsMeasure): Ranked<T>[] {
+  const out = groups.map((g) => {
+    const rows = rowsOf(g);
+    return {
+      ...g,
+      cost: measureOf(rows, { metric: 'cost', tokens: by.tokens }),
+      tokens: measureOf(rows, { metric: 'tokens', tokens: by.tokens }),
+      measure: measureOf(rows, by),
+    };
+  });
+  const total = sumBy(out, (g) => g.measure ?? 0);
+  return out.map((g) => ({ ...g, share: shareOf(g.measure, total) })).sort(byMeasure);
+}
+
+export type ModelSort = 'measure' | 'turns' | 'input' | 'output' | 'cache' | 'cost' | 'success' | 'duration';
+
+export interface ModelStatRow extends ModelRef {
+  turns: number;
+  /** `null`: ningún turno registró tokens. */
+  tokens: Tokens | null;
   /** Coste real con caché (`null`: sin tarifa o sin desglose de tokens). */
-  value: number | null;
-  /** Ahorro por caché sobre el valor sin caché, 0–100. */
-  cache: number | null;
+  cost: number | null;
+  measure: number | null;
+  /** Peso en la medida elegida, 0–100. */
+  share: number | null;
   successRate: number | null; avgSeconds: number | null;
   /** Tarifa híbrida estimada (Orchestrator agregado), no un precio publicado. */
-  estimated?: boolean;
+  estimated: boolean;
 }
 
-export function modelRows(o: StatsOverview, sort: ModelSort, dir: 'asc' | 'desc'): ModelStatRow[] {
-  const rows = o.models.map((m) => {
-    const v = valueOf([m]);
-    const priced = v.priced > 0;
-    const estimated = priced && isProviderId(m.agent) && !!rateFor(m.agent, m.model)?.estimate;
-    return { agent: m.agent, model: m.model, turns: m.turns, value: priced ? v.withCache : null, cache: priced ? cacheEfficiency(v) : null, successRate: m.successRate, avgSeconds: m.avgSeconds, ...(estimated ? { estimated } : {}) };
+export function modelRows(models: readonly ModelRow[], by: StatsMeasure, sort: ModelSort = 'measure', dir: 'asc' | 'desc' = 'desc'): ModelStatRow[] {
+  const total = measureOf(models, by) ?? 0;
+  const rows = models.map((m): ModelStatRow => {
+    const tokens = tokensOf([m]);
+    const cost = measureOf([m], { metric: 'cost', tokens: 'total' });
+    const measure = measureOf([m], by);
+    return {
+      agent: m.agent, model: m.model, turns: m.turns, tokens: tokens.measured ? tokens : null, cost, measure, share: shareOf(measure, total),
+      successRate: m.successRate, avgSeconds: m.avgSeconds,
+      estimated: cost != null && isProviderId(m.agent) && !!rateFor(m.agent, m.model)?.estimate,
+    };
   });
-  const key = (r: ModelStatRow) => sort === 'turns' ? r.turns : sort === 'value' ? r.value ?? -1 : sort === 'success' ? r.successRate ?? -1 : r.avgSeconds ?? -1;
+  const key: Record<ModelSort, (r: ModelStatRow) => number | null> = {
+    measure: (r) => r.measure, turns: (r) => r.turns, cost: (r) => r.cost, success: (r) => r.successRate, duration: (r) => r.avgSeconds,
+    input: (r) => r.tokens?.input ?? null, output: (r) => r.tokens?.output ?? null, cache: (r) => r.tokens?.cache ?? null,
+  };
   const sign = dir === 'asc' ? 1 : -1;
-  return rows.sort((a, b) => sign * (key(a) - key(b)) || b.turns - a.turns || a.model.localeCompare(b.model));
+  // Las filas sin dato quedan al final en los dos sentidos: no son «el valor más bajo».
+  return rows.sort((a, b) => {
+    const [x, y] = [key[sort](a), key[sort](b)];
+    if (x == null || y == null) return Number(x == null) - Number(y == null) || b.turns - a.turns;
+    return sign * (x - y) || b.turns - a.turns || a.model.localeCompare(b.model);
+  });
 }
 
+/* ── Combinado ── */
 
-export interface ProviderShare { agent: AgentId; value: number; noCache: number; turns: number; share: number }
+const SUMMED = ['turns', 'completed', 'finished', 'durationMs', 'durationCount', 'fresh', 'freshCount', 'cacheRead', 'cacheWrite', 'output', 'outputCount', 'partial', 'legacy'] as const;
 
-/** Reparto del coste real con caché por proveedor (donut). `share` es 0–100 sobre el total con caché. */
-export function providerSplit(o: StatsOverview): ProviderShare[] {
-  const out = new Map<AgentId, ProviderShare>();
-  for (const m of o.models) {
-    if (!isProviderId(m.agent)) continue;
-    const v = valueOf([m]);
-    const cur = out.get(m.agent) ?? { agent: m.agent, value: 0, noCache: 0, turns: 0, share: 0 };
-    cur.value += v.withCache;
-    cur.noCache += v.noCache;
-    cur.turns += m.turns;
-    out.set(m.agent, cur);
-  }
-  const rows = [...out.values()];
-  const total = rows.reduce((n, r) => n + r.value, 0);
-  for (const r of rows) r.share = total > 0 ? (r.value / total) * 100 : 0;
-  return rows.sort((a, b) => b.value - a.value || b.turns - a.turns);
-}
-
-function mergeModelRows(a: readonly ModelRow[], b: readonly ModelRow[]): ModelRow[] {
+/** Suma las filas del mismo proveedor y modelo de Chat y Bots. */
+export function mergeModels(...lists: readonly (readonly ModelRow[])[]): ModelRow[] {
   const map = new Map<string, ModelRow>();
-  for (const row of [...a, ...b]) {
-    const key = `${row.agent}|${row.model}`;
-    const cur = map.get(key);
-    if (!cur) {
-      map.set(key, { ...row });
-    } else {
-      cur.turns += row.turns;
-      cur.completed += row.completed;
-      cur.finished += row.finished;
-      cur.durationMs += row.durationMs;
-      cur.durationCount += row.durationCount;
-      cur.fresh += row.fresh;
-      cur.freshCount += row.freshCount;
-      cur.cacheRead += row.cacheRead;
-      cur.cacheWrite += row.cacheWrite;
-      cur.output += row.output;
-      cur.outputCount += row.outputCount;
-      cur.partial += row.partial;
-      cur.legacy += row.legacy;
-    }
+  for (const row of lists.flat()) {
+    const cur = map.get(modelKey(row));
+    if (cur) for (const field of SUMMED) cur[field] += row[field];
+    else map.set(modelKey(row), { ...row });
   }
-  return [...map.values()]
-    .map((r) => ({
-      ...r,
-      successRate: r.finished > 0 ? (r.completed * 100) / r.finished : null,
-      avgSeconds: r.durationCount > 0 ? r.durationMs / r.durationCount / 1000 : null,
-    }))
-    .sort((x, y) => y.turns - x.turns || x.agent.localeCompare(y.agent) || x.model.localeCompare(y.model));
+  return [...map.values()].map((r) => ({
+    ...r,
+    successRate: r.finished > 0 ? (r.completed * 100) / r.finished : null,
+    avgSeconds: r.durationCount > 0 ? r.durationMs / r.durationCount / 1000 : null,
+  }));
 }
 
-function mergeDailyRows(
-  a: readonly (TokenRow & { day: number })[],
-  b: readonly (TokenRow & { day: number })[],
-): (TokenRow & { day: number })[] {
-  const map = new Map<string, TokenRow & { day: number }>();
-  for (const row of [...a, ...b]) {
-    const key = `${row.day}|${row.agent}|${row.model}`;
-    const cur = map.get(key);
-    if (!cur) {
-      map.set(key, { ...row });
-    } else {
-      cur.turns += row.turns;
-      cur.fresh += row.fresh;
-      cur.freshCount += row.freshCount;
-      cur.cacheRead += row.cacheRead;
-      cur.cacheWrite += row.cacheWrite;
-      cur.output += row.output;
-      cur.outputCount += row.outputCount;
-      cur.partial += row.partial;
-      cur.legacy += row.legacy;
-    }
-  }
-  return [...map.values()].sort((x, y) => x.day - y.day);
-}
+export interface SourceSplit { id: StatsMetric | 'time'; chat: number | null; bots: number | null; total: number; chatShare: number | null }
 
-/** Convierte `BotsStatsOverview` en el contrato base para reutilizar gráficas (DailyChart, Donut, ModelTable). */
-export function botsAsOverview(bots: BotsStatsOverview): StatsOverview {
-  const top = bots.models[0] ? { agent: bots.models[0].agent, model: bots.models[0].model, turns: bots.models[0].turns } : null;
-  return {
-    range: bots.range,
-    kpis: {
-      turns: bots.kpis.turns,
-      completed: bots.kpis.completed,
-      finished: bots.kpis.finished,
-      failed: bots.kpis.failed,
-      quota: 0,
-      sessions: bots.kpis.activeBots,
-      turnsPerSession: bots.kpis.activeBots > 0 ? bots.kpis.turns / bots.kpis.activeBots : null,
-      reliability: bots.kpis.reliability,
-      top,
-    },
-    previousKpis: bots.previousKpis
-      ? {
-          turns: bots.previousKpis.turns,
-          completed: bots.previousKpis.completed,
-          finished: bots.previousKpis.finished,
-          failed: bots.previousKpis.failed,
-          quota: 0,
-          sessions: bots.previousKpis.activeBots,
-          turnsPerSession: bots.previousKpis.activeBots > 0 ? bots.previousKpis.turns / bots.previousKpis.activeBots : null,
-          reliability: bots.previousKpis.reliability,
-          top: null,
-        }
-      : null,
-    models: bots.models,
-    previousModels: bots.previousModels,
-    daily: bots.daily,
-    projects: [],
-    projectModels: [],
-    tools: [],
+/** Reparto Chat y Bots en cada medida. Un lado sin dato queda en `null`, no en cero. */
+export function sourceSplit(chat: readonly ModelRow[], bots: readonly ModelRow[], tokens: TokenKind): SourceSplit[] {
+  const row = (id: SourceSplit['id'], a: number | null, b: number | null): SourceSplit => {
+    const total = (a ?? 0) + (b ?? 0);
+    return { id, chat: a, bots: b, total, chatShare: total > 0 ? ((a ?? 0) / total) * 100 : null };
   };
+  const metrics = (['cost', 'tokens', 'turns'] as const).map((metric) => row(metric, measureOf(chat, { metric, tokens }), measureOf(bots, { metric, tokens })));
+  return [...metrics, row('time', durationOf(chat), durationOf(bots))];
 }
 
-/** Combina Chat + Bots para la vista «Todo», manteniendo Chat intacto. */
-export function combineStatsOverviews(chat: StatsOverview, bots: BotsStatsOverview): StatsOverview {
-  const models = mergeModelRows(chat.models, bots.models);
-  const previousModels = chat.previousModels || bots.previousModels
-    ? mergeModelRows(chat.previousModels ?? [], bots.previousModels ?? [])
-    : null;
-  const turns = chat.kpis.turns + bots.kpis.turns;
-  const completed = chat.kpis.completed + bots.kpis.completed;
-  const finished = chat.kpis.finished + bots.kpis.finished;
-  const failed = chat.kpis.failed + bots.kpis.failed;
-  const sessions = chat.kpis.sessions + bots.kpis.activeBots;
-  const prevTurns = (chat.previousKpis?.turns ?? 0) + (bots.previousKpis?.turns ?? 0);
-  const prevCompleted = (chat.previousKpis?.completed ?? 0) + (bots.previousKpis?.completed ?? 0);
-  const prevFinished = (chat.previousKpis?.finished ?? 0) + (bots.previousKpis?.finished ?? 0);
-  const prevFailed = (chat.previousKpis?.failed ?? 0) + (bots.previousKpis?.failed ?? 0);
-  const prevSessions = (chat.previousKpis?.sessions ?? 0) + (bots.previousKpis?.activeBots ?? 0);
-  const hasPrev = Boolean(chat.previousKpis || bots.previousKpis);
-  return {
-    range: chat.range,
-    kpis: {
-      turns,
-      completed,
-      finished,
-      failed,
-      quota: chat.kpis.quota,
-      sessions,
-      turnsPerSession: sessions > 0 ? turns / sessions : null,
-      reliability: finished > 0 ? (completed * 100) / finished : null,
-      top: models[0] ? { agent: models[0].agent, model: models[0].model, turns: models[0].turns } : null,
-    },
-    previousKpis: hasPrev
-      ? {
-          turns: prevTurns,
-          completed: prevCompleted,
-          finished: prevFinished,
-          failed: prevFailed,
-          quota: chat.previousKpis?.quota ?? 0,
-          sessions: prevSessions,
-          turnsPerSession: prevSessions > 0 ? prevTurns / prevSessions : null,
-          reliability: prevFinished > 0 ? (prevCompleted * 100) / prevFinished : null,
-          top: null,
-        }
-      : null,
-    models,
-    previousModels,
-    daily: mergeDailyRows(chat.daily, bots.daily),
-    projects: chat.projects,
-    projectModels: chat.projectModels,
-    tools: chat.tools,
-  };
+/** Modelos elegibles en el selector: los del periodo más el ya elegido, aunque el nuevo filtro lo deje sin datos. */
+export function modelOptions(lists: readonly (readonly ModelRef[] | undefined)[], selected: string | null): string[] {
+  const keys = new Set(lists.flatMap((l) => (l ?? []).filter((m) => m.model).map(modelKey)));
+  if (selected) keys.add(selected);
+  return [...keys].sort((a, b) => a.localeCompare(b));
 }

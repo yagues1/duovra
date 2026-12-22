@@ -3,7 +3,7 @@
  * 2 cifras decimales. Todo pasa por `Intl.NumberFormat` con la configuración regional activa
  * (ES/EN), así que separadores y símbolos siguen el idioma de la interfaz.
  */
-import { intlLocale } from '../i18n';
+import { getLocale, intlLocale } from '../i18n';
 
 const MAX = 2;
 const cache = new Map<string, Intl.NumberFormat>();
@@ -51,11 +51,28 @@ export function fmtSeconds(s: number | null | undefined): string {
   return `${fmtNum(s / 3600)} h`;
 }
 
-/** Tokens compactos: «950», «1,25 k», «3,4 M». */
+/** Tiempo acumulado: «45 s», «12 min 5 s», «3 h 20 min». */
+export function fmtDuration(ms: number | null | undefined): string {
+  if (!finite(ms)) return '—';
+  const total = Math.max(0, Math.round(ms / 1000));
+  if (total < 60) return `${total} s`;
+  const [mins, secs] = [Math.floor(total / 60), total % 60];
+  if (mins < 60) return secs ? `${mins} min ${secs} s` : `${mins} min`;
+  const [hours, rest] = [Math.floor(mins / 60), mins % 60];
+  return rest ? `${fmtNum(hours, 0)} h ${rest} min` : `${fmtNum(hours, 0)} h`;
+}
+
+/** Duración media por turno, a partir de segundos: «4,5 s», «1 min 20 s». */
+export function fmtAvg(seconds: number | null | undefined): string {
+  if (!finite(seconds)) return '—';
+  return seconds < 60 ? `${fmtNum(seconds, seconds < 10 ? 1 : 0)} s` : fmtDuration(seconds * 1000);
+}
+
+/** Tokens compactos: «950», «1,25 k», «3,4 M». En español «B» sería un billón: los miles de millones siguen en «M». */
 export function fmtTokensCompact(n: number | null | undefined): string {
   if (!finite(n)) return '—';
   const abs = Math.abs(n);
-  if (abs >= 1_000_000_000) return `${fmtNum(n / 1_000_000_000)} B`;
+  if (abs >= 1_000_000_000 && getLocale() === 'en') return `${fmtNum(n / 1_000_000_000)} B`;
   if (abs >= 1_000_000) return `${fmtNum(n / 1_000_000)} M`;
   if (abs >= 1_000) return `${fmtNum(n / 1_000)} k`;
   return fmtNum(Math.round(n), 0);

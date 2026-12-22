@@ -128,10 +128,10 @@ export const api = {
   usageSummary: (days = 30) => invoke<{ days: number; rows: UsageRow[] }>('usage_summary', { days }),
   runInsights: (messageId: string) => invoke<RunInsights | null>('run_insights', { messageId }),
   /** Estadísticas a pantalla completa (1.0.20): solo lectura sobre SQLite v2. */
-  statsOverview: (filter: { range: string; provider: string; projectId: string | null; now: number; offsetMs: number }) =>
+  statsOverview: (filter: import('./statsOverview').StatsQuery) =>
     invoke<import('./statsOverview').StatsOverview>('stats_overview', { filter }),
   /** Estadísticas aisladas de Bots (1.0.35): solo lectura, sin contaminar el Chat. */
-  botsStatsOverview: (filter: { range: string; provider: string; projectId: string | null; now: number; offsetMs: number }) =>
+  botsStatsOverview: (filter: import('./statsOverview').StatsQuery) =>
     invoke<import('./statsOverview').BotsStatsOverview>('bots_stats_overview', { filter }),
   insightsUsage: (scope: UsageScope) => invoke<InsightUsageRow[]>('insights_usage', { scope }),
   insightsTimeline: (scope: { since: number; bucketMs: number; offsetMs: number }) =>

@@ -31,7 +31,6 @@ import { BotThread as BotThreadView, JUMP_BOTTOM_THRESHOLD, shouldShowJumpBottom
 import { BotsSettingsForm, BotsSettingsSection } from '../../components/settings/BotsSettings';
 import { defaultModelFromSettings, ProviderModelField } from '../../components/bots/fields';
 import { StatsView } from '../../components/stats/StatsView';
-import { botsAsOverview, combineStatsOverviews, teamRunsOf, type BotsStatsOverview, type StatsOverview } from '../statsOverview';
 import { Buddy, type BuddyMood } from '../../components/bots/Buddy';
 import { BuddyLookRows } from '../../components/bots/BuddyPicker';
 import { segmentedTarget } from '../../components/ui/Controls';
@@ -1287,42 +1286,10 @@ describe('mejoras visuales y de UX en Bots (pasos humanos, subtítulo y creador 
     expect(html).toContain('Abrir carpeta');
   });
 
-  it('1.0.35: Estadísticas ofrece ámbito Chat | Bots | Todo y combina métricas sin contaminar Chat', () => {
+  it('Estadísticas ofrece el ámbito Combinado | Chat | Bots', () => {
     const statsHtml = renderToStaticMarkup(<StatsView />);
     expect(statsHtml).toContain('Ámbito de estadísticas');
-    expect(statsHtml).toContain('Chat');
-    expect(statsHtml).toContain('Bots');
-    expect(statsHtml).toContain('Todo');
-
-    const chat: StatsOverview = {
-      range: { since: 0, until: 1000, previousSince: null, previousUntil: null },
-      kpis: { turns: 4, completed: 4, finished: 4, failed: 0, quota: 0, sessions: 2, turnsPerSession: 2, reliability: 100, top: { agent: 'claude', model: 'haiku', turns: 4 } },
-      previousKpis: null,
-      models: [{ agent: 'claude', model: 'haiku', turns: 4, completed: 4, finished: 4, durationMs: 8000, durationCount: 4, successRate: 100, avgSeconds: 2, fresh: 1000, freshCount: 4, cacheRead: 500, cacheWrite: 0, output: 200, outputCount: 4, partial: 0, legacy: 0 }],
-      previousModels: null,
-      daily: [{ day: 0, agent: 'claude', model: 'haiku', turns: 4, fresh: 1000, freshCount: 4, cacheRead: 500, cacheWrite: 0, output: 200, outputCount: 4, partial: 0, legacy: 0 }],
-      projects: [],
-      projectModels: [],
-      tools: [],
-    };
-    const bots: BotsStatsOverview = {
-      range: chat.range,
-      kpis: { turns: 3, completed: 2, failed: 1, stopped: 0, finished: 3, durationMs: 15000, durationCount: 3, avgSeconds: 5, reliability: 66.67, activeBots: 1, tasks: 2, tasksCompleted: 1, tasksFailed: 1, tasksStopped: 0, messages: 5, artifacts: 2 },
-      previousKpis: null,
-      models: [{ agent: 'codex', model: 'gpt-6-luna', turns: 3, completed: 2, finished: 3, durationMs: 15000, durationCount: 3, successRate: 66.67, avgSeconds: 5, fresh: 0, freshCount: 0, cacheRead: 0, cacheWrite: 0, output: 0, outputCount: 0, partial: 0, legacy: 0 }],
-      previousModels: null,
-      daily: [{ day: 0, agent: 'codex', model: 'gpt-6-luna', turns: 3, fresh: 0, freshCount: 0, cacheRead: 0, cacheWrite: 0, output: 0, outputCount: 0, partial: 0, legacy: 0 }],
-      bots: [],
-      hasTokenMetrics: false,
-      activity: { activeRooms: 1, roomMessages: 4, workflows: { total: 1, completed: 1, stopped: 0, failed: 0, running: 0 }, delegations: { total: 1, completed: 1, failed: 0, cancelled: 0, pending: 0 }, routines: { enabled: 1, runs: 2 } },
-    };
-    expect(botsAsOverview(bots).kpis.turns).toBe(3);
-    const combined = combineStatsOverviews(chat, bots);
-    expect(combined.kpis.turns).toBe(7);
-    expect(combined.kpis.completed).toBe(6);
-    expect(combined.models).toHaveLength(2);
-    // Chat sigue intacto.
-    expect(chat.kpis.turns).toBe(4);
+    expect(statsHtml).toMatch(/Combinado.*Chat.*Bots/s);
   });
 });
 
@@ -2840,7 +2807,7 @@ describe('Bloque C: rediseño del inspector de sala, archivos reales y limpieza 
     expect(listed[0].runId).toBe('run-files-1');
   });
 
-  it('limpia bots.css y alinea la terminología final en StatsView, statsOverview y BotsSettings', async () => {
+  it('limpia bots.css y alinea la terminología final en Estadísticas y BotsSettings', async () => {
     const fs = await import(/* @vite-ignore */ ['node', 'fs'].join(':'));
     const botsCss = fs.readFileSync('src/styles/bots.css', 'utf8') as string;
     const teamFieldsRule = botsCss.match(/\.room-team-fields\s*\{[^}]*\}/)?.[0] ?? '';
@@ -2862,27 +2829,10 @@ describe('Bloque C: rediseño del inspector de sala, archivos reales y limpieza 
     expect(settingsHtml).toContain('turno, encargo de equipo o rutina');
     expect(settingsHtml).not.toMatch(/flujos|relevos|turno, flujo/i);
 
-    // statsOverview: `teamRunsOf` prioriza `teamRuns` y mantiene compatibilidad con `workflows`.
-    expect(teamRunsOf({
-      activeRooms: 1,
-      roomMessages: 2,
-      teamRuns: { total: 3, completed: 2, stopped: 1, failed: 0, running: 0 },
-      delegations: { total: 0, completed: 0, failed: 0, cancelled: 0, pending: 0 },
-      routines: { enabled: 0, runs: 0 },
-    }).completed).toBe(2);
-    expect(teamRunsOf({
-      activeRooms: 1,
-      roomMessages: 2,
-      workflows: { total: 4, completed: 3, stopped: 1, failed: 0, running: 0 },
-      delegations: { total: 0, completed: 0, failed: 0, cancelled: 0, pending: 0 },
-      routines: { enabled: 0, runs: 0 },
-    }).completed).toBe(3);
-
-    // StatsView: usa «Encargos de equipo» y «Salas, equipos, delegaciones y rutinas».
-    const statsSource = fs.readFileSync('src/components/stats/StatsView.tsx', 'utf8') as string;
-    expect(statsSource).toContain("tr('Salas, equipos, delegaciones y rutinas')");
+    // Estadísticas: «encargos», «delegaciones» y «devoluciones», sin la terminología retirada.
+    const statsSource = fs.readFileSync('src/components/stats/BotsStats.tsx', 'utf8') as string;
     expect(statsSource).toContain("tr('Encargos de equipo')");
-    expect(statsSource).not.toContain('Flujos ejecutados');
-    expect(statsSource).not.toContain('Salas, flujos');
+    expect(statsSource).toContain("tr('Devoluciones')");
+    expect(statsSource).not.toMatch(/Flujos ejecutados|Salas, flujos|relevos/i);
   });
 });

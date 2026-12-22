@@ -7,6 +7,8 @@ import { mockIPC, mockWindows } from '@tauri-apps/api/mocks';
 import { invoke } from '@tauri-apps/api/core';
 import { emitFixture, installFixtureTransport } from '../lib/tauriTransport';
 import { mockBots, resolveBotApproval } from './mockBots';
+import { mockBotsStats, mockChatStats } from './mockStats';
+import type { StatsQuery } from '../lib/statsOverview';
 import claudeRaw from '../test/fixtures/claude-catalog-2.1.316.json';
 
 const QS = new URLSearchParams(location.search);
@@ -313,6 +315,8 @@ export function install(native = false) {
       if (inDatabase && localCommands.has(cmd)) return invoke(cmd, args);
       if (inDatabase && cmd === 'send_message') throw new Error('Los envíos están deshabilitados en la comprobación de persistencia.');
       const a = (args ?? {}) as Record<string, unknown>;
+      if (cmd === 'stats_overview') return mockChatStats(a.filter as StatsQuery, QS.get('estadisticas'));
+      if (cmd === 'bots_stats_overview') return mockBotsStats(a.filter as StatsQuery, QS.get('estadisticas'));
       if (/^bots?_/.test(cmd)) return mockBots(cmd, a, QS);
       switch (cmd) {
         case 'claude_quota_refresh': return { status: 'validationRequired' };
@@ -575,35 +579,6 @@ export function install(native = false) {
             }
           }
           return out;
-        }
-        case 'stats_overview': {
-          // Estadísticas (1.0.21): datos sintéticos de desarrollo para revisar el panel; nunca de un proveedor real.
-          if (QS.get('estadisticas') === 'vacias') return { range: { since: 0, until: now, previousSince: null, previousUntil: null }, kpis: { turns: 0, completed: 0, finished: 0, failed: 0, quota: 0, sessions: 0, turnsPerSession: null, reliability: null, top: null }, previousKpis: null, models: [], previousModels: null, daily: [], projects: [], projectModels: [], tools: [] };
-          const f = a.filter as { range: string; now: number; offsetMs: number };
-          const DAY = 86_400_000;
-          const days = f.range === 'today' ? 1 : f.range === '30d' ? 30 : f.range === 'all' ? 60 : 7;
-          const end = Math.floor((f.now + f.offsetMs) / DAY) * DAY - f.offsetMs;
-          const tok = (agent: string, model: string, turns: number) => ({ agent, model, turns, fresh: turns * 22_000, freshCount: turns, cacheRead: turns * 140_000, cacheWrite: agent === 'claude' ? turns * 12_000 : 0, output: turns * 3_600, outputCount: turns, partial: 0, legacy: 0 });
-          const model = (agent: string, name: string, turns: number, ok: number, secs: number) => ({ ...tok(agent, name, turns), completed: ok, finished: turns, durationMs: turns * secs * 1000, durationCount: turns, successRate: (ok / turns) * 100, avgSeconds: secs });
-          const pattern = [3, 6, 2, 8, 5, 4, 7, 1, 6, 3];
-          const daily: unknown[] = [];
-          for (let i = 0; i < days; i++) {
-            const n = pattern[i % pattern.length];
-            const day = end - (days - 1 - i) * DAY;
-            daily.push({ ...tok('claude', 'claude-haiku-5-5', n), day }, { ...tok('codex', 'gpt-6-luna', Math.max(1, n - 2)), day });
-            if (i % 3 === 0) daily.push({ ...tok('google', 'gemini-4-neon', 2), day });
-          }
-          const models = [model('claude', 'claude-haiku-5-5', 48, 46, 38), model('codex', 'gpt-6-luna', 31, 28, 52), model('google', 'gemini-4-neon', 9, 7, 24), model('google', 'gemini-pro-orchestrator', 3, 3, 90)];
-          const kpis = { turns: 91, completed: 84, finished: 91, failed: 5, quota: 1, sessions: 14, turnsPerSession: 6.5, reliability: 92.3, top: { agent: 'claude', model: 'claude-haiku-5-5', turns: 48 } };
-          const previous = f.range === 'all' ? null : { ...kpis, completed: 70, turns: 76, reliability: 88.1, sessions: 12, turnsPerSession: 6.3, top: null };
-          return {
-            range: { since: end - (days - 1) * DAY, until: f.now, previousSince: previous ? end - (2 * days - 1) * DAY : null, previousUntil: previous ? end - (days - 1) * DAY : null },
-            kpis, previousKpis: previous, models, previousModels: previous ? [model('claude', 'claude-haiku-5-5', 40, 37, 41), model('codex', 'gpt-6-luna', 30, 26, 55)] : null,
-            daily,
-            projects: [{ projectId: 'p1', project: 'Demo', path: P, turns: 52, sessions: 8 }, { projectId: 'p2', project: 'Duovra Web', path: 'C:\Users\Demo\web', turns: 27, sessions: 4 }, { projectId: 'p3', project: 'Proyecto con un nombre largo', path: 'C:\Users\Demo\largo', turns: 12, sessions: 2 }],
-            projectModels: [{ ...tok('claude', 'claude-haiku-5-5', 30), projectId: 'p1' }, { ...tok('codex', 'gpt-6-luna', 22), projectId: 'p1' }, { ...tok('codex', 'gpt-6-luna', 9), projectId: 'p2' }, { ...tok('claude', 'claude-haiku-5-5', 18), projectId: 'p2' }, { ...tok('google', 'gemini-4-neon', 12), projectId: 'p3' }],
-            tools: [{ category: 'read', count: 212 }, { category: 'terminal', count: 164 }, { category: 'edit', count: 121 }, { category: 'search', count: 88 }, { category: 'web', count: 23 }, { category: 'plan', count: 17 }],
-          };
         }
         case 'run_insights':
           return null;

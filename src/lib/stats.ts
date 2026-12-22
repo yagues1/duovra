@@ -135,7 +135,8 @@ export function grainFor(period: Period, first: number | null, now: number): Gra
   return span <= 45 ? 'day' : span <= 400 ? 'week' : 'month';
 }
 
-function step(start: number, grain: Grain): number {
+/** Inicio del intervalo siguiente en hora local. */
+export function step(start: number, grain: Grain): number {
   const d = new Date(start);
   if (grain === 'hour') return start + HOUR;
   if (grain === 'day') return new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime();
@@ -143,7 +144,8 @@ function step(start: number, grain: Grain): number {
   return new Date(d.getFullYear(), d.getMonth() + 1, 1).getTime();
 }
 
-function align(t: number, grain: Grain): number {
+/** Inicio local del intervalo que contiene un instante. */
+export function align(t: number, grain: Grain): number {
   if (grain === 'hour') return floorTo(t, HOUR, localOffset(t));
   if (grain === 'week') return weekStart(t);
   if (grain === 'month') return monthStart(t);

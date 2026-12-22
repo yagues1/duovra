@@ -511,6 +511,23 @@ Nuevas tablas creadas con `CREATE TABLE IF NOT EXISTS` en `src-tauri/src/db/bots
 - **Sala que espera al usuario (`present.ts::roomNeeds`):** punto ámbar y «{bot} pide permiso» en la lista de Salas y en la cabecera.
 - **Notificaciones (`notify.rs`, `events.ts`, `state/bots.ts`):** avisos nativos para permisos y preguntas, confirmaciones de delegación, delegaciones completadas y respuestas en sala cuando el usuario no mira esa sala o la app está en segundo plano; al pulsar abren directamente la sala o el bot correspondiente.
 
+### 12.5 Estadísticas de Bots (1.0.36)
+
+`bots_stats_overview` (`db/stats.rs`) cuenta los turnos de los miembros (`bot_runs`) y los del Líder (mensajes de su conversación oculta en `bot_team_drafts`). `stats_overview` sigue excluyendo ambos: Chat y Bots nunca suman el mismo turno. «Combinado» los une en `statsOverview.ts`.
+
+- **Modelo:** el resuelto por el proveedor (`messages.model`), no el alias configurado en el bot.
+- **Tokens:** «Total» es entrada nueva + salida; la caché (lectura + escritura) va aparte. Un turno sin registro se muestra como «—» y se cuenta en «Tokens registrados en X de Y turnos», nunca como cero.
+- **Encargos de equipo:** `bot_room_team_runs`. La tasa de cierre es completados / (completados + detenidos + fallidos); los que siguen en marcha o en pausa no cuentan. Una devolución es una nueva delegación del Líder a un bot que ya había trabajado en ese encargo.
+- **Archivos:** entregables distintos por carpeta y ruta; reescribir el mismo archivo no suma otro.
+- **Filtros:** proveedor y modelo se aplican a turnos, tareas, archivos y encargos. Un bot no pertenece a un proyecto, así que con filtro de proyecto «Combinado» solo cuenta el Chat y lo dice.
+
+Límites de los datos guardados:
+
+- Los tokens (`run_insights`) se borran con su mensaje. Al eliminar una sala quedan los turnos de sus bots («Salas eliminadas»), sin tokens recuperables; los del Líder desaparecen con ella.
+- Al eliminar un bot se borran sus turnos.
+- El tiempo de los bots descuenta la espera de permisos; el del Chat no la registra aparte y la incluye.
+- Los modelos sin tarifa en `pricing.ts` quedan fuera del coste, y la vista los nombra.
+
 ## 13. Decisiones pendientes
 
 1. **Términos de los proveedores.** Verificar de forma periódica las condiciones vigentes de cada proveedor para ejecuciones programadas con suscripción antes de ampliar automatizaciones desatendidas.
