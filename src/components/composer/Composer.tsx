@@ -1,6 +1,6 @@
 import { permissionKey } from '../../lib/habitualPreferences';
 import { AnimatePresence, motion } from 'motion/react';
-import { ArrowUp, ChevronDown, ChevronUp, CircleSlash, ClipboardList, CornerDownRight, FileText, Folder, Hammer, Image as ImageIcon, Info, ListPlus, Paperclip, Send, Square, StepForward, Terminal, TriangleAlert, X, Zap } from 'lucide-react';
+import { ChevronDown, CircleSlash, ClipboardList, FileText, Folder, Hammer, Image as ImageIcon, Info, Paperclip, Terminal, TriangleAlert, X, Zap } from 'lucide-react';
 import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { canDispatch, catalogModels, draftOf, draftStillIs, useStore, workModeFor } from '../../state/store';
@@ -40,7 +40,8 @@ import { useLivePreview } from '../../state/livePreview';
 import { contextText, refAttachments, type PreviewRef } from '../../lib/livePreview';
 import { PreviewNote } from '../livepreview/PreviewNote';
 import { PreviewRefChips } from '../livepreview/PreviewRefChips';
-import { CANCEL_ARM_MS, primaryAction } from './primaryAction';
+import { alternativeMode, asDuringRun, CANCEL_ARM_MS, effectiveMode, primaryAction, redirectBlock, runModes, type DuringRun } from './primaryAction';
+import { blockReason, SendControl } from './SendControl';
 import { tr, useTr } from '../../i18n';
 import { ContextIndicator } from '../context/ContextIndicator';
 import { PlanReplyChip } from '../chat/Interactions';
@@ -67,11 +68,17 @@ export const Composer = memo(function Composer({ conv, attachments, setAttachmen
     const run = s.runs[conv.id];
     return run?.steerable && !run.stopping && !run.approvals.length ? run.runId : null;
   });
+  /** Turno activo, sin sus elementos ni su texto: el compositor no se vuelve a pintar con cada fragmento. */
+  const activeRun = useStore(useShallow((s) => {
+    const run = s.runs[conv.id];
+    return run ? { agent: run.agent, stopping: !!run.stopping, persistencePending: !!run.persistencePending, steerable: !!run.steerable, approvals: run.approvals } : null;
+  }));
   const queue = useStore((s) => s.queues[conv.id]);
   // Con una cola pendiente o pausada, Enviar también añade el mensaje a la cola (lo decide el backend).
   const queuePending = !!queue?.entries.length;
   const fastOn = useStore((s) => s.settings['composer.fast'] === true);
   const setSetting = useStore((s) => s.setSetting);
+  const duringRun = useStore((s) => asDuringRun(s.settings['composer.duringRun']));
   const cancel = useStore((s) => s.cancel);
   const saveDraft = useStore((s) => s.saveDraft);
   const enterSends = useStore((s) => s.settings['composer.enterToSend'] !== false);
@@ -132,10 +139,9 @@ export const Composer = memo(function Composer({ conv, attachments, setAttachmen
   const [ctxSignal, setCtxSignal] = useState(0);
   const [goalSignal, setGoalSignal] = useState(0);
   const [reviewOpen, setReviewOpen] = useState(false);
+  /** Turno para el que se abrió el menú del control de envío: no sigue abierto en el siguiente. */
   const [sendMenu, setSendMenu] = useState<string | null>(null);
   const composerRef = useRef<HTMLDivElement>(null);
-  const sendMoreBtn = useRef<HTMLButtonElement>(null);
-  const sendMenuId = useId();
   const reviewId = useId();
   useEffect(() => { setArmed(null); setHelp(false); setReviewOpen(false); }, [conv.id]);
 
@@ -176,13 +182,15 @@ export const Composer = memo(function Composer({ conv, attachments, setAttachmen
   const hasRefs = previewRefs.length > 0;
   const hasDraft = text.trim().length > 0 || attachments.length > 0 || hasRefs;
   const replying = !!planReply && !!replyPlan;
-  // Las opciones pertenecen al turno que estaba activo al abrirlas.
+  // Lo que se puede hacer con el borrador mientras el agente trabaja.
+  const modes = activeRun ? runModes(activeRun, agent, queue) : null;
+  const mode = modes ? effectiveMode(duringRun, modes) : duringRun;
   const runControls = busy && hasDraft && !armed && !replying;
   const sendMenuOpen = runControls && sendMenu !== null && sendMenu === runId;
   useLayoutEffect(() => {
     if (sendMenu !== null && !sendMenuOpen) setSendMenu(null);
   }, [sendMenu, sendMenuOpen]);
-  const canSend = historyLoaded && !!queue && !sending
+  const canSend = historyLoaded && !!queue && !sending && !persistencePending
     && !!prefs && canDispatch(prefs, catalog) && (text.trim().length > 0 || attachments.length > 0 || hasRefs || !!armed);
   const claudeLoggedOut =
     agent === 'claude' && catalog && catalog !== 'loading' && 'models' in catalog &&
@@ -204,7 +212,7 @@ export const Composer = memo(function Composer({ conv, attachments, setAttachmen
   }, [attachments, meta, conv.id]);
   const classified = useMemo(() => attachments.map((p) => classifyAttachment(meta[p]?.unavailable ? undefined : meta[p], p, agent, model)), [attachments, meta, agent, model]);
 
-  const canSteer = !!steerRun && !sending && !armed && (text.trim().length > 0 || attachments.length > 0 || hasRefs);
+  const canSteer = !!steerRun && !modes?.steer && !sending && !armed && (text.trim().length > 0 || attachments.length > 0 || hasRefs);
   // Modo rápido: solo si el proveedor lo publica para el modelo elegido. Se aplica al próximo
   // mensaje; los encargos ya enviados conservan el modo con el que se capturaron.
   const fastInfo = model?.fast ?? null;
@@ -355,6 +363,13 @@ export const Composer = memo(function Composer({ conv, attachments, setAttachmen
     }
   };
 
+  /** Envía el borrador durante un turno del modo indicado. Si no se puede, lo dice y conserva el borrador. */
+  const submitDuringRun = (wanted: DuringRun) => {
+    const block = wanted === 'queue' ? null : modes?.[wanted];
+    if (block && activeRun) return void useStore.getState().toast(blockReason(block, wanted, activeRun.agent), 'error');
+    void submit(wanted === 'queue' ? 'send' : wanted === 'redirect' ? 'interrupt' : 'steer');
+  };
+
   const submit = async (action: 'send' | 'steer' | 'interrupt' = 'send') => {
     if (planReply && action === 'send') return void submitChanges();
     if (armed && action === 'send') return void submitArmed();
@@ -412,25 +427,27 @@ export const Composer = memo(function Composer({ conv, attachments, setAttachmen
     requestAnimationFrame(() => ta.current?.focus({ preventScroll: true }));
   }, [inject?.nonce]);
 
-  // Botón principal: enviar, redirigir al vuelo (si hay turno activo y texto), encolar o cancelar.
+  // Control de envío: enviar en reposo; con un turno en marcha, detener y (si hay borrador) la acción elegida.
   const canReply = replying && !sending && text.trim().length > 0 && !(busy && !(replyPlan.native && replyPlan.status === 'pending'));
-  const primary = persistencePending ? { action: 'cancel' as const, disabled: true } : replying
-    ? { action: 'send' as const, disabled: !canReply }
-    : armed ? { action: 'send' as const, disabled: sending || (localId(armed) !== 'stop' && busy) }
-    : primaryAction({ running: busy, queuePending, hasDraft, canSend, stopping });
-  const primaryLabel = persistencePending ? tr('Guardando resultado…') : primary.action === 'cancel'
-    ? stopping ? tr('Cancelando…') : tr('Cancelar ejecución')
-    : armed ? tr('Ejecutar {command}', { command: armed.name })
-    : primary.action === 'steer' ? tr('Redirigir')
-    : primary.action === 'queue' ? tr('Añadir a la cola') : replying ? tr('Enviar los cambios del plan') : tr('Enviar mensaje');
+  const primary = replying ? { action: 'send' as const, disabled: !canReply }
+    // Durante un turno, un comando preparado no tiene botón: `/stop` ya está en Detener y los demás esperan (Enter lo explica).
+    : armed ? busy ? null : { action: 'send' as const, disabled: sending }
+    : primaryAction({ running: busy, queuePending, hasDraft, canSend, mode });
+  const sendLabel = armed ? tr('Ejecutar {command}', { command: armed.name })
+    : replying ? tr('Enviar los cambios del plan')
+    : primary?.action === 'queue' ? tr('Añadir a la cola') : tr('Enviar mensaje');
   const cancelling = useRef(false);
-  const onPrimary = () => {
-    if (primary.action === 'steer') return void submit('interrupt');
-    if (primary.action !== 'cancel') return void submit();
-    // Un doble clic sobre Enviar no cancela la ejecución que acaba de iniciar; una cancelación en curso no se repite.
-    if (primary.disabled || cancelling.current || Date.now() - lastSubmit.current < CANCEL_ARM_MS) return;
+  const onStop = () => {
+    // Un doble clic sobre Enviar no detiene la ejecución que acaba de iniciar; una parada en curso no se repite.
+    if (stopping || cancelling.current || Date.now() - lastSubmit.current < CANCEL_ARM_MS) return;
     cancelling.current = true;
     void cancel(conv.id).finally(() => { cancelling.current = false; });
+  };
+  const chooseMode = (next: DuringRun) => {
+    setSendMenu(null);
+    // Confirmar lo que ya está activo no cambia la preferencia (p. ej. Encolar mientras Google no admite redirigir).
+    if (next !== mode) void setSetting('composer.duringRun', next);
+    ta.current?.focus({ preventScroll: true });
   };
 
   const switchAgent = (a: AgentId) => {
@@ -544,28 +561,21 @@ export const Composer = memo(function Composer({ conv, attachments, setAttachmen
     }
   };
 
-  /** Redirigir ya desde la cola (1.0.31): retira el encargo y lo lanza inmediatamente (interrumpiendo si hay turno activo). */
-  const steerQueuedEntry = async (entry: QueueEntry): Promise<boolean> => {
+  /** Enviar ya un encargo de la cola, con su propio agente, modelo y permisos. Si falla, sigue en la cola. */
+  const redirectQueuedEntry = async (entry: QueueEntry): Promise<boolean> => {
     if (submitting.current) return false;
-    const state = useStore.getState();
-    const { text: queued, attachments: files } = entry.input.request;
     submitting.current = true;
     setSending(true);
     try {
-      if (!await state.updateQueue(conv.id, { type: 'remove', id: entry.id })) return false;
-      const runningNow = !!useStore.getState().runs[conv.id];
-      const ok = await send(conv.id, queued, files, runningNow ? { interrupt: true } : undefined);
-      if (!ok) {
-        restoreToComposer(queued, files);
-        state.toast(tr('No se pudo redirigir el mensaje: vuelve a estar en el compositor.'), 'error');
-      }
-      return ok;
+      return await useStore.getState().redirectQueued(conv.id, entry.id);
     } finally {
       submitting.current = false;
       lastSubmit.current = Date.now();
       setSending(false);
     }
   };
+
+  const queueBlock = redirectBlock(activeRun ?? undefined, queue);
 
   const attach = async () => {
     const list = await api.pickAttachments(tr('Adjuntar archivos')).catch(() => [] as string[]);
@@ -615,7 +625,8 @@ export const Composer = memo(function Composer({ conv, attachments, setAttachmen
         active={busy}
         focusComposer={() => ta.current?.focus({ preventScroll: true })}
         onEditEntry={restoreToComposer}
-        onSteerEntry={steerQueuedEntry}
+        redirectBlocked={queueBlock && blockReason(queueBlock, 'redirect', activeRun?.agent ?? agent)}
+        onRedirectEntry={redirectQueuedEntry}
       />
 
       <div ref={composerRef} className="composer" data-suggestions-open={!!suggestions.controls || undefined} data-agent={agent} data-busy={busy || undefined} data-waiting={activity.activity === 'waiting' || undefined}
@@ -743,22 +754,13 @@ export const Composer = memo(function Composer({ conv, attachments, setAttachmen
               setArmed(null);
               return;
             }
-            // Con un turno de Codex que admite intervención nativa, Alt+Enter interviene sin cortar el turno.
-            if (e.key === 'Enter' && e.altKey && !e.shiftKey && !e.nativeEvent.isComposing && steerRun) {
-              e.preventDefault();
-              void submit('steer');
-              return;
-            }
-            // 1.0.31 · Durante un turno activo con borrador: Enter redirige al vuelo; Ctrl+Enter encola.
-            if (runControls && e.key === 'Enter' && !e.shiftKey && !e.altKey && !e.nativeEvent.isComposing) {
-              if (modPressed(e)) {
+            // Durante un turno con borrador: la tecla de envío hace la acción elegida, Mod+Enter la contraria y
+            // Alt+Enter escribe en el turno de Codex. Lo que no se puede hacer se explica; nunca se encola sin decirlo.
+            if (runControls && e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+              const wanted = e.altKey ? 'steer' : modPressed(e) ? (enterSends ? alternativeMode(mode) : mode) : enterSends ? mode : null;
+              if (wanted) {
                 e.preventDefault();
-                void submit('send');
-                return;
-              }
-              if (enterSends) {
-                e.preventDefault();
-                void submit('interrupt');
+                submitDuringRun(wanted);
                 return;
               }
             }
@@ -947,73 +949,23 @@ export const Composer = memo(function Composer({ conv, attachments, setAttachmen
                     hint={fastInfo?.description || undefined}
                     onSelect={() => { void setSetting('composer.fast', true); setPicker(null); }} />
                 </Popover>
-            {runControls && (
-              <>
-                <button
-                  type="button"
-                  className="queue-secondary-btn composer-picker"
-                  disabled={!canSend}
-                  onClick={() => void submit('send')}
-                  aria-label={tr('Encolar mensaje (Ctrl+Enter)')}
-                >
-                  <ListPlus size={13} strokeWidth={1.8} aria-hidden />
-                  <span>{tr('Encolar')}</span>
-                </button>
-                <button ref={sendMoreBtn} type="button" className="send-more composer-picker" onClick={() => setSendMenu(sendMenuOpen ? null : runId ?? null)}
-                  aria-haspopup="menu" aria-expanded={sendMenuOpen} aria-controls={sendMenuOpen ? sendMenuId : undefined}
-                  aria-label={tr('Más formas de enviar')}>
-                  <ChevronUp size={13} aria-hidden />
-                </button>
-              </>
-            )}
-                <Popover composerMotion open={sendMenuOpen} onClose={() => setSendMenu(null)} anchor={sendMoreBtn.current} placement="top-end" width={292}
-                  menuId={sendMenuId} ariaLabel={tr('Enviar durante la ejecución')} className="composer-popup send-menu">
-                  <MenuLabel>{tr('El agente está trabajando')}</MenuLabel>
-                  <MenuItem icon={<StepForward size={14} strokeWidth={1.7} />}
-                    label={<SendOption title={tr('Redirigir')} note={tr('Interrumpe limpiamente el turno activo y lanza este mensaje ahora · Enter')} />}
-                    disabled={!canSend || stopping} onSelect={() => { setSendMenu(null); void submit('interrupt'); }} />
-                  <MenuItem icon={<ListPlus size={14} strokeWidth={1.7} />}
-                    label={<SendOption title={tr('Añadir a la cola')} note={tr('Se envía cuando termine, con la configuración de ahora · Ctrl+Enter')} />}
-                    disabled={!canSend} onSelect={() => { setSendMenu(null); void submit('send'); }} />
-                  <MenuItem icon={<Send size={14} strokeWidth={1.7} />}
-                    label={<SendOption title={tr('Enviar ahora')} note={steerRun ? tr('Intervención nativa en el turno activo de Codex · Alt+Enter')
-                      : agent !== 'codex' ? tr('{agent} no admite intervenir en el turno: usa la cola o interrumpe', { agent: AGENT_NAME[agent] })
-                      : tr('No hay un turno de Codex que admita intervenir ahora')} />}
-                    disabled={!canSteer} onSelect={() => { setSendMenu(null); void submit('steer'); }} />
-                </Popover>
-            <motion.button
-              type="button"
-              className="send-btn"
-              data-action={primary.action}
-              disabled={primary.disabled}
-              onClick={onPrimary}
-              aria-label={primaryLabel}
-              aria-keyshortcuts={primary.action === 'steer' ? 'Enter' : steerRun ? 'Alt+Enter' : undefined}
-              whileTap={{ scale: 0.94 }}
-              transition={{ type: 'spring', stiffness: 650, damping: 36 }}
-            >
-              {primary.action === 'steer' ? (
-                <span className="send-btn-steer">
-                  <CornerDownRight size={14} strokeWidth={2.2} aria-hidden />
-                  <span>{tr('Redirigir')}</span>
-                </span>
-              ) : (
-                <>
-                  <ArrowUp size={17} strokeWidth={2.2} aria-hidden className="send-btn-ic" data-icon="send" />
-                  <Square size={11} fill="currentColor" strokeWidth={0} aria-hidden className="send-btn-ic" data-icon="cancel" />
-                </>
-              )}
-            </motion.button>
+            <SendControl
+              primary={primary}
+              sendLabel={sendLabel}
+              run={activeRun && modes && { agent: activeRun.agent, stopping: activeRun.stopping, saving: persistencePending, modes }}
+              enterSends={enterSends}
+              menuOpen={sendMenuOpen}
+              onMenu={(open) => setSendMenu(open ? runId ?? null : null)}
+              onSend={() => (primary && primary.action !== 'send' && runControls ? submitDuringRun(primary.action) : void submit())}
+              onStop={onStop}
+              onMode={chooseMode}
+            />
           </div>
         </div>
       </div>
     </div>
   );
 });
-
-function SendOption({ title, note }: { title: string; note: string }) {
-  return <span className="send-option"><span>{title}</span><small>{note}</small></span>;
-}
 
 function Notice({ tone, children }: { tone: 'warn'; children: React.ReactNode }) {
   return (

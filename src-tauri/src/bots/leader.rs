@@ -401,7 +401,7 @@ pub(super) fn start_turn(studio: &Arc<Studio>, key: &str, text: &str, model: &Bo
             approved_plan: None,
             review: None,
             provider_command: false,
-            ahead_of_queue: false,
+            ahead_of_queue: false, interrupted: None,
         },
         target,
     )?;

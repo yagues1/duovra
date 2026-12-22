@@ -1011,3 +1011,152 @@ text(1, 'No pude terminar.'); result('agy-6', 300, 10);
     sim.studio.respond_approval(&approval, "decline").await.unwrap();
     assert_eq!(sim.finished(&msg_id).await.status, "done");
 }
+
+// ---------- Encolar y redirigir (1.0.37) ----------
+
+/// Claude simulado: publica identidad y catálogo, responde a cada mensaje y, si acaba en `[larga]`, trabaja hasta que
+/// recibe `interrupt`.
+const CLAUDE_REDIRECT: &str = r#"
+import { createInterface } from 'node:readline';
+if (process.argv.includes('auth')) { out({ loggedIn: true, email: 'qa@qa.invalid' }); process.exit(0); }
+const sid = 's-' + process.pid;
+createInterface({ input: process.stdin }).on('line', async (line) => {
+  const m = JSON.parse(line);
+  if (m.type === 'control_request' && m.request.subtype === 'initialize') {
+    return out({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: { models: [
+      { value: 'haiku', displayName: 'Haiku', resolvedModel: 'claude-haiku-5-5', supportedEffortLevels: ['medium'] }] } } });
+  }
+  if (m.type === 'control_request' && m.request.subtype === 'interrupt') {
+    out({ type: 'result', subtype: 'error_during_execution', is_error: true, session_id: sid, uuid: 'r-' + sid, usage: { input_tokens: 0, output_tokens: 0 } });
+    return process.exit(0);
+  }
+  if (m.type !== 'user') return;
+  init(sid); start('m-' + sid); block(0); delta(0, 'respuesta');
+  // El contexto recuperado tras un corte cita los mensajes anteriores: solo cuenta el actual, que va al final.
+  const texts = [m.message.content].flat().map((part) => part.text ?? part);
+  if (texts.some((text) => String(text).trim().endsWith('[larga]'))) return;
+  await sleep(150); result(sid); process.exit(0);
+});
+"#;
+
+impl Sim {
+    fn queue_ids(&self) -> Vec<String> {
+        self.studio.db.queue(&self.conversation).unwrap().entries.into_iter().map(|e| e.id).collect()
+    }
+
+    /// Encola con la captura de identidad completa, como la interfaz.
+    async fn enqueue_ready(&self, id: &str, text: &str) {
+        self.studio.enqueue(id, self.request(&self.conversation, "claude", text), None, false).await.unwrap();
+        self.until("captura del encargo", Duration::from_secs(20), |s| (!s.studio.capturing.lock().contains(id)).then_some(())).await;
+    }
+
+    async fn working(&self) -> Arc<Run> {
+        self.until("turno en marcha", Duration::from_secs(20), |s| {
+            let id = s.studio.conv_runs.lock().get(&s.conversation).cloned()?;
+            let run = s.studio.run(&id)?;
+            let started = !run.state.lock().items.is_empty();
+            started.then_some(run)
+        }).await
+    }
+
+    /// Mensajes del usuario en orden, con el estado de su respuesta.
+    fn turns(&self) -> Vec<(String, String)> {
+        let messages = self.studio.db.list_messages(&self.conversation).unwrap();
+        messages.chunks(2).map(|pair| (pair[0].content.clone(), pair[1].status.clone())).collect()
+    }
+
+    async fn idle(&self, turns: usize) {
+        self.until("cola terminada", Duration::from_secs(40), |s| {
+            (s.studio.active_runs().is_empty() && s.queue_ids().is_empty() && s.turns().len() == turns).then_some(())
+        }).await;
+    }
+}
+
+fn turn(text: &str, status: &str) -> (String, String) { (text.into(), status.into()) }
+
+#[tokio::test]
+async fn redirigir_un_encargo_de_la_cola_envia_el_mensaje_y_la_cola_continua_en_orden() {
+    let sim = Sim::new("1037-redirect-queue");
+    sim.agent("claude", &format!("{CLAUDE_PRELUDE}{CLAUDE_REDIRECT}"));
+    sim.enqueue_ready("a", "A [larga]").await;
+    let run = sim.working().await;
+    assert_eq!(run.queue_entry.as_deref(), Some("a"));
+    sim.enqueue_ready("b", "B").await;
+    sim.enqueue_ready("c", "C").await;
+    let sent = sim.studio.interrupt_and_submit(&run.id, sim.request(&sim.conversation, "claude", "Ahora"), None).await;
+    assert_eq!(sent.expect("el mensaje redirigido se envía")["mode"], "started");
+    sim.idle(4).await;
+    assert_eq!(sim.turns(), [turn("A [larga]", "cancelled"), turn("Ahora", "done"), turn("B", "done"), turn("C", "done")]);
+    assert_eq!(sim.studio.db.queue(&sim.conversation).unwrap().pause_reason, None);
+}
+
+#[tokio::test]
+async fn enviar_ya_un_encargo_lo_adelanta_y_conserva_el_orden_del_resto() {
+    for from_queue in [false, true] {
+        let sim = Sim::new(if from_queue { "1037-send-queued-q" } else { "1037-send-queued-d" });
+        sim.agent("claude", &format!("{CLAUDE_PRELUDE}{CLAUDE_REDIRECT}"));
+        if from_queue { sim.enqueue_ready("a", "A [larga]").await; } else { sim.send("claude", "A [larga]"); }
+        sim.working().await;
+        sim.enqueue_ready("b", "B").await;
+        sim.enqueue_ready("c", "C").await;
+        assert_eq!(sim.studio.redirect_queued(&sim.conversation, "c").await.expect("sale de la cola")["mode"], "started");
+        sim.idle(3).await;
+        assert_eq!(sim.turns(), [turn("A [larga]", "cancelled"), turn("C", "done"), turn("B", "done")]);
+        assert!(sim.studio.redirect_queued(&sim.conversation, "c").await.is_err(), "no se envía dos veces");
+    }
+}
+
+#[tokio::test]
+async fn redirigir_respeta_una_pausa_que_ya_habia_puesto_el_usuario() {
+    let sim = Sim::new("1037-redirect-paused");
+    sim.agent("claude", &format!("{CLAUDE_PRELUDE}{CLAUDE_REDIRECT}"));
+    sim.send("claude", "Directo [larga]");
+    let run = sim.working().await;
+    sim.enqueue_ready("b", "B").await;
+    sim.studio.update_queue(&sim.conversation, crate::db::queue::QueueAction::Pause).unwrap();
+    sim.studio.interrupt_and_submit(&run.id, sim.request(&sim.conversation, "claude", "Ahora"), None).await.unwrap();
+    sim.until("fin del redirigido", Duration::from_secs(20), |s| (s.studio.active_runs().is_empty() && s.turns().len() == 2).then_some(())).await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(sim.turns(), [turn("Directo [larga]", "cancelled"), turn("Ahora", "done")]);
+    assert_eq!(sim.queue_ids(), ["b"]);
+    assert_eq!(sim.studio.db.queue(&sim.conversation).unwrap().pause_reason.as_deref(), Some("manual"));
+}
+
+#[tokio::test]
+async fn redirigir_con_un_adjunto_que_no_existe_no_corta_el_turno() {
+    let sim = Sim::new("1037-redirect-invalid");
+    sim.agent("claude", &format!("{CLAUDE_PRELUDE}{CLAUDE_REDIRECT}"));
+    sim.send("claude", "Directo [larga]");
+    let run = sim.working().await;
+    let mut req = sim.request(&sim.conversation, "claude", "Ahora");
+    req.attachments = vec![sim.marker("no-existe.txt").to_string_lossy().into_owned()];
+    assert!(sim.studio.interrupt_and_submit(&run.id, req, None).await.is_err());
+    assert!(!run.cancel_requested.load(Ordering::SeqCst), "el turno sigue trabajando");
+    sim.studio.cancel(&run.id).await.unwrap();
+    sim.until("turno detenido", Duration::from_secs(20), |s| s.studio.active_runs().is_empty().then_some(())).await;
+}
+
+#[tokio::test]
+async fn redirigir_cuando_el_turno_acaba_de_terminar_envia_el_mensaje_con_normalidad() {
+    let sim = Sim::new("1037-redirect-ended");
+    sim.agent("claude", &format!("{CLAUDE_PRELUDE}{CLAUDE_REDIRECT}"));
+    let started = sim.send("claude", "Corto");
+    let run_id = started["runId"].as_str().unwrap().to_owned();
+    sim.finished(started["assistantMessage"]["id"].as_str().unwrap()).await;
+    let sent = sim.studio.interrupt_and_submit(&run_id, sim.request(&sim.conversation, "claude", "Ahora"), None).await.unwrap();
+    assert_eq!(sent["mode"], "started");
+    sim.idle(2).await;
+}
+
+#[tokio::test]
+async fn google_no_confirma_interrupciones_y_redirigir_se_rechaza_sin_cortar() {
+    let sim = Sim::new("1037-redirect-google");
+    sim.agy("init('agy-r'); text(1, 'Trabajando'); await new Promise(r => setTimeout(r, 60000));");
+    sim.send("google", "Tarea larga");
+    let run = sim.working().await;
+    let err = sim.studio.interrupt_and_submit(&run.id, sim.request(&sim.conversation, "google", "Ahora"), None).await.unwrap_err();
+    assert!(err.to_string().contains("Antigravity"), "{err}");
+    assert!(!run.cancel_requested.load(Ordering::SeqCst));
+    sim.studio.cancel(&run.id).await.unwrap();
+    sim.until("turno detenido", Duration::from_secs(20), |s| s.studio.active_runs().is_empty().then_some(())).await;
+}

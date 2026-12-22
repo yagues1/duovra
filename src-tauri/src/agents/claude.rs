@@ -528,6 +528,12 @@ struct StreamParser {
     /// Último elemento de la transcripción (`uuid`) de este turno: punto exacto para bifurcar después.
     last_entry: Option<String>,
     usage: ClaudeUsage,
+    /// Coste del turno y total de la sesión según el último `result`.
+    cost: Option<f64>,
+    session_cost: Option<Value>,
+    max_output: Option<i64>,
+    /// La respuesta es de este turno (no repite la de otro mensaje): su consumo cuenta.
+    counted: bool,
     context_tokens: Option<i64>,
     /// Petición en curso para el medidor de contexto: id, entrada (tres componentes) y salida.
     step: Option<(String, Option<i64>, i64)>,
@@ -767,7 +773,11 @@ impl StreamParser {
             Some("rate_limit_event") => record_rate_limits(studio, run, &msg["rate_limit_info"]),
             Some("result") => {
                 let finished = !(self.reviews_tools && self.background_open);
-                if msg["origin"]["kind"] == "task-notification" { return self.got_result && finished; }
+                // Continuación tras una tarea en segundo plano: no es la respuesta del turno, pero sí consumo suyo.
+                if msg["origin"]["kind"] == "task-notification" {
+                    if self.counted || !self.got_result { self.account_result(studio, run, &msg); }
+                    return self.got_result && finished;
+                }
                 self.result(studio, run, &msg);
                 self.got_result = true;
                 return finished;
@@ -866,11 +876,7 @@ impl StreamParser {
             }
         }
         if req_added || out_updated || self.context_tokens.is_some() {
-            let mut usage = self.usage.metrics(None);
-            usage["sessionId"] = json!(session);
-            usage["contextTokens"] = json!(self.context_tokens);
-            usage["contextWindow"] = json!(self.context_window);
-            studio.set_usage(run, usage);
+            self.publish_usage(studio, run, session.as_deref());
             studio.update_insights(run, json!({
                 "lastInputTokens": self.context_tokens,
                 "lastRequestModel": self.last_request_model,
@@ -881,6 +887,33 @@ impl StreamParser {
                 self.check_model(studio, run, Some(m));
             }
         }
+    }
+
+    /// Publica el consumo del turno. Lo que ya cerró un `result` (coste incluido) se conserva aunque la CLI
+    /// siga trabajando por una tarea en segundo plano (1.0.37: antes, la petición siguiente lo borraba).
+    fn publish_usage(&self, studio: &Arc<Studio>, run: &Arc<Run>, session: Option<&str>) {
+        let mut usage = self.usage.metrics();
+        usage["sessionId"] = json!(session);
+        usage["contextTokens"] = json!(self.context_tokens);
+        usage["contextWindow"] = json!(self.context_window);
+        if let Some(total) = &self.session_cost {
+            usage["costUsd"] = json!(self.cost);
+            usage["costKind"] = json!("estimate");
+            usage["sessionCostUsd"] = total.clone();
+            usage["maxOutputTokens"] = json!(self.max_output);
+        }
+        studio.set_usage(run, usage);
+    }
+
+    /// Suma el consumo de un `result`. `total_cost_usd` es acumulado de la sesión: vale el del último.
+    fn account_result(&mut self, studio: &Arc<Studio>, run: &Arc<Run>, msg: &Value) {
+        if !self.usage.settle(msg) { return; }
+        let previous = studio.db.previous_metrics(&run.message_id, "claude").ok().flatten();
+        self.cost = insights::claude_cost(msg, self.resumed.as_deref(), previous.as_ref()).or(self.cost);
+        self.session_cost = Some(msg["total_cost_usd"].clone());
+        let model = find_model_usage(&msg["modelUsage"], self.last_request_model.as_deref());
+        self.max_output = insights::number(&model["maxOutputTokens"]).filter(|n| *n > 0).or(self.max_output);
+        self.publish_usage(studio, run, msg["session_id"].as_str());
     }
 
     /// Ocupación de la ventana tras el último paso (1.0.24): `input_tokens + cache_read_input_tokens +
@@ -1318,22 +1351,14 @@ impl StreamParser {
         let final_window = dynamic_window
             .or(self.context_window)
             .or_else(|| model.as_deref().and_then(model_context_window));
-        if identified {
-            let previous = studio.db.previous_metrics(&run.message_id, "claude").ok().flatten();
-            let mut usage = self.usage.metrics(Some(msg));
-            usage["costUsd"] = json!(insights::claude_cost(msg, self.resumed.as_deref(), previous.as_ref()));
-            usage["costKind"] = json!("estimate");
-            usage["sessionId"] = msg["session_id"].clone();
-            usage["sessionCostUsd"] = msg["total_cost_usd"].clone();
-            // `result.usage` suma todas las peticiones del turno: no describe la ventana ocupada.
-            usage["contextTokens"] = json!(final_context_tokens);
-            usage["contextWindow"] = json!(final_window);
-            usage["maxOutputTokens"] = json!(insights::number(&matching_model["maxOutputTokens"]).filter(|n| *n > 0));
-            usage["durationMs"] = msg["duration_ms"].clone();
-            usage["turns"] = msg["num_turns"].clone();
-            studio.set_usage(run, usage);
+        // Un `result` posterior del mismo proceso continúa este turno, aunque su identidad sea otra.
+        self.counted |= identified;
+        if self.counted {
+            // `result.usage` suma todas las peticiones del tramo: no describe la ventana ocupada.
+            self.context_tokens = final_context_tokens;
+            self.context_window = final_window;
+            self.account_result(studio, run, msg);
         }
-        // Claude Code informa el estado efectivo del modo rápido (`on`, `cooldown`, `off`).
         if run.speed.as_deref().is_some_and(|speed| speed != "default") {
             if let Some(state) = msg["fast_mode_state"].as_str().filter(|state| *state != "on") {
                 let text = if state == "cooldown" {
@@ -1945,6 +1970,135 @@ b
         assert!(normalize_tool_result(&state, &updated).unwrap().get("changes").is_none());
     }
 
+    /// Turno de Claude registrado en la base, sin proceso: el parser recibe los eventos directamente.
+    #[cfg(not(target_os = "macos"))]
+    fn parser_run(sim: &crate::agents::sim_tests::Sim, text: &str) -> Arc<Run> {
+        let req = crate::agents::SendRequest {
+            conversation_id: sim.conversation.clone(), agent: "claude".into(), model: "haiku".into(), effort: None,
+            text: text.into(), attachments: vec![], speed: None, permissions: None, purpose: None, work_mode: None,
+            approved_plan: None, review: None, provider_command: false, ahead_of_queue: false, interrupted: None,
+        };
+        let (_u, asst) = sim.studio.db.start_messages(&req, None, &Value::Null, &[]).unwrap().unwrap();
+        Arc::new(Run {
+            id: crate::util::new_id(),
+            conversation_id: sim.conversation.clone(),
+            message_id: asst.id.clone(),
+            agent: "claude".into(),
+            model: "haiku".into(),
+            effort: None,
+            account_id: None,
+            config_dir: None,
+            queue_entry: None,
+            resolved_request_model: None,
+            effective_effort: None,
+            speed: None,
+            permissions: None,
+            plan_mode: false,
+            review: None,
+            raw_prompt: None,
+            state: parking_lot::Mutex::new(RunState::default()),
+            delivery: parking_lot::Mutex::new(Default::default()),
+            control: parking_lot::Mutex::new(Control::None),
+            cancel_requested: std::sync::atomic::AtomicBool::new(false),
+            approval_io: tokio::sync::Mutex::new(()),
+            finished: std::sync::atomic::AtomicBool::new(false),
+            persistence_pending: std::sync::atomic::AtomicBool::new(false),
+            ready: std::sync::atomic::AtomicBool::new(false),
+            steerable: std::sync::atomic::AtomicBool::new(false),
+            quota_exhausted: std::sync::atomic::AtomicBool::new(false),
+            compaction_epoch: std::sync::atomic::AtomicU32::new(0),
+            bot: None,
+            started_at: std::time::Instant::now(),
+        })
+    }
+
+    /// Capturas reales de `claude` 2.1.356 con `claude-haiku-5-5` / Medio, reducidas a los campos de consumo.
+    const MULTISTEP: &str = include_str!("fixtures/claude-2.1.356-multistep.jsonl");
+    const BACKGROUND: &str = include_str!("fixtures/claude-2.1.356-background.jsonl");
+    const INTERRUPTED: &str = include_str!("fixtures/claude-2.1.356-interrupted.jsonl");
+
+    /// Reproduce una captura y devuelve el consumo tras cada `result`, más el final guardado en SQLite.
+    #[cfg(not(target_os = "macos"))]
+    fn replay(tag: &str, capture: &str) -> (Vec<Value>, Value) {
+        let sim = crate::agents::sim_tests::Sim::new(tag);
+        let run = parser_run(&sim, tag);
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let mut parser = StreamParser::default();
+        let mut after = Vec::new();
+        for line in capture.lines() {
+            let msg: Value = serde_json::from_str(line).unwrap();
+            let result = msg["type"] == "result";
+            parser.handle(&sim.studio, &run, &tx, msg);
+            if result { after.push(run.state.lock().usage.clone()); }
+        }
+        let saved = sim.studio.db.run_insights(&run.message_id).unwrap().unwrap()["metrics"].clone();
+        assert_eq!(saved["inputTokens"], after.last().unwrap()["inputTokens"], "SQLite guarda lo mismo que ve el chat");
+        (after, saved)
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[tokio::test]
+    async fn consumo_real_de_un_turno_multipaso_con_cache_alta() {
+        let (_, usage) = replay("usage-multistep", MULTISTEP);
+        // Tres peticiones: solo 6 tokens sin caché de 137 513 de entrada.
+        assert_eq!(usage["freshInputTokens"], 6);
+        assert_eq!(usage["cachedInputTokens"], 108_472);
+        assert_eq!(usage["cacheWriteInputTokens"], 29_035);
+        assert_eq!(usage["inputTokens"], 137_513);
+        assert_eq!(usage["outputTokens"], 322);
+        assert_eq!(usage["totalTokens"], 137_835);
+        assert_eq!(usage["turns"], 3);
+        assert_eq!(usage["partial"], false);
+        assert_eq!(usage["costUsd"], 0.00705332);
+        // La ventana ocupada es la de la última petición, no la suma del turno.
+        assert_eq!(usage["contextTokens"], 2 + 45_889 + 114 + 7);
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[tokio::test]
+    async fn una_tarea_en_segundo_plano_no_borra_el_consumo_ni_el_coste_del_turno() {
+        let (after, usage) = replay("usage-background", BACKGROUND);
+        assert_eq!(after.len(), 2);
+        assert_eq!((after[0]["inputTokens"].as_i64(), after[0]["costUsd"].as_f64()), (Some(91_706), Some(0.00659468)));
+        // El segundo `result` solo cubre su tramo; el total coincide con `modelUsage` de la CLI.
+        assert_eq!(usage["freshInputTokens"], 6);
+        assert_eq!(usage["cachedInputTokens"], 108_670);
+        assert_eq!(usage["cacheWriteInputTokens"], 29_963);
+        assert_eq!(usage["outputTokens"], 303);
+        assert_eq!(usage["turns"], 3);
+        assert_eq!(usage["durationMs"], 7_027 + 855);
+        assert_eq!(usage["partial"], false);
+        assert_eq!(usage["costUsd"], 0.007231400000000001);
+        assert_eq!(usage["sessionCostUsd"], 0.007231400000000001);
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[tokio::test]
+    async fn entre_dos_resultados_el_coste_ya_conocido_se_conserva() {
+        let cut = BACKGROUND.lines().take_while(|l| !l.contains("task-notification")).collect::<Vec<_>>().join("\n");
+        let sim = crate::agents::sim_tests::Sim::new("usage-between");
+        let run = parser_run(&sim, "corte");
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let mut parser = StreamParser::default();
+        for line in cut.lines() { parser.handle(&sim.studio, &run, &tx, serde_json::from_str(line).unwrap()); }
+        let usage = run.state.lock().usage.clone();
+        assert_eq!(usage["inputTokens"], 138_639);
+        assert_eq!(usage["outputTokens"], 303);
+        assert_eq!(usage["costUsd"], 0.00659468);
+        assert_eq!(usage["partial"], true, "falta el `result` de la continuación");
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[tokio::test]
+    async fn un_turno_interrumpido_conserva_la_entrada_observada_y_la_salida_real() {
+        let (_, usage) = replay("usage-interrupted", INTERRUPTED);
+        // `result.usage` llega a cero; `message_delta` se quedó en 6 tokens y `modelUsage` informa 1 643.
+        assert_eq!(usage["inputTokens"], 45_586);
+        assert_eq!(usage["freshInputTokens"], 2);
+        assert_eq!(usage["outputTokens"], 1_643);
+        assert_eq!(usage["partial"], true);
+    }
+
     #[cfg(not(target_os = "macos"))] // usa el arnés `sim_tests` (App en otro hilo)
     #[tokio::test]
     async fn emite_contexto_y_uso_en_vivo_desde_stream_event() {
@@ -1990,43 +2144,7 @@ b
         assert_eq!(done.usage["contextWindow"], 200_000);
         assert_eq!(done.usage["outputTokens"], 45);
         // También verificamos directamente que StreamParser emite set_usage incremental antes de `result`.
-        let req = crate::agents::SendRequest {
-            conversation_id: sim.conversation.clone(), agent: "claude".into(), model: "haiku".into(), effort: None,
-            text: "directo".into(), attachments: vec![], speed: None, permissions: None, purpose: None, work_mode: None,
-            approved_plan: None, review: None, provider_command: false, ahead_of_queue: false,
-        };
-        let (_u, asst) = sim.studio.db.start_messages(&req, None, &Value::Null, &[]).unwrap().unwrap();
-        let run = Arc::new(Run {
-            id: crate::util::new_id(),
-            conversation_id: sim.conversation.clone(),
-            message_id: asst.id.clone(),
-            agent: "claude".into(),
-            model: "haiku".into(),
-            effort: None,
-            account_id: None,
-            config_dir: None,
-            queue_entry: None,
-            resolved_request_model: None,
-            effective_effort: None,
-            speed: None,
-            permissions: None,
-            plan_mode: false,
-            review: None,
-            raw_prompt: None,
-            state: parking_lot::Mutex::new(RunState::default()),
-            delivery: parking_lot::Mutex::new(Default::default()),
-            control: parking_lot::Mutex::new(Control::None),
-            cancel_requested: std::sync::atomic::AtomicBool::new(false),
-            approval_io: tokio::sync::Mutex::new(()),
-            finished: std::sync::atomic::AtomicBool::new(false),
-            persistence_pending: std::sync::atomic::AtomicBool::new(false),
-            ready: std::sync::atomic::AtomicBool::new(false),
-            steerable: std::sync::atomic::AtomicBool::new(false),
-            quota_exhausted: std::sync::atomic::AtomicBool::new(false),
-            compaction_epoch: std::sync::atomic::AtomicU32::new(0),
-            bot: None,
-            started_at: std::time::Instant::now(),
-        });
+        let run = parser_run(&sim, "directo");
         let (tx, _rx) = mpsc::unbounded_channel();
         let mut parser = StreamParser { context_window: model_context_window("haiku"), ..Default::default() };
         parser.handle(&sim.studio, &run, &tx, json!({"type":"system","subtype":"init","session_id":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa","model":"claude-haiku-5-5"}));

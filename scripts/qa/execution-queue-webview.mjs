@@ -131,7 +131,7 @@ const button = (name) => page.getByRole('button', { name, exact: true });
 const queue = (conversationId) => invoke('message_queue', { conversationId });
 const update = (conversationId, action) => invoke('update_message_queue', { conversationId, action });
 const history = async (conversationId) => (await invoke('list_messages', { conversationId })).messages;
-const stop = () => button('Cancelar ejecución');
+const stop = () => button('Detener la ejecución');
 const steer = () => button('Intervenir en el turno activo de Codex');
 const active = async (conversationId) => (await invoke('bootstrap')).activeRuns.find((run) => run.conversationId === conversationId);
 const req = (conversationId, tag, agent = 'codex', model = agent === 'codex' ? 'gpt-6-luna' : 'haiku', effort = agent === 'codex' ? 'high' : 'medium') => ({

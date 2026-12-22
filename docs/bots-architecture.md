@@ -516,7 +516,7 @@ Nuevas tablas creadas con `CREATE TABLE IF NOT EXISTS` en `src-tauri/src/db/bots
 `bots_stats_overview` (`db/stats.rs`) cuenta los turnos de los miembros (`bot_runs`) y los del Líder (mensajes de su conversación oculta en `bot_team_drafts`). `stats_overview` sigue excluyendo ambos: Chat y Bots nunca suman el mismo turno. «Combinado» los une en `statsOverview.ts`.
 
 - **Modelo:** el resuelto por el proveedor (`messages.model`), no el alias configurado en el bot.
-- **Tokens:** «Total» es entrada nueva + salida; la caché (lectura + escritura) va aparte. Un turno sin registro se muestra como «—» y se cuenta en «Tokens registrados en X de Y turnos», nunca como cero.
+- **Tokens:** «Entrada» es todo lo que recibió el modelo: nueva + creación de caché + lectura de caché, con la parte de caché indicada al lado; «Total» es entrada + salida (1.0.37; antes solo contaba la nueva, que en Claude Code vale 2–100 por turno). Un turno sin registro se muestra como «—» y se cuenta en «Tokens registrados en X de Y turnos», nunca como cero.
 - **Encargos de equipo:** `bot_room_team_runs`. La tasa de cierre es completados / (completados + detenidos + fallidos); los que siguen en marcha o en pausa no cuentan. Una devolución es una nueva delegación del Líder a un bot que ya había trabajado en ese encargo.
 - **Archivos:** entregables distintos por carpeta y ruta; reescribir el mismo archivo no suma otro.
 - **Filtros:** proveedor y modelo se aplican a turnos, tareas, archivos y encargos. Un bot no pertenece a un proyecto, así que con filtro de proyecto «Combinado» solo cuenta el Chat y lo dice.

@@ -13,7 +13,7 @@ export const TOKEN_LABEL: Record<TokenKind, () => string> = {
   total: () => tr('Total'),
   input: () => tr('Entrada'),
   output: () => tr('Salida'),
-  cache: () => tr('Caché'),
+  cache: () => tr('De caché'),
 };
 
 /** Nombre completo de la medida elegida, para títulos y ejes. */
@@ -24,14 +24,14 @@ export function measureLabel(by: StatsMeasure): string {
     total: tr('Tokens (entrada + salida)'),
     input: tr('Tokens de entrada'),
     output: tr('Tokens de salida'),
-    cache: tr('Tokens de caché'),
+    cache: tr('Entrada desde la caché'),
   }[by.tokens];
 }
 
 export function tokensLine(rows: readonly TokenRow[]): string {
   const t = tokensOf(rows);
   if (!t.measured) return tr('Sin tokens registrados');
-  return tr('Entrada {input} · Salida {output} · Caché {cache}', {
+  return tr('Entrada {input} ({cache} de caché) · Salida {output}', {
     input: fmtTokensCompact(t.input), output: fmtTokensCompact(t.output), cache: fmtTokensCompact(t.cache),
   });
 }
@@ -136,12 +136,15 @@ export function ReliabilityKpi({ data, completed, finished, compare }: { data: C
 /** Qué parte de los turnos respalda las cifras: sin esto, un hueco parecería un cero. */
 export function CoverageNote({ models, by }: { models: readonly TokenRow[]; by: StatsMeasure }) {
   const c = coverageOf(models);
+  const t = tokensOf(models);
   return (
     <>
       {by.metric !== 'turns' && c.measured < c.turns && <span>{tr('Tokens registrados en {n} de {total} turnos.', { n: fmtNum(c.measured, 0), total: fmtNum(c.turns, 0) })}</span>}
       {c.unpriced.length > 0 && <span>{tr('Sin tarifa conocida, fuera del coste: {models}.', { models: c.unpriced.join(', ') })}</span>}
       {by.metric === 'cost' && <span>{tr('Coste equivalente a tarifa API con caché: orientativo, no es un cargo.')}</span>}
-      {by.metric === 'tokens' && by.tokens === 'total' && <span>{tr('El total es entrada nueva más salida; la caché va aparte.')}</span>}
+      {by.metric === 'tokens' && t.input > 0 && <span>{tr('La entrada incluye la caché: {fresh} nueva, {write} de creación y {read} de lectura de caché.', {
+        fresh: fmtTokensCompact(t.fresh), write: fmtTokensCompact(t.cacheWrite), read: fmtTokensCompact(t.cacheRead),
+      })}</span>}
     </>
   );
 }
@@ -321,7 +324,7 @@ const MODEL_COLUMNS: { id: ModelSort; label: () => string; optional?: boolean }[
   { id: 'turns', label: () => tr('Turnos') },
   { id: 'input', label: () => tr('Entrada') },
   { id: 'output', label: () => tr('Salida') },
-  { id: 'cache', label: () => tr('Caché') },
+  { id: 'cache', label: () => tr('De caché') },
   { id: 'cost', label: () => tr('Coste real') },
   { id: 'measure', label: () => tr('Peso') },
   { id: 'duration', label: () => tr('Media'), optional: true },

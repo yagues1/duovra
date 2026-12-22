@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import {
   liveContext,
   modelContextWindow,
-  netInputTokens,
+  inputBreakdown,
   resolveContextWindow,
 } from './context';
 import { markdownBlocks, stabilizeStreamingMarkdown } from './markdownBlocks';
@@ -134,48 +134,26 @@ describe('1.0.31 · contexto multi-paso con cache_read alto y pie de métricas',
     expect(afterFinish?.percent).toBe(18);
   });
 
-  it('excluye cache_read / tokens cacheados del contador visible de entrada del pie y los reserva para el tooltip', () => {
-    // Claude con cache_read alto y sin cache_write
-    expect(netInputTokens({
-      inputTokens: 5_426_000,
-      freshInputTokens: 26_000,
-      cachedInputTokens: 5_400_000,
-      cacheWriteInputTokens: 0,
-    })).toBe(26_000);
+  it('1.0.37 · la entrada del pie es la completa y dice cuánta llegó de la caché', () => {
+    // Turno real de Claude Code 2.1.356 con tres peticiones: solo 6 tokens sin caché.
+    const claude = { inputTokens: 137_513, freshInputTokens: 6, cachedInputTokens: 108_472, cacheWriteInputTokens: 29_035 };
+    expect(inputBreakdown(claude)).toEqual({ total: 137_513, fresh: 6, cacheRead: 108_472, cacheWrite: 29_035 });
+    // Codex y Google: la entrada que informan ya contiene la caché.
+    expect(inputBreakdown({ inputTokens: 320_000, freshInputTokens: 15_000, cachedInputTokens: 305_000 })?.total).toBe(320_000);
+    // Registros antiguos: sin `inputTokens`, o con un `inputTokens` que excluía la caché.
+    expect(inputBreakdown({ freshInputTokens: 20, cachedInputTokens: 900, cacheWriteInputTokens: 80 })?.total).toBe(1_000);
+    expect(inputBreakdown({ inputTokens: 20, cachedInputTokens: 900, cacheWriteInputTokens: 80 })).toEqual({ total: 1_000, fresh: 20, cacheRead: 900, cacheWrite: 80 });
+    expect(inputBreakdown({ inputTokens: 500 })).toEqual({ total: 500, fresh: 500, cacheRead: 0, cacheWrite: 0 });
+    expect(inputBreakdown({ inputTokens: null })).toBeNull();
+    expect(inputBreakdown(null)).toBeNull();
 
-    // Codex con cache_read alto
-    expect(netInputTokens({
-      inputTokens: 320_000,
-      freshInputTokens: 15_000,
-      cachedInputTokens: 305_000,
-    })).toBe(15_000);
-
-    // Google (agy) con cache_read alto
-    expect(netInputTokens({
-      inputTokens: 450_000,
-      freshInputTokens: 18_500,
-      cachedInputTokens: 431_500,
-      cacheWriteInputTokens: 0,
-    })).toBe(18_500);
-
-    // Render real de UsageLine: muestra 26 k (neto no cacheado), nunca 5.4 M, y no introduce title HTML (regla 1.0.29).
-    const html = renderToStaticMarkup(
-      <UsageLine
-        m={makeAssistantMessage({
-          usage: {
-            source: 'claude',
-            inputTokens: 5_426_000,
-            freshInputTokens: 26_000,
-            cachedInputTokens: 5_400_000,
-            outputTokens: 1_200,
-          },
-        })}
-      />,
-    );
-    expect(html).toContain('26 k entrada del turno');
-    expect(html).not.toContain('5.4 M entrada del turno');
+    const line = (usage: Record<string, unknown>) => renderToStaticMarkup(<UsageLine m={makeAssistantMessage({ usage: { source: 'claude', ...usage } })} />);
+    const html = line({ ...claude, outputTokens: 322 });
+    expect(html).toContain('138 k entrada (138 k de caché)');
+    expect(html).toContain('aria-label="Entrada del turno: 138 k. Nueva 6, creación de caché 29 k, lectura de caché 108 k"');
     expect(html).not.toContain('title=');
-    expect(html).toContain('aria-label="26 k entrada del turno · 5.4 M leídos de caché"');
+    // Sin caché no se añade un paréntesis vacío ni una parada de tabulación sin contenido.
+    expect(line({ inputTokens: 500, outputTokens: 3 })).toContain('<span>500 entrada</span>');
   });
 });
 

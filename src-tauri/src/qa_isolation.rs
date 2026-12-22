@@ -376,7 +376,7 @@ fn setting_allowed(key: &str, value: &Value) -> bool {
         "appearance.intensity" | "appearance.hue" | "appearance.backdrop" |
         // Preferencias visuales de Ajustes → Apariencia (el recorrido nativo usa el grupo de densidad).
         "ui.density" | "ui.contrast" | "ui.readingSize" | "appearance.mascots" |
-        "links.openInWorkbench" | "composer.fast" => value.is_null() || value.is_string() || value.is_boolean() || value.is_number(),
+        "links.openInWorkbench" | "composer.fast" | "composer.duringRun" => value.is_null() || value.is_string() || value.is_boolean() || value.is_number(),
         // Live Preview recuerda dirección y recientes por espacio: solo el servidor loopback del
         // lanzador y nunca un comando de desarrollo (en QA no se ejecuta ninguno).
         "ui.livePreview" => value.is_null() || value.as_object().is_some_and(|spaces| spaces.len() <= 8 && spaces.values().all(lp_space)),
@@ -411,7 +411,7 @@ fn allowed(command: &str) -> bool {
         "set_setting" | "discard_empty_conversation" | "forget_provider_session" |
         "submit_message" | "send_message" | "enqueue_message" | "edit_queued_message" |
         "message_queue" | "queue_overview" | "update_message_queue" | "reconcile_queued_message" |
-        "interrupt_and_submit" | "steer_run" | "cancel_run" | "respond_approval" |
+        "interrupt_and_submit" | "redirect_queued_message" | "steer_run" | "cancel_run" | "respond_approval" |
         "list_interactions" | "pending_interactions" | "answer_question" | "dismiss_question" |
         "decide_plan" | "context_status" | "compact_native" | "goal_set" |
         "memory_list" | "memory_save" | "memory_archive" | "memory_delete" | "memory_history" |

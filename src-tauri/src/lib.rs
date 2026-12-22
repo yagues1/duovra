@@ -281,6 +281,7 @@ pub fn run() {
             commands::context_status,
             commands::compact_native,
             commands::interrupt_and_submit,
+            commands::redirect_queued_message,
             commands::goal_set,
             commands::fork_conversation,
             commands::set_conversation_pinned,

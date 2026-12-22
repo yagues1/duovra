@@ -3,8 +3,9 @@
  * cálculos de presentación. El backend filtra y agrupa (SQLite, solo lectura); aquí se aplica la tarifa
  * API de `pricing.ts` y se mide todo con la métrica elegida (coste, tokens o turnos).
  *
- * Tokens: «Total» es entrada nueva + salida, como en el resto de Duovra desde la 1.0.19. La caché
- * (lectura + escritura) se reutiliza en cada turno y desproporcionaría el total, así que va aparte.
+ * Tokens (1.0.37): «Entrada» es toda la entrada (nueva + creación y lectura de caché) y «Total» le suma la
+ * salida. Mostrar solo la nueva engañaba con Claude Code: son 2–100 tokens en turnos de millones. Cuánta
+ * llegó de la caché se indica siempre junto a la cifra.
  */
 import type { Avatar } from './bots/buddy';
 import type { AgentId } from './types';
@@ -210,17 +211,21 @@ export function cacheEfficiency(v: Value): number | null {
   return v.noCache > 0 ? (v.saved / v.noCache) * 100 : null;
 }
 
-export type Tokens = Record<TokenKind, number> & { measured: number };
+/** `input` es toda la entrada; `fresh`, `cacheRead` y `cacheWrite` son sus partes, y `cache` la suma de las dos últimas. */
+export type Tokens = Record<TokenKind, number> & { fresh: number; cacheRead: number; cacheWrite: number; measured: number };
 
 /** Tokens de un conjunto de filas. `measured` son los turnos con dato: 0 significa «sin registro», no «cero tokens». */
 export function tokensOf(rows: readonly TokenRow[]): Tokens {
-  const out: Tokens = { total: 0, input: 0, output: 0, cache: 0, measured: 0 };
+  const out: Tokens = { total: 0, input: 0, output: 0, cache: 0, fresh: 0, cacheRead: 0, cacheWrite: 0, measured: 0 };
   for (const row of rows) {
-    out.input += row.fresh;
+    out.fresh += row.fresh;
+    out.cacheRead += row.cacheRead;
+    out.cacheWrite += row.cacheWrite;
     out.output += row.output;
-    out.cache += row.cacheRead + row.cacheWrite;
     out.measured += measuredTurns(row);
   }
+  out.cache = out.cacheRead + out.cacheWrite;
+  out.input = out.fresh + out.cache;
   out.total = out.input + out.output;
   return out;
 }

@@ -34,11 +34,21 @@ describe('medidas', () => {
     expect(modelRows([model(alias)], COST)[0]).toMatchObject({ cost: null, estimated: false });
   });
 
-  it('separa total, entrada, salida y caché; la caché no infla el total', () => {
-    expect(tokensOf([haiku, luna])).toEqual({ total: 1_650_000, input: 1_500_000, output: 150_000, cache: 4_000_000, measured: 6 });
-    expect(measureOf([haiku], tokens('total'))).toBe(1_100_000);
+  it('la entrada incluye la caché y conserva sus partes', () => {
+    expect(tokensOf([haiku, luna])).toEqual({
+      total: 5_650_000, input: 5_500_000, fresh: 1_500_000, cacheRead: 4_000_000, cacheWrite: 0, output: 150_000, cache: 4_000_000, measured: 6,
+    });
+    expect(measureOf([haiku], tokens('total'))).toBe(5_100_000);
     expect(measureOf([haiku], tokens('cache'))).toBe(4_000_000);
     expect(measureOf([{ ...haiku, cacheWrite: 7 }], tokens('cache'))).toBe(4_000_007);
+  });
+
+  it('Claude Code con caché alta: la entrada no se reduce a los pocos tokens sin caché', () => {
+    // Turno real (claude 2.1.356, tres peticiones): input_tokens 6, cache_read 108 472, cache_creation 29 035.
+    const claude: TokenRow = { ...haiku, turns: 1, fresh: 6, freshCount: 1, cacheRead: 108_472, cacheWrite: 29_035, output: 322, outputCount: 1, partial: 0 };
+    expect(measureOf([claude], tokens('input'))).toBe(137_513);
+    expect(measureOf([claude], tokens('total'))).toBe(137_835);
+    expect(measureOf([claude], tokens('cache'))).toBe(137_507);
   });
 
   it('un turno antiguo sin tokens es «sin dato», no cero; en turnos sí cuenta', () => {
@@ -50,7 +60,7 @@ describe('medidas', () => {
   });
 
   it('variación frente al periodo anterior, y ninguna sin periodo anterior', () => {
-    expect(comparedMeasure([haiku], [{ ...haiku, fresh: 450_000 }], tokens('total')).delta).toBeCloseTo(100, 8);
+    expect(comparedMeasure([haiku], [{ ...haiku, cacheRead: 1_450_000 }], tokens('total')).delta).toBeCloseTo(100, 8);
     expect(comparedMeasure([haiku], null, tokens('total')).delta).toBeNull();
     expect(comparedMeasure([haiku], [old], tokens('total')).delta).toBeNull();
   });
@@ -115,7 +125,7 @@ describe('rankings', () => {
     for (const dir of ['asc', 'desc'] as const) expect(modelRows(models, COST, 'cost', dir).at(-1)!.model).toBe('modelo-sin-tarifa');
     expect(modelRows(models, COST, 'duration')[0].model).toBe('gpt-6-luna');
     expect(modelRows([model(old)], tokens('total'))[0]).toMatchObject({ tokens: null, cost: null, measure: null, share: null, turns: 9 });
-    expect(modelRows(models, tokens('total'))[0]).toMatchObject({ model: 'haiku', tokens: { input: 1_000_000, output: 100_000, cache: 4_000_000 } });
+    expect(modelRows(models, tokens('total'))[0]).toMatchObject({ model: 'haiku', tokens: { input: 5_000_000, fresh: 1_000_000, output: 100_000, cache: 4_000_000 } });
   });
 
   it('bots: ordena por tokens y mantiene los que no los registraron', () => {
@@ -139,8 +149,8 @@ describe('Combinado', () => {
 
   it('reparto entre Chat y Bots por medida; un lado sin dato no se convierte en cero', () => {
     const split = Object.fromEntries(sourceSplit([model(haiku)], [model(luna)], 'total').map((s) => [s.id, s]));
-    expect(split.tokens).toMatchObject({ chat: 1_100_000, bots: 550_000, total: 1_650_000 });
-    expect(split.tokens.chatShare).toBeCloseTo(200 / 3, 8);
+    expect(split.tokens).toMatchObject({ chat: 5_100_000, bots: 550_000, total: 5_650_000 });
+    expect(split.tokens.chatShare).toBeCloseTo((5_100 / 5_650) * 100, 8);
     expect(split.turns).toMatchObject({ chat: 4, bots: 2 });
     expect(split.time).toMatchObject({ chat: 4000, bots: 2000 });
     const legacy = sourceSplit([model(haiku)], [model(old)], 'output').find((s) => s.id === 'tokens')!;

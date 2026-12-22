@@ -27,14 +27,17 @@ export function QueueTray({
   active,
   focusComposer,
   onEditEntry,
-  onSteerEntry,
+  redirectBlocked,
+  onRedirectEntry,
 }: {
   conversationId: string;
   queue: QueueView | undefined;
   active: boolean;
   focusComposer: () => void;
   onEditEntry: (text: string, attachments: string[]) => void;
-  onSteerEntry: (entry: QueueEntry) => Promise<boolean>;
+  /** Por qué ahora no se puede enviar ya un encargo; `null` si se puede. */
+  redirectBlocked: string | null;
+  onRedirectEntry: (entry: QueueEntry) => Promise<boolean>;
 }) {
   const [working, setWorking] = useState(false);
   const busy = useRef(false);
@@ -100,12 +103,13 @@ export function QueueTray({
     }
   };
 
-  const steerNow = async (row: QueueEntry) => {
+  const redirectNow = async (row: QueueEntry) => {
     if (busy.current) return;
+    if (redirectBlocked) return void announce(redirectBlocked, 'error');
     busy.current = true;
     setWorking(true);
     try {
-      await onSteerEntry(row);
+      if (await onRedirectEntry(row)) focusComposer();
     } finally {
       busy.current = false;
       setWorking(false);
@@ -185,7 +189,7 @@ export function QueueTray({
             const preview = queuePreviewLine(row, tr('Encargo con adjuntos'));
             const canUp = moveTargetBefore(pending, pos, -1) !== undefined;
             const canDown = moveTargetBefore(pending, pos, 1) !== undefined;
-            const canSteerNow = row.state === 'pending';
+            const canRedirect = row.state === 'pending';
             return (
               <li key={row.id} data-queue-id={row.id} className="queue-entry queue-compact-row" tabIndex={-1}>
                 <div className="queue-compact-main">
@@ -200,17 +204,18 @@ export function QueueTray({
                     </span>
                   )}
                   <div className="queue-actions">
-                    {canSteerNow && (
+                    {canRedirect && (
                       <button
                         type="button"
-                        className="queue-steer-btn"
-                        data-action="steer"
+                        className="queue-redirect-btn"
+                        data-action="redirect"
                         disabled={working}
-                        aria-label={active ? tr('Redirigir ya el encargo {n}', { n: pos + 1 }) : tr('Enviar ya el encargo {n}', { n: pos + 1 })}
-                        onClick={() => void steerNow(row)}
+                        aria-disabled={!!redirectBlocked || undefined}
+                        aria-label={`${active ? tr('Redirigir ya el encargo {n}', { n: pos + 1 }) : tr('Enviar ya el encargo {n}', { n: pos + 1 })}${redirectBlocked ? `. ${redirectBlocked}` : ''}`}
+                        onClick={() => void redirectNow(row)}
                       >
                         <CornerDownRight size={12} aria-hidden />
-                        <span>{tr('Redirigir ya')}</span>
+                        <span>{active ? tr('Redirigir ya') : tr('Enviar ya')}</span>
                       </button>
                     )}
                     <button

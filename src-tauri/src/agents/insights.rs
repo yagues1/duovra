@@ -1,7 +1,7 @@
 //! Reglas de proyección. Los contadores ausentes conservan su valor desconocido.
 
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 pub fn number(v: &Value) -> Option<i64> {
     v.as_i64().filter(|n| *n >= 0)
@@ -107,10 +107,33 @@ impl CodexUsage {
 
 const CLAUDE_INPUT: [&str; 3] = ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"];
 
+/// Consumo del hilo principal de un turno de Claude Code.
+///
+/// Un turno puede traer varios `result` (comprobado con 2.1.356): si queda una tarea en segundo plano, la CLI
+/// cierra la respuesta y, al terminar la tarea, continúa y emite otro `result` con `origin.kind =
+/// "task-notification"`. El `usage` de cada uno cubre solo su tramo, así que se suman. `requests` y `outputs`
+/// guardan únicamente las peticiones del tramo abierto, que todavía no cubre ningún `result`.
 #[derive(Default)]
 pub struct ClaudeUsage {
+    seen: HashSet<String>,
     requests: HashMap<String, [Option<i64>; 3]>,
     outputs: HashMap<String, i64>,
+    /// Entrada nueva, lectura de caché, creación de caché y salida de los tramos cerrados.
+    settled: Option<[Option<i64>; 4]>,
+    results: HashSet<String>,
+    /// Algún tramo cerrado terminó mal o llegó incompleto.
+    incomplete: bool,
+    turns: Option<i64>,
+    duration_ms: Option<i64>,
+}
+
+fn plus(a: Option<i64>, b: Option<i64>) -> Option<i64> {
+    a?.checked_add(b?)
+}
+
+/// Suma lo que haya: un tramo sin el dato no borra el de los demás.
+fn plus_known(a: Option<i64>, b: Option<i64>) -> Option<i64> {
+    match (a, b) { (Some(a), Some(b)) => a.checked_add(b), (a, b) => a.or(b) }
 }
 
 impl ClaudeUsage {
@@ -126,13 +149,15 @@ impl ClaudeUsage {
         any.then_some(total)
     }
     pub fn request(&mut self, id: &str, usage: &Value) -> bool {
-        if id.is_empty() || !usage.is_object() || self.requests.contains_key(id) { return false; }
+        if id.is_empty() || !usage.is_object() || self.seen.contains(id) { return false; }
+        self.seen.insert(id.to_owned());
         self.requests.insert(id.to_owned(), CLAUDE_INPUT.map(|key| number(&usage[key])));
         true
     }
     pub fn record_output(&mut self, id: &str, usage: &Value) -> bool {
         let Some(out) = number(&usage["output_tokens"]) else { return false };
-        if id.is_empty() { return false; }
+        // Una petición que ya cubrió un `result` no se vuelve a contar.
+        if id.is_empty() || (self.seen.contains(id) && !self.requests.contains_key(id)) { return false; }
         match self.outputs.get_mut(id) {
             Some(prev) if out > *prev => { *prev = out; true }
             Some(_) => false,
@@ -140,34 +165,78 @@ impl ClaudeUsage {
         }
     }
 
-    pub fn metrics(&self, result: Option<&Value>) -> Value {
-        let crash = result.is_some_and(|r| {
-            r["subtype"] == "error_during_execution"
-                && number(&r["usage"]["output_tokens"]).unwrap_or(0) == 0
-                && !CLAUDE_INPUT.iter().any(|k| number(&r["usage"][*k]).is_some_and(|n| n > 0))
-        });
-        let usage = result.filter(|_| !crash).map(|r| &r["usage"]);
-        let input_parts = CLAUDE_INPUT.map(|key| usage.and_then(|u| number(&u[key])));
-        let [fresh, read, write] = std::array::from_fn(|i| {
-            input_parts[i].or_else(|| {
-                if self.requests.is_empty() { return None; }
-                self.requests.values().try_fold(0i64, |acc, usage| acc.checked_add(usage[i]?))
-            })
-        });
-        let input = sum(&[fresh, read, write]);
-        let output = if result.is_some() {
-            usage.and_then(|u| number(&u["output_tokens"]))
-        } else if self.outputs.is_empty() {
-            None
-        } else {
+    /// Suma de las peticiones del tramo abierto. Vacío si no hay ninguna.
+    fn open(&self) -> Option<[Option<i64>; 4]> {
+        if self.requests.is_empty() && self.outputs.is_empty() { return None; }
+        let input = |i: usize| if self.requests.is_empty() { None } else {
+            self.requests.values().try_fold(0i64, |acc, usage| acc.checked_add(usage[i]?))
+        };
+        let output = if self.outputs.is_empty() { None } else {
             self.outputs.values().try_fold(0i64, |acc, v| acc.checked_add(*v))
         };
+        Some([input(0), input(1), input(2), output])
+    }
+
+    /// Cierra el tramo abierto con su `result`. Devuelve `false` si ese `result` ya se había contado.
+    pub fn settle(&mut self, result: &Value) -> bool {
+        if let Some(id) = result["uuid"].as_str() {
+            if !self.results.insert(id.to_owned()) { return false; }
+        }
+        let usage = &result["usage"];
+        // Un turno interrumpido llega con `error_during_execution` y todo a cero: no es el consumo real.
+        let crash = result["subtype"] == "error_during_execution"
+            && number(&usage["output_tokens"]).unwrap_or(0) == 0
+            && !CLAUDE_INPUT.iter().any(|k| number(&usage[*k]).is_some_and(|n| n > 0));
+        let open = self.open();
+        let mut part: [Option<i64>; 4] = std::array::from_fn(|i| {
+            let seen = open.and_then(|o| o[i]);
+            match (crash, CLAUDE_INPUT.get(i)) {
+                (true, _) => seen,
+                (false, Some(key)) => number(&usage[*key]).or(seen),
+                (false, None) => number(&usage["output_tokens"]),
+            }
+        });
+        let before = self.settled;
+        if crash && part[..3].iter().all(Option::is_some) {
+            // `modelUsage` acumula lo del proceso. Si su entrada coincide exactamente con las peticiones
+            // vistas, su salida es la de este hilo; el último `message_delta` interrumpido se queda corto.
+            let total = |i: usize| before.map_or(part[i], |b| plus(b[i], part[i]));
+            let exact = result["modelUsage"].as_object().into_iter().flat_map(|m| m.values()).find(|m| {
+                ["inputTokens", "cacheReadInputTokens", "cacheCreationInputTokens"].iter().enumerate()
+                    .all(|(i, key)| number(&m[*key]).is_some() && number(&m[*key]) == total(i))
+            });
+            if let Some(out) = exact.and_then(|m| number(&m["outputTokens"])) {
+                let rest = out - before.and_then(|b| b[3]).unwrap_or(0);
+                if rest >= part[3].unwrap_or(0) { part[3] = Some(rest); }
+            }
+        }
+        self.settled = Some(match before {
+            Some(b) => std::array::from_fn(|i| plus(b[i], part[i])),
+            None => part,
+        });
+        self.incomplete |= crash || part.iter().any(Option::is_none) || result["subtype"] != "success" || result["is_error"] == true;
+        self.turns = plus_known(self.turns, number(&result["num_turns"]));
+        self.duration_ms = plus_known(self.duration_ms, number(&result["duration_ms"]));
+        self.requests.clear();
+        self.outputs.clear();
+        true
+    }
+
+    /// Consumo del turno hasta ahora: tramos cerrados más el abierto. Es parcial mientras haya un tramo abierto.
+    pub fn metrics(&self) -> Value {
+        let open = self.open();
+        let [fresh, read, write, output] = match (self.settled, open) {
+            (Some(s), Some(o)) => std::array::from_fn(|i| if i == 3 { plus_known(s[i], o[i]) } else { plus(s[i], o[i]) }),
+            (Some(v), None) | (None, Some(v)) => v,
+            (None, None) => [None; 4],
+        };
+        let input = sum(&[fresh, read, write]);
         json!({
             "accountingVersion": 1, "source": "claude", "scope": "main",
             "inputTokens": input, "freshInputTokens": fresh, "cachedInputTokens": read,
             "cacheWriteInputTokens": write, "outputTokens": output, "totalTokens": sum(&[input, output]),
-            "partial": result.is_none() || crash || input.is_none() || output.is_none()
-                || result.is_some_and(|r| r["subtype"] != "success" || r["is_error"] == true),
+            "turns": self.turns, "durationMs": self.duration_ms,
+            "partial": self.settled.is_none() || open.is_some() || self.incomplete || input.is_none() || output.is_none(),
         })
     }
 }
@@ -256,16 +325,24 @@ mod tests {
         let request = json!({ "input_tokens": 120, "cache_read_input_tokens": 1500, "cache_creation_input_tokens": 300, "output_tokens": 1 });
         assert!(usage.request("one", &request));
         assert!(!usage.request("one", &request));
+        // Interrumpido sin `usage` ni `modelUsage`: queda lo observado en las peticiones, marcado como parcial.
         let crash = json!({ "subtype": "error_during_execution", "usage": { "input_tokens": 0, "output_tokens": 0 } });
-        let partial = usage.metrics(Some(&crash));
+        assert!(usage.settle(&crash));
+        let partial = usage.metrics();
         assert_eq!(partial["inputTokens"], 1920);
         assert_eq!(partial["partial"], true);
         assert!(partial["outputTokens"].is_null());
         let result = json!({
-            "subtype": "success", "session_id": "s", "total_cost_usd": 0.014,
+            "subtype": "success", "session_id": "s", "uuid": "r1", "total_cost_usd": 0.014,
             "usage": { "input_tokens": 120, "cache_read_input_tokens": 1500, "cache_creation_input_tokens": 300, "output_tokens": 84 },
         });
-        let final_usage = usage.metrics(Some(&result));
+        let mut usage = ClaudeUsage::default();
+        assert!(usage.request("one", &request));
+        assert!(usage.settle(&result));
+        assert!(!usage.settle(&result), "el mismo `result` no se cuenta dos veces");
+        assert!(!usage.request("one", &request), "una petición ya cubierta no abre otro tramo");
+        assert!(!usage.record_output("one", &json!({ "output_tokens": 900 })));
+        let final_usage = usage.metrics();
         assert_eq!(final_usage["totalTokens"], 2004);
         assert_eq!(final_usage["partial"], false);
         assert_eq!(claude_cost(&result, None, None), Some(0.014));
@@ -274,7 +351,10 @@ mod tests {
         assert!((claude_cost(&result, Some("s"), Some(&prior)).unwrap() - 0.004).abs() < 1e-10);
         let decreasing = json!({ "sessionId": "s", "sessionCostUsd": 0.02, "previousStatus": "done" });
         assert!(claude_cost(&result, Some("s"), Some(&decreasing)).is_none());
-        assert!(usage.metrics(Some(&json!({ "usage": {} })))["outputTokens"].is_null());
+        let mut empty = ClaudeUsage::default();
+        empty.settle(&json!({ "subtype": "success", "usage": {} }));
+        assert!(empty.metrics()["outputTokens"].is_null());
+        assert_eq!(empty.metrics()["partial"], true);
     }
 
     #[test]

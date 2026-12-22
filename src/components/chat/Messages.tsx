@@ -25,7 +25,7 @@ import { normalizeError, type ErrorAction } from '../../lib/agentErrors';
 import { trBackend } from '../../i18n/backend';
 import { openSessionDialog } from '../sessions/SessionDialogHost';
 import { TurnAgent } from '../../lib/turnAgent';
-import { netInputTokens } from '../../lib/context';
+import { inputBreakdown } from '../../lib/context';
 
 /**
  * Entrada de un mensaje nuevo: sube 8 px y aparece. Solo los mensajes recién creados se animan: al
@@ -369,21 +369,22 @@ function Elapsed({ since }: { since: number }) {
 export function UsageLine({ m }: { m: Message }) {
   const u = m.usage;
   if (!u) return null;
-  const inputNet = netInputTokens(u);
-  const cached = typeof u.cachedInputTokens === 'number' && Number.isFinite(u.cachedInputTokens) && u.cachedInputTokens > 0
-    ? u.cachedInputTokens
-    : 0;
-  const inputLabel = cached > 0
-    ? tr('{n} entrada del turno', { n: fmtTokens(inputNet) }) + ' · ' + tr('{cached} leídos de caché', { cached: fmtTokens(cached) })
+  const input = inputBreakdown(u);
+  const cache = input ? input.cacheRead + input.cacheWrite : 0;
+  const inputText = input && (cache > 0
+    ? tr('{n} entrada ({cached} de caché)', { n: fmtTokens(input.total), cached: fmtTokens(cache) })
+    : tr('{n} entrada', { n: fmtTokens(input.total) }));
+  const inputDetail = input && cache > 0
+    ? tr('Entrada del turno: {total}. Nueva {fresh}, creación de caché {write}, lectura de caché {read}', {
+      total: fmtTokens(input.total), fresh: fmtTokens(input.fresh), write: fmtTokens(input.cacheWrite), read: fmtTokens(input.cacheRead),
+    })
     : undefined;
   const parts: string[] = [];
   if (u.outputTokens != null) parts.push(tr('{n} salida', { n: fmtTokens(u.outputTokens) }));
   if (u.costUsd != null) parts.push(tr('≈ {cost} USD (estimación de la CLI)', { cost: u.costUsd.toFixed(u.costUsd < 0.1 ? 3 : 2) }));
   return (
     <span className="turn-usage">
-      {inputNet != null && <span tabIndex={0} aria-label={inputLabel}>
-        {tr('{n} entrada del turno', { n: fmtTokens(inputNet) })}
-      </span>}
+      {inputText && <span role={inputDetail ? 'note' : undefined} tabIndex={inputDetail ? 0 : undefined} aria-label={inputDetail}>{inputText}</span>}
       {parts.map((p) => (
         <span key={p}>{p}</span>
       ))}

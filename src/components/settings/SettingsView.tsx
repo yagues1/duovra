@@ -1247,6 +1247,9 @@ function ShortcutsSection() {
       <Card title={tr('Cuadro de escritura')}>
         <div className="kbd-list">
           {([[tr('Enviar mensaje'), enterSends ? 'Enter' : withMod('Enter')], [tr('Nueva línea'), enterSends ? tr('Mayús+Enter') : 'Enter'],
+            [tr('Durante un turno: acción elegida en el compositor'), enterSends ? 'Enter' : withMod('Enter')],
+            ...(enterSends ? [[tr('Durante un turno: la contraria (encolar o redirigir)'), withMod('Enter')]] : []),
+            [tr('Escribir en el turno de Codex sin cortarlo'), 'Alt+Enter'],
             [tr('Pegar texto largo en línea (sin adjuntarlo)'), composerShortcutLabel('pasteInline')],
             [tr('Editar el último mensaje de la cola'), composerShortcutLabel('queueRecall')],
             [tr('Adelantar y enviar ya el primero de la cola (Codex)'), composerShortcutLabel('queuePromote')]] as [string, string][]).map(([label, keys]) => (

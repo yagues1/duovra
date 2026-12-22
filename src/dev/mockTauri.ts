@@ -179,6 +179,7 @@ function scriptedRun(conversationId: string, agent: string, model: string, effor
   const ask = agent === 'codex' && /pregunta/i.test(text);
   const many = QS.has('multiapproval');
   const ev = (e: Record<string, unknown>) => emitFixture('run-event', { runId, conversationId, ...e });
+  window.setTimeout(() => ev({ type: 'runReady', steerable: agent === 'codex' }), 60);
   const items: Record<string, Record<string, unknown>> = {};
   const item = (it: Record<string, unknown>) => {
     items[it.id as string] = { ...(items[it.id as string] ?? {}), ...it };
@@ -259,7 +260,7 @@ function scriptedRun(conversationId: string, agent: string, model: string, effor
     const finalText = stopped ? String(items.w1?.text ?? '') : PART1 + PART2 + PART3;
     if (finalText) items.w1 = { ...items.w1, id: 'w1', kind: 'text', status: 'completed', text: finalText };
     const status = stopped ? 'interrupted' : fail ? 'failed' : 'done';
-    Object.assign(asst, { content: finalText, items: Object.values(items), status, error: fail ? 'El comando de tests terminó con código 1.' : stopped ? 'Detenido por el usuario.' : null, usage: { inputTokens: 6400, outputTokens: 380, durationMs: Date.now() - t0 }, completedAt: Date.now() });
+    Object.assign(asst, { content: finalText, items: Object.values(items), status, error: fail ? 'El comando de tests terminó con código 1.' : stopped ? 'Detenido por el usuario.' : null, usage: { ...(agent === 'claude' ? { inputTokens: 184_000, freshInputTokens: 42, cachedInputTokens: 171_000, cacheWriteInputTokens: 12_958 } : { inputTokens: 6400 }), outputTokens: 380, durationMs: Date.now() - t0 }, completedAt: Date.now() });
     runs.delete(runId);
     ev({ type: 'finished', status, message: asst });
     queueStep(conversationId, status);
@@ -272,6 +273,7 @@ type MockEntry = { id: string; projectId: string; position: number; state: strin
   input: { request: Record<string, unknown>; target: { accountId: null; label: string }; attachments: unknown[]; captureError: null; effectiveEffort: null } };
 const queues: Record<string, { entries: MockEntry[]; pauseReason: string | null }> = {};
 const busy = new Set<string>();
+const redirecting = new Set<string>();
 const queueOf = (cid: string) => (queues[cid] ??= { entries: [], pauseReason: null });
 const view = (cid: string) => ({ entries: queueOf(cid).entries.map((e, i) => ({ ...e, position: i })), pauseReason: queueOf(cid).pauseReason, reviewMessageId: null });
 const changed = (cid: string) => emitFixture('run-event', { type: 'queueChanged', conversationId: cid });
@@ -279,9 +281,23 @@ function startRun(r: { conversationId: string; agent: string; model: string; eff
   busy.add(r.conversationId);
   return scriptedRun(r.conversationId, r.agent, r.model, r.effort, r.text, r.attachments);
 }
+type MockRequest = Parameters<typeof startRun>[0];
+/** Detiene el turno simulado, espera su cierre y empieza el mensaje; la cola sigue en su orden. */
+async function redirectTo(request: MockRequest, entryId?: string) {
+  const cid = request.conversationId;
+  if (busy.has(cid)) {
+    redirecting.add(cid);
+    for (const stop of runs.values()) stop();
+    while (busy.has(cid)) await new Promise((next) => setTimeout(next, 40));
+  }
+  if (entryId) { queueOf(cid).entries = queueOf(cid).entries.filter((e) => e.id !== entryId); changed(cid); }
+  return { mode: 'started', started: startRun(request) };
+}
 function queueStep(cid: string, status: string) {
   busy.delete(cid);
   const q = queueOf(cid);
+  // Redirigir envía su mensaje justo después: el corte no pausa la cola ni inicia el siguiente encargo.
+  if (redirecting.delete(cid)) return;
   if (status !== 'done') { if (q.entries.length) q.pauseReason = status === 'interrupted' ? 'cancelled' : 'failed'; changed(cid); return; }
   const head = q.pauseReason ? undefined : q.entries.shift();
   changed(cid);
@@ -473,6 +489,13 @@ export function install(native = false) {
           approvals.get(String(a.approvalId))?.(String(a.decision));
           resolveBotApproval(String(a.approvalId));
           return null;
+        case 'interrupt_and_submit': return redirectTo(a.request as MockRequest);
+        case 'redirect_queued_message': {
+          const entry = queueOf(String(a.conversationId)).entries.find((e) => e.id === a.id);
+          if (!entry) throw new Error('El encargo ya salió de la cola.');
+          return redirectTo(entry.input.request as MockRequest, entry.id);
+        }
+        case 'steer_run': return 'confirmed';
         case 'cancel_run':
           runs.get(String(a.runId))?.();
           return null;

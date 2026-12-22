@@ -423,7 +423,7 @@ export function mountField(
     burst = window.setTimeout(() => { burst = 0; sync(); }, 1550);
     sync();
     const field = host.getBoundingClientRect();
-    const target = host.parentElement?.querySelector(kind === 'send' ? '.send-btn' : '.composer')?.getBoundingClientRect();
+    const target = host.parentElement?.querySelector(kind === 'send' ? '.send-control, .send-btn' : '.composer')?.getBoundingClientRect();
     const x = target && field.width ? (target.left + target.width / 2 - field.left) / field.width : 0.5;
     const zoom = (host as HTMLElement & { currentCSSZoom?: number }).currentCSSZoom || 1;
     const height = (bandHeight(field.height / zoom) ?? field.height / zoom) * zoom;

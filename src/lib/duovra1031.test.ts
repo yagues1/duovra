@@ -6,7 +6,6 @@ import { globalPermissions, permissionSummary, permissionsFor, riskOf } from './
 import { extractClipboardImages, recallPromptStep, sentPromptsOf } from './promptHistory';
 import { moveTargetBefore, queuePreviewLine, recallDraft } from './queueShortcuts';
 import { buildCliDiagnosticRows } from '../components/chat/CliDiagnostics';
-import { primaryAction } from '../components/composer/primaryAction';
 import type { AgentDetection, Message, QueueEntry, TimelineItem } from './types';
 
 describe('1.0.31 · parser y refresco de diffs de Google Antigravity (agy)', () => {
@@ -151,15 +150,6 @@ describe('1.0.31 · redirección (steer), cola editable y atajos del compositor'
       captureError: null,
       effectiveEffort: null,
     },
-  });
-
-  it('elige Redirigir (steer) cuando hay ejecución activa y texto en el compositor', () => {
-    expect(primaryAction({ running: true, queuePending: false, hasDraft: true, canSend: true, stopping: false }))
-      .toEqual({ action: 'steer', disabled: false });
-    expect(primaryAction({ running: true, queuePending: true, hasDraft: true, canSend: true, stopping: false }))
-      .toEqual({ action: 'steer', disabled: false });
-    expect(primaryAction({ running: true, queuePending: false, hasDraft: true, canSend: true, stopping: true }))
-      .toEqual({ action: 'steer', disabled: true });
   });
 
   it('calcula vista previa en una línea, reordenación y devolución al compositor', () => {

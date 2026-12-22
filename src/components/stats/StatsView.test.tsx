@@ -34,8 +34,8 @@ describe('Estadísticas', () => {
   it('Tokens distingue entrada, salida y caché en los tres ámbitos', () => {
     for (const scope of ['chat', 'bots', 'all'] as const) {
       expect(render(scope, TOKENS).html).toContain('Tokens (entrada + salida)');
-      expect(render(scope, TOKENS).html).toMatch(/Entrada [\d,]+ \w · Salida [\d,]+ \w · Caché [\d,]+ \w/);
-      expect(render(scope, { metric: 'tokens', tokens: 'cache' }).html).toContain('Tokens de caché');
+      expect(render(scope, TOKENS).html).toMatch(/Entrada [\d,]+ \w \([\d,]+ \w de caché\) · Salida [\d,]+ \w/);
+      expect(render(scope, { metric: 'tokens', tokens: 'cache' }).html).toContain('Entrada desde la caché');
     }
   });
 

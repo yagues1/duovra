@@ -64,6 +64,8 @@ src-tauri/gen/schemas/
 *.bak
 *.tmp
 *.jsonl
+# Capturas de consumo reducidas y sin datos personales que usan las pruebas de Rust.
+!src-tauri/src/agents/fixtures/*.jsonl
 .wrangler/
 .dev.vars*
 services/bug-reports/wrangler.jsonc

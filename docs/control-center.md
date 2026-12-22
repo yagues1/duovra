@@ -71,23 +71,37 @@ El App Server no publica comandos rápidos. Duovra traduce sus comandos a métod
 
 ## Control durante la ejecución
 
-Con el agente trabajando y un borrador, junto al botón principal aparece un pequeño desplegable:
+Con el agente trabajando, **Detener** está siempre visible. Al escribir aparece a su derecha una sola cápsula
+(`SendControl.tsx`): la acción elegida y una flecha con las demás. Elegir una no envía nada; se recuerda en
+`composer.duringRun` (por defecto, Redirigir). La disponibilidad depende del agente **del turno**, no del
+elegido para el próximo mensaje (`primaryAction.ts`), y lo que no se puede hacer dice por qué.
 
-- **Enviar ahora**: `turn/steer` con `expectedTurnId` (Codex). Acuse con el ID del turno → aceptada; sin
-  acuse → queda en el historial como no confirmada y el borrador se libera para no repetirla; rechazo del
-  proveedor → error y el borrador se conserva. Verificado con el App Server real: un `expectedTurnId`
-  distinto se rechaza («expected active turn id … but found …»).
-- **Añadir a la cola**: el comportamiento de siempre (y el de Enter).
-- **Interrumpir y continuar**: `interrupt_and_submit` reserva la conversación, pide la interrupción por el
-  mismo camino que «Detener» (cierra permisos, planes y preguntas pendientes), espera a que la ejecución se
-  cierre y guarde su trabajo (hasta 20 s) y entonces inicia el mensaje, antes que la cola, que queda en
-  pausa. No deshace archivos. Si la interrupción no se confirma, no envía nada y el mensaje sigue en el
-  compositor. Nunca cambia de agente.
+| Acción | Codex | Claude Code | Google |
+| --- | --- | --- | --- |
+| **Encolar** | Sí | Sí | Sí |
+| **Redirigir** (detiene el turno y envía) | Sí | Sí | No: Antigravity CLI no confirma una interrupción |
+| **Enviar ya** (dentro del turno, sin cortarlo) | Sí, `turn/steer` | No | No |
+
+- **Teclado**: la tecla de envío hace la acción elegida; Ctrl+Enter, la contraria (encolar o redirigir);
+  Alt+Enter, Enviar ya. Con «Enter añade una línea», Ctrl+Enter hace la acción elegida. Escape cierra el
+  menú y nunca detiene el turno.
+- **Enviar ya**: `turn/steer` con `expectedTurnId`. Acuse con el ID del turno → aceptada; sin acuse → queda
+  en el historial como no confirmada y el borrador se libera para no repetirla; rechazo del proveedor →
+  error y el borrador se conserva. Verificado con el App Server real: un `expectedTurnId` distinto se
+  rechaza («expected active turn id … but found …»).
+- **Redirigir** (`interrupt_and_submit`): comprueba antes de cortar todo lo que podría rechazar el envío
+  (cuenta, permisos, adjuntos, cola por revisar), reserva la conversación, pide la interrupción por el mismo
+  camino que «Detener», espera a que la ejecución se cierre y guarde su trabajo (hasta 20 s) e inicia el
+  mensaje, antes que la cola, que después **continúa en su orden**; una pausa puesta por el usuario se
+  respeta. Si el turno terminó justo antes, es un envío normal. No deshace archivos. Si la interrupción no se
+  confirma, no envía nada y el mensaje sigue en el compositor.
+- **Redirigir ya / Enviar ya** en un encargo (`redirect_queued_message`): lo mismo, con el agente, el modelo,
+  los permisos y los adjuntos con los que se encoló. No sale de la cola hasta que empieza.
 
 Claude Code 2.1.325: un mensaje enviado por stream-json durante un turno se procesa **después**, como un
 turno nuevo (comprobado con la API simulada: dos resultados, el segundo mensaje llega en la segunda
-petición). No hay acuse ni turno esperado, así que Duovra no lo presenta como intervención: «Enviar ahora»
-queda deshabilitado y se ofrecen la cola o interrumpir y continuar.
+petición). No hay acuse ni turno esperado, así que Duovra no lo presenta como intervención: con Claude
+Code se ofrecen Encolar y Redirigir.
 
 ## Cola
 

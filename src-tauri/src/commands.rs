@@ -487,6 +487,12 @@ pub async fn steer_run(studio: S<'_>, run_id: String, text: String, attachments:
     studio.inner().steer(&run_id, text, attachments).await.map(str::to_owned).map_err(e)
 }
 
+/// Enviar ya un encargo de la cola, con la configuración con la que se encoló.
+#[tauri::command]
+pub async fn redirect_queued_message(studio: S<'_>, conversation_id: String, id: String) -> Res<Value> {
+    studio.inner().redirect_queued(&conversation_id, &id).await.map_err(e)
+}
+
 /// Interrumpir y continuar (1.0.11, fase 5): detiene la ejecución, espera su cierre y envía el mensaje.
 #[tauri::command]
 pub async fn interrupt_and_submit(studio: S<'_>, run_id: String, request: SendRequest, account_id: Option<String>) -> Res<Value> {

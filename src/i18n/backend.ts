@@ -5,6 +5,13 @@ import { getLocale } from './index';
  * completo y conservan los detalles variables, como rutas, modelos y errores de las CLIs.
  */
 const BACKEND_EN: Record<string, string> = {
+  // 1.0.37 · Redirigir y enviar ya un encargo
+  'Antigravity CLI no admite redirigir un turno en marcha. Encola el mensaje o detén el turno antes de enviarlo.': 'Antigravity CLI cannot redirect a running turn. Queue the message or stop the turn before sending it.',
+  'El proveedor no confirmó la interrupción. El mensaje no se ha enviado: revisa la ejecución antes de repetirlo.': 'The provider did not confirm the interruption. The message was not sent: review the run before repeating it.',
+  'Otra ejecución empezó en esta conversación. El mensaje no se ha enviado.': 'Another run started in this conversation. The message was not sent.',
+  'Duovra sigue comprobando la cuenta de este encargo. Inténtalo de nuevo en un momento.': 'Duovra is still checking the account for this task. Try again in a moment.',
+  'El encargo ya salió de la cola.': 'The task has already left the queue.',
+  'El encargo ha cambiado. Inténtalo de nuevo.': 'The task has changed. Try again.',
   // 1.0.36 · Intervenciones en un turno
   'El turno ya terminó.': 'The turn has already ended.',
   'Este turno ya no admite intervenciones.': 'This turn no longer accepts steering messages.',
@@ -398,11 +405,8 @@ const BACKEND_EN: Record<string, string> = {
   'Comando del proveedor no válido.': 'Invalid provider command.',
   'La revisión se inicia cuando termine la ejecución actual: no se encola.': 'The review starts once the current run finishes: it is not queued.',
   'Los comandos del proveedor no se encolan: envíalos cuando termine la ejecución actual.': 'Provider commands are not queued: send them once the current run finishes.',
-  'La ejecución ya terminó. Envía el mensaje con normalidad.': 'The run has already finished. Send the message normally.',
   'La ejecución pertenece a otra conversación.': 'The run belongs to another conversation.',
   'Duovra está preparando otro envío en esta conversación. Inténtalo de nuevo en un momento.': 'Duovra is preparing another send in this conversation. Try again in a moment.',
-  'El proveedor no confirmó la interrupción. El mensaje sigue en el compositor; revisa la ejecución antes de enviarlo.': 'The provider did not confirm the interruption. The message is still in the composer; review the run before sending it.',
-  'Otra ejecución empezó en esta conversación. El mensaje sigue en el compositor.': 'Another run started in this conversation. The message is still in the composer.',
 };
 
 /** Operaciones de las puertas de permisos de Google (`Gate::action` en `google.rs`). */
@@ -526,6 +530,7 @@ const BACKEND_PATTERNS: ReadonlyArray<readonly [RegExp, string | ((match: string
   [/^Solo se pueden pasar archivos normales entre bots: ([\s\S]+)$/, 'Only regular files can be handed between bots: $1'],
   [/^El archivo sale de la carpeta del bot origen: ([\s\S]+)$/, 'The file is outside the source bot’s folder: $1'],
   [/^Nombre de archivo no válido: ([\s\S]+)$/, 'Invalid file name: $1'],
+  [/^No se encuentra el adjunto «([\s\S]+)»\. Quítalo o vuelve a añadirlo\.$/, 'The attachment “$1” cannot be found. Remove it or add it again.'],
   [/^Adjunto no válido: ([\s\S]+)$/, 'Invalid attachment: $1'],
   [/^No se pudo (?:crear|preparar) la carpeta del bot(:[\s\S]*)?$/, 'The bot’s folder could not be created$1'],
   [/^No se pudo borrar la carpeta del bot(:[\s\S]*)?$/, 'The bot’s folder could not be deleted$1'],

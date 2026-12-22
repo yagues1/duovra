@@ -251,47 +251,134 @@ impl Studio {
         Ok(json!({ "mode": "started", "started": started }))
     }
 
-    /// Interrumpir y continuar (fase 5). Reserva la conversación (nada de la cola arranca mientras),
-    /// pide la interrupción con el mismo camino que «Detener» (que cierra permisos, planes y preguntas
-    /// pendientes), espera a que la ejecución se cierre y guarde su trabajo, y solo entonces inicia el
-    /// mensaje nuevo, antes que la cola (que queda en pausa, como tras cualquier cancelación). Si la
-    /// interrupción no se confirma a tiempo, no envía nada: el mensaje sigue en el compositor.
+    /// Redirigir: detiene el turno activo y envía este mensaje en cuanto se cierra, antes que la cola, que
+    /// después continúa en su orden. Todo lo que pueda rechazar el envío se comprueba **antes** de cortar
+    /// (1.0.37): un mensaje que no puede salir nunca detiene el trabajo en curso. Si el turno ya terminó, es
+    /// un envío normal. Si el proveedor no confirma el corte, no envía nada: el mensaje sigue en el compositor.
     pub async fn interrupt_and_submit(self: &Arc<Self>, run_id: &str, mut req: SendRequest, account_id: Option<&str>) -> Result<Value> {
         self.freeze_permissions(&mut req)?;
+        req.validate()?;
+        req.direct_only()?;
         let target = self.provider_target(&req.agent, account_id)?;
         let cid = req.conversation_id.clone();
-        let run = self.run(run_id).ok_or_else(|| anyhow!("La ejecución ya terminó. Envía el mensaje con normalidad."))?;
+        for file in resolve_attachments(&req, &self.db.conversation_root(&cid)?)? {
+            let path = Path::new(file["path"].as_str().unwrap_or_default());
+            if path.is_absolute() && !path.exists() {
+                bail!("No se encuentra el adjunto «{}». Quítalo o vuelve a añadirlo.", file["name"].as_str().unwrap_or_default());
+            }
+        }
+        let Some(run) = self.run(run_id) else {
+            return self.submit(&crate::util::new_id(), req, account_id).await;
+        };
         if run.conversation_id != cid {
             bail!("La ejecución pertenece a otra conversación.");
         }
+        self.redirect(&cid, Some(run), |interrupted| {
+            req.ahead_of_queue = true;
+            req.interrupted = interrupted;
+            self.start_run_for(req, None, None, target)?.ok_or_else(|| anyhow!("No se pudo iniciar el mensaje."))
+        }).await
+    }
+
+    /// Enviar ya un encargo de la cola (redirige si hay un turno activo) con el agente, el modelo, los permisos
+    /// y los adjuntos con los que se encoló. No sale de la cola hasta que empieza: si algo falla, sigue en ella.
+    pub async fn redirect_queued(self: &Arc<Self>, cid: &str, id: &str) -> Result<Value> {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while self.capturing.lock().contains(id) {
+            if std::time::Instant::now() > deadline {
+                bail!("Duovra sigue comprobando la cuenta de este encargo. Inténtalo de nuevo en un momento.");
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+        }
+        let find = || self.db.queue(cid)?.entries.into_iter().find(|e| e.id == id && e.state == "pending")
+            .ok_or_else(|| anyhow!("El encargo ya salió de la cola."));
+        // Cuenta, modelo y adjuntos se revisan antes de cortar nada.
+        let server = self.prepare_entry(&find()?).await?;
+        let active = self.conv_runs.lock().get(cid).cloned();
+        let run = active.and_then(|run| self.run(&run));
+        self.redirect(cid, run, |interrupted| {
+            // El encargo del turno cortado (`review`) deja de estar delante al cerrarse con este mismo inicio.
+            let first = self.db.queue(cid)?.entries.into_iter().map(|e| e.id).next();
+            if first.as_deref() != Some(id) {
+                self.db.queue_action(cid, QueueAction::Move { id: id.to_owned(), before: first })?;
+            }
+            let entry = find()?;
+            let mut req = entry.input.request.clone();
+            req.ahead_of_queue = true;
+            req.interrupted = interrupted;
+            self.start_run(req, Some(&entry), server)?.ok_or_else(|| anyhow!("El encargo ha cambiado. Inténtalo de nuevo."))
+        }).await
+    }
+
+    /// Reserva la conversación (nada de la cola arranca mientras tanto), corta el turno activo por el mismo
+    /// camino que «Detener», espera a que se cierre y guarde su trabajo, y solo entonces ejecuta `start`.
+    async fn redirect(
+        self: &Arc<Self>, cid: &str, run: Option<Arc<super::Run>>, start: impl FnOnce(Option<String>) -> Result<Value>,
+    ) -> Result<Value> {
         {
             let _gate = self.lifecycle.lock();
-            if !self.preparing.lock().insert(cid.clone()) {
+            self.ensure_redirectable(cid, run.as_deref())?;
+            if !self.preparing.lock().insert(cid.to_owned()) {
                 bail!("Duovra está preparando otro envío en esta conversación. Inténtalo de nuevo en un momento.");
             }
         }
-        let outcome = async {
-            if !run.cancel_requested.load(std::sync::atomic::Ordering::SeqCst) {
-                self.cancel(run_id).await?;
+        let stopped = match &run {
+            Some(run) => self.stop_for_redirect(run).await,
+            None => Ok(()),
+        };
+        let _gate = self.lifecycle.lock();
+        let outcome = stopped.and_then(|()| {
+            if self.conv_runs.lock().contains_key(cid) || self.steering.lock().contains(cid) {
+                bail!("Otra ejecución empezó en esta conversación. El mensaje no se ha enviado.");
             }
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-            while self.conv_runs.lock().get(&cid).is_some_and(|id| id == run_id) {
-                if std::time::Instant::now() > deadline {
-                    bail!("El proveedor no confirmó la interrupción. El mensaje sigue en el compositor; revisa la ejecución antes de enviarlo.");
-                }
-                tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+            start(run.as_ref().map(|run| run.message_id.clone()))
+        });
+        self.preparing.lock().remove(cid);
+        if outcome.is_err() {
+            // Sin envío, la cola no se queda esperando a nadie (si el corte la pausó, sigue en pausa).
+            self.queue_changed(cid);
+            self.kick_queue(cid);
+        }
+        Ok(json!({ "mode": "started", "started": outcome? }))
+    }
+
+    /// Se llama con lifecycle adquirido.
+    fn ensure_redirectable(&self, cid: &str, run: Option<&super::Run>) -> Result<()> {
+        // Antigravity CLI no ofrece una orden de interrupción: solo se puede terminar su proceso, sin confirmación
+        // de lo que conserva la conversación. No se presenta como redirigir. Si ya se está deteniendo, sí espera.
+        if run.is_some_and(|r| r.agent == "google" && !r.cancel_requested.load(std::sync::atomic::Ordering::SeqCst)) {
+            bail!("Antigravity CLI no admite redirigir un turno en marcha. Encola el mensaje o detén el turno antes de enviarlo.");
+        }
+        if self.steering.lock().contains(cid) {
+            bail!("Codex ya está confirmando una intervención.");
+        }
+        let queue = self.db.queue(cid)?;
+        if queue.entries.iter().any(|e| matches!(e.state.as_str(), "review" | "blocked"))
+            || queue.pause_reason.as_deref().is_some_and(|r| matches!(r, "restart" | "storage" | "steer")) {
+            bail!("Resuelve los encargos de la cola antes de enviar otro directamente.");
+        }
+        Ok(())
+    }
+
+    async fn stop_for_redirect(self: &Arc<Self>, run: &super::Run) -> Result<()> {
+        let active = || self.conv_runs.lock().get(&run.conversation_id).is_some_and(|id| *id == run.id);
+        let mut wait = std::time::Duration::from_secs(20);
+        let mut rejected = None;
+        if !run.cancel_requested.load(std::sync::atomic::Ordering::SeqCst) {
+            if let Err(err) = self.cancel(&run.id).await {
+                // El turno pudo terminar solo justo antes del corte: se le da un momento para cerrarse.
+                rejected = Some(err);
+                wait = std::time::Duration::from_secs(3);
             }
-            let _gate = self.lifecycle.lock();
-            if self.conv_runs.lock().contains_key(&cid) || self.steering.lock().contains(&cid) {
-                bail!("Otra ejecución empezó en esta conversación. El mensaje sigue en el compositor.");
+        }
+        let deadline = std::time::Instant::now() + wait;
+        while active() {
+            if std::time::Instant::now() > deadline {
+                return Err(rejected.unwrap_or_else(|| anyhow!("El proveedor no confirmó la interrupción. El mensaje no se ha enviado: revisa la ejecución antes de repetirlo.")));
             }
-            let mut req = req;
-            req.ahead_of_queue = true;
-            self.start_run_for(req, None, None, target)?.ok_or_else(|| anyhow!("No se pudo iniciar el mensaje."))
-        }.await;
-        self.preparing.lock().remove(&cid);
-        let started = outcome?;
-        Ok(json!({ "mode": "started", "started": started }))
+            tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+        }
+        Ok(())
     }
 
     /// Se llama con lifecycle adquirido.

@@ -156,6 +156,8 @@ export const api = {
   /** `confirmed` con acuse del turno; `uncertain` sin acuse (queda registrada como no confirmada). */
   steerRun: (runId: string, text: string, attachments: string[]) => trackSteer(invoke<'confirmed' | 'uncertain'>('steer_run', { runId, text, attachments })),
   interruptAndSubmit: (runId: string, request: SendRequest, accountId: string | null) => trackOperation(invoke<SubmitResult>('interrupt_and_submit', { runId, request, accountId }), undefined, 'send'),
+  /** Envía ya un encargo de la cola (redirige si hay un turno activo) con la configuración con la que se encoló. */
+  redirectQueued: (conversationId: string, id: string) => trackOperation(invoke<SubmitResult>('redirect_queued_message', { conversationId, id }), undefined, 'send'),
   goalSet: (conversationId: string, content: string) => invoke<import('./context').Memory>('goal_set', { conversationId, content }),
   cancelRun: (runId: string) => invoke<void>('cancel_run', { runId }),
   respondApproval: (approvalId: string, decision: ApprovalDecision) =>

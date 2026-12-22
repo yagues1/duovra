@@ -138,6 +138,14 @@ describe('trBackend', () => {
       'El turno ya terminó.', 'Este turno ya no admite intervenciones.', 'Resuelve primero la autorización pendiente.',
       'Codex ya está confirmando una intervención.', 'El proveedor no admite intervenir en este turno.',
       'No se pudo guardar la intervención. Reinicia Duovra para revisarla.',
+      // agents/queue.rs
+      'Antigravity CLI no admite redirigir un turno en marcha. Encola el mensaje o detén el turno antes de enviarlo.',
+      'El proveedor no confirmó la interrupción. El mensaje no se ha enviado: revisa la ejecución antes de repetirlo.',
+      'Otra ejecución empezó en esta conversación. El mensaje no se ha enviado.',
+      'Duovra está preparando otro envío en esta conversación. Inténtalo de nuevo en un momento.',
+      'Duovra sigue comprobando la cuenta de este encargo. Inténtalo de nuevo en un momento.',
+      'El encargo ya salió de la cola.', 'El encargo ha cambiado. Inténtalo de nuevo.',
+      'No se encuentra el adjunto «plano.png». Quítalo o vuelve a añadirlo.',
       // db/queue.rs
       'El encargo ha cambiado. Abre de nuevo la edición.', 'Revisa, reintenta o retira los encargos marcados antes de continuar.',
       'Reinicia Duovra para revisar la ejecución cuyo resultado no pudo guardarse.',

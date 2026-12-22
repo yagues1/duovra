@@ -96,8 +96,13 @@ fn entries(c: &Connection, cid: &str) -> Result<Vec<QueueEntry>> {
     Ok(rows)
 }
 
-fn eligible(c: &Connection, cid: &str, head: &QueueEntry) -> Result<bool> {
-    Ok(!c.query_row("SELECT EXISTS(SELECT 1 FROM queue_pauses WHERE conversation_id=?1)", [cid], |r| r.get::<_, bool>(0))?
+/// `forced`: el usuario pidió enviar ya este encargo. Una pausa corriente no lo impide (y se conserva para los
+/// demás); las que exigen revisar una ejecución o reiniciar sí.
+fn eligible(c: &Connection, cid: &str, head: &QueueEntry, forced: bool) -> Result<bool> {
+    Ok(!c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM queue_pauses WHERE conversation_id=?1 AND (?2=0 OR reason IN ('restart','storage','steer')))",
+            params![cid, forced], |r| r.get::<_, bool>(0),
+        )?
         && c.query_row(
             "SELECT id, state, revision FROM execution_queue WHERE conversation_id=?1 AND state NOT IN ('done','removed') ORDER BY position, created_at, id LIMIT 1",
             [cid], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?)),
@@ -224,7 +229,7 @@ impl Db {
     pub fn block_queue(&self, cid: &str, head: &QueueEntry, detail: &str) -> Result<bool> {
         let mut c = self.conn.lock();
         let tx = c.transaction()?;
-        let current = eligible(&tx, cid, head)?;
+        let current = eligible(&tx, cid, head, false)?;
         if current {
             tx.execute("UPDATE execution_queue SET state='blocked', detail=?2 WHERE id=?1", params![head.id, detail])?;
             tx.execute("INSERT INTO queue_pauses(conversation_id, reason) VALUES (?1,'configuration')", [cid])?;
@@ -239,8 +244,18 @@ impl Db {
         let mut c = self.conn.lock();
         let tx = c.transaction()?;
         let cid = &req.conversation_id;
+        if let Some(interrupted) = &req.interrupted {
+            tx.execute(
+                "UPDATE execution_queue SET state='done',detail=NULL WHERE conversation_id=?1 AND message_id=?2 AND state='review'",
+                params![cid, interrupted],
+            )?;
+            tx.execute(
+                "DELETE FROM queue_pauses WHERE conversation_id=?1 AND message_id=?2 AND reason='cancelled'",
+                params![cid, interrupted],
+            )?;
+        }
         if let Some(head) = head {
-            if !eligible(&tx, cid, head)? { return Ok(None); }
+            if !eligible(&tx, cid, head, req.ahead_of_queue)? { return Ok(None); }
             if let Some(account) = head.input.target.account_id.as_deref() {
                 let same = tx.query_row(
                     "SELECT EXISTS(SELECT 1 FROM accounts WHERE id=?1 AND agent=?2 AND config_dir IS ?3)",
@@ -310,10 +325,11 @@ impl Db {
             [cid], |row| row.get(0),
         )?;
         if status != "done" && remaining {
+            // Detener no levanta ni sustituye una pausa que ya había puesto el usuario (1.0.37).
             tx.execute(
                 "INSERT INTO queue_pauses(conversation_id, reason, message_id) VALUES (?1,?2,?3)
                  ON CONFLICT(conversation_id) DO UPDATE SET reason=excluded.reason,message_id=excluded.message_id
-                 WHERE queue_pauses.reason NOT IN ('steer','storage')",
+                 WHERE queue_pauses.reason NOT IN ('steer','storage') AND NOT (?2='cancelled' AND queue_pauses.reason IN ('manual','restored'))",
                 params![cid, status, message_id],
             )?;
         }
@@ -434,7 +450,7 @@ mod tests {
     fn input(cid: &str, agent: &str, model: &str) -> QueuedInput {
         QueuedInput {
             request: SendRequest { conversation_id: cid.into(), agent: agent.into(), model: model.into(),
-                effort: Some("medium".into()), text: "Prueba".into(), attachments: vec!["prueba.txt".into()], speed: None, permissions: None, purpose: None, work_mode: None, approved_plan: None, review: None, provider_command: false, ahead_of_queue: false },
+                effort: Some("medium".into()), text: "Prueba".into(), attachments: vec!["prueba.txt".into()], speed: None, permissions: None, purpose: None, work_mode: None, approved_plan: None, review: None, provider_command: false, ahead_of_queue: false, interrupted: None },
             target: ProviderTarget { account_id: None, label: format!("Perfil de {agent}"), config_dir: None },
             attachments: vec![json!({ "path": "prueba.txt" })], identity: Some(json!({ "email": "test@qa.invalid" })),
             resolved_model: None, effective_effort: Some("medium".into()), capture_error: None,

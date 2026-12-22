@@ -34,13 +34,17 @@
 .review-kind:hover { background: var(--surface-hover); }
 .review-kind input { accent-color: rgb(var(--hue)); }
 
-/* Botón principal durante la ejecución: un pequeño desplegable, no tres botones permanentes. */
-.send-more { width: 22px; min-width: 22px; padding: 0; justify-content: center; }
-.send-menu .menu-item { align-items: flex-start; padding-block: 7px; }
-.send-menu .menu-item > span { white-space: normal; }
-.send-menu .menu-icon { margin-top: 1px; }
-.send-option { display: flex; flex-direction: column; gap: 1px; }
-.send-option small { font-size: var(--fs-xs); line-height: 1.35; color: var(--text-tertiary, var(--text-secondary)); }
+/* Menú del control de envío: una línea por opción y su atajo; lo no disponible dice por qué. */
+.send-menu .menu-item { align-items: flex-start; gap: 9px; padding: 6px 8px; }
+.send-menu .menu-icon { height: 19px; }
+.send-option-text { display: flex; flex: 1; flex-direction: column; min-width: 0; gap: 1px; }
+.send-option-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 19px; color: var(--text-strong); font-weight: 560; }
+.send-option-note { color: var(--text-secondary); font-size: var(--fs-xs); line-height: 1.35; }
+.send-option[data-selected] .menu-icon { color: var(--accent); }
+.composer-popup .send-option[data-selected]::after { content: none; }
+.send-option[data-blocked] { cursor: default; }
+.send-option[data-blocked] .send-option-title, .send-option[data-blocked] .menu-icon { color: var(--text-tertiary); }
+.send-option .kbd { flex: none; padding: 0 6px; font-size: 10.5px; }
 
 /* Errores normalizados */
 .turn-error-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }

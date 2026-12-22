@@ -39,7 +39,7 @@ impl Studio {
                 approved_plan: None,
                 review: None,
                 provider_command: false,
-                ahead_of_queue: false,
+                ahead_of_queue: false, interrupted: None,
             };
             req.validate()?;
             let conv = self.db.get_conversation(&run.conversation_id)?;

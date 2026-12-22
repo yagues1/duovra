@@ -146,6 +146,10 @@ pub struct SendRequest {
     /// siguen bloqueando el envío.
     #[serde(skip)]
     pub ahead_of_queue: bool,
+    /// Interna: respuesta que se cortó para enviar este mensaje. Redirigir es una decisión explícita, así que
+    /// su encargo de la cola se da por cerrado y se levanta la pausa que dejó ese mismo corte.
+    #[serde(skip)]
+    pub interrupted: Option<String>,
 }
 
 /// Destinos de `review/start` que admite el esquema de Codex 0.172.0.
@@ -2082,7 +2086,7 @@ mod tests {
         SendRequest {
             conversation_id: "c".into(), agent: agent.into(), model: "m".into(), effort: None, text: "/review".into(),
             attachments: vec![], speed: None, permissions: None, purpose: None, work_mode: None, approved_plan: None,
-            review: None, provider_command: false, ahead_of_queue: false,
+            review: None, provider_command: false, ahead_of_queue: false, interrupted: None,
         }
     }
 

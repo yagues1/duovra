@@ -263,7 +263,7 @@ fn turn(studio: &Arc<Studio>, bot_id: &str, task_id: &str, reason: &str) -> Resu
             let request = SendRequest {
                 conversation_id: conversation, agent: model.agent.clone(), model: model.model.clone(), effort: model.effort.clone(),
                 text: prompt, attachments, speed: None, permissions: Some(policy::turn_permissions(&model.agent, &bot.permission_level, bot.capabilities.commands)?),
-                purpose: None, work_mode: None, approved_plan: None, review: None, provider_command: false, ahead_of_queue: false,
+                purpose: None, work_mode: None, approved_plan: None, review: None, provider_command: false, ahead_of_queue: false, interrupted: None,
             };
             let mut started = studio.start_bot_turn(request, target)?;
             if let Some(run_id) = started["runId"].as_str() {

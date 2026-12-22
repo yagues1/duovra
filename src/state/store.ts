@@ -280,6 +280,8 @@ interface State {
   /** Editar y reenviar (1.0.23): descarta el mensaje del usuario y lo posterior, y envía el texto corregido. */
   editAndResend: (conversationId: string, messageId: string, text: string) => Promise<boolean>;
   steer: (runId: string, text: string, attachments: string[]) => Promise<boolean>;
+  /** Envía ya un encargo de la cola: si hay un turno activo, lo detiene antes. No sale de la cola hasta que empieza. */
+  redirectQueued: (conversationId: string, id: string) => Promise<boolean>;
   cancel: (conversationId: string) => Promise<void>;
   respondApproval: (conversationId: string, approvalId: string, decision: Approval['info']['options'][number]) => Promise<void>;
   /** Modo de trabajo del compositor para un agente de la conversación (fase 4). */
@@ -1523,6 +1525,26 @@ export const useStore = create<State>((set, get) => ({
       }
       return true;
     } catch (err) {
+      get().toast(errorText(err), 'error');
+      return false;
+    }
+  },
+
+  async redirectQueued(conversationId, id) {
+    const run = get().runs[conversationId];
+    if (run) set((s) => ({ runs: { ...s.runs, [conversationId]: { ...run, stopping: true } } }));
+    try {
+      const result = await api.redirectQueued(conversationId, id);
+      // El backend también lo anuncia como evento: el que llegue segundo no cambia nada.
+      if (result.mode === 'started') get().handleRunEvent({ type: 'started', conversationId, ...result.started });
+      await get().refreshQueue(conversationId);
+      return true;
+    } catch (err) {
+      const current = get().runs[conversationId];
+      if (run && current?.runId === run.runId) {
+        set((s) => ({ runs: { ...s.runs, [conversationId]: { ...current, stopping: false } } }));
+      }
+      await get().refreshQueue(conversationId);
       get().toast(errorText(err), 'error');
       return false;
     }

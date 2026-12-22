@@ -387,28 +387,28 @@ export function resolveContextWindow(
   return modelContextWindow(runModel);
 }
 
+export interface InputBreakdown { total: number; fresh: number | null; cacheRead: number; cacheWrite: number }
+
 /**
- * Tokens netos de entrada del turno excluyendo lecturas de caché (`cache_read` / `cachedInputTokens`).
- * Para el pie de mensaje del asistente: muestra únicamente la entrada no cacheada sin inflar la cifra.
+ * Entrada completa de un turno y de qué se compone (1.0.37): nueva, creación de caché y lectura de caché.
+ * Claude Code envía casi todo por la caché: su `input_tokens` vale 2–100 en turnos de millones de tokens,
+ * así que la parte nueva nunca se presenta como si fuera la entrada.
  */
-export function netInputTokens(
+export function inputBreakdown(
   usage: { inputTokens?: number | null; freshInputTokens?: number | null; cachedInputTokens?: number | null; cacheWriteInputTokens?: number | null } | null | undefined,
-): number | null {
+): InputBreakdown | null {
   if (!usage) return null;
   const nonNegative = (n: unknown): number | null =>
     typeof n === 'number' && Number.isFinite(n) && n >= 0 ? n : null;
   const input = nonNegative(usage.inputTokens);
-  const cached = nonNegative(usage.cachedInputTokens) ?? 0;
   const fresh = nonNegative(usage.freshInputTokens);
+  const cacheRead = nonNegative(usage.cachedInputTokens) ?? 0;
   const cacheWrite = nonNegative(usage.cacheWriteInputTokens) ?? 0;
-  if (input != null) {
-    if (cached === 0) return input;
-    if (input >= cached) return input - cached;
-    // Si `inputTokens` ya excluía `cache_read` (formato aditivo sin sumar), se respeta sin devolver 0.
-    return input + cacheWrite;
-  }
-  if (fresh != null) return fresh + cacheWrite;
-  return null;
+  if (input == null && fresh == null) return null;
+  const cache = cacheRead + cacheWrite;
+  // Registros antiguos: `inputTokens` podía excluir la caché. Si no la contiene, se suma.
+  const total = input == null ? fresh! + cache : input >= cache ? input : input + cache;
+  return { total, fresh: fresh ?? total - cache, cacheRead, cacheWrite };
 }
 
 /**
