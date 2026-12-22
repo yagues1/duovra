@@ -306,10 +306,12 @@ pub fn resolve_in_run_dir(run_dir: &Path, relative: &str) -> Option<String> {
 }
 
 /// Copia los adjuntos a `recibidos/`: el bot trabaja con ellos sin recibir permiso sobre su carpeta de origen.
+/// Todos o ninguno: se comprueban antes de empezar y, si una copia falla, se retiran las anteriores.
 pub fn receive(work: &Path, paths: &[String]) -> Result<Vec<String>> {
     let inbox = work.join("recibidos");
     std::fs::create_dir_all(&inbox)?;
-    paths.iter().map(|path| {
+    let mut sources = vec![];
+    for path in paths {
         let source = Path::new(path);
         let name = source.file_name().and_then(|n| n.to_str()).ok_or_else(|| anyhow!("Adjunto no válido: {path}"))?;
         let meta = std::fs::metadata(source).with_context(|| format!("No se encuentra {name}"))?;
@@ -319,12 +321,31 @@ pub fn receive(work: &Path, paths: &[String]) -> Result<Vec<String>> {
         if meta.len() > MAX_ATTACHMENT {
             bail!("«{name}» supera 100 MB. Añade su carpeta en el perfil del bot.");
         }
+        sources.push((source, name));
+    }
+    let mut copies: Vec<String> = vec![];
+    for (source, name) in sources {
         let (stem, extension) = name.rsplit_once('.').filter(|(stem, _)| !stem.is_empty()).map_or((name, String::new()), |(s, e)| (s, format!(".{e}")));
         let target = (1..).map(|n| inbox.join(if n == 1 { name.to_owned() } else { format!("{stem} ({n}){extension}") }))
             .find(|p| !p.exists()).expect("nombre libre");
-        std::fs::copy(source, &target).with_context(|| format!("No se pudo copiar {name}"))?;
-        Ok(target.to_string_lossy().into_owned())
-    }).collect()
+        copies.push(target.to_string_lossy().into_owned());
+        if let Err(err) = std::fs::copy(source, &target) {
+            discard(&copies);
+            return Err(err).with_context(|| format!("No se pudo copiar {name}"));
+        }
+    }
+    Ok(copies)
+}
+
+/// Retira las copias de un envío que no salió adelante.
+pub fn discard(copies: &[String]) {
+    for copy in copies {
+        if let Err(err) = std::fs::remove_file(copy) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("No se pudo retirar la copia {copy}: {err}");
+            }
+        }
+    }
 }
 
 /// Archivos de la carpeta, los más recientes primero. No sigue enlaces ni entra en carpetas ocultas.
@@ -440,6 +461,18 @@ pub fn snapshot_work(work: &Path) -> HashMap<String, (u64, i64)> {
     out
 }
 
+/// Parte de `path` que sigue a `folder/`, sin distinguir mayúsculas. Compara letra a letra: al pasar a
+/// minúsculas, algunas (`İ`) ocupan más bytes y las posiciones de un texto ya no valen para el otro.
+fn strip_folder<'a>(path: &'a str, folder: &str) -> Option<&'a str> {
+    let mut rest = path.chars();
+    for expected in folder.chars() {
+        if !rest.next()?.to_lowercase().eq(expected.to_lowercase()) {
+            return None;
+        }
+    }
+    rest.as_str().strip_prefix('/')
+}
+
 /// Detecta archivos creados o actualizados en `work/` durante el turno.
 pub fn detect_artifacts(work: &Path, before: &HashMap<String, (u64, i64)>, items: &Value) -> Vec<(String, u64, i64)> {
     let after = snapshot_work(work);
@@ -460,7 +493,7 @@ pub fn detect_artifacts(work: &Path, before: &HashMap<String, (u64, i64)>, items
     }
 
     // Respaldo: si el bot modificó un archivo dentro de work/ en el mismo milisegundo con igual tamaño.
-    let norm_work = work.to_string_lossy().replace('\\', "/").trim_end_matches('/').to_lowercase();
+    let norm_work = work.to_string_lossy().replace('\\', "/").trim_end_matches('/').to_owned();
     if let Some(arr) = items.as_array() {
         for item in arr {
             let mut candidates: Vec<String> = vec![];
@@ -476,8 +509,8 @@ pub fn detect_artifacts(work: &Path, before: &HashMap<String, (u64, i64)>, items
             }
             for raw in candidates {
                 let slash = raw.trim().replace('\\', "/");
-                let rel = if slash.to_lowercase().starts_with(&format!("{norm_work}/")) {
-                    slash[norm_work.len() + 1..].to_owned()
+                let rel = if let Some(rest) = strip_folder(&slash, &norm_work) {
+                    rest.to_owned()
                 } else if !slash.starts_with('/') && !slash.contains(':') && !slash.contains("..") {
                     slash
                 } else {
@@ -757,5 +790,23 @@ mod tests {
         assert!(handoff_files(&data, &from_id, &from_work, "Lía", &to_id, &to_work, &["entregas/grande.bin".into()]).is_err());
 
         let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn una_ruta_con_letras_que_cambian_de_longitud_en_minusculas_se_reconoce() {
+        // «İ» ocupa dos bytes y su minúscula, tres.
+        let work = std::env::temp_dir().join(format!("duovra-İİİ-{}", uuid::Uuid::new_v4())).join("work");
+        std::fs::create_dir_all(work.join("entregas")).unwrap();
+        std::fs::write(work.join("entregas/ñu.md"), "hola").unwrap();
+        // Sin cambios de tamaño ni fecha: solo lo delata la herramienta que lo escribió.
+        let before = snapshot_work(&work);
+        let wrote = |path: String| json!([{ "tool": "Write", "input": { "file_path": path } }]);
+        let path = work.join("entregas/ñu.md").to_string_lossy().into_owned();
+        for path in [path.clone(), path.replace("duovra-", "DUOVRA-")] {
+            let found = detect_artifacts(&work, &before, &wrote(path));
+            assert_eq!(found.iter().map(|(p, ..)| p.as_str()).collect::<Vec<_>>(), ["entregas/ñu.md"]);
+        }
+        assert!(detect_artifacts(&work, &before, &wrote("C:/İ".into())).is_empty());
+        let _ = std::fs::remove_dir_all(work.parent().unwrap());
     }
 }

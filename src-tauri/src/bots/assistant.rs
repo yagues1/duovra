@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::{commands, home, leader, policy, protocol, rooms, settings, Launch};
-use crate::agents::{redact_secrets, Studio};
+use crate::agents::Studio;
 use crate::db::bots::{
     Bot, BotInput, BotLimits, BotModel, BotRoom, BotRoomConfigInput, TeamChange,
     DEFAULT_MAX_HANDOFFS, MAX_MAX_HANDOFFS, MIN_MAX_HANDOFFS, NEW_TEAM,
@@ -121,7 +121,10 @@ fn proposal(content: &str) -> Option<String> {
 fn plan(content: &str, existing: &[Bot], room: Option<&BotRoom>) -> Result<Option<TeamPlan>> {
     let Some(body) = proposal(content) else { return Ok(None) };
     let wire: Wire = serde_json::from_str(&body).map_err(|_| anyhow!("La propuesta llegó incompleta."))?;
-    if redact_secrets(&body) != body {
+    // Solo secretos reales: un identificador, un nombre de archivo o «token: 4000» no invalidan la propuesta.
+    let written = [Some(&wire.name), wire.context.as_ref(), wire.dynamics.as_ref()].into_iter().flatten();
+    let of_bots = wire.bots.iter().flat_map(|b| [Some(&b.name), b.specialty.as_ref(), b.soul.as_ref()].into_iter().flatten());
+    if written.chain(of_bots).any(|text| leader::redact_real_secrets(text) != *text) {
         bail!("La propuesta incluye algo que parece una clave o una contraseña.");
     }
     let in_room = |bot: &Bot| room.is_some_and(|r| r.member_ids.contains(&bot.id));
@@ -262,7 +265,7 @@ pub(super) fn launch(studio: &Studio, conversation_id: &str) -> Result<Option<La
         revision: 0,
         permission_level: policy::ASK.to_owned(),
         work_dir: home::work(&commands::data_dir(studio)?, leader::WORK).to_string_lossy().into_owned(),
-        protected_paths: policy::protected_paths(studio.db.data_dir().as_deref(), dirs::home_dir().as_deref()),
+        protected_paths: super::protected_paths(studio)?,
         deny_commands: true,
         write_dirs: vec![],
         read_dirs,
@@ -497,6 +500,11 @@ mod tests {
         assert_eq!((led.mode.as_str(), led.bots.len()), ("team", 2));
         assert_eq!(plan("Hola.\n```duovra-leader\n{\"action\":\"reply\"}\n```", &bots(), None).unwrap(), None);
         assert!(refused(r#"{"name":"E","bots":[{"name":"Lía"},{"name":"Uma","soul":"password: hunter2"}]}"#).contains("contraseña"));
+        assert!(refused(r#"{"name":"E","context":"Usa sk-proj-AbCdEf1234567890XyZ","bots":[{"name":"Lía"},{"name":"Nilo"}]}"#).contains("contraseña"));
+        // Identificadores, nombres de archivo y prosa técnica no son secretos.
+        let soul = "Lee informe-2026-12-21-comparativa-final.md y la tarea 5e28d52b-09f0-41ee-ae9b-108902d1ce7e.\nLímite de token: 4000. Ordena por key: latencia.";
+        let technical = json!({ "name": "E", "bots": [{ "name": "Lía" }, { "name": "Uma", "soul": soul }] });
+        assert_eq!(read(&technical.to_string()).unwrap().bots[1].soul, soul);
     }
 
     #[test]

@@ -13,6 +13,7 @@ mod limits;
 pub mod policy;
 mod protocol;
 pub mod rooms;
+mod safe_commands;
 pub mod scheduler;
 pub mod settings;
 mod shell;
@@ -379,6 +380,11 @@ fn effective_revision(bot: &Bot, teammates: &[protocol::TeammateBrief], is_team_
     (h.finish() & 0x7FFF_FFFF_FFFF_FFFF) as i64
 }
 
+/// Rutas críticas de este equipo: datos de Duovra y credenciales, también las de las cuentas adicionales.
+fn protected_paths(studio: &Studio) -> Result<Vec<String>> {
+    Ok(policy::protected_paths(studio.db.data_dir().as_deref(), dirs::home_dir().as_deref(), &studio.db.list_accounts()?))
+}
+
 /// Carpetas y perfil de una conversación. `None` en el Chat.
 pub fn launch(studio: &Studio, conversation_id: &str, agent: &str) -> Result<Option<Launch>> {
     if !studio.bots.owns(conversation_id) {
@@ -469,7 +475,7 @@ pub fn launch(studio: &Studio, conversation_id: &str, agent: &str) -> Result<Opt
         (teammates, profile, reminder)
     };
     let revision = effective_revision(&bot, &teammates, is_team_turn, blind, &work);
-    let protected_paths = policy::protected_paths(studio.db.data_dir().as_deref(), dirs::home_dir().as_deref());
+    let protected_paths = protected_paths(studio)?;
     Ok(Some(Launch {
         revision,
         permission_level: bot.permission_level.clone(),

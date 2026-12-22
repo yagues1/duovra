@@ -27,6 +27,7 @@ const RETRY_DELAY: Duration = Duration::from_secs(30);
 const RETRY_DELAY: Duration = Duration::from_millis(200);
 
 const UNSETTLED: &str = "Duovra no pudo cerrar este turno.";
+const UNPUBLISHED: &str = "No se pudo guardar la respuesta en la sala.";
 /// Motivo con el que un compañero consultado devuelve el turno si sus límites no le dejan trabajar.
 const OUT_OF_QUOTA: &str = "Ha llegado a su límite de uso.";
 const MAX_ANSWER_CHARS: usize = 16_000;
@@ -153,7 +154,8 @@ fn dispatch(studio: &Arc<Studio>) {
         }
         let Ok(Some(task)) = studio.db.next_bot_task(&bot.id) else { continue };
         if studio.db.begin_bot_task(&task).unwrap_or(false) {
-            let _ = turn(studio, &bot.id, &task.id, "start");
+            let started = turn(studio, &bot.id, &task.id, "start");
+            let _ = review_unstarted(studio, &bot.id, &task.id, started);
             studio.bots.changed(studio, &bot.id);
         }
     }
@@ -295,6 +297,22 @@ fn turn(studio: &Arc<Studio>, bot_id: &str, task_id: &str, reason: &str) -> Resu
             }
         };
     }
+}
+
+/// Un turno que no llegó a empezar deja su tarea para revisar, con el motivo: sin él, seguiría «en marcha»
+/// y ocuparía al bot para siempre. Devuelve el mismo resultado. Con `gate` tomado.
+fn review_unstarted(studio: &Arc<Studio>, bot_id: &str, task_id: &str, started: Result<()>) -> Result<()> {
+    if let Err(err) = &started {
+        let error = reason_of(err);
+        let review = TaskChange { state: "review", error: Some(&error), ..Default::default() };
+        if let Err(err) = studio.db.get_bot_task(task_id).and_then(|task| set(studio, &task, review)) {
+            eprintln!("No se pudo dejar para revisar la tarea {task_id}: {}", reason_of(&err));
+        }
+        if let Ok(bot) = studio.db.get_bot(bot_id) {
+            settle_failed(studio, task_id, &bot, &error);
+        }
+    }
+    started
 }
 
 /// Fin de un turno ya guardado.
@@ -591,8 +609,16 @@ fn settle_turn(studio: &Arc<Studio>, end: &Finished) -> Result<()> {
             // Las menciones directas `@Bot` (en modo libre o equipo) y el modo libre sí publican en la sala.
             let publish_room_message = requester.is_none() && (!is_team_turn || asked_user);
             if publish_room_message {
-                if let Ok(added) = studio.db.add_bot_room_message(rid, "bot", Some(&bot.id), Some(&fresh_task.id), &body_for_room, &[], &room_arts) {
-                    room_msg_id = Some(added.id);
+                match studio.db.add_bot_room_message(rid, "bot", Some(&bot.id), Some(&fresh_task.id), &body_for_room, &[], &room_arts) {
+                    Ok(added) => room_msg_id = Some(added.id),
+                    Err(err) => {
+                        // Nadie vería la respuesta: la tarea vuelve a revisión con el motivo y la sala sigue.
+                        let error = format!("{UNPUBLISHED} {}", reason_of(&err));
+                        eprintln!("{error}");
+                        studio.db.reopen_bot_task_for_review(&fresh_task.id, &error)?;
+                        settle_failed(studio, &fresh_task.id, &bot, &error);
+                        return Ok(());
+                    }
                 }
             }
             room_artifacts = room_arts;
@@ -668,29 +694,14 @@ fn settle_failed(studio: &Arc<Studio>, task_id: &str, bot: &Bot, error: &str) {
     }
 }
 
-/// Resuelve bot destino por nombre exacto (sin distinguir mayúsculas/tildes) o ID.
-fn find_target_bot(studio: &Studio, raw_name: &str) -> Result<Option<Bot>> {
-    let norm = |s: &str| {
-        s.trim()
-            .trim_start_matches('@')
-            .chars()
-            .map(|c| match c.to_ascii_lowercase() {
-                'á' | 'à' | 'ä' | 'â' => 'a',
-                'é' | 'è' | 'ë' | 'ê' => 'e',
-                'í' | 'ì' | 'ï' | 'î' => 'i',
-                'ó' | 'ò' | 'ö' | 'ô' => 'o',
-                'ú' | 'ù' | 'ü' | 'û' => 'u',
-                'ñ' => 'n',
-                other => other,
-            })
-            .collect::<String>()
+/// Bot destino por nombre exacto (sin distinguir mayúsculas ni tildes) o ID. En una sala, solo entre sus
+/// miembros: otro bot con el mismo nombre no cuenta.
+fn find_target_bot(studio: &Studio, raw_name: &str, room_id: Option<&str>) -> Result<Option<Bot>> {
+    let candidates = match room_id {
+        Some(id) => studio.db.get_bot_room(id).map(|room| rooms::members_of(studio, &room)).unwrap_or_default(),
+        None => studio.db.list_bots()?,
     };
-    let needle = norm(raw_name);
-    if needle.is_empty() {
-        return Ok(None);
-    }
-    let all = studio.db.list_bots()?;
-    Ok(all.into_iter().find(|b| norm(&b.name) == needle || b.id == raw_name.trim()))
+    Ok(rooms::find_member_by_name(&candidates, raw_name).cloned())
 }
 
 /// Calcula profundidad y cadena de origen heredada de una tarea para impedir ciclos y `depth > 2`.
@@ -748,22 +759,14 @@ fn plan_delegation(
     if !from_bot.capabilities.can_delegate {
         return Ok(None);
     }
-    let Some(target) = find_target_bot(studio, &proposed.target_bot)? else {
+    let (depth, mut chain, inherited_room) = delegation_lineage(studio, &from_bot.id, parent_task)?;
+    let room_id = room_id_override.map(str::to_owned).or(inherited_room);
+    // En sala solo se delega a otro miembro de la misma sala.
+    let Some(target) = find_target_bot(studio, &proposed.target_bot, room_id.as_deref())? else {
         return Ok(None);
     };
     if target.id == from_bot.id {
         return Ok(None);
-    }
-    let (depth, mut chain, inherited_room) = delegation_lineage(studio, &from_bot.id, parent_task)?;
-    let room_id = room_id_override.map(str::to_owned).or(inherited_room);
-
-    // En sala solo se delega a otro miembro de la misma sala.
-    if let Some(rid) = room_id.as_deref() {
-        if let Ok(room) = studio.db.get_bot_room(rid) {
-            if !room.member_ids.contains(&target.id) {
-                return Ok(None);
-            }
-        }
     }
 
     // Guardas estrictas: depth <= límite configurado (por defecto 4) y bloqueo de ciclos (A -> B -> A o auto-delegación).
@@ -871,13 +874,8 @@ fn can_help(studio: &Arc<Studio>, target: &Bot) -> Result<()> {
 
 /// Devuelve el turno a quien preguntó. Con `gate` tomado.
 fn resume(studio: &Arc<Studio>, task: &BotTask) {
-    if let Err(err) = turn(studio, &task.bot_id, &task.id, "answer") {
-        let error = reason_of(&err);
-        let _ = set(studio, task, TaskChange { state: "review", error: Some(&error), ..Default::default() });
-        if let Ok(bot) = studio.db.get_bot(&task.bot_id) {
-            settle_failed(studio, &task.id, &bot, &error);
-        }
-    }
+    let started = turn(studio, &task.bot_id, &task.id, "answer");
+    let _ = review_unstarted(studio, &task.bot_id, &task.id, started);
     studio.bots.changed(studio, &task.bot_id);
 }
 
@@ -1256,7 +1254,8 @@ fn schedule_retry(studio: &Arc<Studio>, bot: &Bot, task_id: &str) -> Result<()> 
         }
         if task.revision == expected && task.wait_reason.as_deref() == Some("retry")
             && studio.db.change_bot_task(&task, &TaskChange { state: "running", ..Default::default() }).unwrap_or(false) {
-            let _ = turn(&studio, &bot_id, &task_id, "retry");
+            let started = turn(&studio, &bot_id, &task_id, "retry");
+            let _ = review_unstarted(&studio, &bot_id, &task_id, started);
         }
         studio.bots.changed(&studio, &bot_id);
     });
@@ -1284,10 +1283,10 @@ pub fn proceed(studio: &Arc<Studio>, bot_id: &str) -> Result<()> {
     };
     studio.db.grant_bot_task(&task.id)?;
     set(studio, &task, TaskChange { state: "running", ..Default::default() })?;
-    rooms::reopen_team_run_locked(studio, &task)?;
-    turn(studio, bot_id, &task.id, reason)?;
+    let started = rooms::reopen_team_run_locked(studio, &task).and_then(|()| turn(studio, bot_id, &task.id, reason));
+    let started = review_unstarted(studio, bot_id, &task.id, started);
     studio.bots.changed(studio, bot_id);
-    Ok(())
+    started
 }
 
 /// Acepta el modelo de respaldo ofrecido.
@@ -1304,10 +1303,10 @@ pub fn switch(studio: &Arc<Studio>, bot_id: &str) -> Result<()> {
     let reason = if studio.db.list_bot_runs(&task.id)?.is_empty() { "start" } else { "fallback" };
     studio.db.set_bot_task_model(&task.id, task.model_position + 1)?;
     set(studio, &task, TaskChange { state: "running", ..Default::default() })?;
-    rooms::reopen_team_run_locked(studio, &task)?;
-    turn(studio, bot_id, &task.id, reason)?;
+    let started = rooms::reopen_team_run_locked(studio, &task).and_then(|()| turn(studio, bot_id, &task.id, reason));
+    let started = review_unstarted(studio, bot_id, &task.id, started);
     studio.bots.changed(studio, bot_id);
-    Ok(())
+    started
 }
 
 /// Cancela lo que el bot esté haciendo. Sigue disponible: lo que tuviera en cola empieza después.

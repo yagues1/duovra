@@ -58,6 +58,7 @@ const BACKEND_EN: Record<string, string> = {
   'Detén al Líder antes de empezar de cero.': 'Stop the Leader before starting fresh.',
   'El Líder todavía está respondiendo.': 'The Leader is still replying.',
   'El Líder no pudo terminar su turno.': 'The Leader could not finish its turn.',
+  'El Líder intentó encargar un trabajo, pero el encargo llegó incompleto. Responde para indicar cómo seguir o detén el encargo.': 'The Leader tried to dispatch work, but the request arrived incomplete. Reply with how to proceed or stop the request.',
   'Elige el modelo del Líder en Ajustes → Bots o en la ficha de la sala.': 'Choose the Leader’s model in Settings → Bots or in the room details.',
   'La propuesta llegó incompleta.': 'The proposal arrived incomplete.',
   'La propuesta incluye algo que parece una clave o una contraseña.': 'The proposal includes something that looks like a key or password.',
@@ -454,6 +455,7 @@ const BACKEND_PATTERNS: ReadonlyArray<readonly [RegExp, string | ((match: string
   [/^«([\s\S]+)» supera 100 MB\. Añade su carpeta en el perfil del bot\.$/, '“$1” is larger than 100 MB. Add its folder in the bot’s profile.'],
   // Bots · Un turno o un encargo de equipo que no se pudo cerrar: el motivo se traduce aparte.
   [/^Duovra no pudo cerrar este turno\.(?: ([\s\S]+))?$/, (_match, reason) => ['Duovra could not finish this turn.', reason && trBackend(reason)].filter(Boolean).join(' ')],
+  [/^No se pudo guardar la respuesta en la sala\.(?: ([\s\S]+))?$/, (_match, reason) => ['The reply could not be saved in the room.', reason && trBackend(reason)].filter(Boolean).join(' ')],
   [/^No se pudo continuar el encargo del equipo\.(?: ([\s\S]+))?$/, (_match, reason) => ['The team request could not continue.', reason && trBackend(reason)].filter(Boolean).join(' ')],
   [/^El límite de delegaciones debe estar entre (\d+) y (\d+)\.$/, 'The dispatch limit must be between $1 and $2.'],
   [/^El Líder intentó encargar el trabajo a «([\s\S]+)», que no forma parte de esta sala\. Responde para indicar cómo seguir o detén el encargo\.$/, 'The Leader tried to dispatch work to “$1”, who is not in this room. Reply with how to proceed or stop the request.'],

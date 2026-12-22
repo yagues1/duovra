@@ -11,6 +11,7 @@
 //!   llegar a uno, el encargo se pausa y el usuario decide cómo seguir.
 
 use anyhow::{bail, Result};
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
@@ -30,6 +31,8 @@ pub const MIN_ROOM_MEMBERS: usize = 2;
 pub const MAX_ROOM_MEMBERS: usize = 5;
 pub const MAX_ROOM_FOLDERS: usize = 8;
 const TURN_NOT_STARTED: &str = "No se pudo continuar el encargo del equipo.";
+const INCOMPLETE_DISPATCH: &str =
+    "El Líder intentó encargar un trabajo, pero el encargo llegó incompleto. Responde para indicar cómo seguir o detén el encargo.";
 const ROOM_WINDOW_MESSAGES: i64 = 16;
 const ROOM_MEMORY_CAP: usize = 20;
 const LEADER_NAME: &str = "Líder";
@@ -41,6 +44,9 @@ const AWAITS_USER: [&str; 4] = ["question", "handoff_limit", "invalid_target", "
 #[derive(Debug, Clone)]
 pub struct RoomTurnTicket {
     pub bot_id: String,
+    /// Mensaje del usuario al que responde.
+    pub message_id: String,
+    /// Adjuntos ya copiados en la carpeta de este bot.
     pub attachments: Vec<String>,
 }
 
@@ -172,7 +178,7 @@ pub fn resolve_targets(
     (vec![principals[0].id.clone()], vec![])
 }
 
-fn find_member_by_name<'a>(members: &'a [Bot], raw: &str) -> Option<&'a Bot> {
+pub(super) fn find_member_by_name<'a>(members: &'a [Bot], raw: &str) -> Option<&'a Bot> {
     let needle = fold_mention(raw.trim().trim_start_matches('@').trim());
     if needle.is_empty() {
         return None;
@@ -180,7 +186,7 @@ fn find_member_by_name<'a>(members: &'a [Bot], raw: &str) -> Option<&'a Bot> {
     members.iter().find(|b| fold_mention(b.name.trim()) == needle || b.id == raw.trim())
 }
 
-fn members_of(studio: &Studio, room: &BotRoom) -> Vec<Bot> {
+pub(super) fn members_of(studio: &Studio, room: &BotRoom) -> Vec<Bot> {
     room.member_ids.iter().filter_map(|id| studio.db.get_bot(id).ok()).collect()
 }
 
@@ -666,20 +672,55 @@ pub fn send_message(
     if targets.is_empty() {
         bail!("No hay ningún bot disponible para responder en esta sala.");
     }
-    let msg = studio.db.add_bot_room_message(room_id, "user", None, None, &content, &mentions, &[])?;
+    // Todo lo que puede fallar va antes de guardar el mensaje: reintentar un envío fallido no lo duplica.
     for bot_id in &targets {
         supervisor::close_failed(studio, bot_id)?;
     }
-    {
-        let mut queues = studio.bots.room_queues.lock();
-        let queue = queues.entry(room_id.to_owned()).or_insert_with(VecDeque::new);
-        for bot_id in targets {
-            queue.push_back(RoomTurnTicket { bot_id, attachments: attachments.to_vec() });
+    let received = receive_for_each(studio, &members, &targets, attachments)?;
+    let sent = (|| {
+        let msg = studio.db.add_bot_room_message(room_id, "user", None, None, &content, &mentions, &[])?;
+        {
+            let mut queues = studio.bots.room_queues.lock();
+            let queue = queues.entry(room_id.to_owned()).or_default();
+            for (bot_id, copies) in targets.iter().zip(&received) {
+                queue.push_back(RoomTurnTicket { bot_id: bot_id.clone(), message_id: msg.id.clone(), attachments: copies.clone() });
+            }
+        }
+        if let Err(err) = advance_room_queue_locked(studio, room_id) {
+            if let Some(queue) = studio.bots.room_queues.lock().get_mut(room_id) {
+                queue.retain(|ticket| ticket.message_id != msg.id);
+            }
+            studio.db.delete_bot_room_message(&msg.id)?;
+            return Err(err);
+        }
+        Ok(msg)
+    })();
+    if sent.is_err() {
+        received.iter().for_each(|copies| home::discard(copies));
+    }
+    studio.bots.room_changed(studio, room_id);
+    sent
+}
+
+/// Copia los adjuntos en la carpeta de cada bot que va a contestar, en el mismo orden. Todos o ninguno.
+fn receive_for_each(studio: &Studio, members: &[Bot], targets: &[String], attachments: &[String]) -> Result<Vec<Vec<String>>> {
+    let mut received: Vec<Vec<String>> = vec![];
+    for bot_id in targets {
+        let copies = match members.iter().find(|b| b.id == *bot_id) {
+            Some(bot) if !attachments.is_empty() => {
+                studio.db.get_project(&bot.project_id).and_then(|work| home::receive(work.path.as_ref(), attachments))
+            }
+            _ => Ok(vec![]),
+        };
+        match copies {
+            Ok(copies) => received.push(copies),
+            Err(err) => {
+                received.iter().for_each(|copies| home::discard(copies));
+                return Err(err);
+            }
         }
     }
-    advance_room_queue_locked(studio, room_id)?;
-    studio.bots.room_changed(studio, room_id);
-    Ok(msg)
+    Ok(received)
 }
 
 /// Mensaje para el Líder: abre un encargo nuevo o retoma el que espera al usuario. Con `gate` tomado.
@@ -698,15 +739,80 @@ fn to_leader(studio: &Arc<Studio>, room: &BotRoom, content: &str, attachments: &
             bail!("El Líder todavía está respondiendo.");
         }
     }
-    let msg = studio.db.add_bot_room_message(&room.id, "user", None, None, content, &[], &[])?;
-    match active {
-        Some(mut run) if member_asked => {
-            let copied = receive_run_attachments(studio, &run, attachments)?;
-            add_attachments(studio, &run, &copied)?;
+    let msg = match active {
+        Some(run) => {
+            let (msg, copied) = answer_run(studio, room, &run, member_asked, content, attachments)?;
+            let answer = member_asked.then_some(content);
+            start_team_turn_locked(studio, &run.id, answer, if member_asked { &copied } else { &[] }, &[]);
+            msg
+        }
+        None => {
+            let (msg, run_id) = open_run(studio, room, content, attachments)?;
+            start_team_turn_locked(studio, &run_id, None, &[], &[]);
+            msg
+        }
+    };
+    studio.bots.room_changed(studio, &room.id);
+    Ok(msg)
+}
+
+/// Encargo nuevo con su carpeta, sus adjuntos y el mensaje del usuario. Si algo falla no queda nada: ni un
+/// encargo en marcha que bloquee la sala ni un mensaje que se duplicaría al reintentar.
+fn open_run(studio: &Studio, room: &BotRoom, content: &str, attachments: &[String]) -> Result<(BotRoomMessage, String)> {
+    let mut run = studio.db.create_room_team_run(
+        &room.id,
+        content,
+        &[],
+        LEADER,
+        room.max_handoffs.clamp(MIN_MAX_HANDOFFS, MAX_MAX_HANDOFFS),
+    )?;
+    let run_id = run.id.clone();
+    let data = studio.db.data_dir();
+    let opened = (|| {
+        if let Some(data) = &data {
+            let dir = home::create_room_run_dir(data, &room.id, &run.id)?.to_string_lossy().into_owned();
+            studio.db.set_room_team_run_dir(&run.id, &dir)?;
+            run.run_dir = Some(dir);
+        }
+        let copied = receive_run_attachments(&run, attachments)?;
+        add_attachments(studio, &run, &copied)?;
+        run.current_instruction = Some(content.to_owned());
+        save(studio, &run)?;
+        studio.db.add_bot_room_message(&room.id, "user", None, None, content, &[], &[])
+    })();
+    match opened {
+        Ok(msg) => Ok((msg, run_id)),
+        Err(err) => {
+            studio.db.delete_room_team_run(&run_id)?;
+            if let Some(Err(err)) = data.map(|data| home::remove_room_run_dir(&data, &room.id, &run_id)) {
+                eprintln!("No se pudo borrar la carpeta de un encargo que no empezó: {}", supervisor::reason_of(&err));
+            }
+            Err(err)
+        }
+    }
+}
+
+/// Respuesta del usuario a un encargo que lo esperaba, para el miembro que preguntó o para el Líder. Devuelve
+/// el mensaje y los adjuntos recibidos. Si algo falla, el encargo sigue esperando como estaba.
+fn answer_run(
+    studio: &Studio,
+    room: &BotRoom,
+    waiting: &BotRoomTeamRun,
+    member_asked: bool,
+    content: &str,
+    attachments: &[String],
+) -> Result<(BotRoomMessage, Vec<String>)> {
+    let copied = receive_run_attachments(waiting, attachments)?;
+    let mut run = waiting.clone();
+    let mut sent: Option<String> = None;
+    let answered = (|| {
+        add_attachments(studio, &run, &copied)?;
+        let msg = studio.db.add_bot_room_message(&room.id, "user", None, None, content, &[], &[])?;
+        sent = Some(msg.id.clone());
+        if member_asked {
             // Registra la respuesta del usuario en el historial del encargo para que el Líder la vea.
-            let turn_index = run.turns.len() as i64;
             run.turns.push(BotRoomTeamTurn {
-                turn_index,
+                turn_index: run.turns.len() as i64,
                 bot_id: "user".to_owned(),
                 bot_name: "Usuario".to_owned(),
                 from_bot_id: Some("user".to_owned()),
@@ -719,10 +825,7 @@ fn to_leader(studio: &Arc<Studio>, room: &BotRoom, content: &str, attachments: &
                 message_id: Some(msg.id.clone()),
                 completed_at: now_ms(),
             });
-            save(studio, &run)?;
-            start_team_turn_locked(studio, &run.id, Some(content), &copied, &[]);
-        }
-        Some(mut run) => {
+        } else {
             if run.pause_reason.as_deref() != Some("question") {
                 // El usuario decide seguir tras un límite: renueva los intentos por bot y el margen si hacía falta.
                 if run.handoff_count >= run.max_handoffs {
@@ -730,41 +833,31 @@ fn to_leader(studio: &Arc<Studio>, room: &BotRoom, content: &str, attachments: &
                 }
                 run.bot_attempts = HashMap::new();
             }
-            let copied = receive_run_attachments(studio, &run, attachments)?;
-            add_attachments(studio, &run, &copied)?;
             run.current_bot_id = LEADER.to_owned();
             run.current_instruction = Some(content.to_owned());
             set_state(&mut run, "running", None, None);
-            save(studio, &run)?;
-            start_team_turn_locked(studio, &run.id, None, &[], &[]);
         }
-        None => {
-            let mut run = studio.db.create_room_team_run(
-                &room.id,
-                content,
-                &[],
-                LEADER,
-                room.max_handoffs.clamp(MIN_MAX_HANDOFFS, MAX_MAX_HANDOFFS),
-            )?;
-            if let Some(data) = studio.db.data_dir() {
-                let dir = home::create_room_run_dir(&data, &room.id, &run.id)?;
-                let dir_str = dir.to_string_lossy().into_owned();
-                studio.db.set_room_team_run_dir(&run.id, &dir_str)?;
-                run.run_dir = Some(dir_str);
+        save(studio, &run)?;
+        Ok(msg)
+    })();
+    match answered {
+        Ok(msg) => Ok((msg, copied)),
+        Err(err) => {
+            // `save` escribe todo de una vez: si falló, en la base el encargo sigue como estaba.
+            if let Some(id) = sent {
+                studio.db.delete_bot_room_message(&id)?;
             }
-            let copied = receive_run_attachments(studio, &run, attachments)?;
-            add_attachments(studio, &run, &copied)?;
-            run.current_instruction = Some(content.to_owned());
-            save(studio, &run)?;
-            start_team_turn_locked(studio, &run.id, None, &[], &[]);
+            studio.db.set_room_team_run_attachments(&waiting.id, &waiting.attachments)?;
+            // Sin carpeta de encargo no hay copias, sino los archivos del usuario: esos no se tocan.
+            let copies: Vec<String> = copied.into_iter().filter(|c| !attachments.contains(c)).collect();
+            home::discard(&copies);
+            Err(err)
         }
     }
-    studio.bots.room_changed(studio, &room.id);
-    Ok(msg)
 }
 
 /// Copia adjuntos del usuario una sola vez en `<run_dir>/recibidos/` si el encargo tiene carpeta compartida.
-fn receive_run_attachments(_studio: &Studio, run: &BotRoomTeamRun, attachments: &[String]) -> Result<Vec<String>> {
+fn receive_run_attachments(run: &BotRoomTeamRun, attachments: &[String]) -> Result<Vec<String>> {
     if attachments.is_empty() {
         return Ok(vec![]);
     }
@@ -817,6 +910,14 @@ pub(super) fn reopen_team_run_locked(studio: &Studio, task: &BotTask) -> Result<
     Ok(())
 }
 
+/// Archivos de un turno que la pausa global dejó en espera, guardados en `pause_detail`.
+#[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+struct HeldFiles {
+    attachments: Vec<String>,
+    files: Vec<String>,
+}
+
 /// Empieza el turno actual de un encargo de equipo. Si no se puede, el encargo falla con el motivo. Con `gate` tomado.
 fn start_team_turn_locked(
     studio: &Arc<Studio>,
@@ -843,7 +944,10 @@ fn dispatch_team_turn_locked(
 ) -> Result<()> {
     let mut run = studio.db.get_room_team_run(run_id)?;
     if supervisor::global_paused(studio) {
-        set_state(&mut run, "paused", Some("paused"), None);
+        // Lo que iba a recibir este turno espera con el encargo hasta que se reanude.
+        let held = HeldFiles { attachments: extra_attachments.to_vec(), files: handed_files.to_vec() };
+        let held = (held != HeldFiles::default()).then(|| json!(held).to_string());
+        set_state(&mut run, "paused", Some("paused"), held.as_deref());
         save(studio, &run)?;
         studio.bots.emit_global(
             studio,
@@ -1231,6 +1335,10 @@ fn settle_leader(
             run.turns.push(turn);
             return finish(studio, &mut run, "done");
         }
+        LeaderDecision::Malformed => {
+            run.turns.push(turn);
+            return pause_with_notice(studio, &mut run, "invalid_target", INCOMPLETE_DISPATCH);
+        }
         LeaderDecision::Dispatch { to_bot, instruction, context, files } => (to_bot, instruction, context, files),
     };
     let room = studio.db.get_bot_room(&run.room_id)?;
@@ -1365,7 +1473,16 @@ pub(super) fn advance_room_queue_locked(studio: &Arc<Studio>, room_id: &str) -> 
         ticket
     };
     let Some(ticket) = next else { return Ok(()) };
+    let started = start_ticket_locked(studio, room_id, &ticket);
+    if started.is_err() {
+        // Conserva su sitio: el siguiente aviso de la sala lo vuelve a intentar.
+        studio.bots.room_queues.lock().entry(room_id.to_owned()).or_default().push_front(ticket);
+    }
+    started
+}
 
+/// Encola la tarea del bot al que le toca contestar en la sala. Si ya no es miembro, pasa al siguiente.
+fn start_ticket_locked(studio: &Arc<Studio>, room_id: &str, ticket: &RoomTurnTicket) -> Result<()> {
     let Ok(room) = studio.db.get_bot_room(room_id) else { return Ok(()) };
     if !room.member_ids.contains(&ticket.bot_id) {
         return advance_room_queue_locked(studio, room_id);
@@ -1386,16 +1503,7 @@ pub(super) fn advance_room_queue_locked(studio: &Arc<Studio>, room_id: &str) -> 
         None => vec![],
     };
 
-    let copied = if !ticket.attachments.is_empty() {
-        if let Ok(proj) = studio.db.get_project(&target.project_id) {
-            home::receive(proj.path.as_ref(), &ticket.attachments).unwrap_or_default()
-        } else {
-            vec![]
-        }
-    } else {
-        vec![]
-    };
-
+    let copied = &ticket.attachments;
     let rel_copied: Vec<String> = if let Ok(proj) = studio.db.get_project(&target.project_id) {
         let work_slash = proj.path.replace('\\', "/");
         copied
@@ -1411,7 +1519,7 @@ pub(super) fn advance_room_queue_locked(studio: &Arc<Studio>, room_id: &str) -> 
 
     let prompt = build_room_prompt(&room, &target, &members, &recent, &memories, &rel_copied);
     let source = format!("room:{room_id}");
-    studio.db.add_bot_task_with_source(&target.id, &source, &prompt, &copied)?;
+    studio.db.add_bot_task_with_source(&target.id, &source, &prompt, copied)?;
     supervisor::dispatch_locked(studio);
     studio.bots.changed(studio, &target.id);
     studio.bots.room_changed(studio, room_id);
@@ -1428,7 +1536,15 @@ pub(super) fn advance_all_rooms_locked(studio: &Arc<Studio>) {
         for room in rooms {
             if let Ok(Some(run)) = studio.db.active_room_team_run(&room.id) {
                 if run.state == "paused" && run.pause_reason.as_deref() == Some("paused") {
-                    start_team_turn_locked(studio, &run.id, None, &[], &[]);
+                    let held: HeldFiles =
+                        run.pause_detail.as_deref().and_then(|d| serde_json::from_str(d).ok()).unwrap_or_default();
+                    // El usuario contestó durante la pausa: el miembro que preguntó recibe ahora su respuesta.
+                    let answer = run
+                        .turns
+                        .last()
+                        .filter(|t| t.action == "user_answer" && t.to_bot_id.as_deref() == Some(run.current_bot_id.as_str()))
+                        .map(|t| t.content.as_str());
+                    start_team_turn_locked(studio, &run.id, answer, &held.attachments, &held.files);
                 }
             }
         }

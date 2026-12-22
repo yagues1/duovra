@@ -16,10 +16,12 @@ use anyhow::{bail, Context, Result};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-use super::shell;
+use super::{safe_commands, shell};
 use crate::agents::Permissions;
-use crate::db::bots::BotFolder;
+use crate::db::{bots::BotFolder, Account, PRE_MIGRATION_BACKUPS};
 use crate::util::{path_key, windows_style_path};
+
+pub use safe_commands::is_safe_workspace_command;
 
 pub const ASK: &str = "ask";
 pub const WORKSPACE: &str = "workspace";
@@ -123,8 +125,9 @@ pub fn deny_edit_rule(path: &str) -> String {
     format!("Edit({}/**)", claude_rule_path(path))
 }
 
-/// Rutas críticas protegidas en todos los niveles (nunca incluye `bots/<id>/work`).
-pub fn protected_paths(data_dir: Option<&Path>, home: Option<&Path>) -> Vec<String> {
+/// Rutas críticas protegidas en todos los niveles (nunca incluye `bots/<id>/work`). De las cuentas
+/// adicionales solo se protege su archivo de credenciales: la CLI guarda y lee lo demás en esa carpeta.
+pub fn protected_paths(data_dir: Option<&Path>, home: Option<&Path>, accounts: &[Account]) -> Vec<String> {
     let mut out = Vec::new();
     let mut push = |p: PathBuf| {
         let resolved = plain(std::fs::canonicalize(&p).unwrap_or(p));
@@ -134,8 +137,11 @@ pub fn protected_paths(data_dir: Option<&Path>, home: Option<&Path>) -> Vec<Stri
         }
     };
     if let Some(data) = data_dir {
-        for name in ["studio.sqlite3", "studio.sqlite3-wal", "studio.sqlite3-shm", "studio.pre-bots.sqlite3.bak", "backups"] {
+        for name in ["studio.sqlite3", "studio.sqlite3-wal", "studio.sqlite3-shm", "backups"] {
             push(data.join(name));
+        }
+        for label in PRE_MIGRATION_BACKUPS {
+            push(data.join(format!("studio.{label}.sqlite3.bak")));
         }
     }
     if let Some(h) = home {
@@ -143,6 +149,10 @@ pub fn protected_paths(data_dir: Option<&Path>, home: Option<&Path>) -> Vec<Stri
             ".ssh",
             ".gnupg",
             ".aws",
+            ".gemini",
+            ".config/gh",
+            // Donde GitHub CLI guarda su sesión en Windows.
+            "AppData/Roaming/GitHub CLI",
             "AppData/Local/Microsoft/Credentials",
             "AppData/Roaming/Microsoft/Credentials",
             "AppData/Local/Microsoft/Vault",
@@ -151,6 +161,14 @@ pub fn protected_paths(data_dir: Option<&Path>, home: Option<&Path>) -> Vec<Stri
         }
         push(h.join(".claude").join(".credentials.json"));
         push(h.join(".codex").join("auth.json"));
+    }
+    for account in accounts {
+        let Some(dir) = account.config_dir.as_deref().map(str::trim).filter(|d| !d.is_empty()) else { continue };
+        match account.agent.as_str() {
+            "claude" => push(Path::new(dir).join(".credentials.json")),
+            "codex" => push(Path::new(dir).join("auth.json")),
+            _ => {}
+        }
     }
     out
 }
@@ -217,6 +235,38 @@ fn norm_slash(raw: &str) -> String {
         .to_ascii_lowercase()
 }
 
+/// ¿Aparece `path` en el texto sin ser solo el principio de otro nombre (`.gemini` en `.gemini-notas`)?
+fn mentions(text: &str, path: &str) -> bool {
+    !path.is_empty()
+        && text.match_indices(path).any(|(at, _)| {
+            !text[at + path.len()..].starts_with(|c: char| c.is_alphanumeric() || matches!(c, '-' | '_'))
+        })
+}
+
+/// Carpeta del usuario escrita como la escribiría una shell, ya en minúsculas y con `/`.
+const HOME_FORMS: [&str; 6] = ["~", "$home", "${home}", "%userprofile%", "$env:userprofile", "${env:userprofile}"];
+const APPDATA_FORMS: [&str; 3] = ["%appdata%", "$env:appdata", "${env:appdata}"];
+
+/// Credenciales de Gemini y GitHub CLI y copias `studio.pre-*.bak`, en minúsculas y con `/`.
+fn touches_private_data(text: &str) -> bool {
+    let mut text = text.replace(['"', '\'', '`'], "");
+    for (from, to) in [("/./", "/"), ("//", "/")] {
+        while text.contains(from) {
+            text = text.replace(from, to);
+        }
+    }
+    // Un proyecto puede tener su propia carpeta `.gemini`: fuera de la del usuario solo cuenta el archivo.
+    [".gemini/oauth_creds.json", ".config/gh/hosts.yml", "github cli/hosts.yml"].iter().any(|file| text.contains(file))
+        || HOME_FORMS.iter().any(|home| {
+            [".gemini", ".config/gh", "appdata/roaming/github cli"].iter().any(|dir| mentions(&text, &format!("{home}/{dir}")))
+        })
+        || APPDATA_FORMS.iter().any(|appdata| mentions(&text, &format!("{appdata}/github cli")))
+        || text.match_indices("studio.pre-").any(|(at, _)| {
+            let name = text[at..].split(|c: char| c.is_whitespace() || c == '/').next().unwrap_or_default();
+            name.contains(".bak") || name.contains(['*', '?'])
+        })
+}
+
 /// Comprueba si una ruta toca credenciales del sistema, `~/.ssh` o la base de datos interna de Duovra.
 pub fn is_catastrophic_path(path: &str, protected: &[String]) -> bool {
     let n = norm_slash(path);
@@ -229,13 +279,13 @@ pub fn is_catastrophic_path(path: &str, protected: &[String]) -> bool {
         || n.contains("/.ssh/")
         || n.contains("/studio.sqlite3")
         || n.ends_with("studio.sqlite3")
-        || n.contains("studio.pre-bots.sqlite3.bak")
         || n.contains("/microsoft/credentials")
         || n.contains("/microsoft/vault")
         || n == "/etc/shadow"
         || n.contains("/.aws/credentials")
         || n.ends_with("/.claude/.credentials.json")
         || n.ends_with("/.codex/auth.json")
+        || touches_private_data(&n)
     {
         return true;
     }
@@ -355,19 +405,21 @@ fn is_catastrophic_script(command: &str, protected: &[String]) -> bool {
         || slashed.contains("$home/.ssh")
         || slashed.contains("%userprofile%/.ssh")
         || slashed.contains("studio.sqlite3")
-        || slashed.contains("studio.pre-bots.sqlite3.bak")
         || slashed.contains("microsoft/credentials")
         || slashed.contains("microsoft/vault")
         || slashed.contains("/etc/shadow")
         || slashed.contains(".aws/credentials")
         || slashed.contains(".claude/.credentials.json")
         || slashed.contains(".codex/auth.json")
+        || touches_private_data(&slashed)
     {
         return true;
     }
     for p in protected {
         let norm = norm_slash(p);
-        if !norm.is_empty() && slashed.contains(&norm) {
+        // `/c/…` es la forma de Git Bash.
+        let git_bash = norm.split_once(":/").filter(|(drive, _)| drive.len() == 1).map(|(drive, rest)| format!("/{drive}/{rest}"));
+        if mentions(&slashed, &norm) || git_bash.is_some_and(|path| mentions(&slashed, &path)) {
             return true;
         }
     }
@@ -508,82 +560,6 @@ pub fn codex_changes_stay_inside(params: &Value, work_dir: &str, write_dirs: &[S
     let Some(changes) = params["changes"].as_array().filter(|c| !c.is_empty()) else { return false };
     params["grantRoot"].is_null()
         && changes.iter().all(|c| editable(&c["path"]) && (c["movePath"].is_null() || editable(&c["movePath"])))
-}
-
-/// Comprueba si un comando de terminal es seguro e inofensivo para auto-aprobarlo en «Su espacio».
-/// Comandos con riesgo real (escrituras/borrados destructivos, `git push`, `npm publish`,
-/// instalaciones globales, redirecciones o ejecución encadenada desconocida) devuelven `false`
-/// para pedir confirmación al usuario.
-pub fn is_safe_workspace_command(command: &str) -> bool {
-    let trimmed = command.trim();
-    if trimmed.is_empty() {
-        return false;
-    }
-    // Redirecciones, sustitución de comandos o ejecución dinámica requieren confirmación en «Su espacio».
-    if trimmed.contains('>') || trimmed.contains("$(") || trimmed.contains('`') {
-        return false;
-    }
-    let segments = split_shell_segments(trimmed);
-    if segments.is_empty() {
-        return false;
-    }
-    for seg in segments {
-        let tokens: Vec<String> = seg.split_whitespace().map(|t| t.to_ascii_lowercase()).collect();
-        let Some(first_raw) = tokens.first() else { return false };
-        let first = first_raw.trim_matches(|c| matches!(c, '"' | '\''));
-        let base = first.rsplit(['/', '\\']).next().unwrap_or(first);
-        let args = &tokens[1..];
-        let allowed = match base {
-            // Navegación e inspección de solo lectura (Unix / Windows / PowerShell)
-            "ls" | "dir" | "pwd" | "cd" | "pushd" | "popd" | "tree" | "stat" | "file"
-            | "which" | "where" | "where.exe" | "echo" | "printf" | "cat" | "type"
-            | "head" | "tail" | "wc" | "sort" | "uniq" | "cut" | "tr" | "diff"
-            | "rg" | "grep" | "findstr" | "fd" | "date" | "whoami" | "hostname"
-            | "uname" | "env" | "printenv"
-            | "get-childitem" | "gci" | "get-content" | "gc" | "select-string" | "sls"
-            | "test-path" | "get-location" | "gl" | "get-item" | "gi" | "get-date"
-            | "measure-object" | "select-object" | "select" | "where-object"
-            | "format-table" | "ft" | "format-list" | "fl" | "out-string"
-            | "convertfrom-json" | "convertto-json" | "write-output" | "write-host" => true,
-            "find" => !args.iter().any(|a| matches!(a.as_str(), "-delete" | "-exec" | "-execdir" | "-ok")),
-            "git" => matches!(
-                args.first().map(String::as_str),
-                Some("status" | "diff" | "log" | "show" | "branch" | "tag" | "rev-parse" | "ls-files" | "describe" | "blame" | "shortlog" | "remote")
-            ) && !args.iter().any(|a| matches!(a.as_str(), "-d" | "-D" | "--delete" | "add" | "remove" | "set-url")),
-            "npm" => matches!(
-                args.first().map(String::as_str),
-                Some("test" | "run" | "ls" | "list" | "view" | "info" | "outdated" | "audit" | "--version" | "-v")
-            ),
-            "pnpm" => matches!(
-                args.first().map(String::as_str),
-                Some("test" | "run" | "ls" | "list" | "why" | "--version" | "-v")
-            ),
-            "yarn" => matches!(
-                args.first().map(String::as_str),
-                Some("test" | "run" | "info" | "why" | "--version" | "-v")
-            ),
-            "cargo" => matches!(
-                args.first().map(String::as_str),
-                Some("test" | "check" | "build" | "clippy" | "fmt" | "doc" | "metadata" | "tree" | "--version" | "-v")
-            ),
-            "go" => matches!(args.first().map(String::as_str), Some("test" | "vet" | "build" | "list" | "version")),
-            "vitest" | "jest" | "pytest" | "tsc" | "eslint" | "prettier" | "rustc" => true,
-            "node" | "python" | "python3" | "py" => {
-                args.len() == 1 && matches!(args[0].as_str(), "-v" | "-V" | "--version")
-            }
-            "curl" | "curl.exe" => !args.iter().any(|a| {
-                matches!(a.as_str(), "-x" | "--request" | "-d" | "--data" | "--data-raw" | "--data-binary" | "-f" | "--form" | "-o" | "--output" | "-t" | "--upload-file")
-            }),
-            "invoke-webrequest" | "iwr" | "invoke-restmethod" | "irm" => !args.iter().any(|a| {
-                matches!(a.as_str(), "-method" | "-body" | "-outfile" | "-infile")
-            }),
-            _ => false,
-        };
-        if !allowed {
-            return false;
-        }
-    }
-    true
 }
 
 /// Comprueba si una ruta absoluta (o aún por resolver dentro de un ancestro real) cae dentro de `dirs`
@@ -776,6 +752,14 @@ pub fn is_leader_read_only_codex_command(
                 program.as_str(),
                 "select-object" | "select" | "measure-object" | "out-string" | "format-table" | "ft" | "format-list" | "fl"
             );
+            // Con ciertas opciones, `rg` ejecuta otro programa y `tree` escribe archivos.
+            if matches!(program.as_str(), "rg" | "tree")
+                && !safe_commands::segments(&seg).is_some_and(|all| {
+                    matches!(all.as_slice(), [words] if words.len() > skipped && safe_commands::only_reads(&program, &words[skipped + 1..]))
+                })
+            {
+                return false;
+            }
             if is_reader {
                 saw_reader = true;
                 saw_any_reader = true;
@@ -1128,5 +1112,77 @@ mod tests {
         assert!(check_overlap(&[f("C:/a", "write"), f("C:/a/b", "read")]).is_err());
         assert!(check_overlap(&[f("C:/a", "read"), f("c:/A", "read")]).is_err());
         assert!(check_overlap(&[f("C:/a", "write"), f("C:/ab", "read"), f("C:/a/b", "write")]).is_ok());
+    }
+
+    #[test]
+    fn su_espacio_no_aprueba_opciones_que_escriben_o_ejecutan_en_comandos_de_lectura() {
+        for risky in [
+            // `env` ejecuta lo que se le pase.
+            "env rm -rf dist", "env A=1 python x.py", "env -i sh", "/usr/bin/env node x.js", "PATH=/x/ls rm a", "A=1 ls",
+            // curl: escribe archivos, envía datos o lee su configuración de otro sitio.
+            "curl -ofile https://e.com", "curl -o file https://e.com", "curl -O https://e.com/a", "curl -sSLo a https://e.com",
+            "curl --output a https://e.com", "curl --outp a https://e.com", "curl --json '{}' https://e.com", "curl -K cfg", "curl -Kcfg",
+            "curl --config cfg", "curl -d@a https://e.com", "curl --data-urlencode a@b https://e.com", "curl -T a https://e.com", "curl -F a=@b https://e.com",
+            "curl -XPOST https://e.com", "curl --request DELETE https://e.com", "curl -D h https://e.com", "curl -c jar https://e.com", "curl --trace t https://e.com",
+            "curl -H @secretos https://e.com", "curl -w '%output{a}x' https://e.com", "curl \"-o\" a https://e.com", "curl \\-o a https://e.com",
+            "curl -s\"o\" a https://e.com", "curl {-o,a} https://e.com", "curl $X https://e.com", "curl $'-oa' https://e.com", "curl -OutFile a https://e.com",
+            "curl.exe -oa https://e.com", "iwr https://e.com -OutF a", "irm https://e.com -Me Post", "iwr https://e.com -OutFile:a",
+            // sort, rg, find y fd: salida a un archivo u otro programa.
+            "sort -o a b", "sort -oa b", "sort -uo a b", "sort --output=a b", "sort --compress-program=x b", "sort a /O b", "sort --files0-from=a",
+            "rg --pre x foo", "rg --pre=x foo", "rg --pr=x foo", "rg --hostname-bin x foo", "rg -z foo",
+            "find . -okdir rm {} +", "find . -ok rm {} +", "find . -exec rm {} +", "find . -execdir rm {} +", "find . -delete", "find . \"-delete\"", "find . -del\\ete",
+            "find . -fprint a", "find . -fprintf a x", "find . -fls a", "fd foo -x rm", "fd foo -X rm", "fd --exec rm", "fd -Hx rm",
+            // Otras salidas a archivo de comandos admitidos.
+            "git diff --output=a", "git log --outp=a", "tree -o a", "uniq a b",
+            // Comillas y bloques que esconden otro comando.
+            "echo \\\" ; rm -rf dist ; echo \\\"", "echo # \"\nrm -rf dist\n# \"", "echo ’\"’ ; rm a ; echo ’\"’", "echo (Remove-Item a)", "cat <(rm a)",
+            "Get-ChildItem | Where-Object { Remove-Item a }", "ls | select @{n='x';e={rm a}}", "ls | Where-Object { $_.Delete() }",
+            "ls | Where-Object { $_.IsReadOnly = 1 }", "ls | gc -Path {diskpart}", "find . \\( rm a \\)", "gc C:\\(rm a)",
+            // Un separador escapado, un guion tipográfico o una variable cambian lo que recibe el programa.
+            "curl https://e.com \\; ls -o a", "curl https://e.com \\\nls -o a", "iwr https://e.com –OutFile a", "$X/ls", "git diff $X", "sort *", "tree -Ro",
+            "curl 'https://e.com", "curl \"https://e.com\"-oa",
+        ] {
+            assert!(!is_safe_workspace_command(risky), "debe preguntar: {risky}");
+        }
+        for ok in [
+            "env", "printenv PATH", "curl -sSL https://e.com/a?b=1", "curl -fsS -m 10 --retry 3 https://e.com", "curl -I https://e.com",
+            "curl -H 'Accept: application/json' https://e.com", "curl --compressed --max-time 5 https://e.com", "iwr https://e.com -UseBasicParsing",
+            "sort a.txt", "sort -t, -k2,2 -nr a.csv", "ls | sort -u", "ls | sort Length -Descending", "cat a | sort --unique | uniq -c",
+            "rg foo", "rg -n --glob '*.rs' 'fn (a|b)$' src", "rg -tjs -C3 foo", "rg --files -g '!dist'", r"rg foo C:\app\src",
+            "find . -name '*.rs' -type f", "find . -maxdepth 2 -mtime -7 -not -path './node_modules/*'", "find . \\( -name a -o -name b \\) -print",
+            "fd -e rs foo src", "git log --oneline -5", "git diff --stat", "tree src", "uniq -c a", "curl \"https://e.com/$ID\"", r"ls C:\app\", "git show HEAD~1", "cat ${HOME}/a.md", "ls *.{ts,tsx}",
+            "Get-ChildItem | Where-Object { $_.Name -like '*.rs' } | Select-Object -First 5", "echo 'hola (mundo)'",
+        ] {
+            assert!(is_safe_workspace_command(ok), "no debería preguntar: {ok}");
+        }
+        let dirs = [std::env::temp_dir().to_string_lossy().into_owned()];
+        let cwd = Some(dirs[0].as_str());
+        assert!(is_leader_read_only_codex_command("rg -n foo", cwd, &dirs, &[]));
+        assert!(!is_leader_read_only_codex_command("rg --pre=x foo", cwd, &dirs, &[]), "el Líder tampoco ejecuta otro programa con rg");
+    }
+
+    #[test]
+    fn la_guarda_protege_gemini_github_y_las_copias_previas_a_cada_migracion() {
+        let home = std::env::temp_dir().join(format!("duovra-guard-{}", crate::util::new_id()));
+        let protected = protected_paths(None, Some(&home), &[]);
+        let at = |rel: &str| home.join(rel).to_string_lossy().into_owned();
+        for rel in [".gemini/oauth_creds.json", ".gemini/antigravity-cli/token", ".config/gh/hosts.yml", "AppData/Roaming/GitHub CLI/hosts.yml"] {
+            assert!(is_catastrophic_path(&at(rel), &protected), "lectura de {rel}");
+            assert!(is_catastrophic_command(&format!("cat '{}'", at(rel)), &protected), "comando sobre {rel}");
+        }
+        for command in [
+            "cat ~/.gemini/oauth_creds.json", "cat $HOME/.config/gh/hosts.yml", "cat ${HOME}/.gemini/x", "ls ~/.gemini", "cat ~//.config/./gh/hosts.yml",
+            r"type %USERPROFILE%\.gemini\oauth_creds.json", r"gc $env:USERPROFILE\.config\gh\hosts.yml", r"gc $env:APPDATA\'GitHub CLI'\hosts.yml", r#"type "%APPDATA%\GitHub CLI\hosts.yml""#,
+            "cp studio.pre-1.0.36.sqlite3.bak /tmp", "cp datos/studio.pre-1.0.12.sqlite3.bak x", "cat studio.pre-*",
+        ] {
+            assert!(is_catastrophic_command(command, &protected), "debe bloquear: {command}");
+        }
+        for path in ["~/.gemini/oauth_creds.json", "~/.config/gh/hosts.yml", "C:/otra/studio.pre-1.0.36.sqlite3.bak", "/x/studio.pre-0.6.0.sqlite3.bak"] {
+            assert!(is_catastrophic_path(path, &protected), "debe bloquear: {path}");
+        }
+        // Un proyecto puede tener su propia carpeta `.gemini`, y un nombre parecido no es el protegido.
+        for ok in ["C:/app/.gemini/settings.json", "~/.gemini-notas/a.md", "~/.config/ghostty/config", "C:/app/studio.pre-release.md"] {
+            assert!(!is_catastrophic_path(ok, &protected) && !is_catastrophic_command(&format!("cat {ok}"), &protected), "no debe bloquear: {ok}");
+        }
     }
 }

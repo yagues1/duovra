@@ -309,32 +309,34 @@ fn default_max_handoffs() -> i64 {
     DEFAULT_MAX_HANDOFFS
 }
 
+fn has_column(conn: &Connection, table: &str, col: &str) -> Result<bool> {
+    let mut st = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    let names = st.query_map([], |r| r.get::<_, String>(1))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(names.iter().any(|n| n == col))
+}
+
+/// ¿Tiene `bot_rooms` un esquema anterior al del modo Equipo? Entonces `migrate_cooperative_rooms` la rehace.
+pub(super) fn rooms_need_rebuild(conn: &Connection) -> Result<bool> {
+    let sql: Option<String> = conn
+        .query_row("SELECT sql FROM sqlite_master WHERE type='table' AND name='bot_rooms'", [], |r| r.get(0))
+        .optional()?;
+    let Some(sql) = sql else { return Ok(false) };
+    Ok(sql.contains("'workflow'")
+        || has_column(conn, "bot_rooms", "entry_bot_id")?
+        || has_column(conn, "bot_rooms", "workflow_json")?
+        || !has_column(conn, "bot_rooms", "dynamics")?
+        || !has_column(conn, "bot_rooms", "max_handoffs")?)
+}
+
 /// Migra salas existentes (1.0.34 / 1.0.35 / versiones previas con columnas heredadas) al esquema
 /// limpio de salas en modo Equipo (`team`), conservando contexto, miembros, carpetas y Líder.
 /// Se llama antes de activar las claves foráneas para reconstruir `bot_rooms` sin tocar las tablas hijas.
 pub(super) fn migrate_cooperative_rooms(conn: &mut Connection) -> Result<()> {
-    let old_sql: Option<String> = conn
-        .query_row("SELECT sql FROM sqlite_master WHERE type='table' AND name='bot_rooms'", [], |r| r.get(0))
-        .optional()?;
-    let Some(sql) = old_sql else {
-        return Ok(());
-    };
-    let has = |c: &Connection, table: &str, col: &str| -> Result<bool> {
-        let mut st = c.prepare(&format!("PRAGMA table_info({table})"))?;
-        let names = st.query_map([], |r| r.get::<_, String>(1))?.collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(names.iter().any(|n| n == col))
-    };
-    let has_entry = has(conn, "bot_rooms", "entry_bot_id")?;
-    let has_wf = has(conn, "bot_rooms", "workflow_json")?;
-    let needs_rooms_rebuild = sql.contains("'workflow'")
-        || has_entry
-        || has_wf
-        || !has(conn, "bot_rooms", "dynamics")?
-        || !has(conn, "bot_rooms", "max_handoffs")?;
-    if !needs_rooms_rebuild {
+    if !rooms_need_rebuild(conn)? {
         return Ok(());
     }
 
+    let has = has_column;
     let has_desc = has(conn, "bot_rooms", "description")?;
     let has_mode = has(conn, "bot_rooms", "mode")?;
     let has_dyn = has(conn, "bot_rooms", "dynamics")?;
@@ -1651,6 +1653,15 @@ impl Db {
         )? == 1)
     }
 
+    /// Vuelve a dejar para revisar una tarea recién terminada cuya respuesta no se pudo entregar.
+    pub fn reopen_bot_task_for_review(&self, id: &str, error: &str) -> Result<()> {
+        self.conn.lock().execute(
+            "UPDATE bot_tasks SET state='review',wait_reason=NULL,error=?2,finished_at=NULL,revision=revision+1 WHERE id=?1 AND state='done'",
+            [id, error],
+        )?;
+        Ok(())
+    }
+
     /// Espera de un permiso o una pregunta dentro de un turno vivo (`None`: ya no espera).
     pub fn mark_bot_task_waiting(&self, bot_id: &str, reason: Option<&str>) -> Result<()> {
         let c = self.conn.lock();
@@ -1761,9 +1772,11 @@ impl Db {
         )?)
     }
 
-    /// Al abrir Duovra nada continúa solo: lo que estaba a medias queda para revisar.
+    /// Al abrir Duovra nada continúa solo: lo que estaba a medias queda para revisar. Se aplica entero o no se
+    /// aplica: un cierre a mitad de la recuperación dejaría tareas y encargos que no concuerdan.
     pub(super) fn recover_bots(&self) -> Result<()> {
-        let c = self.conn.lock();
+        let mut conn = self.conn.lock();
+        let c = conn.transaction()?;
         c.execute(
             "UPDATE bot_tasks SET state='review',wait_reason=NULL,resume_at=NULL,revision=revision+1,
                error='Duovra se cerró durante esta tarea. Revisa lo que hizo antes de continuar.'
@@ -1792,6 +1805,15 @@ impl Db {
              WHERE state='running' OR (state='paused' AND pause_reason='permission')",
             [now_ms()],
         )?;
+        // Un turno que se quedó en la cola de un encargo ya cerrado no debe empezar solo.
+        c.execute(
+            "UPDATE bot_tasks SET state='cancelled',finished_at=?1,revision=revision+1
+             WHERE state='queued' AND source LIKE 'room:%:team:%:turn:%' AND NOT EXISTS(
+               SELECT 1 FROM bot_room_team_runs r WHERE r.state IN ('running','paused')
+                 AND bot_tasks.source LIKE 'room:'||r.room_id||':team:'||r.id||':turn:%')",
+            [now_ms()],
+        )?;
+        c.commit()?;
         Ok(())
     }
 
@@ -2454,6 +2476,11 @@ impl Db {
         Ok(c.query_row("SELECT * FROM bot_room_messages WHERE id=?1", [&id], map_room_message)?)
     }
 
+    pub fn delete_bot_room_message(&self, id: &str) -> Result<()> {
+        self.conn.lock().execute("DELETE FROM bot_room_messages WHERE id=?1", [id])?;
+        Ok(())
+    }
+
     pub fn list_bot_room_messages(&self, room_id: &str, limit: i64) -> Result<Vec<BotRoomMessage>> {
         let c = self.conn.lock();
         let mut rows = c
@@ -2707,8 +2734,10 @@ pub(crate) mod tests {
             ))
             .unwrap();
         }
+        assert!(!pre_1036(&path).exists(), "una base al día no genera respaldo");
         for pass in 0..2 {
             let db = Db::open(&path).unwrap();
+            assert_eq!(old_rooms(&path, "workflow_json"), 2, "el respaldo conserva las salas y su esquema de 1.0.35");
             let migrated = db.get_bot_room(&wf_room).unwrap();
             assert_eq!(migrated.mode, "team", "pasada {pass}: workflow migra a team");
             assert_eq!(migrated.description, "Contexto del comité");
@@ -2816,8 +2845,11 @@ pub(crate) mod tests {
             )
             .unwrap();
         }
+        assert!(!pre_1036(&path).exists(), "una base al día no genera respaldo");
         // Reabrir migra de forma aditiva y retrocompatible sin perder la sala ni sus mensajes.
         let db = Db::open(&path).unwrap();
+        assert_eq!(old_rooms(&path, "name"), 1);
+        assert!(Connection::open(pre_1036(&path)).unwrap().prepare("SELECT mode FROM bot_rooms").is_err(), "el respaldo conserva el esquema de 1.0.34");
         let migrated = db.get_bot_room(&room_id).unwrap();
         assert_eq!(migrated.name, "Mesa 1.0.34");
         assert_eq!(migrated.mode, "free");
@@ -2918,5 +2950,63 @@ pub(crate) mod tests {
         assert_eq!(last.sender_kind, "leader");
         assert_eq!(last.bot_id.as_deref(), Some("leader"));
         assert_eq!(last.content, "Veredicto final listo.");
+    }
+
+    fn pre_1036(path: &std::path::Path) -> std::path::PathBuf {
+        path.with_extension("pre-1.0.36.sqlite3.bak")
+    }
+
+    /// Salas del respaldo previo a 1.0.36, leyendo una columna de su esquema antiguo.
+    fn old_rooms(path: &std::path::Path, column: &str) -> usize {
+        let old = Connection::open(pre_1036(path)).unwrap();
+        let mut st = old.prepare(&format!("SELECT {column} FROM bot_rooms")).expect("respaldo con el esquema anterior");
+        let rows = st.query_map([], |r| r.get::<_, String>(0)).unwrap().count();
+        rows
+    }
+
+    #[test]
+    fn al_reabrir_se_cancelan_los_turnos_de_equipo_en_cola_de_un_encargo_ya_cerrado() {
+        let dir = std::env::temp_dir().join(format!("duovra-team-orphans-{}", new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("studio.sqlite3");
+        let (orphan, gone, own) = {
+            let db = Db::open(&path).unwrap();
+            let bots: Vec<String> = ["a", "b"].iter().map(|id| db.create_bot(id, &format!("C:/bots/{id}/work"), &input(id)).unwrap().id).collect();
+            let room = db.create_bot_room("Mesa", &bots).unwrap().id;
+            let run = db.create_room_team_run(&room, "encargo", &[], "a", 10).unwrap().id;
+            let add = |source: &str| db.add_bot_task_with_source("a", source, "x", &[]).unwrap().id;
+            (add(&format!("room:{room}:team:{run}:turn:1")), add(&format!("room:{room}:team:borrado:turn:0")), add("user"))
+        };
+        let db = Db::open(&path).unwrap();
+        for id in [&orphan, &gone] {
+            let task = db.get_bot_task(id).unwrap();
+            assert_eq!((task.state.as_str(), task.finished_at.is_some()), ("cancelled", true));
+        }
+        assert_eq!(db.next_bot_task("a").unwrap().unwrap().id, own, "lo que el usuario dejó en cola sigue ahí");
+        drop(db);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn si_la_recuperacion_falla_a_medias_no_cambia_nada() {
+        let dir = std::env::temp_dir().join(format!("duovra-recover-tx-{}", new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("studio.sqlite3");
+        let state = || Connection::open(&path).unwrap().query_row("SELECT state FROM bot_tasks", [], |r| r.get::<_, String>(0)).unwrap();
+        {
+            let db = Db::open(&path).unwrap();
+            let bots: Vec<String> = ["a", "b"].iter().map(|id| db.create_bot(id, &format!("C:/bots/{id}/work"), &input(id)).unwrap().id).collect();
+            let task = db.add_bot_task("a", "uno", &[]).unwrap();
+            db.begin_bot_task(&task).unwrap();
+            let room = db.create_bot_room("Mesa", &bots).unwrap().id;
+            db.create_room_team_run(&room, "encargo", &[], "a", 10).unwrap();
+            db.exec_for_tests("CREATE TRIGGER sin_cierre BEFORE UPDATE OF state ON bot_room_team_runs BEGIN SELECT RAISE(ABORT, 'disco lleno'); END;").unwrap();
+        }
+        assert!(Db::open(&path).is_err());
+        assert_eq!(state(), "running", "la recuperación se aplica entera o no se aplica");
+        Connection::open(&path).unwrap().execute_batch("DROP TRIGGER sin_cierre;").unwrap();
+        drop(Db::open(&path).unwrap());
+        assert_eq!(state(), "review");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

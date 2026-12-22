@@ -416,6 +416,10 @@ fn init_schema(conn: &mut Connection) -> Result<()> {
     Ok(())
 }
 
+/// Respaldos previos a cada migración, junto a la base: `studio.<etiqueta>.sqlite3.bak`. La guarda de los
+/// bots (`bots::policy`) los protege como a la propia base.
+pub(crate) const PRE_MIGRATION_BACKUPS: [&str; 5] = ["pre-0.6.0", "pre-1.0.0", "pre-1.0.12", "pre-bots", "pre-1.0.36"];
+
 fn backup_before_schema_update(conn: &Connection, path: &Path) -> Result<()> {
     let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
     anyhow::ensure!((0..=SCHEMA_VERSION).contains(&version), "La base de datos requiere una versión compatible de Duovra.");
@@ -434,17 +438,21 @@ fn backup_before_schema_update(conn: &Connection, path: &Path) -> Result<()> {
         "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='bots')",
         [], |r| r.get(0),
     )?;
-    let backup = if version == 0 {
-        path.with_extension("pre-0.6.0.sqlite3.bak")
+    let [v0_6_0, v1_0_0, v1_0_12, before_bots, v1_0_36] = PRE_MIGRATION_BACKUPS;
+    let label = if version == 0 {
+        v0_6_0
     } else if !has_background_images {
-        path.with_extension("pre-1.0.0.sqlite3.bak")
+        v1_0_0
     } else if version < SCHEMA_VERSION {
-        path.with_extension("pre-1.0.12.sqlite3.bak")
+        v1_0_12
     } else if !has_bots {
-        path.with_extension("pre-bots.sqlite3.bak")
+        before_bots
+    } else if bots::rooms_need_rebuild(conn)? {
+        v1_0_36 // Las salas de 1.0.34 y 1.0.35 se rehacen al abrir.
     } else {
         return Ok(());
     };
+    let backup = path.with_extension(format!("{label}.sqlite3.bak"));
     if backup.try_exists()? {
         return Ok(());
     }

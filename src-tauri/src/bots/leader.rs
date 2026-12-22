@@ -41,6 +41,8 @@ pub enum LeaderDecision {
     ProposeTeam,
     Dispatch { to_bot: String, instruction: String, context: String, files: Vec<LeaderFile> },
     Complete,
+    /// Quiso encargar trabajo, pero no se entiende a quién o qué.
+    Malformed,
 }
 
 impl LeaderDecision {
@@ -50,6 +52,7 @@ impl LeaderDecision {
             LeaderDecision::ProposeTeam => "propose_team",
             LeaderDecision::Dispatch { .. } => "dispatch",
             LeaderDecision::Complete => "complete",
+            LeaderDecision::Malformed => "paused",
         }
     }
 }
@@ -272,7 +275,20 @@ fn bounded_dispatch_field(text: &str, max_chars: usize, run_dir: Option<&Path>, 
     format!("{head}\n\n[truncado: se conservaron {kept} de {total} caracteres]")
 }
 
+const DISPATCH_WORDS: [&str; 4] = ["dispatch", "delegate", "assign", "handoff"];
+
+/// ¿El bloque que no se puede leer (JSON cortado) empezaba un encargo?
+fn broken_dispatch(content: &str) -> bool {
+    let Some(at) = content.rfind(FENCE) else { return false };
+    let body = content[at + FENCE.len()..].to_lowercase();
+    ["\"action\"", "\"type\"", "\"kind\""].iter().filter_map(|key| body.split_once(key)).any(|(_, rest)| {
+        let value = rest.trim_start().trim_start_matches(':').trim_start().trim_start_matches('"');
+        DISPATCH_WORDS.iter().any(|word| value.starts_with(word))
+    })
+}
+
 /// Decisión del Líder. Sin bloque, o con uno que no se entiende, es una respuesta normal: nadie más trabaja.
+/// Un encargo a medias no es una respuesta: `Malformed` avisa al usuario en vez de dar la petición por hecha.
 pub fn decision(content: &str) -> LeaderDecision {
     decision_with_run_dir(content, None, 0)
 }
@@ -281,17 +297,24 @@ pub fn decision(content: &str) -> LeaderDecision {
 /// de seguridad, guarda el texto íntegro en `run_dir` y pasa el recorte limpio sin partir palabras.
 pub fn decision_with_run_dir(content: &str, run_dir: Option<&Path>, turn_index: usize) -> LeaderDecision {
     let Some(value) = block(content, FENCE) else {
-        return if content.contains(super::assistant::FENCE) { LeaderDecision::ProposeTeam } else { LeaderDecision::Reply };
+        return if broken_dispatch(content) {
+            LeaderDecision::Malformed
+        } else if content.contains(super::assistant::FENCE) {
+            LeaderDecision::ProposeTeam
+        } else {
+            LeaderDecision::Reply
+        };
     };
+    let to_bot: String = text_of(&value, &["to_bot", "toBot", "to", "bot", "target"]).trim_start_matches('@').chars().take(40).collect();
     match text_of(&value, &["action", "type", "kind"]).to_lowercase().as_str() {
+        "reply" => LeaderDecision::Reply,
         "propose_team" | "propose" | "team" | "change_team" => LeaderDecision::ProposeTeam,
         "complete" | "done" | "finish" | "deliver" | "final" => LeaderDecision::Complete,
-        "dispatch" | "delegate" | "assign" | "handoff" => {
-            let to_bot: String = text_of(&value, &["to_bot", "toBot", "to", "bot", "target"]).trim_start_matches('@').chars().take(40).collect();
+        action if DISPATCH_WORDS.contains(&action) => {
             let raw_instruction = text_of(&value, &["instruction", "task", "brief"]);
             let raw_context = text_of(&value, &["context", "notes"]);
             if to_bot.is_empty() || raw_instruction.is_empty() {
-                return LeaderDecision::Reply;
+                return LeaderDecision::Malformed;
             }
             let safe_instruction = redact_real_secrets(&raw_instruction);
             let safe_context = redact_real_secrets(&raw_context);
@@ -323,6 +346,8 @@ pub fn decision_with_run_dir(content: &str, run_dir: Option<&Path>, turn_index: 
                 .collect();
             LeaderDecision::Dispatch { to_bot, instruction, context, files }
         }
+        // Una acción desconocida con destinatario era un encargo.
+        _ if !to_bot.is_empty() => LeaderDecision::Malformed,
         _ => LeaderDecision::Reply,
     }
 }
@@ -642,8 +667,14 @@ mod tests {
             }
         );
         // Sin destinatario o sin instrucción no se encarga nada.
-        assert_eq!(said(r#"{"action":"dispatch","instruction":"x"}"#), LeaderDecision::Reply);
-        assert_eq!(said(r#"{"action":"dispatch","to_bot":"Juez","instruction":""}"#), LeaderDecision::Reply);
+        assert_eq!(said(r#"{"action":"dispatch","instruction":"x"}"#), LeaderDecision::Malformed);
+        assert_eq!(said(r#"{"action":"dispatch","to_bot":"Juez","instruction":""}"#), LeaderDecision::Malformed);
+        assert_eq!(said(r#"{"action":"encargar","to_bot":"Juez","instruction":"x"}"#), LeaderDecision::Malformed);
+        assert_eq!(said(r#"{"action": "Dispatch","to_bot":"Juez","instruc"#), LeaderDecision::Malformed);
+        // Un bloque ilegible que no encargaba nada, o una respuesta normal, siguen siendo conversar.
+        assert_eq!(said(r#"{"action":"reply","nota":"dispatch"#), LeaderDecision::Reply);
+        assert_eq!(said(r#"{"action":"reply","to_bot":"Juez"}"#), LeaderDecision::Reply);
+        assert_eq!(said(r#"{"action":"conversar"}"#), LeaderDecision::Reply);
         // Secretos reales se redactan explícitamente sin degradar silenciosamente a Reply.
         assert_eq!(
             said(r#"{"action":"dispatch","to_bot":"Juez","instruction":"usa password: hunter2 y revisa el informe","context":"clave sk-proj-AbCdEf1234567890XyZ"}"#),

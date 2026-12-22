@@ -147,6 +147,10 @@ describe('trBackend', () => {
     expect(trBackend('El Líder intentó encargar el trabajo a «Fantasma», que no forma parte de esta sala. Responde para indicar cómo seguir o detén el encargo.')).toContain('“Fantasma”');
     expect(trBackend('El Líder se ha pausado al alcanzar el límite de 10 delegaciones en este encargo. Responde para continuar o detén el encargo.')).toContain('limit of 10 dispatches');
     expect(trBackend('El Líder se ha pausado: ya encargó 3 veces trabajo a Comparador en este encargo. Responde para indicar cómo seguir o detén el encargo.')).toContain('Comparador 3 times');
+    expect(trBackend('El Líder intentó encargar un trabajo, pero el encargo llegó incompleto. Responde para indicar cómo seguir o detén el encargo.')).toContain('arrived incomplete');
+    // El motivo que acompaña al fallo también se traduce.
+    expect(trBackend('No se pudo guardar la respuesta en la sala. La sala ya no existe.')).toBe(`The reply could not be saved in the room. ${trBackend('La sala ya no existe.')}`);
+    expect(trBackend('La sala ya no existe.')).not.toBe('La sala ya no existe.');
   });
 
   it('conserva el nombre y la causa en los errores de archivos de Bots', () => {

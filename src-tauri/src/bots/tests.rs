@@ -1,4 +1,5 @@
 //! Bots de extremo a extremo con CLIs simuladas. No verifican a ningún proveedor real.
+mod stability;
 mod team_assistant;
 mod teams;
 
@@ -61,6 +62,8 @@ fn only(agent: &str) -> impl FnOnce(&mut BotInput) + '_ {
 /// Última tarea del bot cuando deja de moverse: sin turno vivo y en el estado pedido.
 async fn settled(sim: &Sim, bot: &str, state: &str) -> BotTask {
     sim.until(&format!("tarea en {state}"), WAIT, |s| {
+        // El cierre de un turno guarda la tarea antes que lo que depende de ella: se espera a que acabe.
+        let _gate = s.studio.bots.gate.lock();
         let task = s.studio.db.list_bot_tasks(bot, 50).unwrap().pop()?;
         (task.state == state && !s.studio.bots.busy(&s.studio, &s.studio.db.get_bot(bot).unwrap())).then_some(task)
     }).await
