@@ -30,10 +30,10 @@ jobs:
     outputs:
       stage-sums: ${{ steps.stage.outputs.sums }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '22'
           cache: npm
@@ -70,7 +70,7 @@ jobs:
           $directory = "output/distribution/Duovra-$env:RELEASE_VERSION-stage"
           $sums = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $directory 'SHA256SUMS.txt')).Hash.ToLowerInvariant()
           "sums=$sums" >> $env:GITHUB_OUTPUT
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: Duovra-${{ inputs.version }}-windows-stage
           path: output/distribution/Duovra-${{ inputs.version }}-stage/*
@@ -84,10 +84,10 @@ jobs:
     outputs:
       stage-sums: ${{ steps.stage.outputs.sums }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '22'
           cache: npm
@@ -110,7 +110,7 @@ jobs:
         env:
           RELEASE_VERSION: ${{ inputs.version }}
         run: echo "sums=$(shasum -a 256 "output/distribution/Duovra-$RELEASE_VERSION-macos-stage/SHA256SUMS.txt" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: Duovra-${{ inputs.version }}-macos-stage
           path: output/distribution/Duovra-${{ inputs.version }}-macos-stage/*
@@ -124,14 +124,14 @@ jobs:
     outputs:
       stage-sums: ${{ steps.stage.outputs.sums }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       - name: Dependencias de Tauri 2 (WebKitGTK 4.1)
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libfuse2 xvfb
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '22'
           cache: npm
@@ -153,7 +153,7 @@ jobs:
         env:
           RELEASE_VERSION: ${{ inputs.version }}
         run: echo "sums=$(shasum -a 256 "output/distribution/Duovra-$RELEASE_VERSION-linux-stage/SHA256SUMS.txt" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: Duovra-${{ inputs.version }}-linux-stage
           path: output/distribution/Duovra-${{ inputs.version }}-linux-stage/*
@@ -166,16 +166,16 @@ jobs:
     runs-on: windows-2025
     environment: release
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       # Sin caché: nada compartido con otros trabajos entra en el entorno de firma.
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '22'
       # Solo se usa la CLI de Tauri (integridad de package-lock.json); ningún script de instalación.
       - run: npm ci --ignore-scripts --no-audit --no-fund
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: Duovra-${{ inputs.version }}-windows-stage
           path: stage
@@ -186,7 +186,7 @@ jobs:
           DUOVRA_EXPECTED_COMMIT: ${{ github.sha }}
           DUOVRA_EXPECTED_STAGE_SUMS: ${{ needs.build-windows.outputs.stage-sums }}
         run: node scripts/release/sign-windows.mjs stage signed
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: Duovra-${{ inputs.version }}-windows-signed
           path: signed/*
@@ -199,16 +199,16 @@ jobs:
     runs-on: ubuntu-22.04
     environment: release
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       # Sin caché: nada compartido con otros trabajos entra en el entorno de firma.
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '22'
       # Solo se usa la CLI de Tauri (integridad de package-lock.json); ningún script de instalación.
       - run: npm ci --ignore-scripts --no-audit --no-fund
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: Duovra-${{ inputs.version }}-macos-stage
           path: stage
@@ -219,7 +219,7 @@ jobs:
           DUOVRA_EXPECTED_COMMIT: ${{ github.sha }}
           DUOVRA_EXPECTED_STAGE_SUMS: ${{ needs.build-macos.outputs.stage-sums }}
         run: node scripts/release/sign-stage.mjs macos stage signed
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: Duovra-${{ inputs.version }}-macos-signed
           path: signed/*
@@ -232,16 +232,16 @@ jobs:
     runs-on: ubuntu-22.04
     environment: release
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       # Sin caché: nada compartido con otros trabajos entra en el entorno de firma.
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '22'
       # Solo se usa la CLI de Tauri (integridad de package-lock.json); ningún script de instalación.
       - run: npm ci --ignore-scripts --no-audit --no-fund
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: Duovra-${{ inputs.version }}-linux-stage
           path: stage
@@ -252,7 +252,7 @@ jobs:
           DUOVRA_EXPECTED_COMMIT: ${{ github.sha }}
           DUOVRA_EXPECTED_STAGE_SUMS: ${{ needs.build-linux.outputs.stage-sums }}
         run: node scripts/release/sign-stage.mjs linux stage signed
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: Duovra-${{ inputs.version }}-linux-signed
           path: signed/*
@@ -264,21 +264,21 @@ jobs:
     needs: [sign-windows, sign-macos, sign-linux]
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '22'
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: Duovra-${{ inputs.version }}-windows-signed
           path: signed/windows
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: Duovra-${{ inputs.version }}-macos-signed
           path: signed/macos
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: Duovra-${{ inputs.version }}-linux-signed
           path: signed/linux
@@ -287,7 +287,7 @@ jobs:
           DUOVRA_EXPECTED_COMMIT: ${{ github.sha }}
           RELEASE_VERSION: ${{ inputs.version }}
         run: node scripts/release/package-release.mjs "output/distribution/Duovra-$RELEASE_VERSION" signed/windows signed/macos signed/linux
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: Duovra-${{ inputs.version }}
           path: output/distribution/Duovra-${{ inputs.version }}/*
@@ -300,13 +300,13 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '22'
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: Duovra-${{ inputs.version }}
           path: official
@@ -340,7 +340,7 @@ jobs:
         run: |
           Expand-Archive -LiteralPath "official/Duovra-$env:RELEASE_VERSION-windows-x64-portable.zip" -DestinationPath portable
           node scripts/qa/upgrade/portable-smoke.mjs portable/duovra.exe $env:RELEASE_VERSION output/qa/official-portable
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: Duovra-${{ inputs.version }}-official-qa
@@ -354,13 +354,13 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '22'
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: Duovra-${{ inputs.version }}
           path: official
@@ -372,13 +372,13 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '22'
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: Duovra-${{ inputs.version }}
           path: official

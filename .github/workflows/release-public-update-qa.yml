@@ -22,10 +22,10 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '22'
       - name: Instalador publicado de la versión anterior y su huella
@@ -51,7 +51,7 @@ jobs:
         run: |
           $env:DUOVRA_UPGRADE_TO = (Get-Content package.json -Raw | ConvertFrom-Json).version
           node scripts/qa/upgrade/upgrade-1014.mjs "old/Duovra-$env:DUOVRA_UPGRADE_FROM-windows-x64-setup.exe" --public output/qa/public-update
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: public-update-qa
