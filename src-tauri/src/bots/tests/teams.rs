@@ -550,8 +550,14 @@ async fn una_consulta_en_cola_que_se_quita_o_cuyo_bot_se_elimina_no_deja_el_turn
         if delete {
             assert!(commands::delete(&sim.studio, &tester, false).is_err(), "con un turno vivo no se elimina");
             sim.studio.db.set_setting(supervisor::GLOBAL_PAUSE_SETTING, &json!(true)).unwrap();
+            let stopped = sim.studio.db.active_bot_task(&tester).unwrap().unwrap();
             supervisor::stop(&sim.studio, &tester).await.unwrap();
-            sim.until("Tester libre", WAIT, |s| (!s.studio.bots.busy(&s.studio, &s.studio.db.get_bot(&tester).unwrap())).then_some(())).await;
+            // El turno deja de estar vivo antes de cerrarse, y su cierre vuelve a despachar: si llegara ya sin
+            // pausa, empezaría la consulta en cola. Con `gate` tomado, el turno cerrado indica que ya despachó.
+            sim.until("turno de Tester cerrado", WAIT, |s| {
+                let _gate = s.studio.bots.gate.lock();
+                s.studio.db.list_bot_runs(&stopped.id).unwrap().iter().all(|r| r.finished_at.is_some()).then_some(())
+            }).await;
             sim.studio.db.set_setting(supervisor::GLOBAL_PAUSE_SETTING, &json!(false)).unwrap();
             commands::delete(&sim.studio, &tester, false).unwrap();
         } else {
