@@ -20,6 +20,8 @@
 /* ---------- Mascota SVG viva y microanimaciones (6 estados) ---------- */
 .buddy { display: block; flex: none; overflow: visible; }
 .buddy[data-variant='avatar'] { display: block; overflow: hidden; border-radius: 50%; }
+/* En la lista, el punto del avatar ya lleva el color del estado: la mascota aporta solo el gesto. */
+.team-avatar [data-sign] { display: none; }
 .buddy [data-part='body'],
 .buddy [data-part='head'],
 .buddy [data-part='eyes'],

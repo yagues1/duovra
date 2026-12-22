@@ -95,7 +95,7 @@ export class Brain {
   sleepAfter: number;
   state: MascotState = 'idle';
   private stateSince = 0;
-  private t = rand(0, 10);
+  private t: number;
   private seed = Math.random() * 100;
   private springs = Object.fromEntries(Object.entries(NEUTRAL).map(([k, v]) => [k, new Spring(v)])) as Record<keyof Pose, Spring>;
   private idleW = new Spring(1);
@@ -113,7 +113,9 @@ export class Brain {
   private lastInteraction: number;
   readonly out: Frame;
 
-  constructor(agent: AgentId, opts: { reduced?: boolean; autoSleep?: boolean; sleepAfter?: number } = {}) {
+  constructor(agent: AgentId, opts: { reduced?: boolean; autoSleep?: boolean; sleepAfter?: number; clock?: number } = {}) {
+    // Las poses fijas parten de un reloj fijo: la misma pose da siempre el mismo dibujo.
+    this.t = opts.clock ?? rand(0, 10);
     this.agent = agent;
     this.p = PERSONALITY[agent];
     this.reduced = !!opts.reduced;
@@ -288,7 +290,7 @@ export class Brain {
         else if (this.agent === 'google') { x = (x >= 0 ? .45 : -.45) * w; y = y * .5; }
         this.wander = { x, y };
       }
-      this.micro = { x: rand(-.05, .05), y: rand(-.04, .04) };
+      this.micro = R ? { x: 0, y: 0 } : { x: rand(-.05, .05), y: rand(-.04, .04) };
     }
     const cursorW = recent ? look : 0;
     const px = clamp(ptr.x / 2.2, -1, 1), py = clamp(ptr.y / 2.2, -1, 1);

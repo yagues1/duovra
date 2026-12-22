@@ -5,7 +5,19 @@
  * y 6 detalles opcionales = 480 combinaciones.
  *
  * Los IDs de `BUDDY_SHAPES`, `BUDDY_COLORS` y `BUDDY_DETAILS` se mantienen
- * estables por compatibilidad total con SQLite y `src-tauri/src/bots/commands.rs`.
+ * estables por compatibilidad total con SQLite y `src-tauri/src/bots/commands.rs`:
+ * NO se renombran aunque el dibujo haya cambiado. Lo que pinta cada ID guardado
+ * (y su etiqueta en `BuddyPicker`) es:
+ *
+ *   Forma      Dibujo      |  Detalle    Dibujo
+ *   circle     Capucha     |  none       Sin detalle
+ *   capsule    Osito       |  antenna    Antena con bolita
+ *   arch       Gatito      |  ears       Orejitas (en Osito y Gatito realza las suyas)
+ *   pebble     Mochi       |  tuft       Brote de dos hojas, no un mechón
+ *   egg        Búho        |  freckles   Halo dorado, no pecas
+ *   clover     Trébol      |  cheeks     Bufanda, no mofletes
+ *   triangle   Duende      |
+ *   wave       Espíritu    |
  */
 export const BUDDY_SHAPES = ['circle', 'capsule', 'arch', 'pebble', 'egg', 'clover', 'triangle', 'wave'] as const;
 export const BUDDY_DETAILS = ['none', 'antenna', 'ears', 'tuft', 'freckles', 'cheeks'] as const;
@@ -157,6 +169,10 @@ export interface BuddyGeometry {
   earY: number;
   /** Altura Y del cuello donde abraza la bufanda sin tapar la barbilla. */
   scarfY: number;
+  /** Media anchura de la bufanda: llega justo al borde de la silueta a esa altura. */
+  scarfHalf: number;
+  /** Barriga clara (centro Y y radios). El Gatito no la lleva: enseña las patitas. */
+  belly?: { cy: number; rx: number; ry: number };
 }
 
 const SHAPE: Record<BuddyShape, BuddyGeometry> = {
@@ -171,6 +187,8 @@ const SHAPE: Record<BuddyShape, BuddyGeometry> = {
     earOffsetX: 12.2,
     earY: 15.2,
     scarfY: 36.6,
+    scarfHalf: 12.9,
+    belly: { cy: 45.2, rx: 7.8, ry: 6.0 },
   },
 
   // 2. Osito — figura rechoncha de vinilo con orejas redondas y barriga crema.
@@ -184,6 +202,8 @@ const SHAPE: Record<BuddyShape, BuddyGeometry> = {
     earOffsetX: 11.8,
     earY: 16.2,
     scarfY: 35.6,
+    scarfHalf: 14.4,
+    belly: { cy: 44.2, rx: 8.4, ry: 6.4 },
   },
 
   // 3. Gatito — capucha con orejas redondeadas suaves y patitas recogidas.
@@ -197,11 +217,12 @@ const SHAPE: Record<BuddyShape, BuddyGeometry> = {
     earOffsetX: 12.6,
     earY: 18.0,
     scarfY: 36.0,
+    scarfHalf: 14.4,
   },
 
   // 4. Mochi — silueta pera blanda con copete suave en la corona.
   pebble: {
-    head: 'M29.2 14.8 C29.8 12.4 33.6 12.0 34.8 14.8 C33.0 14.4 31.0 14.4 29.2 14.8 Z',
+    head: 'M26.6 16.8 C27.0 11.6 29.8 7.2 34.6 6.8 C38.2 6.5 39.4 9.8 37.0 11.2 C35.8 11.9 36.4 14.2 38.0 16.8 Z',
     body: 'M32 14.2 C22.5 14.2 17.5 22.8 16.8 34.5 C16.0 46.8 21.8 53.8 32 53.8 C42.2 53.8 48.0 46.8 47.2 34.5 C46.5 22.8 41.5 14.2 32 14.2 Z',
     rim: 'M23.2 18.0 C25.8 15.7 28.8 14.9 32 14.9 C35.2 14.9 38.2 15.7 40.8 18.0',
     topY: 13.6,
@@ -210,6 +231,8 @@ const SHAPE: Record<BuddyShape, BuddyGeometry> = {
     earOffsetX: 11.0,
     earY: 17.4,
     scarfY: 36.2,
+    scarfHalf: 15.2,
+    belly: { cy: 45.4, rx: 8.6, ry: 6.2 },
   },
 
   // 5. Búho — compañero ovalado con alitas recogidas y plumas en la barriga.
@@ -223,6 +246,8 @@ const SHAPE: Record<BuddyShape, BuddyGeometry> = {
     earOffsetX: 11.4,
     earY: 16.2,
     scarfY: 34.8,
+    scarfHalf: 15.2,
+    belly: { cy: 43.8, rx: 8.8, ry: 6.6 },
   },
 
   // 6. Trébol — capucha esponjosa de tres lóbulos armoniosos.
@@ -236,6 +261,8 @@ const SHAPE: Record<BuddyShape, BuddyGeometry> = {
     earOffsetX: 11.4,
     earY: 16.4,
     scarfY: 36.2,
+    scarfHalf: 13.2,
+    belly: { cy: 45.6, rx: 7.8, ry: 5.9 },
   },
 
   // 7. Duende — gorro compacto y continuo sin vértices bruscos.
@@ -249,6 +276,8 @@ const SHAPE: Record<BuddyShape, BuddyGeometry> = {
     earOffsetX: 11.2,
     earY: 18.8,
     scarfY: 37.6,
+    scarfHalf: 13.0,
+    belly: { cy: 45.2, rx: 7.6, ry: 5.8 },
   },
 
   // 8. Espíritu — capa fluida con bajo festoneado suave y patitas visibles.
@@ -262,8 +291,17 @@ const SHAPE: Record<BuddyShape, BuddyGeometry> = {
     earOffsetX: 11.6,
     earY: 16.0,
     scarfY: 35.4,
+    scarfHalf: 15.4,
+    belly: { cy: 43.4, rx: 8.2, ry: 5.8 },
   },
 };
+
+/**
+ * Encuadre por tamaño. Por debajo de 32 px desaparece la sombra y la cara crece; hasta 20 px, además,
+ * se quitan brillos y adornos y el recorte se ciñe a la silueta.
+ */
+export type BuddyLod = 'large' | 'small' | 'micro';
+export const buddyLod = (size: number): BuddyLod => (size <= 20 ? 'micro' : size < 32 ? 'small' : 'large');
 
 export const buddyShape = (shape: BuddyShape): BuddyGeometry => SHAPE[shape] ?? SHAPE.circle;
 

@@ -13,7 +13,8 @@
   overflow: visible;
 }
 .mascot[data-static] { pointer-events: none; }
-.m2-small .m2-detail { display: none; }
+.m2-small .m2-detail,
+.m2-micro .m2-fine { display: none; }
 
 /* ── Anfitrión: la mascota grande del chat ──
    Una sola mascota viva por conversación. En una conversación vacía preside el centro; al trabajar
