@@ -3,6 +3,7 @@ import { Archive, ArchiveRestore, ArrowDownToLine, Eraser, ChevronRight, Copy, C
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { revealItemInDir } from '@tauri-apps/plugin-opener';
 import { isListed, useStore } from '../../state/store';
+import { useActivityCenter } from '../../state/activityCenter';
 import type { Conversation, Project } from '../../lib/types';
 import { Popover, MenuItem, MenuSeparator } from '../ui/Popover';
 import { confirmDialog, promptDialog } from '../ui/Dialog';
@@ -10,6 +11,7 @@ import { AGENT_NAME, displayTitle, fmtShortRelative } from '../../lib/format';
 import { shortcutBindings } from '../../lib/actions';
 import { matchesCombo } from '../../lib/shortcuts';
 import { Mascot } from '../mascot/Mascot';
+import { rowMascot } from './rowMascot';
 import { SIDEBAR_W, type Layout } from '../../hooks/useLayout';
 
 /** Separación entre paneles (`--pane-gap`): la barra oculta no deja hueco junto al Dock. */
@@ -426,7 +428,7 @@ function ConversationRows({ list, menu, menuId, setMenu }: {
   </>;
 }
 
-function ConversationRow({ conv, open, menuId, onMenu }: {
+export function ConversationRow({ conv, open, menuId, onMenu }: {
   conv: Conversation;
   open: boolean;
   menuId: string;
@@ -438,9 +440,14 @@ function ConversationRow({ conv, open, menuId, onMenu }: {
   // Un plan o una pregunta que espera al usuario (fase 4) cuenta como espera aunque la ejecución siga activa o ya no exista.
   const asks = useStore((s) => (s.pendingInteractions[conv.id] ?? 0) > 0);
   const waiting = phase === 'waiting' || asks;
+  // Último turno terminado en esta sesión de la app, también en conversaciones que no están abiertas.
+  const last = useActivityCenter((s) => s.recent.find((r) => r.conversationId === conv.id));
+  const pose = rowMascot(phase, asks, last?.status === 'failed');
   const select = useStore((s) => s.selectConversation);
   const origin = conv.origin && 'kind' in conv.origin ? conv.origin : null;
   const kind = origin?.kind ?? null;
+  // En reposo, una bifurcación o importación conserva el icono de su origen; sin agente todavía, el genérico.
+  const mascot = pose === 'idle' && kind ? null : running ?? (pose === 'error' ? last?.agent : null) ?? conv.lastAgent;
   return (
     <div className="tree-row" data-active={active || undefined} onContextMenu={(event) => openContext(event, onMenu)}>
       <button
@@ -451,9 +458,9 @@ function ConversationRow({ conv, open, menuId, onMenu }: {
       >
         {active && <motion.span layoutId="conv-active" className="tree-conv-active" transition={SPRING.pill} />}
         <span className="relative flex min-w-0 flex-1 items-center gap-2">
-          {running ? (
+          {mascot ? (
             <span className="tree-conv-ic" aria-hidden>
-              <Mascot agent={running} state="idle" size={18} animated={false} />
+              <Mascot agent={mascot} state="idle" override={pose} size={18} animated={false} />
             </span>
           ) : (
             <span className="tree-conv-ic" data-agent={conv.lastAgent ?? undefined} aria-hidden>
@@ -465,10 +472,11 @@ function ConversationRow({ conv, open, menuId, onMenu }: {
           {running && <span className="sr-only">{AGENT_NAME[running]} {phase && TURN_LABEL[phase]}</span>}
           {kind && <span className="sr-only">{kind === 'fork' ? tr('Bifurcada') : tr('Importada')}</span>}
           {asks && <span className="sr-only">{tr('Espera tu respuesta')}</span>}
+          {!running && pose === 'error' && <span className="sr-only">{tr('Error')}</span>}
           <span className="truncate">{displayTitle(conv.title)}</span>
           {conv.pinnedAt && <Pin size={10} strokeWidth={2} className="tree-conv-pin" aria-label={tr('Fijada')} />}
         </span>
-        <span className="tree-conv-time relative" aria-hidden={Boolean(running) || undefined}>
+        <span className="tree-conv-time relative" aria-hidden={Boolean(running) || asks || undefined}>
           {waiting ? <span className="tree-busy" data-waiting>{phase === 'waiting' ? tr('permiso') : tr('espera')}</span> : running ? <span className="tree-busy">{phase === 'stopping' ? tr('parando') : tr('activo')}</span> : <time>{fmtShortRelative(conv.updatedAt)}</time>}
         </span>
       </button>

@@ -200,7 +200,7 @@ html[data-platform='macos'] .titlebar { padding-left: 78px; padding-right: 12px;
 }
 .tree-conv { min-height: 29px; }
 .tree-conv[aria-current] { color: var(--text-strong); font-weight: 550; }
-.tree-conv-ic { display: grid; flex: none; place-items: center; color: var(--text-tertiary); }
+.tree-conv-ic { display: grid; flex: none; place-items: center; width: 18px; height: 18px; color: var(--text-tertiary); }
 .tree-conv[aria-current] .tree-conv-ic { color: var(--accent); }
 .tree-conv-time, .tree-conv-empty { color: var(--text-tertiary); font-size: 11px; }
 .tree-conv-active {
