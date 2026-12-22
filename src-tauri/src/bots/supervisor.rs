@@ -219,8 +219,10 @@ pub fn quota_of(studio: &Studio, model: &BotModel) -> Result<Option<limits::Quot
     let target = target_of(studio, model)?;
     let stored = studio.db.get_setting(&format!("quota.{}", model.agent)).unwrap_or(Value::Null);
     // Claude Code guarda la cuota por cuenta; Codex, por carpeta de configuración.
-    let key = if model.agent == "codex" { target.config_dir } else { target.account_id };
-    Ok(limits::quota_reading(&model.agent, &stored, key.as_deref().unwrap_or("default"), &model.model, now_ms()))
+    let key = if model.agent == "codex" { &target.config_dir } else { &target.account_id };
+    // Un alias (`default`) no dice a qué familia pertenece: cuenta el modelo al que lo resuelve la CLI.
+    let real = crate::agents::capabilities::catalog_resolution(studio, &model.agent, target.config_dir.as_deref(), &model.model);
+    Ok(limits::quota_reading(&model.agent, &stored, key.as_deref().unwrap_or("default"), real.as_deref().unwrap_or(&model.model), now_ms()))
 }
 
 /// Comprueba los límites y lanza un turno de una tarea en estado `running`. Con `gate` tomado.

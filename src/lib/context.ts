@@ -287,10 +287,10 @@ export function memoryRequestText(purpose: MemoryPurpose, current: Memory[]): st
 }
 
 /**
- * Extrae `(major, minor)` tras una familia Claude (`opus`, `sonnet`, `haiku`),
+ * Extrae `(major, minor)` tras una familia Claude (`opus`, `sonnet`, `haiku`, `fable`),
  * admitiendo `-`, `.`, `_` o espacio como separador (p. ej. `claude-haiku-5-5`, `haiku-5.5`, `haiku 5.5`).
  */
-function claudeFamilyVersion(model: string, family: 'opus' | 'sonnet' | 'haiku'): [number, number] | null {
+function claudeFamilyVersion(model: string, family: 'opus' | 'sonnet' | 'haiku' | 'fable'): [number, number] | null {
   const re = new RegExp(`(?:^|[^a-z0-9])${family}[-._ ](\\d{1,2})(?![0-9])(?:[-._ ](\\d{1,2})(?![0-9]))?`, 'i');
   const match = re.exec(model);
   if (!match) return null;
@@ -306,6 +306,7 @@ function claudeFamilyVersion(model: string, family: 'opus' | 'sonnet' | 'haiku')
  * - Claude Haiku 5.5 (`claude-haiku-5-5`, `haiku-5.5`, `haiku 5.5`, alias `haiku`) -> `1_000_000`.
  * - Versiones anteriores de Haiku (3 / 3.5 / 4.5) -> `200_000`.
  * - Claude Opus / Sonnet ≥ 4.6 (y alias `opus`, `sonnet`, `opusplan`) -> `1_000_000`.
+ * - Claude Fable, todas las versiones (y alias `fable`) -> `1_000_000`.
  * - Gemini (`gemini-*`) y sufijos explícitos `[1m]` -> `1_000_000`.
  */
 export function modelContextWindow(model: string | null | undefined): number | null {
@@ -314,7 +315,8 @@ export function modelContextWindow(model: string | null | undefined): number | n
   if (!m) return null;
   if (m.includes('[1m]')) return 1_000_000;
   if (m.startsWith('gemini-')) return 1_000_000;
-  if (m === 'sonnet' || m === 'opus' || m === 'opusplan' || m === 'haiku') return 1_000_000;
+  if (m === 'sonnet' || m === 'opus' || m === 'opusplan' || m === 'haiku' || m === 'fable') return 1_000_000;
+  if (claudeFamilyVersion(m, 'fable')) return 1_000_000;
   const haiku = claudeFamilyVersion(m, 'haiku');
   if (haiku) {
     return haiku[0] > 5 || (haiku[0] === 5 && haiku[1] >= 5) ? 1_000_000 : 200_000;

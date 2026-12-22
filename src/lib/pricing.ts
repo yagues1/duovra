@@ -4,11 +4,12 @@ import type { AgentId } from './types';
 /**
  * Tarifas de API de referencia (USD por millón de tokens, nivel estándar y contexto corto) para calcular
  * una estimación ORIENTATIVA de lo que costaría el uso a precio de API. No es un cargo: con suscripción
- * no se factura. Valores leídos de las páginas oficiales el 07/12/2026; revísalos al actualizar.
+ * no se factura. Valores leídos de las páginas oficiales el 22/12/2026 (Claude, Helium y
+ * los modelos Claude de Google Cloud) y entre el 07 y el 10/12/2026 (el resto); revísalos al actualizar.
  * Claude: escritura de caché de 5 min (la que usa Claude Code). Codex: sin escritura de caché facturable.
  * Haiku 5.5 se tarifa con el nivel de hasta 100 000 tokens por prompt.
  */
-export const PRICING_AS_OF = '2026-12-07';
+export const PRICING_AS_OF = '2026-12-22';
 
 export const PRICING_SOURCES: Record<AgentId, string> = {
   claude: 'https://platform.claude.com/docs/en/about-claude/pricing',
@@ -33,6 +34,13 @@ export interface Rate {
 const r = (agent: AgentId, match: RegExp, label: string, input: number, cachedInput: number, cacheWrite: number, output: number): Rate =>
   ({ agent, match, label, input, cachedInput, cacheWrite, output });
 
+/**
+ * Una versión concreta de Claude. `claude-opus-5` no casa con `claude-opus-5-6` (otra versión, otra
+ * tarifa), pero sí con `claude-opus-5-20260401`, `claude-opus-5[1m]` o `claude-opus-5-high`.
+ */
+const claude = (agent: AgentId, id: string, label: string, input: number, cachedInput: number, cacheWrite: number, output: number) =>
+  r(agent, new RegExp(`^claude-${id}(?!\\d|-\\d{1,2}(?!\\d))`), `Claude ${label}`, input, cachedInput, cacheWrite, output);
+
 const HYDROGEN = r('google', /^gemini-4-hydrogen\b/, 'Gemini 4 Hydrogen', 1.50, 0.075, 0, 7.50);
 const NEON = r('google', /^gemini-4-neon\b/, 'Gemini 4 Neon', 3, 0.15, 0, 15);
 const CARBON = r('google', /^gemini-4-carbon\b/, 'Gemini 4 Carbon', 4, 0.20, 0, 20);
@@ -50,13 +58,27 @@ const hybrid = (match: RegExp, label: string, planner: Rate): Rate => ({
   output: (planner.output + HYDROGEN.output) / 2,
 });
 
-/** Los alias de Claude Code (`haiku`, `sonnet`, `opus`) resuelven hoy a la familia 5.5. */
+/**
+ * Los turnos guardan el modelo real que comunica Claude Code. Un alias suelto (`opus`, `sonnet`, `fable`,
+ * `default`) cambia de versión con el tiempo y no dice cuál se usó: se queda sin tarifa. `haiku` es la
+ * excepción: la CLI lo resuelve a Haiku 5.5, la única versión a la que ha apuntado desde que existe Duovra.
+ */
 export const RATES: readonly Rate[] = [
-  r('claude', /^(haiku|claude-haiku-5-5)\b/, 'Claude Haiku 5.5', 0.10, 0.01, 0.125, 0.50),
-  r('claude', /^(sonnet|claude-sonnet-5-5)\b/, 'Claude Sonnet 5.5', 2, 0.10, 2.50, 10),
-  r('claude', /^(opus|claude-opus-5-5)\b/, 'Claude Opus 5.5', 4, 0.20, 5, 20),
-  r('claude', /^claude-fable-5-2\b/, 'Claude Fable 5.2', 8, 0.20, 10, 40),
-  r('claude', /^claude-fable-5-1\b/, 'Claude Fable 5.1', 10, 0.25, 12.5, 50),
+  r('claude', /^(haiku$|claude-haiku-5-5\b)/, 'Claude Haiku 5.5', 0.10, 0.01, 0.125, 0.50),
+  claude('claude', 'haiku-4-5', 'Haiku 4.5', 1, 0.10, 1.25, 5),
+  claude('claude', 'sonnet-5-6', 'Sonnet 5.6', 2, 0.10, 2.50, 10),
+  claude('claude', 'sonnet-5-5', 'Sonnet 5.5', 2, 0.10, 2.50, 10),
+  claude('claude', 'sonnet-5', 'Sonnet 5', 2, 0.20, 2.50, 10),
+  claude('claude', 'sonnet-4-6', 'Sonnet 4.6', 3, 0.30, 3.75, 15),
+  claude('claude', 'opus-5-6', 'Opus 5.6', 4, 0.20, 5, 20),
+  claude('claude', 'opus-5-5', 'Opus 5.5', 4, 0.20, 5, 20),
+  claude('claude', 'opus-5', 'Opus 5', 5, 0.50, 6.25, 25),
+  claude('claude', 'opus-4-8', 'Opus 4.8', 5, 0.50, 6.25, 25),
+  claude('claude', 'opus-4-7', 'Opus 4.7', 5, 0.50, 6.25, 25),
+  claude('claude', 'opus-4-6', 'Opus 4.6', 5, 0.50, 6.25, 25),
+  claude('claude', 'fable-5-2', 'Fable 5.2', 8, 0.20, 10, 40),
+  claude('claude', 'fable-5-1', 'Fable 5.1', 10, 0.25, 12.50, 50),
+  claude('claude', 'fable-5', 'Fable 5', 10, 1, 12.50, 50),
   r('codex', /^gpt-6-luna\b/, 'GPT-6 Luna', 0.10, 0.01, 0, 0.50),
   r('codex', /^gpt-6-sol\b/, 'GPT-6 Sol', 2, 0.20, 0, 10),
   r('codex', /^gpt-6-astra\b/, 'GPT-6 Astra', 10, 1, 0, 50),
@@ -68,10 +90,15 @@ export const RATES: readonly Rate[] = [
   r('codex', /^gpt-5\.6-sol\b/, 'GPT-5.6 Sol', 5, 0.50, 0, 30),
   // Gemini (nivel estándar, USD por 1M de tokens; caché implícita sin escritura facturable). Tarifas
   // confirmadas el 10/12/2026 para 1.0.24. Las variantes `-cyber` y `-cyber-permissive` comparten la
-  // tarifa de su modelo. Los modelos de terceros de Antigravity siguen fuera del cálculo.
+  // tarifa de su modelo.
   HYDROGEN,
   NEON,
   CARBON,
+  r('google', /^gemini-helium\b/, 'Gemini Helium', 1.50, 0.075, 0, 7.50),
+  // Claude en Antigravity: Google no publica un precio propio de Antigravity; es la tarifa de API de estos
+  // modelos en Google Cloud (cloud.google.com/model-garden/partner-models/pricing, punto de acceso global).
+  claude('google', 'opus-5-5', 'Opus 5.5', 4, 0.20, 5, 20),
+  claude('google', 'sonnet-5-5', 'Sonnet 5.5', 2, 0.10, 2.50, 10),
   r('google', /^gemini-4-argon\b/, 'Gemini 4 Argon', 4, 0.20, 0, 20),
   r('google', /^gemini-3\.5-flash-lite\b/, 'Gemini 3.5 Flash-Lite', 0.30, 0.03, 0, 2.50),
   r('google', /^gemini-3\.[678]-flash(?!-lite)\b/, 'Gemini 3.x Flash', 0.75, 0.075, 0, 3.75),

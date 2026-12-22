@@ -1153,6 +1153,11 @@ impl Db {
                 let mut w = w.clone(); w["receivedAt"] = json!(at); windows.insert(key.clone(), w); accepted = true;
             }
         }
+        // La consulta directa las trae todas: una ventana específica ya renovada que no aparece dejó de existir.
+        if incoming["source"] == "get_usage" && at > old_at {
+            windows.retain(|key, w| matches!(key.as_str(), "five_hour" | "seven_day") || !incoming["windows"][key].is_null()
+                || w["resetsAt"].as_i64().is_some_and(|reset| reset > at / 1000));
+        }
         if accepted || old.is_null() || (incoming["source"] != "get_usage" && at > old_at) {
             let mut snapshot = if at >= old_at { incoming.clone() } else { old };
             snapshot["windows"] = json!(windows);

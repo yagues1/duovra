@@ -1,6 +1,6 @@
 import { fmt, tr } from '../../i18n';
 import { fmtRelative } from '../../lib/format';
-import { quotaPercentLabels, quotaTone, type QuotaWindowView } from '../../lib/quota';
+import { compactLabel, quotaPercentLabels, quotaTone, type QuotaWindowView } from '../../lib/quota';
 
 /** Texto de renovación de una ventana: una sola línea breve («Se renueva …»). */
 export function renewalText(w: QuotaWindowView, now = Date.now()): string {
@@ -32,7 +32,7 @@ export function QuotaBar({ w, stale, readingNote, blocked }: { w: QuotaWindowVie
   return (
     <div className="halo-row quota-row">
       <div className="halo-row-top">
-        <span>{w.label}</span>
+        <span>{w.scope === 'specific' ? compactLabel(w) : w.label}</span>
         <span className="tabular-nums halo-row-pct" style={{ color: tone }}>{tr('{pct} restante', { pct: percentages.remaining })}</span>
       </div>
       <div className="halo-bar" tabIndex={0} data-blocked={exhausted || undefined} role="meter" aria-label={w.label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={remaining} aria-valuetext={tip}>

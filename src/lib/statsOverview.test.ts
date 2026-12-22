@@ -28,6 +28,10 @@ describe('medidas', () => {
     expect(cacheEfficiency(v)).toBeCloseTo((0.36 / 0.625) * 100, 8);
     expect(v.priced).toBe(6);
     expect(coverageOf([haiku, luna, unpriced]).unpriced).toEqual(['modelo-sin-tarifa']);
+    // Un alias sin modelo real no hereda la tarifa de una versión: coste desconocido, nunca 0.
+    const alias = row('claude', 'opus', 1, 10, 0, 10);
+    expect(coverageOf([haiku, alias]).unpriced).toEqual(['opus']);
+    expect(modelRows([model(alias)], COST)[0]).toMatchObject({ cost: null, estimated: false });
   });
 
   it('separa total, entrada, salida y caché; la caché no infla el total', () => {

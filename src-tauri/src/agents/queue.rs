@@ -580,19 +580,17 @@ mod target_tests {
     }
 }
 
+/// Recuperación acreditada por Codex: uso ordinario permitido y todas las ventanas que informa el plan
+/// disponibles y en un ciclo posterior al bloqueo. El plan gratuito solo tiene una, de 30 días.
 fn quota_recovered(value: &Value, blocked_until: i64, now: i64, provider_account_id: &str) -> bool {
     if provider_account_id.is_empty() || value["ordinaryUsageAllowed"] != true
         || value["accountId"].as_str() != Some(provider_account_id) { return false; }
     let limits = value.get("rateLimits").unwrap_or(value);
-    let mut windows = ["primary", "secondary"].into_iter().map(|key| &limits[key]);
-    let available = |w: &Value| {
+    let reported: Vec<_> = ["primary", "secondary"].into_iter().map(|key| &limits[key]).filter(|w| !w.is_null()).collect();
+    !reported.is_empty() && reported.iter().all(|w| {
         w["usedPercent"].as_f64().is_some_and(|p| (0.0..100.0).contains(&p))
-            && w["resetsAt"].as_i64().is_some_and(|t| t > now)
-    };
-    let daily = windows.clone().find(|w| w["windowDurationMins"] == 300);
-    let weekly = windows.find(|w| w["windowDurationMins"] == 10080);
-    daily.is_some_and(|w| available(w) && w["resetsAt"].as_i64().is_some_and(|t| t > blocked_until))
-        && weekly.is_some_and(available)
+            && w["resetsAt"].as_i64().is_some_and(|t| t > now && t > blocked_until)
+    })
 }
 
 #[cfg(test)]
@@ -600,7 +598,7 @@ mod quota_tests {
     use super::*;
 
     #[test]
-    fn continuation_requires_a_new_five_hour_cycle_and_an_available_weekly_window() {
+    fn continuation_requires_a_new_cycle_and_every_reported_window_available() {
         let mut data = json!({ "ordinaryUsageAllowed": true, "accountId": "fixture", "rateLimits": {
             "primary": { "windowDurationMins": 300, "usedPercent": 1, "resetsAt": 140 },
             "secondary": { "windowDurationMins": 10080, "usedPercent": 20, "resetsAt": 300 }
@@ -614,7 +612,20 @@ mod quota_tests {
         assert!(!quota_recovered(&data, 100, 150, "fixture"));
         data["rateLimits"]["secondary"]["usedPercent"] = json!(100);
         assert!(!quota_recovered(&data, 100, 110, "fixture"));
-        data["rateLimits"]["secondary"] = Value::Null;
+        data["rateLimits"]["secondary"] = json!({ "windowDurationMins": 10080 });
+        assert!(!quota_recovered(&data, 100, 110, "fixture"), "una ventana informada e ilegible no se da por disponible");
+    }
+
+    #[test]
+    fn el_plan_gratuito_se_recupera_con_su_unica_ventana_de_30_dias() {
+        let mut data = json!({ "ordinaryUsageAllowed": true, "accountId": "fixture", "rateLimits": {
+            "primary": { "windowDurationMins": 43200, "usedPercent": 3, "resetsAt": 9000 }, "secondary": null
+        } });
+        assert!(quota_recovered(&data, 100, 110, "fixture"));
+        assert!(!quota_recovered(&data, 9000, 110, "fixture"), "sigue siendo el ciclo agotado");
+        data["rateLimits"]["primary"]["usedPercent"] = json!(100);
         assert!(!quota_recovered(&data, 100, 110, "fixture"));
+        data["rateLimits"]["primary"] = Value::Null;
+        assert!(!quota_recovered(&data, 100, 110, "fixture"), "sin ventanas no hay nada que confirmar");
     }
 }

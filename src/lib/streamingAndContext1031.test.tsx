@@ -199,6 +199,13 @@ describe('1.0.31 · ventana de Claude Haiku 5.5 (1M) y prioridad del límite din
     }
   });
 
+  it('Fable y las familias 5.6 tienen 1M; Antigravity y los alias sin familia no se inventan', () => {
+    for (const model of ['fable', 'claude-fable-5', 'claude-fable-5-1', 'claude-fable-5-2', 'claude-opus-5-6', 'claude-sonnet-5-6', 'claude-sonnet-4-6', 'gemini-helium-high']) {
+      expect(modelContextWindow(model), model).toBe(1_000_000);
+    }
+    for (const model of ['default', 'gpt-oss-120b', 'nimbus']) expect(modelContextWindow(model), model).toBeNull();
+  });
+
   it('prioriza siempre el límite dinámico del CLI (contextWindow, maxContextTokens, modelUsage) sobre el respaldo estático', () => {
     // 1) contextWindow explícito del CLI gana al fallback 1M de Haiku 5.5
     expect(resolveContextWindow({ contextWindow: 512_000 }, 'claude-haiku-5-5', null)).toBe(512_000);

@@ -46,6 +46,30 @@ describe('tarifas de referencia', () => {
     expect(rateFor('codex', null)).toBeNull();
     expect(rateFor('google', 'claude-haiku-5-5')).toBeNull(); // el proveedor también cuenta
   });
+  it('no cobra un alias con la tarifa de una versión concreta: falta la tarifa hasta conocer el modelo real', () => {
+    for (const alias of ['opus', 'sonnet', 'fable', 'default', 'opusplan']) expect(rateFor('claude', alias), alias).toBeNull();
+    const cost = apiCost([usage({ model: 'opus', freshInputTokens: 1e6, outputTokens: 1e6 })]);
+    expect(cost).toEqual({ usd: 0, priced: 0, excluded: 1, byAgent: {} });
+  });
+  it('tarifas de Claude verificadas el 22/12/2026, cada versión con la suya', () => {
+    const rates: [string, string, number, number, number, number][] = [
+      ['claude-opus-5-6', 'Claude Opus 5.6', 4, 0.2, 5, 20], ['claude-opus-5-6[1m]', 'Claude Opus 5.6', 4, 0.2, 5, 20], ['claude-opus-5-5', 'Claude Opus 5.5', 4, 0.2, 5, 20],
+      ['claude-opus-5', 'Claude Opus 5', 5, 0.5, 6.25, 25], ['claude-opus-5-20260401', 'Claude Opus 5', 5, 0.5, 6.25, 25],
+      ['claude-opus-4-8', 'Claude Opus 4.8', 5, 0.5, 6.25, 25], ['claude-opus-4-7', 'Claude Opus 4.7', 5, 0.5, 6.25, 25], ['claude-opus-4-6', 'Claude Opus 4.6', 5, 0.5, 6.25, 25],
+      ['claude-sonnet-5-6', 'Claude Sonnet 5.6', 2, 0.1, 2.5, 10], ['claude-sonnet-5-5', 'Claude Sonnet 5.5', 2, 0.1, 2.5, 10],
+      ['claude-sonnet-5', 'Claude Sonnet 5', 2, 0.2, 2.5, 10], ['claude-sonnet-4-6', 'Claude Sonnet 4.6', 3, 0.3, 3.75, 15],
+      ['claude-fable-5-2', 'Claude Fable 5.2', 8, 0.2, 10, 40], ['claude-fable-5', 'Claude Fable 5', 10, 1, 12.5, 50],
+      ['claude-haiku-4-5-20251001', 'Claude Haiku 4.5', 1, 0.1, 1.25, 5],
+    ];
+    for (const [id, label, input, cachedInput, cacheWrite, output] of rates) expect(rateFor('claude', id), id).toMatchObject({ label, input, cachedInput, cacheWrite, output });
+    for (const id of ['claude-opus-5-7', 'claude-sonnet-6', 'claude-haiku-5', 'claude-opus-4-1', 'claude-opus-55']) expect(rateFor('claude', id), id).toBeNull();
+  });
+  it('Gemini Helium y los modelos Claude de Antigravity usan su tarifa publicada', () => {
+    expect(rateFor('google', 'gemini-helium-xhigh')).toMatchObject({ label: 'Gemini Helium', input: 1.5, cachedInput: 0.075, output: 7.5 });
+    expect(rateFor('google', 'claude-opus-5-5-high')).toMatchObject({ input: 4, cachedInput: 0.2, cacheWrite: 5, output: 20 });
+    expect(rateFor('google', 'claude-sonnet-5-5')).toMatchObject({ input: 2, cachedInput: 0.1, cacheWrite: 2.5, output: 10 });
+    expect(rateFor('google', 'gemini-5-desconocido')).toBeNull();
+  });
 });
 
 describe('coste equivalente en tarifa API', () => {

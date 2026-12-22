@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { codexWindows, completeCodexReading, mergeCodexWindows, olderCodexCycle, type QuotaWindowView } from '../lib/quota';
+import { codexEvent, codexLimitWindows, codexWindows, completeCodexReading, mergeCodexWindows, olderCodexCycle, type QuotaWindowView } from '../lib/quota';
 import { api, errorText } from '../lib/ipc';
 import type { AgentId } from '../lib/types';
 // Import circular (store ↔ quota): ambos módulos solo se usan dentro de funciones, nunca al evaluarse.
@@ -224,8 +224,9 @@ export const useQuota = create<QuotaStore>((set, get) => ({
   },
   applyCodexEvent(accountId, data) {
     const current = get().codex;
-    if (current.accountId !== accountId || !codexWindows(data).length) return;
-    set({ codex: codexReading(current, data as Record<string, unknown>, false, ++observation) });
+    const event = codexEvent(data, current.official?.data ?? current.data);
+    if (current.accountId !== accountId || !codexWindows(event).length && !codexLimitWindows(event).length) return;
+    set({ codex: codexReading(current, event as Record<string, unknown>, false, ++observation) });
   },
   resetCodex(accountId) {
     set((s) => ({ codex: accountView(accountId, s.codex.generation + 1) }));

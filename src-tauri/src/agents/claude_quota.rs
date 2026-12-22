@@ -62,17 +62,53 @@ fn window_root(usage: &Value) -> &Value {
     usage
 }
 
+fn used_percent(w: &Value, precise: &str, whole: &str) -> Option<f64> {
+    let valid = |key: &str| w[key].as_f64().filter(|v| v.is_finite() && (0.0..=100.0).contains(v));
+    match valid(whole) {
+        // Con el límite alcanzado, el valor preciso puede quedarse justo por debajo de 100.
+        Some(used) if used >= 100.0 => Some(used),
+        used => valid(precise).or(used),
+    }
+}
+
+/// `Fable 5.2` → `fable_5_2`, como las claves del propio transporte.
+fn slug(name: &str) -> String {
+    name.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join("_")
+}
+
+/// Conserva todas las ventanas que informe la cuenta, también las que Duovra aún no conoce: las claves con
+/// porcentaje de uso y las filas por modelo o servicio de `limits` y `model_scoped`.
 pub(crate) fn normalize(usage: &Value, account: Option<&str>, at: i64) -> Option<Value> {
     if usage["rate_limits_available"] == json!(false) { return None; }
     let mut windows = serde_json::Map::new();
-    for (key, w) in window_root(usage).as_object()? {
-        // Solo ventanas documentadas por el transporte. No suma modelos al plan.
-        if !matches!(key.as_str(), "five_hour" | "seven_day" | "seven_day_opus" | "seven_day_sonnet" | "seven_day_oauth_apps" | "seven_day_cowork") { continue; }
+    let root = window_root(usage);
+    let view = |w: &Value, used: f64| json!({"usedPercent":used,"resetsAt":w["resets_at"].as_str().and_then(iso_seconds),"receivedAt":at});
+    for (key, w) in root.as_object()? {
+        // Gasto en dinero del uso adicional, no una ventana de la suscripción.
+        if matches!(key.as_str(), "extra_usage" | "spend") { continue; }
         // `utilization_precise` (2.1.325) conserva decimales; si falta se usa el entero.
-        let Some(used) = [&w["utilization_precise"], &w["utilization"]].into_iter().filter_map(|v| v.as_f64())
-            .find(|v| v.is_finite() && (0.0..=100.0).contains(v)) else { continue };
-        let reset = w["resets_at"].as_str().and_then(iso_seconds);
-        windows.insert(key.clone(), json!({"usedPercent":used,"resetsAt":reset,"receivedAt":at}));
+        let Some(used) = used_percent(w, "utilization_precise", "utilization") else { continue };
+        windows.insert(key.clone(), view(w, used));
+    }
+    let limits = root["limits"].as_array().into_iter().flatten().filter_map(|w| {
+        let name = ["model", "surface"].iter().find_map(|kind| w["scope"][*kind]["display_name"].as_str());
+        Some((w, w["kind"].as_str()?, w["group"] == "session", name, used_percent(w, "percent_precise", "percent")?))
+    });
+    let models = root["model_scoped"].as_array().into_iter().flatten().filter_map(|w| {
+        Some((w, "", false, Some(w["display_name"].as_str()?), used_percent(w, "utilization_precise", "utilization")?))
+    });
+    for (w, kind, session, name, used) in limits.chain(models) {
+        let key = match (name, kind) {
+            (Some(name), _) => format!("{}_{}", if session { "five_hour" } else { "seven_day" }, slug(name)),
+            (None, "session") => "five_hour".into(),
+            (None, "weekly_all") => "seven_day".into(),
+            (None, kind) => kind.to_owned(),
+        };
+        // La ventana con clave propia ya describe el mismo límite.
+        if windows.contains_key(&key) { continue; }
+        let mut window = view(w, used);
+        if let Some(name) = name { window["label"] = json!(name); }
+        windows.insert(key, window);
     }
     if windows.is_empty() { return None; }
     Some(json!({"accountId":account,"accountLabel":null,"receivedAt":at,"source":"get_usage","windows":windows}))
@@ -225,6 +261,34 @@ mod tests {
         assert!(normalize(&json!({"rate_limits_available":false,"rate_limits":{"five_hour":{"utilization":5}}}),None,1).is_none());
         // 2.1.309: ventanas en la raíz o bajo `usage`.
         assert!(normalize(&json!({"usage":{"five_hour":{"utilization":5}}}),None,1).is_some());
+    }
+    #[test] fn conserva_cualquier_ventana_y_descarta_lo_que_no_lo_es() {
+        // Forma real de 2.1.355; los valores y `nimbus_quill` son ficticios.
+        let raw=json!({"rate_limits_available":true,"rate_limits":{
+            "five_hour":{"utilization":100,"utilization_precise":99.6,"resets_at":"2026-12-22T15:00:00Z"},
+            "seven_day":{"utilization":11},"seven_day_haiku":{"utilization":20},"seven_day_oauth_apps":{"utilization":30},"seven_day_cowork":{"utilization":40},
+            "nimbus_quill":{"utilization":50},"tangelo":null,
+            "extra_usage":{"is_enabled":true,"utilization":70},"spend":{"utilization":5},"meter":{"value":1},"seven_day_breakdown":{"rows":[]},
+            "limits":[
+                {"kind":"session","group":"session","percent":100,"scope":null},{"kind":"weekly_all","group":"weekly","percent":11,"scope":null},
+                {"kind":"weekly_scoped","group":"weekly","percent":60,"percent_precise":60.4,"resets_at":"2026-12-25T10:00:00Z","scope":{"model":{"display_name":"Fable"}}},
+                {"kind":"weekly_scoped","group":"weekly","percent":99,"scope":{"model":{"display_name":"Haiku"}}}],
+            "model_scoped":[{"display_name":"Opus 5.6","utilization":8,"resets_at":null}]}});
+        let n=normalize(&raw,None,7).unwrap(); let w=n["windows"].as_object().unwrap();
+        let mut keys:Vec<_>=w.keys().map(String::as_str).collect(); keys.sort();
+        assert_eq!(keys,["five_hour","nimbus_quill","seven_day","seven_day_cowork","seven_day_fable","seven_day_haiku","seven_day_oauth_apps","seven_day_opus_5_6"]);
+        assert_eq!(w["five_hour"]["usedPercent"],100.0,"el entero manda para saber si se agotó");
+        assert_eq!((&w["seven_day_fable"]["usedPercent"],&w["seven_day_fable"]["label"]),(&json!(60.4),&json!("Fable")));
+        assert_eq!(w["seven_day_fable"]["resetsAt"],iso_seconds("2026-12-25T10:00:00Z").unwrap());
+        assert_eq!(w["seven_day_haiku"]["usedPercent"],20.0,"la ventana con clave propia no se duplica ni se pisa");
+    }
+    #[test] fn una_ventana_especifica_caducada_y_no_informada_se_retira() {
+        let db=crate::db::Db::open_memory().unwrap();
+        let snapshot=|at:i64, windows| json!({"accountId":"a","source":"get_usage","receivedAt":at,"windows":windows});
+        db.merge_claude_quota("a",&snapshot(1_000,json!({"five_hour":{"usedPercent":1,"resetsAt":2},"seven_day_opus":{"usedPercent":100,"resetsAt":4},"seven_day_haiku":{"usedPercent":20,"resetsAt":90}}))).unwrap();
+        let all=db.merge_claude_quota("a",&snapshot(5_000,json!({"seven_day":{"usedPercent":2,"resetsAt":99}}))).unwrap();
+        let mut keys:Vec<_>=all["a"]["windows"].as_object().unwrap().keys().cloned().collect(); keys.sort();
+        assert_eq!(keys,["five_hour","seven_day","seven_day_haiku"]);
     }
     #[test] fn solo_control_y_backoff_acotado() {
         assert_eq!(control_request("i","initialize")["request"]["skip_behaviors"],true);

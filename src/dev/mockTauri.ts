@@ -111,7 +111,7 @@ const MOCK_UPDATE = new URLSearchParams(location.search).has('update');
 const QUOTA = QS.get('quota') ?? 'ok';
 // QA 1.0.15 con datos reales: `scripts/qa/quota-real.mjs` inyecta antes de cargar una instantánea de Claude
 // guardada por el backend y una lectura real de `account/rateLimits/read` (sin llamadas a modelos).
-const REAL_QUOTA = (window as unknown as { __DUOVRA_QA_QUOTA__?: { claude: unknown; codex: unknown } }).__DUOVRA_QA_QUOTA__;
+const REAL_QUOTA = (window as unknown as { __DUOVRA_QA_QUOTA__?: { claude: unknown; codex: unknown; google?: unknown } }).__DUOVRA_QA_QUOTA__;
 // Ajustes iniciales de las escenas de prueba.
 let settings: Record<string, unknown> = {
   'appearance.intensity': QS.get('intensity') ?? 'balanced',
@@ -485,6 +485,7 @@ export function install(native = false) {
             { agent: 'google', installed: true, path: 'C:\\Users\\Demo\\AppData\\Local\\agy\\bin\\agy.exe', version: '1.5.25', working: true },
           ];
         case 'google_quota_refresh': {
+          if (REAL_QUOTA?.google) return REAL_QUOTA.google;
           // Forma normalizada de la lectura real de `agy usage --json` (Fase 2B), con fechas relativas.
           const now = Math.round(Date.now() / 1000);
           return { receivedAt: Date.now(), groups: [

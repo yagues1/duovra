@@ -1,11 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useQuota } from '../../state/quota';
 import { permissionsFor } from '../../lib/permissions';
-import { canDispatch, speedFor, useStore, workModeFor } from '../../state/store';
-import { codexRecoveryConfirmed, codexWindows, completeCodexReading } from '../../lib/quota';
+import { canDispatch, catalogModels, speedFor, useStore, workModeFor } from '../../state/store';
+import { codexRecoveryConfirmed, codexWindows, completeCodexReading, exhaustedWindowFor, googleWindows, relabelWindow } from '../../lib/quota';
 import { api } from '../../lib/ipc';
 import { useClaudeQuota } from '../../hooks/useClaudeQuota';
-import { tr } from '../../i18n';
+import { tr, useLocale } from '../../i18n';
 import type { Conversation, Message } from '../../lib/types';
 
 // Misma cadencia inicial y crecimiento exponencial que el control de cuotas existente.
@@ -20,8 +20,8 @@ function recoveryAvailable(codex: ReturnType<typeof useQuota.getState>['codex'],
     || !official || official.observation <= armed.after
     || !codexRecoveryConfirmed(official.data, armed.until, Date.now(), armed.providerAccountId)) return false;
   const windows = codexWindows(official.data);
-  return [300, 10080].every(mins => codex.windows.some(w => w.windowDurationMins === mins && w.remaining > 0
-    && windows.some(report => report.windowDurationMins === mins && report.resetsAt === w.resetsAt)));
+  return windows.length > 0 && windows.every(report => codex.windows.some(w => w.scope !== 'specific' && w.remaining > 0
+    && w.windowDurationMins === report.windowDurationMins && w.resetsAt === report.resetsAt));
 }
 
 export function QuotaNotice({ conversation, last }: { conversation: Conversation; last?: Message }) {
@@ -39,12 +39,25 @@ export function QuotaNotice({ conversation, last }: { conversation: Conversation
     return JSON.stringify([current, permissionsFor(conversation, 'codex', s.settings),
       speedFor(current, s.catalogs.codex, s.settings), workModeFor(conversation, 'codex'), conversation.worktreeId]);
   });
-  const window = (agent === 'claude' ? claude.windows : codex.accountId === account && !switching ? codex.windows : [])
-    .find((w) => w.windowDurationMins === 300 && w.remaining === 0);
+  const googleData = useQuota((s) => s.google.data);
+  const googleCached = useStore((s) => s.settings['quota.google']);
+  const locale = useLocale();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const google = useMemo(() => googleWindows(googleData ?? googleCached), [googleData, googleCached, locale]);
+  const model = prefs?.model ?? conversation.lastModel ?? '';
+  const exact = useStore((s) => catalogModels(s.catalogs[agent]).find((m) => m.id === model)?.exact);
+  const codexNow = codex.accountId === account && !switching ? codex.windows : [];
+  // En Codex el agotamiento dura hasta la confirmación oficial; en los demás, hasta la hora de renovación.
+  const windows = agent === 'codex' ? codexNow : (agent === 'claude' ? claude.windows : google).filter((w) => w.resetsAt == null || w.resetsAt * 1000 > Date.now());
+  const window = exhaustedWindowFor(windows, [model, exact ?? '']);
   const official = codex.accountId === account && !switching ? codex.official : null;
   const providerAccountId = official?.data.accountId as string | undefined;
-  const report = codexWindows(official?.data).find(w => w.windowDurationMins === 300);
-  const blockedUntil = window?.exhausted?.official && window.exhausted.resetsAt === report?.resetsAt ? report?.resetsAt : null;
+  // Continuar exige que se renueven todas las ventanas generales agotadas, acreditadas por la misma lectura.
+  const reports = codexWindows(official?.data);
+  const spent = codexNow.filter((w) => w.scope !== 'specific' && w.remaining === 0);
+  const accredited = spent.every((w) => w.exhausted?.official && w.exhausted.resetsAt != null
+    && reports.some((r) => r.windowDurationMins === w.windowDurationMins && r.resetsAt === w.exhausted!.resetsAt));
+  const blockedUntil = spent.length && accredited ? Math.max(...spent.map((w) => w.exhausted!.resetsAt!)) : null;
   const eligible = active && agent === 'codex' && !switching && signature && last?.agent === 'codex' && last.status === 'failed';
   const [verified, setVerified] = useState('');
   const key = eligible ? JSON.stringify([conversation.id, account, last.id, signature]) : '';
@@ -117,7 +130,8 @@ export function QuotaNotice({ conversation, last }: { conversation: Conversation
       : status === 'sendUnconfirmed' ? tr('El envío de «Continúa» no se confirmó. Revisa el último turno.')
         : status === 'unavailable' ? tr('La solicitud de continuación ya no está disponible.') : null;
   return <div className="composer-notice chat-quota-notice">
-    {window && <strong>{tr('Cuota de cinco horas agotada')}</strong>}
+    {window && <strong>{window.scope !== 'specific' && window.windowDurationMins === 300 ? tr('Cuota de cinco horas agotada')
+      : tr('Cuota agotada: {window}', { window: agent === 'codex' ? relabelWindow(window).label : window.label })}</strong>}
     {(selectable || armed && !invalid) ? (
       <label>
         <input type="checkbox" checked={!!armed && !invalid} onChange={(event) => {

@@ -31,7 +31,7 @@ describe('cuota de Google (agy usage --json)', () => {
     expect(w[0].scope).toBeUndefined();
     expect(w[2].scope).toBe('specific');
     expect(w[2].resetsAt).toBeNull();
-    expect(w[2].label).toContain('Claude and GPT models');
+    expect(w[2].label).toBe('Ventana de 5 h · Claude y GPT');
   });
 
   it('redondea los porcentajes de Google a enteros sin decimales', () => {

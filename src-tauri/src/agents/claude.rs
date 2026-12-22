@@ -579,10 +579,10 @@ pub(crate) fn model_context_window(model: &str) -> Option<i64> {
     let m = model.trim().to_ascii_lowercase();
     if m.is_empty() { return None; }
     if m.contains("[1m]") { return Some(1_000_000); }
-    // 1.0.31: Opus/Sonnet ≥ 4.6, Haiku ≥ 5.5 y sus alias (que apuntan al último) tienen 1M.
+    // 1.0.31: Opus/Sonnet ≥ 4.6, Haiku ≥ 5.5, Fable y sus alias (que apuntan al último) tienen 1M.
     // Versiones anteriores de Haiku (3 / 3.5 / 4.5) y de Opus/Sonnet (< 4.6) conservan 200k.
     // Si la CLI informa otra ventana (`init`, `maxContextTokens` o `modelUsage`), prevalece la real.
-    if matches!(m.as_str(), "sonnet" | "opus" | "opusplan" | "haiku") || large_window_family(&m) {
+    if matches!(m.as_str(), "sonnet" | "opus" | "opusplan" | "haiku" | "fable") || large_window_family(&m) {
         return Some(1_000_000);
     }
     if m.starts_with("claude-")
@@ -625,7 +625,7 @@ fn large_window_family(model: &str) -> bool {
     }) {
         return true;
     }
-    family_version(model, "haiku").is_some_and(|(major, minor)| major > 5 || (major == 5 && minor >= 5))
+    family_version(model, "fable").is_some() || family_version(model, "haiku").is_some_and(|(major, minor)| major > 5 || (major == 5 && minor >= 5))
 }
 
 fn dynamic_window_from(v: &Value) -> Option<i64> {
@@ -1970,6 +1970,9 @@ b
         assert_eq!(model_context_window("claude-opus-5-5[1m]"), Some(1_000_000));
         // 1.0.31: Opus/Sonnet ≥ 4.6, Haiku ≥ 5.5 y sus alias arrancan en 1M; versiones previas conservan 200k.
         for model in ["opus", "sonnet", "opusplan", "haiku", "claude-opus-4-6", "claude-sonnet-4-6-20260115", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"] {
+            assert_eq!(model_context_window(model), Some(1_000_000), "{model}");
+        }
+        for model in ["fable", "claude-fable-5", "claude-fable-5-1", "claude-fable-5-2", "claude-opus-5-6", "claude-sonnet-5-6"] {
             assert_eq!(model_context_window(model), Some(1_000_000), "{model}");
         }
         for model in ["claude-haiku-4-5", "haiku-4.5", "haiku 4.5", "claude-3-5-haiku-20241022", "claude-3-haiku-20240307", "haiku-3.5", "haiku 3", "claude-opus-4-5", "claude-sonnet-4-20250514", "claude-opus-4-1", "claude-3-7-sonnet-20250219"] {

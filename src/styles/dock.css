@@ -183,6 +183,14 @@
 .halo-row-pct[data-tone='warn'] { color: var(--warning); }
 .halo-row-pct[data-tone='exhausted'] { color: var(--quota-exhausted); }
 .halo-row-pct[data-tone='low'] { color: var(--danger); }
+/* Límites de un modelo o servicio: mismas filas, más compactas y separadas de las generales. */
+.quota-specific { margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--hairline); }
+.quota-specific-title { margin: 0; color: var(--text-secondary); font-size: 11.5px; font-weight: 560; }
+.quota-specific .halo-row { padding: 5px 0; }
+.quota-specific .halo-row + .halo-row { border-top: 0; }
+.quota-specific .halo-row-top > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.quota-specific .halo-bar { height: 3px; margin-top: 4px; }
+.quota-specific .halo-row-sub { margin-top: 3px; }
 .halo-bar { height: 4px; margin-top: 6px; border-radius: 999px; background: rgb(238 240 236 / .08); overflow: hidden; }
 .halo-bar > span { display: block; height: 100%; border-radius: inherit; background: rgb(238 240 236 / .34); transform-origin: left; }
 .halo-bar > span[data-tone='ok'] { background: var(--success); }

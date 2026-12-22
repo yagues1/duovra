@@ -35,7 +35,7 @@ import { api, errorText } from '../../lib/ipc';
 import { useQuota } from '../../state/quota';
 import { PROVIDERS, PROVIDER_IDS, RUNNABLE_IDS } from '../../lib/providers';
 import { useGoogleQuota } from '../shell/HaloQuota';
-import { codexPlan, summarize, windowLabel } from '../../lib/quota';
+import { codexPlan, relabelWindow, summarize } from '../../lib/quota';
 import type { AgentId, Intensity } from '../../lib/types';
 import { DEFAULT_BACKGROUND } from '../../lib/background';
 import { saveBackgroundPreferences } from '../../state/backgroundPreferences';
@@ -940,7 +940,7 @@ function CodexQuota() {
   }, [active, switching, refresh]);
   // Durante un cambio de cuenta no se reutiliza una lectura perteneciente a otra identidad.
   const data = quota.accountId === active && !switching ? quota.data : null;
-  const windows = quota.accountId === active && !switching ? quota.windows.map(w => ({ ...w, label: windowLabel(w.windowDurationMins) })) : [];
+  const windows = quota.accountId === active && !switching ? quota.windows.map(relabelWindow) : [];
   const plan = codexPlan(data);
   const summary = summarize(windows, { now: Date.now(), loading: switching || quota.loading, error: quota.accountId === active && !!quota.error });
   return (

@@ -103,6 +103,19 @@ pub fn looping(turns: &[HashSet<String>]) -> bool {
     }
 }
 
+/// ¿Trata de ese modelo un límite llamado así? `opus` cubre toda la familia; `opus_5` no es `opus-5-6`, pero
+/// sí `opus-5-20260401`.
+fn names_model(name: &str, model: &str) -> bool {
+    let words = |text: &str| -> Vec<String> {
+        text.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_owned).collect()
+    };
+    let number = |word: &String| word.chars().all(|c| c.is_ascii_digit());
+    let (name, model) = (words(name), words(model));
+    !name.is_empty() && model.windows(name.len()).enumerate().any(|(at, part)| {
+        part == name && !(name.last().is_some_and(number) && model.get(at + name.len()).is_some_and(|next| next.len() <= 2 && number(next)))
+    })
+}
+
 /// Ventana de cuota más gastada que afecta a ese modelo, según la última lectura guardada. `None` si la
 /// CLI no la informa: entonces solo rigen los límites propios. Las ventanas ya renovadas no cuentan.
 pub fn quota_reading(agent: &str, stored: &Value, account: &str, model: &str, now: i64) -> Option<Quota> {
@@ -113,12 +126,24 @@ pub fn quota_reading(agent: &str, stored: &Value, account: &str, model: &str, no
     };
     let windows: Vec<Quota> = match agent {
         "claude" => stored[account]["windows"].as_object()?.iter()
-            .filter(|(name, _)| match name.as_str() {
+            .filter(|(name, w)| match name.as_str() {
                 "five_hour" | "seven_day" => true,
-                other => other.strip_prefix("seven_day_").is_some_and(|family| model.contains(family)),
+                other => {
+                    let name = ["seven_day_", "five_hour_"].iter().find_map(|prefix| other.strip_prefix(prefix)).unwrap_or(other);
+                    names_model(w["label"].as_str().unwrap_or(name), model)
+                }
             })
             .filter_map(|(_, w)| window(w)).collect(),
-        "codex" => ["primary", "secondary"].iter().filter_map(|name| window(&stored[account]["data"]["rateLimits"][*name])).collect(),
+        "codex" => {
+            let data = &stored[account]["data"];
+            let main = data["rateLimits"]["limitId"].as_str().unwrap_or("codex");
+            // El límite general y los propios del modelo (`rateLimitsByLimitId`, ausente en Codex antiguos).
+            let own = data["rateLimitsByLimitId"].as_object().into_iter().flatten()
+                .filter(|(id, limit)| id.as_str() != main && names_model(limit["limitName"].as_str().unwrap_or(id), model))
+                .map(|(_, limit)| limit);
+            std::iter::once(&data["rateLimits"]).chain(own)
+                .flat_map(|limit| ["primary", "secondary"].map(|name| window(&limit[name]))).flatten().collect()
+        }
         _ => return None,
     };
     windows.into_iter().max_by(|a, b| a.used_percent.total_cmp(&b.used_percent))
@@ -176,6 +201,31 @@ pub(crate) mod tests {
         assert!(matches!(check(&BotLimits::default(), &task(0), &[], 0, Some(quota.clone())), Verdict::Quota(_)));
         let off = BotLimits { quota_stop_percent: 0, ..Default::default() };
         assert_eq!(check(&off, &task(0), &[], 0, Some(quota)), Verdict::Go, "el corte de cuota es opcional");
+    }
+
+    #[test]
+    fn el_plan_gratuito_de_codex_frena_con_su_ventana_de_30_dias() {
+        let now = 1_000_000_000_000;
+        let stored = json!({ "default": { "data": { "rateLimits": { "limitId": "codex", "primary": { "usedPercent": 100, "windowDurationMins": 43200, "resetsAt": now / 1000 + 900_000 }, "secondary": null } } } });
+        let quota = quota_reading("codex", &stored, "default", "gpt-6-luna", now).unwrap();
+        assert_eq!(quota.resets_at, Some(now + 900_000_000));
+        assert!(matches!(check(&BotLimits::default(), &task(0), &[], 0, Some(quota)), Verdict::Quota(_)));
+    }
+
+    #[test]
+    fn los_limites_por_modelo_solo_frenan_a_su_modelo() {
+        let now = 1_000_000_000_000;
+        let main = json!({ "limitId": "codex", "primary": { "usedPercent": 10, "resetsAt": null }, "secondary": null });
+        let codex = json!({ "default": { "data": { "rateLimits": main, "rateLimitsByLimitId": {
+            "codex": main, "codex_spark": { "limitId": "codex_spark", "limitName": "GPT-5.3-Codex-Spark", "primary": { "usedPercent": 97, "resetsAt": null }, "secondary": null },
+        } } } });
+        let read = |model| quota_reading("codex", &codex, "default", model, now).unwrap().used_percent;
+        assert_eq!((read("gpt-5.3-codex-spark"), read("gpt-6-luna")), (97.0, 10.0));
+        let claude = json!({ "default": { "windows": {
+            "seven_day": { "usedPercent": 1 }, "seven_day_fable": { "usedPercent": 91 }, "seven_day_opus_5": { "usedPercent": 92 }, "seven_day_cowork": { "usedPercent": 99 }, "seven_day_z": { "usedPercent": 93, "label": "Sonnet 5.6" },
+        } } });
+        let read = |model| quota_reading("claude", &claude, "default", model, now).unwrap().used_percent;
+        assert_eq!([read("claude-fable-5-2"), read("claude-opus-5"), read("claude-opus-5-6"), read("claude-sonnet-5-6"), read("claude-haiku-5-5")], [91.0, 92.0, 1.0, 93.0, 1.0]);
     }
 
     #[test]

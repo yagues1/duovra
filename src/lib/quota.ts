@@ -4,7 +4,7 @@ import { fmt, tr } from '../i18n';
  * Cuotas de los proveedores para los orbes Halo del Dock (1.0.15). Solo normaliza lo que Duovra ya
  * recibe: la instantánea de `rate_limit_event` que deja Claude Code al terminar un turno y la lectura
  * `account/rateLimits/read` (o su notificación `updated`) de Codex App Server. No estima nada: si un
- * proveedor no informa una ventana, no aparece.
+ * proveedor no informa una ventana, no aparece; y toda ventana que informe se muestra, aunque sea nueva.
  */
 
 export interface QuotaWindowView {
@@ -19,7 +19,10 @@ export interface QuotaWindowView {
   receivedAt?: number;
   exhausted?: { resetsAt: number | null; observed: number; official: boolean };
   incomplete?: boolean;
+  /** Ventana de un modelo o servicio concreto: no cuenta para el resumen ni para los anillos. */
   scope?: 'specific';
+  /** Modelo, servicio o grupo al que se limita, tal como lo nombra el proveedor. */
+  name?: string;
 }
 
 export type QuotaTone = 'ok' | 'warn' | 'low';
@@ -62,17 +65,50 @@ export function quotaTone(remaining: number): QuotaTone {
 
 export function windowLabel(mins: number | null) {
   if (!mins) return tr('Ventana');
-  if (mins % 1440 === 0) return tr('Ventana de {n} días', { n: mins / 1440 });
+  if (mins % 1440 === 0 && mins > 1440) return tr('Ventana de {n} días', { n: mins / 1440 });
   if (mins % 60 === 0) return tr('Ventana de {n} h', { n: mins / 60 });
   return tr('Ventana de {n} min', { n: mins });
 }
 
-const CLAUDE_WINDOW: Record<string, { label: () => string; mins: number | null }> = {
-  five_hour: { label: () => tr('Ventana de 5 h'), mins: 300 },
-  seven_day: { label: () => tr('Ventana de 7 días'), mins: 10080 },
-  seven_day_opus: { label: () => tr('Ventana de 7 días · Opus'), mins: 10080 },
-  seven_day_sonnet: { label: () => tr('Ventana de 7 días · Sonnet'), mins: 10080 },
+const ACRONYM = /^(?:ai|api|cli|gpt|ide|mcp|oauth|oss|sdk)$/i;
+
+/** Nombre legible de un identificador del proveedor: `model_x` → «Model X», `fable_5_2` → «Fable 5.2». */
+export function readableId(id: string): string {
+  return id.split(/[_\-\s]+/).filter(Boolean)
+    .map((word) => (/^oauth$/i.test(word) ? 'OAuth' : ACRONYM.test(word) ? word.toUpperCase() : word[0].toUpperCase() + word.slice(1)))
+    .join(' ')
+    .replace(/\b(\d{1,2}) (?=\d{1,2}\b)/g, '$1.')
+    .replace(/\bGPT (?=\d)/g, 'GPT-');
+}
+
+const SERVICE: Record<string, () => string> = {
+  oauth_apps: () => tr('Apps OAuth'),
+  overage: () => tr('Uso adicional'),
+  overage_included: () => tr('Uso adicional incluido'),
+  'Claude and GPT': () => tr('Claude y GPT'),
 };
+/** Los nombres con mayúsculas ya vienen escritos por el proveedor; el resto son identificadores. */
+const displayName = (name: string) => SERVICE[name]?.() ?? (/[A-Z]/.test(name) ? name : readableId(name));
+const withName = (base: string, name?: string) => (name ? `${base} · ${displayName(name)}` : base);
+
+/** Etiqueta en el idioma actual de una ventana guardada con otro. */
+export const relabelWindow = (w: QuotaWindowView): QuotaWindowView => ({ ...w, label: withName(windowLabel(w.windowDurationMins), w.name) });
+
+/** «Fable · 7 días»: el nombre delante y la duración corta, para la lista de límites específicos. */
+export function compactLabel(w: QuotaWindowView): string {
+  const mins = w.windowDurationMins;
+  const time = !mins ? '' : mins % 1440 === 0 && mins > 1440 ? tr('{n} días', { n: mins / 1440 }) : mins % 60 === 0 ? `${mins / 60} h` : `${mins} min`;
+  // Espacio duro: «7 días» no se parte entre dos líneas.
+  return w.name ? [displayName(w.name), time.replace(' ', '\u00a0')].filter(Boolean).join(' · ') : w.label;
+}
+
+const COUNT: Record<string, number> = { one: 1, three: 3, five: 5, seven: 7, fourteen: 14, thirty: 30 };
+/** `seven_day_fable` → 7 días y `fable`. Sin duración reconocible, solo el nombre. */
+function claudeWindowKey(key: string): { mins: number | null; name?: string } {
+  const [, count, unit, name] = /^([a-z]+|\d+)_(hour|day)s?(?:_(.+))?$/.exec(key) ?? [];
+  const n = COUNT[count] ?? Number(count);
+  return n > 0 ? { mins: n * (unit === 'day' ? 1440 : 60), name } : { mins: null, name: key };
+}
 
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 
@@ -86,29 +122,39 @@ export interface ClaudeSnapshot {
   accountLabel: string | null;
   receivedAt: number;
   status?: string | null;
-  windows: Record<string, { receivedAt?: number; usedPercent: number; resetsAt: number | null; status?: string | null }>;
+  windows: Record<string, { receivedAt?: number; usedPercent: number; resetsAt: number | null; status?: string | null; /** Nombre que da el proveedor al modelo o servicio. */ label?: string | null }>;
 }
 
-/** Ventanas de la instantánea de Claude Code, en el orden en que llegan (5 h antes que 7 días). */
+const CLAUDE_GENERAL = ['five_hour', 'seven_day'];
+
+/** Todas las ventanas de la instantánea de Claude Code: primero las generales (5 h y 7 días) y después las específicas. */
 export function claudeWindows(snapshot: ClaudeSnapshot | null | undefined): QuotaWindowView[] {
   if (!snapshot?.windows) return [];
   const out: QuotaWindowView[] = [];
   for (const [key, w] of Object.entries(snapshot.windows)) {
     const used = num(w?.usedPercent);
     if (used == null) continue;
-    const known = CLAUDE_WINDOW[key];
-    out.push({ ...view(key, known ? known.label() : key, used, w.resetsAt, known?.mins ?? null), receivedAt: w.receivedAt ?? snapshot.receivedAt, ...(key !== 'five_hour' && key !== 'seven_day' ? { scope: 'specific' as const } : {}) });
+    const parsed = claudeWindowKey(key);
+    const name = w.label || parsed.name;
+    const label = parsed.mins == null && name ? displayName(name) : withName(windowLabel(parsed.mins), name);
+    out.push({ ...view(key, label, used, w.resetsAt, parsed.mins), receivedAt: w.receivedAt ?? snapshot.receivedAt, ...(CLAUDE_GENERAL.includes(key) ? {} : { scope: 'specific' as const, name }) });
   }
-  return out;
+  const rank = (w: QuotaWindowView) => (w.scope ? CLAUDE_GENERAL.length : CLAUDE_GENERAL.indexOf(w.key));
+  return out.sort((a, b) => rank(a) - rank(b));
 }
 
 interface CodexWindow { usedPercent?: unknown; windowDurationMins?: unknown; resetsAt?: unknown }
+interface CodexSnapshot { limitId?: unknown; limitName?: unknown; primary?: CodexWindow | null; secondary?: CodexWindow | null }
+
+const record = (v: unknown) => (v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : null);
+const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
+const codexSnapshot = (data: unknown) => (record(record(data)?.rateLimits) ?? record(data) ?? {}) as CodexSnapshot;
+/** Identificador del límite general: el de `rateLimits` o, si no lo informa, `codex`. */
+const codexMainLimit = (data: unknown) => text(codexSnapshot(data).limitId) ?? 'codex';
 
 /** Acepta la respuesta de `account/rateLimits/read` y la notificación `updated` (ambas `{ rateLimits }`). */
 export function codexWindows(data: unknown, strict = false): QuotaWindowView[] {
-  if (!data || typeof data !== 'object') return [];
-  const raw = data as Record<string, unknown>;
-  const snap = (raw.rateLimits && typeof raw.rateLimits === 'object' ? raw.rateLimits : raw) as { primary?: CodexWindow | null; secondary?: CodexWindow | null };
+  const snap = codexSnapshot(data);
   const out: QuotaWindowView[] = [];
   for (const key of ['primary', 'secondary'] as const) {
     const w = snap[key];
@@ -120,13 +166,33 @@ export function codexWindows(data: unknown, strict = false): QuotaWindowView[] {
   return out;
 }
 
+/**
+ * Límites propios de algunos modelos (`rateLimitsByLimitId`), sin repetir el general, que ya llega en
+ * `rateLimits`. Las versiones de Codex que no envían el campo no tienen ninguno.
+ */
+export function codexLimitWindows(data: unknown): QuotaWindowView[] {
+  const main = codexMainLimit(data);
+  return Object.entries(record(record(data)?.rateLimitsByLimitId) ?? {}).flatMap(([id, raw]) => {
+    const limit = record(raw) as CodexSnapshot | null;
+    if (!limit || id === main || limit.limitId === main) return [];
+    return codexWindows(limit).map((w) => relabelWindow({ ...w, key: `${id}:${w.windowDurationMins ?? w.key}`, scope: 'specific', name: text(limit.limitName) ?? id }));
+  });
+}
+
+/** Notificación `updated`: si trata de un límite distinto del general, lo presenta como `rateLimitsByLimitId`. */
+export function codexEvent(event: unknown, reading: unknown): unknown {
+  const limit = codexSnapshot(event);
+  const id = text(limit.limitId);
+  return !id || id === codexMainLimit(reading) ? event : { rateLimitsByLimitId: { [id]: limit } };
+}
+
 interface GoogleWindow { id?: unknown; windowDurationMins?: unknown; remainingPercent?: unknown; resetsAt?: unknown }
 interface GoogleGroup { name?: unknown; general?: unknown; windows?: GoogleWindow[] }
 
 /**
  * Lectura normalizada de `agy usage --json` (backend `google::normalize_usage`). El grupo de modelos
  * Gemini alimenta los anillos (5 h y semanal); los modelos de terceros de Antigravity (Claude y GPT)
- * se muestran como ventanas específicas, igual que las ventanas por modelo de Claude.
+ * se muestran como ventanas específicas con el nombre de su grupo, para no confundirlas con las de Claude Code.
  */
 export function googleWindows(data: unknown): QuotaWindowView[] {
   if (!data || typeof data !== 'object') return [];
@@ -135,7 +201,7 @@ export function googleWindows(data: unknown): QuotaWindowView[] {
   const out: QuotaWindowView[] = [];
   for (const g of Array.isArray(raw.groups) ? raw.groups : []) {
     const general = g.general === true;
-    const name = typeof g.name === 'string' ? g.name : '';
+    const name = (text(g.name) ?? '').replace(/\s+models?$/i, '');
     for (const w of Array.isArray(g.windows) ? g.windows : []) {
       const remaining = num(w.remainingPercent);
       const mins = num(w.windowDurationMins);
@@ -145,8 +211,8 @@ export function googleWindows(data: unknown): QuotaWindowView[] {
       const base = mins === 300 ? tr('Ventana de 5 h') : mins === 10080 ? tr('Ventana semanal') : windowLabel(mins);
       const key = typeof w.id === 'string' && w.id ? w.id : `${name}-${mins}`;
       out.push({
-        ...view(key, general ? base : `${base} · ${name}`, 100 - roundedRemaining, w.resetsAt, mins),
-        receivedAt,
+        ...view(key, general ? base : withName(base, name), 100 - roundedRemaining, w.resetsAt, mins),
+        receivedAt, name,
         ...(general ? {} : { scope: 'specific' as const }),
       });
     }
@@ -178,13 +244,17 @@ export function summarize(windows: QuotaWindowView[], opts: { loading?: boolean;
     return { state, windows, remaining: null, tone: null, ...(Object.keys(reasons).length ? { reasons } : {}) };
   }
   const remaining = Math.min(...general.map((w) => w.remaining));
-  const weeklyBlocked = general.some((w) => w.windowDurationMins === 10080 && w.remaining === 0);
-  if (weeklyBlocked && !general.some(w => w.windowDurationMins === 300)) {
+  // Agotada una ventana larga (semanal o los 30 días del plan gratuito de Codex) no queda uso general.
+  const long = general.filter((w) => (w.windowDurationMins ?? 0) >= 10080 && w.remaining === 0);
+  const weeklyBlocked = long.length > 0;
+  // Con una lectura oficial completa, si no hay ventana de 5 h es que el plan no la tiene.
+  if (long.some((w) => w.windowDurationMins === 10080 && !w.exhausted?.official) && !general.some(w => w.windowDurationMins === 300)) {
     const key = 'unmeasured-five-hour';
     windows = [{ key, label: windowLabel(300), windowDurationMins: 300, resetsAt: null, usedPercent: null, remaining: 0, incomplete: true }, ...windows];
     reasons[key] = 'missing';
   }
-  return { state: Object.keys(reasons).length ? 'stale' : 'fresh', windows, remaining, tone: quotaTone(remaining), weeklyBlocked, reasons };
+  const stale = windows.some((w) => w.scope !== 'specific' && reasons[w.key]);
+  return { state: stale ? 'stale' : 'fresh', windows, remaining, tone: quotaTone(remaining), weeklyBlocked, reasons };
 }
 
 /** Eventos de cuentas o ventanas distintas no se pisan aunque lleguen fuera de orden. */
@@ -200,6 +270,10 @@ export function mergeClaudeSnapshots(current: unknown, incoming: unknown): Recor
       && (windows[key].resetsAt == null || w.resetsAt != null && w.resetsAt >= windows[key].resetsAt)
       && !(windows[key].usedPercent >= 100 && w.usedPercent < 100 && (w.receivedAt ?? next.receivedAt) <= (windows[key].receivedAt ?? old?.receivedAt ?? 0))
     ))) windows[key] = w;
+    // Una ventana específica ya renovada que el proveedor deja de informar no se queda para siempre.
+    if (old && next.receivedAt > old.receivedAt) for (const [key, w] of Object.entries(windows)) {
+      if (!CLAUDE_GENERAL.includes(key) && !next.windows[key] && (w.resetsAt == null || w.resetsAt * 1000 <= next.receivedAt)) delete windows[key];
+    }
     out[account] = { ...(!old || next.receivedAt >= old.receivedAt ? next : old), windows };
   }
   return out;
@@ -212,7 +286,7 @@ export function mergeCodexWindows(
   source: { official: boolean; observed: number; partial?: boolean } = { official: true, observed: now },
 ): QuotaWindowView[] {
   const ordinaryAllowed = source.official && (data as Record<string, unknown> | null)?.ordinaryUsageAllowed === true;
-  const next = new Map(previous.map((w) => [w.windowDurationMins ?? w.key, { ...w, incomplete: source.partial ? w.incomplete : true }]));
+  const next = new Map(previous.filter((w) => w.scope !== 'specific').map((w) => [w.windowDurationMins ?? w.key, { ...w, incomplete: source.partial ? w.incomplete : true }]));
   for (const w of codexWindows(data)) {
     const key = w.windowDurationMins ?? w.key;
     const old = next.get(key);
@@ -230,8 +304,49 @@ export function mergeCodexWindows(
       remaining: evidence ? 0 : w.remaining, receivedAt: now, incomplete: false, exhausted: evidence,
     });
   }
-  return [...next.values()]
-    .sort((a, b) => (a.windowDurationMins ?? Infinity) - (b.windowDurationMins ?? Infinity));
+  // Una lectura completa describe todas las ventanas del plan: las que faltan ya no existen.
+  if (source.official && completeCodexReading(data as Record<string, unknown>, now)) {
+    const reported = new Set(codexWindows(data).map((w) => w.windowDurationMins ?? w.key));
+    for (const [key, w] of next) if (!reported.has(key) && (ordinaryAllowed || !w.exhausted)) next.delete(key);
+  }
+  const byDuration = (a: QuotaWindowView, b: QuotaWindowView) => (a.windowDurationMins ?? Infinity) - (b.windowDurationMins ?? Infinity);
+  return [...[...next.values()].sort(byDuration), ...mergeCodexLimits(previous, data, now, source.partial)];
+}
+
+/** Los límites por modelo se sustituyen con cada lectura; una notificación solo actualiza los que trae. */
+function mergeCodexLimits(previous: QuotaWindowView[], data: unknown, now: number, partial?: boolean): QuotaWindowView[] {
+  const next = new Map(partial ? previous.filter((w) => w.scope === 'specific').map((w) => [w.key, w]) : []);
+  const id = (w: QuotaWindowView) => w.key.slice(0, w.key.lastIndexOf(':'));
+  for (const w of codexLimitWindows(data)) {
+    const old = next.get(w.key);
+    if (old?.resetsAt != null && (w.resetsAt == null || w.resetsAt < old.resetsAt)) continue;
+    // Las notificaciones pueden omitir el nombre: se conserva el de la lectura.
+    const name = w.name === id(w) ? old?.name ?? w.name : w.name;
+    next.set(w.key, { ...relabelWindow({ ...w, name }), receivedAt: now });
+  }
+  return [...next.values()];
+}
+
+const slug = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+
+/** ¿Afecta la ventana a alguno de esos identificadores? Las generales sin nombre afectan a todos. */
+function windowApplies(w: QuotaWindowView, models: string[]): boolean {
+  if (!w.name) return w.scope !== 'specific';
+  return w.name.split(/\s+and\s+|[,&/]/i).map(slug).filter(Boolean).some((name) => {
+    // `opus` cubre toda la familia; `opus-5` no es `opus-5-6`, pero sí `opus-5-20260401`.
+    const re = new RegExp(`(?:^|-)${name}${/\d$/.test(name) ? '(?!-\\d{1,2}(?:-|$))' : ''}(?:-|$)`);
+    return models.some((model) => re.test(slug(model)));
+  });
+}
+
+/**
+ * Ventana agotada que impide usar ese modelo (alias e identificador real): primero las generales, y
+ * entre varias la que más tarda en renovarse, que es la que de verdad manda.
+ */
+export function exhaustedWindowFor(windows: QuotaWindowView[], models: string[]): QuotaWindowView | undefined {
+  const reset = (w: QuotaWindowView) => w.exhausted?.resetsAt ?? w.resetsAt ?? Infinity;
+  return windows.filter((w) => w.remaining === 0 && windowApplies(w, models))
+    .sort((a, b) => Number(!!a.scope) - Number(!!b.scope) || reset(b) - reset(a))[0];
 }
 
 export function quotaBarLabel(w: QuotaWindowView, stale?: string, blocked = false): string {
@@ -239,10 +354,18 @@ export function quotaBarLabel(w: QuotaWindowView, stale?: string, blocked = fals
   return [w.label, tr('{pct} restante', { pct: formatQuotaPercent(remaining) }), stale, blocked && tr('Límite alcanzado')].filter(Boolean).join(' · ');
 }
 
+/** Ventanas generales informadas (no nulas) si todas son legibles y siguen vigentes; vacío en otro caso. */
+function currentCodexWindows(data: Record<string, unknown>, now: number): QuotaWindowView[] {
+  const limits = codexSnapshot(data);
+  const windows = codexWindows(data, true);
+  const reported = [limits.primary, limits.secondary].filter((w) => w != null).length;
+  return windows.length === reported && windows.every((w) => w.resetsAt != null && w.resetsAt * 1000 > now) ? windows : [];
+}
+
+/** Lectura con identidad y al menos una ventana. Cada plan tiene las suyas: el gratuito, solo una de 30 días. */
 export function completeCodexReading(data: Record<string, unknown>, now: number): boolean {
   if (typeof data.accountId !== 'string' || !data.accountId || typeof data.ordinaryUsageAllowed !== 'boolean') return false;
-  const windows = codexWindows(data, true);
-  return [300, 10080].every(mins => windows.some(w => w.windowDurationMins === mins && w.resetsAt != null && w.resetsAt * 1000 > now));
+  return currentCodexWindows(data, now).length > 0;
 }
 
 export function olderCodexCycle(data: Record<string, unknown>, previous: QuotaWindowView[]): boolean {
@@ -252,7 +375,6 @@ export function olderCodexCycle(data: Record<string, unknown>, previous: QuotaWi
 
 export function codexRecoveryConfirmed(data: Record<string, unknown> | null, blockedUntil: number, now: number, providerAccountId: string): boolean {
   if (data?.ordinaryUsageAllowed !== true || data.accountId !== providerAccountId) return false;
-  const valid = codexWindows(data, true).filter((w) => w.remaining > 0 && w.resetsAt != null && w.resetsAt * 1000 > now);
-  return valid.some((w) => w.windowDurationMins === 300 && w.resetsAt! > blockedUntil)
-    && valid.some((w) => w.windowDurationMins === 10080);
+  const windows = currentCodexWindows(data, now);
+  return windows.length > 0 && windows.every((w) => w.remaining > 0 && w.resetsAt! > blockedUntil);
 }

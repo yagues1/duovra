@@ -3,7 +3,7 @@ import { useStore, accountSelectionPending } from '../../state/store';
 import { useClaudeQuota as useSharedClaudeQuota } from '../../hooks/useClaudeQuota';
 import { useQuota } from '../../state/quota';
 import { forceQuotaRefresh, quotaUpdatedAt, startQuotaAutoRefresh } from '../../state/quotaAuto';
-import { codexWindows, googleWindows, summarize, quotaTone, windowLabel, formatQuotaPercent, type QuotaSummary, type QuotaWindowView } from '../../lib/quota';
+import { codexLimitWindows, codexWindows, googleWindows, summarize, quotaTone, relabelWindow, formatQuotaPercent, type QuotaSummary, type QuotaWindowView } from '../../lib/quota';
 import type { AgentId } from '../../lib/types';
 import { PROVIDERS } from '../../lib/providers';
 import { besideDock } from '../activity/ActivityCenter';
@@ -16,6 +16,7 @@ import { tr, useLocale, useTr } from '../../i18n';
  * Orbes Halo del Dock (1.0.15): uno por proveedor, con su logotipo en el centro y dos anillos
  * concéntricos. El exterior (4 u en un SVG de 56 × 56) es la ventana más corta y el interior, más
  * fino, la siguiente. Cada anillo se llena con el porcentaje RESTANTE real y toma verde, ámbar o rojo.
+ * Un plan de Codex con una sola ventana (30 días en el gratuito) tiene un solo anillo.
  * Sin datos, los anillos quedan punteados; desactualizados, en gris. Nada se anima de forma continua.
  */
 export function QuotaOrbs() {
@@ -77,7 +78,7 @@ function useCodexQuota(): Detail {
     // La identidad activa puede cambiar antes de que su lectura llegue al store compartido.
     const currentAccount = codex.accountId === active && !switching;
     const data = currentAccount ? codex.data : null;
-    const windows = currentAccount ? codex.windows.length ? codex.windows.map(w => ({ ...w, label: windowLabel(w.windowDurationMins) })) : codexWindows(data) : [];
+    const windows = currentAccount ? codex.windows.length ? codex.windows.map(relabelWindow) : [...codexWindows(data), ...codexLimitWindows(data)] : [];
     return {
       summary: summarize(windows, { loading: switching || (codex.loading && !data), error: currentAccount && !!codex.error, now: Date.now() }),
       error: currentAccount ? codex.error : null,
@@ -126,7 +127,8 @@ function stateText(summary: QuotaSummary) {
 function orbLabel(agent: AgentId, summary: QuotaSummary) {
   const name = PROVIDERS[agent].short;
   if (summary.remaining == null) return tr('Cuota de {agent}: {state}', { agent: name, state: stateText(summary).toLowerCase() });
-  const windows = summary.windows.map(w => {
+  // Los límites de un modelo solo se mencionan si están agotados: el detalle está en la tarjeta.
+  const windows = summary.windows.filter(w => w.scope !== 'specific' || w.remaining === 0).map(w => {
     const blocked = windowBlocked(w, summary);
     const label = tr('{window}: {pct} restante', { window: w.label, pct: fmtPct(blocked ? 0 : w.remaining) });
     return blocked ? label + ' · ' + tr('Límite alcanzado') : label;
@@ -163,8 +165,10 @@ function HaloOrb({ agent, summary, detail }: { agent: AgentId; summary: QuotaSum
   const point = useMemo(() => (open ? besideDock(ref.current, 'bottom') : undefined), [open]);
   const general = summary.windows.filter((w) => w.scope !== 'specific');
   const weekly = general.find((w) => w.windowDurationMins === 10080);
-  const outer = general.find((w) => w !== weekly);
-  const inner = weekly ?? general[1];
+  // Codex informa de todas las ventanas del plan; en Claude y Google, la que falta es un dato pendiente.
+  const single = agent === 'codex' && general.length === 1;
+  const outer = single ? general[0] : general.find((w) => w !== weekly);
+  const inner = single ? undefined : weekly ?? general[1];
   const label = `${orbLabel(agent, summary)} · ${quotaAge(quotaUpdatedAt(agent))}`;
   const showData = summary.windows.length > 0;
   const outerExhausted = !!(showData && outer && windowBlocked(outer, summary));
@@ -193,10 +197,10 @@ function HaloOrb({ agent, summary, detail }: { agent: AgentId; summary: QuotaSum
             data-exhausted={outerExhausted || undefined}
             data-dashed={outerDashed || undefined}
             strokeDasharray={outerDashed ? '2 3.2' : undefined} />
-          <circle className="halo-track halo-track-inner" cx="28" cy="28" r={INNER_R} strokeWidth="1.6"
+          {!single && <circle className="halo-track halo-track-inner" cx="28" cy="28" r={INNER_R} strokeWidth="1.6"
             data-exhausted={innerExhausted || undefined}
             data-dashed={innerDashed || undefined}
-            strokeDasharray={innerDashed ? '2 3.2' : undefined} />
+            strokeDasharray={innerDashed ? '2 3.2' : undefined} />}
           {showData && outer && <Ring r={OUTER_R} c={OUTER_C} width={4} w={outer} blocked={outerExhausted} main />}
           {showData && inner && <Ring r={INNER_R} c={INNER_C} width={1.6} w={inner} blocked={innerExhausted} />}
           <g className="halo-glyph" transform="translate(17.2 17.2) scale(.9)">

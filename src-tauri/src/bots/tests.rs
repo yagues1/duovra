@@ -561,6 +561,25 @@ async fn sin_cuota_pasa_al_respaldo_o_lo_ofrece_segun_el_modo() {
 }
 
 #[tokio::test]
+async fn el_freno_de_cuota_usa_el_modelo_al_que_apunta_el_alias() {
+    let sim = Sim::new("bot-quota-alias");
+    sim.agent("claude", r#"import { createInterface } from 'node:readline';
+createInterface({ input: process.stdin }).on('line', (line) => {
+  const m = JSON.parse(line);
+  if (m.type === 'control_request') console.log(JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id,
+    response: { models: [{ value: 'default', displayName: 'Default', resolvedModel: 'claude-opus-5-6' }] } } }));
+});"#);
+    let target = sim.studio.active_provider_target("claude").unwrap();
+    crate::agents::capabilities::catalog(&sim.studio, "claude", true, target).await.unwrap();
+    sim.studio.db.set_setting("quota.claude", &json!({ "default": { "windows": { "seven_day": { "usedPercent": 5 }, "seven_day_opus": { "usedPercent": 96 } } } })).unwrap();
+    let used = |model: &str| {
+        let model = crate::db::bots::BotModel { agent: "claude".into(), model: model.into(), effort: None, account_id: None };
+        supervisor::quota_of(&sim.studio, &model).unwrap().unwrap().used_percent
+    };
+    assert_eq!((used("default"), used("haiku")), (96.0, 5.0));
+}
+
+#[tokio::test]
 async fn el_bot_pregunta_recuerda_y_sigue_con_la_respuesta() {
     let sim = Sim::new("bot-answer");
     let log = claude(&sim, &format!("(turn) => turn === 1 ? {} : {}",
