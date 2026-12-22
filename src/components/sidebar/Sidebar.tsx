@@ -4,6 +4,7 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Mous
 import { revealItemInDir } from '@tauri-apps/plugin-opener';
 import { isListed, useStore } from '../../state/store';
 import { useActivityCenter } from '../../state/activityCenter';
+import { useWaiting } from '../../state/waiting';
 import type { Conversation, Project } from '../../lib/types';
 import { Popover, MenuItem, MenuSeparator } from '../ui/Popover';
 import { confirmDialog, promptDialog } from '../ui/Dialog';
@@ -72,21 +73,7 @@ export async function deleteProjectFlow(p: Project) {
   if (ok) await useStore.getState().deleteProject(p.id);
 }
 
-/**
- * Conversaciones que esperan al usuario (permiso, plan o pregunta). Fase 5: un indicador agregado en el
- * proyecto o worktree plegado y en la barra contraída, para que nada pendiente quede oculto.
- */
-function useWaiting(): ReadonlySet<string> {
-  const pending = useStore((s) => s.pendingInteractions);
-  const runs = useStore((s) => s.runs);
-  return useMemo(() => {
-    const out = new Set<string>();
-    for (const [id, n] of Object.entries(pending)) if (n > 0) out.add(id);
-    for (const [id, run] of Object.entries(runs)) if (run.approvals.length) out.add(id);
-    return out;
-  }, [pending, runs]);
-}
-
+/** Fase 5: indicador agregado en el proyecto o worktree plegado, para que nada pendiente quede oculto. */
 function WaitDot({ count }: { count: number }) {
   if (!count) return null;
   const label = count === 1 ? tr('1 conversación espera tu respuesta') : tr('{n} conversaciones esperan tu respuesta', { n: count });

@@ -1,6 +1,6 @@
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { Bell, BellOff, Bot as BotIcon, Pause, Play, Plus, Square, Users } from 'lucide-react';
-import { useEffect, useId, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { botsApi, type Bot, type BotRoom, type BotSummary } from '../../lib/bots/api';
 import { BUDDY_COLORS, leaderAvatar } from '../../lib/bots/buddy';
 import { LEADER_ID, botMoment, botMood, isBusy, leaderDisplayName, leaderMood, roomNeeds, teamSubtitle, type BotMoment } from '../../lib/bots/present';
@@ -94,11 +94,12 @@ export function BotsView() {
     const found = bots.find((b) => b.bot.id === botId);
     setArtifact({ botId, path, workDir: found?.workDir ?? '', roomRef });
   };
-  const jumpToBot = (botId: string) => {
+  // Estable: la reciben las filas memorizadas del equipo.
+  const jumpToBot = useCallback((botId: string) => {
     setCreating(false);
     select(botId);
     setPane('thread');
-  };
+  }, [select]);
   const startCreatingBot = () => {
     closeAssistant();
     setInspector(false);
@@ -183,7 +184,7 @@ export function BotsView() {
         creating={creating || Boolean(assistant)}
         onCreateBot={startCreatingBot}
         onCreateRoom={() => startNewTeam()}
-        onPickBot={(id) => { setCreating(false); select(id); setPane('thread'); }}
+        onPickBot={jumpToBot}
         onPickRoom={(id) => { setCreating(false); selectRoom(id); setPane('thread'); }}
       />
       {creating ? (
@@ -538,7 +539,8 @@ export function RoomRow({
   );
 }
 
-function TeamRow({ summary, current, onPick }: { summary: BotSummary; current: boolean; onPick: (id: string) => void }) {
+export const TeamRow = memo(function TeamRow({ summary, current, onPick }: { summary: BotSummary; current: boolean; onPick: (id: string) => void }) {
+  useTr();
   const live = useBots((s) => s.live[summary.bot.id]);
   const act = useBots((s) => s.act);
   const [stopping, setStopping] = useState(false);
@@ -588,7 +590,7 @@ function TeamRow({ summary, current, onPick }: { summary: BotSummary; current: b
       )}
     </div>
   );
-}
+});
 
 export function DeleteBot({ bot, onClose }: { bot: Bot; onClose: () => void }) {
   const act = useBots((s) => s.act);

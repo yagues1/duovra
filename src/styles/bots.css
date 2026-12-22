@@ -111,6 +111,12 @@
   }
 }
 
+/* Ventana sin foco u oculta: se congelan en el fotograma actual y siguen al volver. `!important`, porque
+   el atajo `animation` de cada estado devuelve `animation-play-state` a `running`. */
+:root[data-away] :is(.buddy *, .work-pulse, .bots .activity-pulse) {
+  animation-play-state: paused !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .buddy * {
     animation: none !important;

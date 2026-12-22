@@ -1,6 +1,7 @@
 import { ChartNoAxesCombined, CircleHelp, Command, Bug, MessageCircle, PanelLeft, Settings, Sparkles } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import { useStore } from '../../state/store';
+import { useWaitingCount } from '../../state/waiting';
 import { botsNeedingYou, useBots } from '../../state/bots';
 import { useLayout } from '../../hooks/useLayout';
 import { besideDock } from '../activity/ActivityCenter';
@@ -28,6 +29,7 @@ export function Dock({ openPalette }: { openPalette: () => void }) {
   const setSetting = useStore((s) => s.setSetting);
   const drawer = useStore((s) => s.navDrawer);
   const setDrawer = useStore((s) => s.setNavDrawer);
+  // El Dock lo indica cuando la barra de conversaciones está oculta.
   const waiting = useWaitingCount();
   const botsWaiting = useBots(botsNeedingYou);
   const { compactNav } = useLayout();
@@ -114,16 +116,4 @@ function HelpMenu({ openPalette }: { openPalette: () => void }) {
       </Popover>
     </>
   );
-}
-
-/** Conversaciones que esperan al usuario: el Dock lo indica cuando la barra de conversaciones está oculta. */
-function useWaitingCount() {
-  const pending = useStore((s) => s.pendingInteractions);
-  const runs = useStore((s) => s.runs);
-  return useMemo(() => {
-    const out = new Set<string>();
-    for (const [id, n] of Object.entries(pending)) if (n > 0) out.add(id);
-    for (const [id, run] of Object.entries(runs)) if (run.approvals.length) out.add(id);
-    return out.size;
-  }, [pending, runs]);
 }

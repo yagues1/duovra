@@ -1,4 +1,4 @@
-import { useId, type ReactNode, type SVGProps } from 'react';
+import { memo, useId, type ReactNode, type SVGProps } from 'react';
 import {
   BUDDY_FEET,
   BUDDY_SHADING,
@@ -512,14 +512,7 @@ const BUST: Record<BuddyLod, { box: string; cy: number; r: number }> = {
 };
 const FULL: Record<BuddyLod, string> = { large: '0 0 64 64', small: '4 3 56 56', micro: '5 3.4 55 55' };
 
-/**
- * Mascota SVG de un bot: personaje de cuerpo entero (`variant="full"`) o busto centrado
- * con recorte circular estricto (`variant="avatar"`).
- * Es decorativa: el estado siempre va escrito en texto al lado. Aun así cada estado se distingue
- * quieto, por postura, mirada y un objeto o señal propios.
- * Solo anima a partir de 32 px y respeta siempre `prefers-reduced-motion` y `data-still`.
- */
-export function Buddy({ avatar, size = 40, variant = 'full', mood, state, ack, still, className }: {
+interface BuddyProps {
   avatar: Avatar;
   size?: number;
   variant?: BuddyVariant;
@@ -529,7 +522,22 @@ export function Buddy({ avatar, size = 40, variant = 'full', mood, state, ack, s
   ack?: boolean;
   still?: boolean;
   className?: string;
-}) {
+}
+
+/** El aspecto se compara por valor: hay vistas que crean el objeto en cada render. El resto son primitivos. */
+function sameBuddy({ avatar: a, ...prev }: BuddyProps, { avatar: b, ...next }: BuddyProps): boolean {
+  const keys = Object.keys({ ...prev, ...next }) as (keyof typeof prev)[];
+  return a.shape === b.shape && a.color === b.color && a.detail === b.detail && keys.every((key) => prev[key] === next[key]);
+}
+
+/**
+ * Mascota SVG de un bot: personaje de cuerpo entero (`variant="full"`) o busto centrado
+ * con recorte circular estricto (`variant="avatar"`).
+ * Es decorativa: el estado siempre va escrito en texto al lado. Aun así cada estado se distingue
+ * quieto, por postura, mirada y un objeto o señal propios.
+ * Solo anima a partir de 32 px y respeta siempre `prefers-reduced-motion` y `data-still`.
+ */
+export const Buddy = memo(function Buddy({ avatar, size = 40, variant = 'full', mood, state, ack, still, className }: BuddyProps) {
   const pid = 'bd' + useId().replace(/\W/g, '');
   const shapeId: BuddyShape = avatar.shape ?? 'circle';
   const geo = buddyShape(shapeId);
@@ -636,4 +644,4 @@ export function Buddy({ avatar, size = 40, variant = 'full', mood, state, ack, s
       {isAvatar ? <g clipPath={`url(#${clipId})`}>{content}</g> : content}
     </svg>
   );
-}
+}, sameBuddy);
