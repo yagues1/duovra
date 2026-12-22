@@ -2,6 +2,36 @@
 
 All notable changes to Duovra are documented here. Older entries keep their original language.
 
+## 1.0.36
+
+**Teams with a Leader**
+
+### Español
+
+- **Equipos con Líder.** Una sala puede funcionar ahora como un equipo: le escribes al Líder, que reparte el trabajo entre los bots, revisa cada resultado, pide correcciones si hacen falta y te entrega el trabajo final. El Líder tiene su propia mascota Buddy, y puedes cambiarle el nombre, el aspecto y el modelo. Cada bot participa como especialista o como apoyo, y con «Sin sesgo» evalúa sin ver las opiniones anteriores. Tú pones el límite de delegaciones por encargo, de 2 a 20. También puedes crear el equipo conversando con el Líder, y mencionar a un @bot para hablar con él directamente.
+- **Los flujos por pasos pasan a modo Equipo.** El modo Equipo sustituye a los flujos por pasos de la 1.0.35. Al abrir esta versión, las salas con flujo pasan a modo Equipo y conservan sus bots, su contexto y sus carpetas, pero los pasos no se convierten: describe el reparto en «Dinámica del equipo». Antes de cambiar nada, Duovra guarda una copia de la base de datos, `studio.pre-1.0.36.sqlite3.bak`, en su carpeta de datos.
+- **Una carpeta común para cada encargo.** En cada encargo de equipo, los bots trabajan sobre la misma carpeta, así que cada uno parte de los archivos reales de los demás. Lo que entregan aparece en la pestaña Archivos de la sala.
+- **Salas más limpias.** La conversación muestra el trabajo en vivo con menos elementos y una sola línea de progreso. La ficha de la sala se organiza en tres pestañas, Equipo, Ajustes y Archivos, y los cambios se guardan solos.
+- **Errores corregidos.** Abrir un proyecto sin conversaciones o la lista de conversaciones archivadas ya no hace fallar la interfaz. Lo que escribes mientras se envía un mensaje o editas el SOUL de un bot se conserva. Los bots de una sala ya no se quedan en «Pensando…» si falla el guardado de un recuerdo, y un envío fallido no deja restos. Si algo no carga, Duovra lo dice y permite reintentar.
+- **Guarda de seguridad reforzada en Bots.** La guarda protege más credenciales, entre ellas las de GitHub CLI y las de todas tus cuentas de Claude Code y Codex, y también las copias de la base de datos de Duovra. En «Su espacio» solo se aprueban sin preguntar los comandos cuyas opciones Duovra reconoce por completo. Sigue siendo una red frente a errores graves, no un entorno aislado.
+- **Estadísticas con tokens.** Mide el uso por tokens (total, entrada, salida o caché) y filtra por modelo en todas las tarjetas, gráficas y tablas. «Bots» añade los encargos de equipo, las delegaciones y el desglose por bot, sala y modelo, y «Combinado» muestra el reparto entre Chat y Bots. Además se corrigen los turnos del Líder que no se contaban y los archivos contados dos veces.
+- **Cuotas según tu plan.** Duovra muestra las ventanas de uso que informa cada proveedor, incluidas la de 30 días del plan gratuito de Codex y los límites propios de algunos modelos. Las tarifas para estimar costes se han revisado con la documentación oficial.
+- **Mascotas rediseñadas que reflejan el estado.** Aura, Flujo, Nexo y los Buddy se han redibujado para que sus expresiones se distingan también en tamaño pequeño. En la barra lateral, la mascota de cada conversación indica si está pensando, trabajando, escribiendo, esperando tu permiso o si ha fallado.
+- **Menos trabajo en segundo plano.** La barra lateral ya no se redibuja con cada fragmento de texto, las animaciones de Bots se pausan cuando Duovra no está en primer plano y la base de datos guarda menos información repetida de los planes.
+
+### English
+
+- **Teams with a Leader.** A room can now work as a team: you write to the Leader, who hands out the work among the bots, reviews each result, asks for corrections when needed and delivers the final work. The Leader has its own Buddy mascot, and you can change its name, look and model. Each bot takes part as a specialist or as support, and with “Unbiased” it evaluates without seeing earlier opinions. You set the dispatch limit per request, from 2 to 20. You can also create the team by chatting with the Leader, and mention a @bot to talk to it directly.
+- **Step-by-step workflows become Team mode.** Team mode replaces the step-by-step workflows from 1.0.35. When you open this version, rooms with a workflow switch to Team mode and keep their bots, context and folders, but the steps are not converted: describe who does what in “Team dynamics”. Before changing anything, Duovra saves a copy of the database, `studio.pre-1.0.36.sqlite3.bak`, in its data folder.
+- **A shared folder for each request.** In each team request, the bots work in the same folder, so each one starts from the others’ actual files. What they deliver appears in the room’s Files tab.
+- **Cleaner rooms.** The conversation shows work live with fewer elements and a single progress line. The room panel is organized into three tabs, Team, Settings and Files, and changes save automatically.
+- **Bugs fixed.** Opening a project with no conversations or the list of archived conversations no longer breaks the interface. What you type while a message is being sent or while editing a bot’s SOUL is kept. Bots in a room no longer get stuck on “Thinking…” if saving a memory fails, and a failed send leaves nothing behind. If something does not load, Duovra says so and lets you retry.
+- **Stronger safety guard in Bots.** The guard protects more credentials, including those of GitHub CLI and of all your Claude Code and Codex accounts, as well as the copies of the Duovra database. In “Its space”, only commands whose options Duovra fully recognizes are approved without asking. It is still a safety net against serious mistakes, not an isolated environment.
+- **Statistics with tokens.** Measure usage by tokens (total, input, output or cache) and filter by model across all cards, charts and tables. “Bots” adds team requests, delegations and a breakdown by bot, room and model, and “Combined” shows the split between Chat and Bots. It also fixes Leader turns that were not counted and files that were counted twice.
+- **Quotas that match your plan.** Duovra shows the usage windows each provider reports, including the 30-day one on the free Codex plan and the limits specific to some models. The rates used to estimate costs have been checked against the official documentation.
+- **Redesigned mascots that show status.** Aura, Flujo, Nexo and the Buddies have been redrawn so their expressions are clear at small sizes too. In the sidebar, each conversation’s mascot shows whether it is thinking, working, writing, waiting for your permission or has failed.
+- **Less background work.** The sidebar no longer redraws with every fragment of text, Bots animations pause when Duovra is not in the foreground, and the database stores less repeated plan information.
+
 ## 1.0.35
 
 **Room Workflows & Bot Settings**
