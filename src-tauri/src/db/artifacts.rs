@@ -100,6 +100,41 @@ mod tests {
         drop(reopened); std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]
+    fn limpieza_borra_solo_imagenes_sin_referencia_en_chat_y_bots() {
+        let db = setup(); let data = image(image::ImageFormat::Png);
+        // La conversación de un bot guarda sus mensajes en la misma tabla que el Chat.
+        let bot = db.create_bot("b", "C:/bots/b/work", &crate::db::bots::tests::input("Lía")).unwrap();
+        db.create_conversation("bot-c", &bot.project_id, None).unwrap();
+        db.insert_message("bot-m", "bot-c", "assistant", Some("claude"), None, None, "", "running", &Value::Null, &json!([])).unwrap();
+        for message in ["m", "bot-m"] {
+            // Dos operaciones con imagen: la referencia puede estar en cualquier elemento del mensaje.
+            for op in ["op", "op-2"] {
+                let mut event = item("claude", &data); event["id"] = json!(op);
+                db.tool_artifacts(message, "claude", &mut event).unwrap();
+            }
+        }
+        let ids = || db.conn.lock().prepare("SELECT id FROM tool_artifacts ORDER BY id").unwrap()
+            .query_map([], |r| r.get::<_, String>(0)).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap();
+        let kept = ids();
+        assert_eq!(kept.len(), 4);
+        prune_unreferenced(&db.conn.lock()).unwrap();
+        assert_eq!(ids(), kept, "sin huérfanas no se borra nada");
+        // Huérfanas: operación inexistente, mensaje sin elementos y referencia que solo existe en otro mensaje.
+        let copy = |id: &str, message: &str, op: &str| {
+            db.conn.lock().execute(
+                "INSERT INTO tool_artifacts SELECT ?1,?2,?3,3,project,space,mime,width,height,bytes FROM tool_artifacts WHERE id=?4",
+                [id, message, op, &kept[0]],
+            ).unwrap();
+        };
+        copy("sin-operacion", "m", "otra");
+        copy("sin-elementos", "n", "op");
+        copy("en-otro-mensaje", "bot-m", "op");
+        db.conn.lock().execute("UPDATE messages SET items=json_set(items,'$[0].artifacts[#]',json('{\"id\":\"en-otro-mensaje\"}')) WHERE id='m'", []).unwrap();
+        assert_eq!(ids().len(), 7);
+        prune_unreferenced(&db.conn.lock()).unwrap();
+        assert_eq!(ids(), kept);
+    }
+    #[test]
     fn dx04_fallo_de_referencia_revierte_blob_y_moderacion_no_resucita_en_checkpoint() {
         let db=setup(); let data=image(image::ImageFormat::Png);
         db.conn.lock().execute_batch("CREATE TRIGGER fail_reference BEFORE UPDATE OF items ON messages BEGIN SELECT RAISE(ABORT,'reference-failure'); END;").unwrap();
@@ -382,8 +417,18 @@ pub(super) fn checkpoint_items(conn: &rusqlite::Connection, message: &str, incom
     Ok(json!(items))
 }
 
+/// Se ejecuta en cada arranque: los `items` de cada mensaje con imágenes se analizan una sola vez, no
+/// una vez por imagen.
 pub(super) fn prune_unreferenced(conn: &rusqlite::Connection) -> Result<()> {
-    conn.execute("DELETE FROM tool_artifacts WHERE NOT EXISTS(SELECT 1 FROM messages m,json_each(m.items) i,json_each(i.value,'$.artifacts') r WHERE m.id=tool_artifacts.message_id AND json_extract(i.value,'$.id')=tool_artifacts.operation AND json_extract(r.value,'$.id')=tool_artifacts.id)", [])?;
+    conn.execute(
+        "WITH refs AS MATERIALIZED (
+           SELECT m.id AS message, json_extract(i.value,'$.id') AS operation, json_extract(r.value,'$.id') AS artifact
+           FROM messages m, json_each(m.items) i, json_each(i.value,'$.artifacts') r
+           WHERE m.id IN (SELECT message_id FROM tool_artifacts))
+         DELETE FROM tool_artifacts WHERE NOT EXISTS(
+           SELECT 1 FROM refs WHERE message=tool_artifacts.message_id AND operation=tool_artifacts.operation AND artifact=tool_artifacts.id)",
+        [],
+    )?;
     Ok(())
 }
 

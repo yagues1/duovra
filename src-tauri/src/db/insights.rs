@@ -103,15 +103,36 @@ pub struct TimelineScope {
 }
 
 impl Db {
-    pub fn append_plan(&self, id: &str, snapshot: &Value) -> Result<bool> {
+    /// Guarda solo el último plan de cada `source`: cada aviso trae la lista entera y conservar todas las
+    /// revisiones hacía crecer la fila sin límite. Las filas anteriores con varias revisiones se siguen leyendo.
+    pub fn record_plan(&self, id: &str, snapshot: &Value) -> Result<bool> {
         let mut snapshot = snapshot.clone();
         super::artifacts::scrub(&mut snapshot);
-        Ok(self.conn.lock().execute(
-            "UPDATE run_insights
-             SET details=json_set(details,'$.plans',json_insert(coalesce(details->'$.plans','[]'),'$[#]',json_set(?2,'$.receivedAt',?3)))
-             WHERE message_id=?1 AND json_remove(details->'$.plans[#-1]','$.receivedAt') IS NOT json(?2)
-               AND EXISTS(SELECT 1 FROM messages WHERE id=?1 AND status='running')",
-            params![id, snapshot.to_string(), crate::util::now_ms()],
+        for task in snapshot["tasks"].as_array_mut().into_iter().flatten().filter_map(Value::as_object_mut) {
+            // La interfaz muestra siempre el título: repetirlo como descripción solo duplica el texto.
+            if task.get("description").is_some_and(|d| task.get("title") == Some(d)) {
+                task.remove("description");
+            }
+        }
+        let conn = self.conn.lock();
+        let Some(saved) = conn.query_row(
+            "SELECT details->'$.plans' FROM run_insights
+             WHERE message_id=?1 AND EXISTS(SELECT 1 FROM messages WHERE id=?1 AND status='running')",
+            [id], |r| r.get::<_, Option<String>>(0),
+        ).optional()? else { return Ok(false) };
+        let saved: Vec<Value> = saved.map(|raw| serde_json::from_str(&raw)).transpose()?.unwrap_or_default();
+        let source = snapshot["source"].clone();
+        if let Some(last) = saved.iter().rfind(|plan| plan["source"] == source) {
+            let mut last = last.clone();
+            if let Some(plan) = last.as_object_mut() { plan.remove("receivedAt"); }
+            if last == snapshot { return Ok(false); }
+        }
+        snapshot["receivedAt"] = json!(crate::util::now_ms());
+        let mut plans: Vec<Value> = saved.into_iter().filter(|plan| plan["source"] != source).collect();
+        plans.push(snapshot);
+        Ok(conn.execute(
+            "UPDATE run_insights SET details=json_set(details,'$.plans',json(?2)) WHERE message_id=?1",
+            params![id, Value::Array(plans).to_string()],
         )? != 0)
     }
 
@@ -119,9 +140,12 @@ impl Db {
         let mut patch = patch.clone();
         super::artifacts::scrub(&mut patch);
         Ok(self.conn.lock().execute(
-            "UPDATE run_insights SET details=json_patch(details,?2)
-             WHERE message_id=?1 AND details<>json_patch(details,?2)
-               AND EXISTS(SELECT 1 FROM messages WHERE id=?1 AND status='running')",
+            // `MATERIALIZED`: el parche se calcula una vez, no al comparar y otra vez al guardar.
+            "WITH patched AS MATERIALIZED (
+               SELECT message_id AS id, json_patch(details,?2) AS details FROM run_insights
+               WHERE message_id=?1 AND EXISTS(SELECT 1 FROM messages WHERE id=?1 AND status='running'))
+             UPDATE run_insights SET details=patched.details FROM patched
+             WHERE message_id=patched.id AND run_insights.details<>patched.details",
             params![id, patch.to_string()],
         )? != 0)
     }
@@ -296,8 +320,8 @@ mod tests {
         let start = || db.start_messages(&request, None, &Value::Null, &[]).unwrap().unwrap().1.id;
         let id = start();
         let plan = json!({"source":"codex","tasks":[{"title":"A","status":"pending"}]});
-        assert!(db.append_plan(&id, &plan).unwrap());
-        assert!(!db.append_plan(&id, &plan).unwrap());
+        assert!(db.record_plan(&id, &plan).unwrap());
+        assert!(!db.record_plan(&id, &plan).unwrap());
         let stored = db.run_insights(&id).unwrap().unwrap();
         let revisions = stored["details"]["plans"].as_array().unwrap();
         assert_eq!(revisions.len(), 1);
@@ -333,6 +357,58 @@ mod tests {
             assert_eq!(codex[0]["runs"], 1);
             assert_eq!(codex[0]["bucket"].as_i64().unwrap() % 900_000, 0);
         }
+    }
+
+    #[test]
+    fn plan_conserva_solo_el_ultimo_por_fuente_y_lee_filas_antiguas() {
+        let db = Db::open_memory().unwrap();
+        db.create_project("p", "Planes", "C:/qa").unwrap();
+        db.create_conversation("c", "p", None).unwrap();
+        for id in ["m", "old"] {
+            db.insert_message(id, "c", "assistant", Some("claude"), None, None, "", "running", &Value::Null, &json!([])).unwrap();
+        }
+        let plans = |id: &str| db.run_insights(id).unwrap().unwrap()["details"]["plans"].as_array().cloned().unwrap_or_default();
+        let plan = |source: &str, status: &str| json!({ "source": source, "explanation": null, "tasks": [
+            { "id": "1", "title": "Mismo texto", "description": "Mismo texto", "status": status },
+            { "id": "2", "title": "Título", "description": "Detalle propio", "status": "pending" },
+        ] });
+        assert!(db.patch_insights("m", &json!({ "sessionId": "s" })).unwrap());
+        for status in ["pending", "running", "completed"] {
+            assert!(db.record_plan("m", &plan("A", status)).unwrap());
+        }
+        assert!(db.record_plan("m", &plan("B", "running")).unwrap());
+        assert!(!db.record_plan("m", &plan("A", "completed")).unwrap(), "un plan idéntico no reescribe la fila");
+        let saved = plans("m");
+        assert_eq!(saved.iter().map(|p| p["source"].as_str().unwrap()).collect::<Vec<_>>(), ["A", "B"]);
+        assert_eq!(saved[0]["tasks"][0], json!({ "id": "1", "title": "Mismo texto", "status": "completed" }));
+        assert_eq!(saved[0]["tasks"][1]["description"], "Detalle propio");
+        // Un parche posterior respeta los planes; el repetido no escribe.
+        assert!(db.patch_insights("m", &json!({ "compacted": true, "sessionId": null })).unwrap());
+        assert!(!db.patch_insights("m", &json!({ "compacted": true })).unwrap());
+        let details = db.run_insights("m").unwrap().unwrap()["details"].clone();
+        assert_eq!((details["compacted"].clone(), details.get("sessionId")), (json!(true), None));
+        assert_eq!(plans("m"), saved);
+
+        // Fila de una versión anterior: varias revisiones por fuente y descripciones repetidas.
+        let mut legacy = Vec::new();
+        for (source, status, at) in [("A", "pending", 1), ("B", "pending", 2), ("A", "running", 3)] {
+            let mut p = plan(source, status);
+            p["receivedAt"] = json!(at);
+            legacy.push(p);
+        }
+        db.conn.lock().execute("UPDATE run_insights SET details=?1 WHERE message_id='old'", [json!({ "plans": legacy }).to_string()]).unwrap();
+        assert_eq!(plans("old"), legacy, "se lee tal como se guardó");
+        assert!(db.record_plan("old", &plan("A", "completed")).unwrap());
+        let updated = plans("old");
+        assert_eq!(updated.len(), 2);
+        assert_eq!(updated[0], legacy[1], "la otra fuente queda intacta");
+        assert_eq!(updated[1]["tasks"][0]["status"], "completed");
+
+        // Terminado el turno, ni planes ni parches cambian su ficha.
+        db.conn.lock().execute("UPDATE messages SET status='done'", []).unwrap();
+        assert!(!db.record_plan("m", &plan("A", "pending")).unwrap());
+        assert!(!db.patch_insights("m", &json!({ "compacted": false })).unwrap());
+        assert_eq!(plans("m"), saved);
     }
 
     #[test]

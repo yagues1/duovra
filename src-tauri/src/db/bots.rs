@@ -155,6 +155,7 @@ CREATE TABLE IF NOT EXISTS bot_turn_artifacts (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_bot_artifacts_task ON bot_turn_artifacts(task_id);
+CREATE INDEX IF NOT EXISTS idx_bot_artifacts_bot ON bot_turn_artifacts(bot_id, created_at DESC);
 CREATE TABLE IF NOT EXISTS bot_soul_updates (
   message_id TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
   bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
@@ -264,6 +265,7 @@ CREATE INDEX IF NOT EXISTS idx_bot_delegations_from ON bot_delegations(from_bot_
 CREATE INDEX IF NOT EXISTS idx_bot_delegations_to ON bot_delegations(to_bot_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_bot_delegations_parent ON bot_delegations(parent_task_id);
 CREATE INDEX IF NOT EXISTS idx_bot_delegations_child ON bot_delegations(child_task_id);
+CREATE INDEX IF NOT EXISTS idx_bot_delegations_room ON bot_delegations(room_id, created_at);
 CREATE TABLE IF NOT EXISTS bot_team_drafts (
   id TEXT PRIMARY KEY,
   project_id TEXT NOT NULL UNIQUE REFERENCES projects(id) ON DELETE CASCADE,
@@ -2817,6 +2819,36 @@ pub(crate) mod tests {
             };
             assert!(!cols.contains(&"entry_bot_id".to_owned()), "entry_bot_id se elimina en la migración limpia: {cols:?}");
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn indices_de_1_0_36_se_crean_en_bases_existentes_y_se_usan() {
+        const INDEXES: [&str; 3] = ["idx_msg_running", "idx_bot_artifacts_bot", "idx_bot_delegations_room"];
+        let dir = std::env::temp_dir().join(format!("duovra-idx-{}", new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("studio.sqlite3");
+        {
+            // Las tablas son las de 1.0.34 y 1.0.35, que no tenían estos índices.
+            let db = Db::open(&path).unwrap();
+            db.exec_for_tests(&INDEXES.map(|i| format!("DROP INDEX {i};")).concat()).unwrap();
+        }
+        let db = Db::open(&path).unwrap();
+        let c = db.conn.lock();
+        let plan = |sql: &str| c.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap()
+            .query_map([], |r| r.get::<_, String>(3)).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap().join(" | ");
+        for (index, sql) in [
+            (INDEXES[0], "SELECT conversation_id, 'restart', id FROM messages WHERE status='running'".to_owned()),
+            (INDEXES[0], "UPDATE messages SET status='interrupted' WHERE status='running'".to_owned()),
+            (INDEXES[1], "SELECT * FROM bot_turn_artifacts WHERE bot_id='b' ORDER BY created_at DESC LIMIT 200".to_owned()),
+            (INDEXES[2], format!("{DELEGATIONS} WHERE room_id='r' ORDER BY created_at ASC LIMIT 200")),
+        ] {
+            let steps = plan(&sql);
+            assert!(steps.contains(index), "{sql}: {steps}");
+            assert!(!steps.contains("TEMP B-TREE"), "{sql}: {steps}");
+        }
+        drop(c);
+        drop(db);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { setLocale } from '../../i18n';
+import type { PlanSnapshot } from '../../lib/insights';
 import type { Message, TimelineItem } from '../../lib/types';
 import { useStore } from '../../state/store';
-import { ActivityPanel } from './TurnInsights';
+import { ActivityPanel, PlanBlock } from './TurnInsights';
 
 // SSR usa el snapshot inicial de Zustand; el fixture debe ser el snapshot leído por la vista.
 vi.mock('../../state/store', async (importOriginal) => {
@@ -57,6 +58,18 @@ describe('información de turnos sin operaciones y fallos', () => {
     expect(html.match(/>falla-unico</g)).toHaveLength(1);
     expect(html).toMatch(/<dt>Incidencias<\/dt><dd><button[^>]*>1<\/button><\/dd>/);
     expect(html).toContain('<dt>Operaciones</dt><dd>3</dd>'); // última revisión del plan + 2 comandos
+  });
+
+  it('el plan se lee sin descripción, con una sola revisión o con las de versiones anteriores', () => {
+    const task = { id: '1', title: 'Título único', status: 'running' as const };
+    const render = (snapshots: PlanSnapshot[]) => renderToStaticMarkup(<PlanBlock source="Claude Code · Task tools" snapshots={snapshots} live />);
+    const last: PlanSnapshot = { source: 'Claude Code · Task tools', explanation: null, tasks: [task] };
+    const html = render([last]);
+    expect(html.match(/Título único/g)).toHaveLength(1);
+    expect(html).not.toContain('Revisiones anteriores');
+    const legacy = render([{ ...last, tasks: [{ ...task, description: 'Detalle antiguo', status: 'pending' }] }, last]);
+    expect(legacy).toContain('Revisiones anteriores (1)');
+    expect(legacy).toContain('Detalle antiguo');
   });
 
   it('la línea de tiempo muestra 60 operaciones y ofrece ver el resto', () => {

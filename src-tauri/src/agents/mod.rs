@@ -310,6 +310,13 @@ pub struct RunState {
     pub last_activity_ms: i64,
 }
 
+/// La salida en vivo se limita a su final; el resultado completo llega al terminar el comando.
+fn live_tail(output: &str) -> &str {
+    if output.len() <= 200_000 { return output; }
+    let cut = output.len() - 150_000;
+    &output[(cut..output.len()).find(|&i| output.is_char_boundary(i)).unwrap_or(output.len())..]
+}
+
 impl RunState {
     /// Inserta o actualiza un elemento por `id`. Los campos nuevos sustituyen a los anteriores;
     /// los ausentes se conservan (por ejemplo, la salida acumulada por deltas).
@@ -370,8 +377,10 @@ impl RunState {
         }
         let i = self.index[id];
         if let Some(obj) = self.items[i].as_object_mut() {
-            let cur = obj.get("text").and_then(Value::as_str).unwrap_or_default().to_string();
-            obj.insert("text".into(), Value::String(cur + delta));
+            match obj.get_mut("text") {
+                Some(Value::String(text)) => text.push_str(delta),
+                _ => { obj.insert("text".into(), json!(delta)); }
+            }
         }
     }
 
@@ -379,15 +388,13 @@ impl RunState {
         if let Some(&i) = self.index.get(id) {
             self.dirty_progress = true;
             if let Some(obj) = self.items[i].as_object_mut() {
-                let cur = obj.get("output").and_then(Value::as_str).unwrap_or_default().to_string();
-                let mut next = cur + delta;
-                // La salida en vivo se limita; el resultado final completo llega al completar.
-                if next.len() > 200_000 {
-                    let cut = next.len() - 150_000;
-                    let cut = (cut..next.len()).find(|&c| next.is_char_boundary(c)).unwrap_or(cut);
-                    next = next[cut..].to_string();
-                }
-                obj.insert("output".into(), Value::String(next));
+                let Some(Value::String(output)) = obj.get_mut("output") else {
+                    obj.insert("output".into(), json!(live_tail(delta)));
+                    return;
+                };
+                output.push_str(delta);
+                let keep = live_tail(output).len();
+                output.drain(..output.len() - keep);
             }
         }
     }
@@ -1237,7 +1244,7 @@ impl Studio {
 
     pub fn record_plan(&self, run: &Run, source: &str, tasks: Vec<Value>, explanation: &Value) {
         let plan = json!({ "source": source, "tasks": tasks, "explanation": explanation.as_str() });
-        match self.db.append_plan(&run.message_id, &plan) {
+        match self.db.record_plan(&run.message_id, &plan) {
             Ok(true) => self.insights_changed(run),
             Ok(false) => {}
             Err(err) => eprintln!("No se pudo guardar el plan: {err}"),
@@ -2207,6 +2214,33 @@ mod tests {
         let it = st.get("c1").unwrap();
         assert_eq!(it["output"], "a\nb\n");
         assert_eq!(it["status"], "completed");
+    }
+
+    #[test]
+    fn deltas_acumulan_texto_y_acotan_la_salida_en_vivo() {
+        let mut st = RunState::default();
+        // Sin elemento previo se crea; con el campo vacío o nulo se empieza por el delta.
+        st.append_text("t", "text", "ñ");
+        st.append_text("t", "text", "andú 🦤");
+        st.upsert(json!({"id":"n","kind":"text","text":null}));
+        st.append_text("n", "text", "x");
+        assert_eq!((st.get("t").unwrap()["text"].clone(), st.get("n").unwrap()["text"].clone()), (json!("ñandú 🦤"), json!("x")));
+        st.append_output("ausente", "nada");
+        assert!(st.get("ausente").is_none());
+
+        st.upsert(json!({"id":"c","kind":"command","output":null}));
+        st.append_output("c", "inicio");
+        st.append_output("c", &"é".repeat(99_997));
+        assert_eq!(st.get("c").unwrap()["output"].as_str().unwrap().len(), 200_000, "justo en el límite no se recorta");
+        st.append_output("c", "fin");
+        let output = st.get("c").unwrap()["output"].as_str().unwrap().to_owned();
+        // 150.000 bytes desde el final caerían a mitad de una «é»: se recorta en el carácter siguiente.
+        assert_eq!(output.len(), 149_999);
+        assert!(output.starts_with('é') && output.ends_with("éfin"));
+        // Primer delta ya por encima del límite.
+        st.upsert(json!({"id":"g","kind":"command"}));
+        st.append_output("g", &"a".repeat(200_001));
+        assert_eq!(st.get("g").unwrap()["output"].as_str().unwrap().len(), 150_000);
     }
 
     #[test]

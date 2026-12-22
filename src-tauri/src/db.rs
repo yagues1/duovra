@@ -197,6 +197,8 @@ CREATE TABLE IF NOT EXISTS messages (
   completed_at INTEGER
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_msg_seq ON messages(conversation_id, seq);
+-- Al arrancar se buscan los turnos sin cerrar: el índice parcial evita recorrer todo el historial.
+CREATE INDEX IF NOT EXISTS idx_msg_running ON messages(status) WHERE status='running';
 CREATE TABLE IF NOT EXISTS provider_sessions (
   conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
   agent TEXT NOT NULL,

@@ -266,7 +266,7 @@ function DiffBlocks({ added, removed }: { added: number; removed: number }) {
   </span>;
 }
 
-function PlanBlock({ source, snapshots, live }: { source: string; snapshots: PlanSnapshot[]; live: boolean }) {
+export function PlanBlock({ source, snapshots, live }: { source: string; snapshots: PlanSnapshot[]; live: boolean }) {
   const plan = snapshots.at(-1)!;
   const tasks = plan.tasks.filter((t) => t.status !== 'removed');
   const completed = tasks.filter((t) => t.status === 'completed').length;
