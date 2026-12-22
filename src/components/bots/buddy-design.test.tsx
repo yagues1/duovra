@@ -1,4 +1,4 @@
-/** 1.0.36 · `<Buddy>`: 8 formas, 6 detalles y 6 estados legibles quietos, con los IDs guardados intactos. */
+/** `<Buddy>`: 8 formas, 6 detalles y 6 estados legibles quietos, con los IDs guardados intactos (redibujado en 1.0.37). */
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it } from 'vitest';
 import { setLocale } from '../../i18n';
@@ -21,7 +21,7 @@ describe('compatibilidad de lo guardado', () => {
       expect(isValidAvatar(saved)).toBe(true);
       expect(leaderAvatar({ id: 'r', leaderAppearance: saved })).toEqual(saved);
     }
-    // `freckles` pinta el halo dorado y `cheeks`, la bufanda con sus propios degradados.
+    // `freckles` pinta el halo dorado y `cheeks`, la bufanda con su propio degradado.
     expect(svg({ avatar: look({ detail: 'freckles' }), size: 40 })).toContain('#FFCA47');
     expect(svg({ avatar: look({ detail: 'cheeks' }), size: 40 })).toMatch(/id="[^"]+-scarf"/);
   });
@@ -62,14 +62,41 @@ describe('dibujo', () => {
   it('las instancias que conviven en pantalla no comparten IDs', () => {
     const html = renderToStaticMarkup(<>{BUDDY_SHAPES.flatMap((shape) => MOODS.map((mood) => <Buddy key={shape + mood} avatar={look({ shape, detail: 'cheeks' })} mood={mood} variant="avatar" size={18} />))}</>);
     const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]);
-    expect(ids).toHaveLength(48 * 5);
+    expect(ids).toHaveLength(48 * 5 + 8); // body, edge, face, scarf y clip; el portátil de `working` añade el metal.
     expect(new Set(ids).size).toBe(ids.length);
   });
 });
 
+describe('accesorios', () => {
+  it('el halo y la bufanda se dibujan en dos capas, con el personaje en medio', () => {
+    for (const shape of BUDDY_SHAPES) for (const detail of ['freckles', 'cheeks'] as const) {
+      const html = svg({ avatar: look({ shape, detail }), size: 96 });
+      const [back, body, front] = ['data-layer="back"', 'data-part="body"', 'data-layer="front"'].map((s) => html.indexOf(s));
+      expect(back, shape).toBeGreaterThan(0);
+      expect(body).toBeGreaterThan(back);
+      expect(front).toBeGreaterThan(body);
+    }
+  });
+
+  it('cada silueta tiene sus propios anclajes', () => {
+    expect(new Set(BUDDY_SHAPES.map((s) => { const { crown, halo, scarf } = buddyShape(s); return JSON.stringify([crown, halo, scarf]); })).size).toBe(8);
+  });
+
+  it.each(BUDDY_SHAPES)('%s: cambia de dibujo con cada detalle', (shape) => {
+    for (const size of [96, 24, 16]) {
+      expect(new Set(BUDDY_DETAILS.map((detail) => drawing(svg({ avatar: look({ shape, detail }), variant: 'avatar', size })))).size, `${shape}/${size}`).toBe(6);
+    }
+  });
+
+  it('la cola del Gatito no deja una esquirla en el busto', () => {
+    expect(svg({ avatar: look({ shape: 'arch' }), size: 96 })).toContain('data-part="tail"');
+    expect(svg({ avatar: look({ shape: 'arch' }), variant: 'avatar', size: 40 })).not.toContain('data-part="tail"');
+  });
+});
+
 describe('estados quietos', () => {
-  it('cada estado se dibuja distinto a cualquier tamaño, sin depender de la animación', () => {
-    for (const shape of BUDDY_SHAPES) for (const variant of ['full', 'avatar'] as const) for (const size of [44, 24, 18]) {
+  it.each(BUDDY_SHAPES)('%s: cada estado se dibuja distinto a cualquier tamaño, sin depender de la animación', (shape) => {
+    for (const variant of ['full', 'avatar'] as const) for (const size of [44, 24, 18]) {
       const seen = MOODS.map((mood) => drawing(svg({ avatar: look({ shape }), variant, size, mood, still: true })));
       expect(new Set(seen).size, `${shape}/${variant}/${size}`).toBe(MOODS.length);
     }
@@ -85,6 +112,15 @@ describe('estados quietos', () => {
     expect(at('walking')).toContain('buddy-eyes-walking');
     expect(at('error')).toContain('var(--danger, #f39ca7)');
     expect(at('paused')).toContain('buddy-eyes-closed');
+  });
+
+  it('en un icono no hay boca y los ojos conservan su brillo', () => {
+    for (const shape of BUDDY_SHAPES) for (const mood of MOODS) for (const size of [16, 18, 20]) {
+      const html = svg({ avatar: look({ shape }), variant: 'avatar', size, mood });
+      expect(html).not.toContain('data-mouth');
+      expect(html.match(/data-glint/g)?.length ?? 0).toBe(mood === 'paused' ? 0 : 2);
+    }
+    expect(svg({ avatar: look(), size: 36 })).toContain('data-mouth');
   });
 
   it('en pequeño pierde la sombra, se ciñe a la silueta y agranda los ojos', () => {

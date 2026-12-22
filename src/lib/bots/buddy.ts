@@ -11,8 +11,8 @@
  *
  *   Forma      Dibujo      |  Detalle    Dibujo
  *   circle     Capucha     |  none       Sin detalle
- *   capsule    Osito       |  antenna    Antena con bolita
- *   arch       Gatito      |  ears       Orejitas (en Osito y Gatito realza las suyas)
+ *   capsule    Osito       |  antenna    Antena de metal con bolita de cristal
+ *   arch       Gatito      |  ears       Orejitas (Osito, Gatito y Duende realzan las suyas)
  *   pebble     Mochi       |  tuft       Brote de dos hojas, no un mechón
  *   egg        Búho        |  freckles   Halo dorado, no pecas
  *   clover     Trébol      |  cheeks     Bufanda, no mofletes
@@ -83,222 +83,137 @@ export const BUDDY_TONES: Record<BuddyColor, BuddyTone> = {
   },
 };
 
-/** Calibración limpia y satinada: colores vivos, trazos uniformes y cero oclusiones sucias. */
-export const BUDDY_SHADING = {
-  gradMidStop: '56%',
-  rimOpacity: '0.46',
-  faceRimOpacity: '0.26',
-  outlineOpacity: '0.32',
-  strokeWidth: '0.85',
-} as const;
-
 export const buddyTone = (color: BuddyColor): BuddyTone => BUDDY_TONES[color] ?? BUDDY_TONES.olive;
 
-/** Paleta textil de la bufanda (`detail === 'cheeks'`): crema cálido con acento del bot, o pizarra suave sobre `bone`. */
-export interface BuddyScarfPalette {
-  top: string;
-  bottom: string;
-  tailTop: string;
-  tailBottom: string;
-  accent: string;
-  stroke: string;
-  strokeOpacity: string;
-  highlight: string;
-  highlightOpacity: string;
-}
+/** Lana de la bufanda (`detail === 'cheeks'`): ámbar sobre bots fríos y azul noche sobre los cálidos o claros. */
+export interface BuddyScarfPalette { top: string; bottom: string; fold: string; stripe: string; light: string }
+const AMBER_WOOL: BuddyScarfPalette = { top: '#FFCB78', bottom: '#D98A2B', fold: '#8A4B0C', stripe: '#FFF1D6', light: '#FFE9BF' };
+const NIGHT_WOOL: BuddyScarfPalette = { top: '#6478A8', bottom: '#33426B', fold: '#161E38', stripe: '#F3E7D2', light: '#A9B9E0' };
+const WARM: readonly BuddyColor[] = ['bone', 'pink', 'coral', 'mustard'];
+export const buddyScarfPalette = (color: BuddyColor): BuddyScarfPalette => (WARM.includes(color) ? NIGHT_WOOL : AMBER_WOOL);
 
-export function buddyScarfPalette(color: BuddyColor): BuddyScarfPalette {
-  if (color === 'bone') {
-    return {
-      top: '#4E5869',
-      bottom: '#373F4D',
-      tailTop: '#455166',
-      tailBottom: '#2B3442',
-      accent: '#F0E4D0',
-      stroke: '#1B222E',
-      strokeOpacity: '0.38',
-      highlight: '#CBD6E8',
-      highlightOpacity: '0.30',
-    };
-  }
-  const tone = buddyTone(color);
-  return {
-    top: '#F4EFE6',
-    bottom: '#DDD5C8',
-    tailTop: '#EBE4D8',
-    tailBottom: '#D3C9BA',
-    accent: tone.base,
-    stroke: tone.deep,
-    strokeOpacity: '0.32',
-    highlight: '#FFFFFF',
-    highlightOpacity: '0.62',
-  };
-}
-
-export interface BuddyFootSpec {
-  side: 'left' | 'right';
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  rx: number;
-  aoCx: number;
-  aoCy: number;
-}
-
-export const BUDDY_FEET: readonly [BuddyFootSpec, BuddyFootSpec] = [
-  { side: 'left', x: 23.0, y: 51.0, width: 6.4, height: 6.4, rx: 3.2, aoCx: 26.2, aoCy: 52.3 },
-  { side: 'right', x: 34.6, y: 51.0, width: 6.4, height: 6.4, rx: 3.2, aoCx: 37.8, aoCy: 52.3 },
-];
+/** Punto de apoyo de un accesorio: posición, giro y escala propios de cada silueta. */
+export interface BuddyAnchor { x: number; y: number; rot?: number; k?: number }
 
 export interface BuddyGeometry {
-  /** Silueta principal de cabeza / rostro de la forma. */
+  /** Silueta de la cabeza (en Mochi, el rizo; en Búho y Espíritu, su rostro: son de una sola pieza). */
   head: string;
-  /** Silueta principal del cuerpo / capa. */
+  /** Silueta del torso, o de todo el personaje si es de una sola pieza. */
   body: string;
-  /** Trazo de luz de contorno superior (rim). */
+  /** Reflejo corto sobre la coronilla, a la izquierda. */
   rim: string;
-  /** Anclaje superior central Y para antena, brote y halo. */
+  /** Altura de la coronilla. */
   topY: number;
-  /** Altura Y del centro de los ojos. */
   faceCy: number;
-  /** Separación horizontal de cada ojo respecto a x=32. */
+  /** Separación de cada ojo respecto a x = 32. */
   eyeSpread: number;
-  /** Anclaje limpio de las orejitas detrás de la silueta (distancia horizontal desde x=32 y centro Y). */
-  earOffsetX: number;
-  earY: number;
-  /** Altura Y del cuello donde abraza la bufanda sin tapar la barbilla. */
-  scarfY: number;
-  /** Media anchura de la bufanda: llega justo al borde de la silueta a esa altura. */
-  scarfHalf: number;
-  /** Barriga clara (centro Y y radios). El Gatito no la lleva: enseña las patitas. */
+  /** Baja la boca cuando hay hocico o pico. */
+  mouthDy?: number;
+  /** Donde nacen la antena y el brote. */
+  crown: BuddyAnchor;
+  halo: BuddyAnchor;
+  /** Orejitas de peluche (la derecha es simétrica). Osito, Gatito y Duende realzan las suyas. */
+  ears?: BuddyAnchor;
+  /** Cuello: altura, y semiancho hasta el borde de la silueta. */
+  scarf: { y: number; half: number };
+  /** Hombro izquierdo (el derecho es simétrico). */
+  shoulder: { x: number; y: number };
+  /** Separación de cada pie respecto a x = 32; Espíritu flota y no tiene. */
+  feet?: number;
   belly?: { cy: number; rx: number; ry: number };
 }
 
 const SHAPE: Record<BuddyShape, BuddyGeometry> = {
-  // 1. Capucha — capucha redondeada, cuello limpio y barriga crema.
+  // 1. Capucha — sudadera con capucha de pico blando, cordones y bolsillo.
   circle: {
-    head: 'M15.8 27.6 C15.8 16.2 22.8 11.2 32 11.2 C41.2 11.2 48.2 16.2 48.2 27.6 C48.2 35.8 42.2 39.4 32 39.4 C21.8 39.4 15.8 35.8 15.8 27.6 Z',
-    body: 'M20.0 34.8 C18.0 41.5 19.2 53.5 32 53.8 C44.8 53.5 46.0 41.5 44.0 34.8 Z',
-    rim: 'M20.4 15.6 C23.8 12.7 27.7 11.9 32 11.9 C36.3 11.9 40.2 12.7 43.6 15.6',
-    topY: 11.4,
-    faceCy: 27.4,
-    eyeSpread: 5.8,
-    earOffsetX: 12.2,
-    earY: 15.2,
-    scarfY: 36.6,
-    scarfHalf: 12.9,
-    belly: { cy: 45.2, rx: 7.8, ry: 6.0 },
+    head: 'M14.4 28.6 C14 18.2 20.8 11.4 30.2 11 C33.8 10.8 36.2 9 39 9 C41 9 41.4 10.8 40.9 12.6 C46.2 15.6 49.8 21.2 49.6 28.6 C49.4 36.6 42.6 41.2 32 41.2 C21.4 41.2 14.6 36.6 14.4 28.6 Z',
+    body: 'M22.6 36.6 C20 42 18.6 47.6 19.2 51.4 C19.8 54.4 25 55.4 32 55.4 C39 55.4 44.2 54.4 44.8 51.4 C45.4 47.6 44 42 41.4 36.6 Z',
+    rim: 'M18.4 22.6 C20 18.2 23.2 15.2 27.6 14',
+    topY: 11, faceCy: 28.4, eyeSpread: 5.9,
+    crown: { x: 30.6, y: 11.4, rot: -4 }, halo: { x: 31.4, y: 7.6, rot: -8 }, ears: { x: 17.6, y: 15.8, rot: -34 },
+    scarf: { y: 40.2, half: 11.2 }, shoulder: { x: 21.8, y: 41.6 }, feet: 5.6,
   },
 
-  // 2. Osito — figura rechoncha de vinilo con orejas redondas y barriga crema.
+  // 2. Osito — cabeza ancha, orejas redondas, hocico y tripa.
   capsule: {
-    head: 'M20.4 27.8 C20.4 22.8 24.4 18.8 29.4 18.8 H34.6 C39.6 18.8 43.6 22.8 43.6 27.8 C43.6 32.8 39.6 36.8 34.6 36.8 H29.4 C24.4 36.8 20.4 32.8 20.4 27.8 Z',
-    body: 'M18.2 27.5 C18.2 17.2 23.6 14.0 32 14.0 C40.4 14.0 45.8 17.2 45.8 27.5 C46.8 38.5 46.6 53.5 32 53.8 C17.4 53.5 17.2 38.5 18.2 27.5 Z',
-    rim: 'M22.2 16.5 C25.0 14.9 28.3 14.6 32 14.6 C35.7 14.6 39.0 14.9 41.8 16.5',
-    topY: 14.0,
-    faceCy: 27.8,
-    eyeSpread: 5.8,
-    earOffsetX: 11.8,
-    earY: 16.2,
-    scarfY: 35.6,
-    scarfHalf: 14.4,
-    belly: { cy: 44.2, rx: 8.4, ry: 6.4 },
+    head: 'M13.4 27.4 C13.4 17.8 21.2 12 32 12 C42.8 12 50.6 17.8 50.6 27.4 C50.6 36.4 43 41 32 41 C21 41 13.4 36.4 13.4 27.4 Z',
+    body: 'M22.4 37 C18.8 41.6 17.2 47.4 18.4 51 C19.6 54.6 25 55.6 32 55.6 C39 55.6 44.4 54.6 45.6 51 C46.8 47.4 45.2 41.6 41.6 37 Z',
+    rim: 'M17.4 22.4 C19.2 18.4 22.8 15.8 27.2 14.8',
+    topY: 12, faceCy: 26.8, eyeSpread: 6.6, mouthDy: 2.9,
+    crown: { x: 32, y: 12.4 }, halo: { x: 32, y: 8.2, rot: -7 },
+    scarf: { y: 40, half: 11.8 }, shoulder: { x: 21, y: 41.6 }, feet: 6.2,
+    belly: { cy: 48.2, rx: 7.8, ry: 5.8 },
   },
 
-  // 3. Gatito — capucha con orejas redondeadas suaves y patitas recogidas.
+  // 3. Gatito — orejas en punta, mofletes con pelo, cola enroscada y torso esbelto.
   arch: {
-    head: 'M18.6 23.0 C18.2 18.6 19.0 14.0 21.0 13.0 C22.6 12.2 25.0 13.8 27.6 16.2 C24.0 17.2 20.6 19.6 18.6 23.0 Z',
-    body: 'M18.0 29.0 C18.0 18.4 23.8 15.0 32 15.0 C40.2 15.0 46.0 18.4 46.0 29.0 C47.2 39.2 46.6 53.5 32 53.8 C17.4 53.5 16.8 39.2 18.0 29.0 Z',
-    rim: 'M25.4 16.1 C27.4 15.4 29.7 15.3 32 15.3 C34.3 15.3 36.6 15.4 38.6 16.1',
-    topY: 15.0,
-    faceCy: 28.4,
-    eyeSpread: 5.8,
-    earOffsetX: 12.6,
-    earY: 18.0,
-    scarfY: 36.0,
-    scarfHalf: 14.4,
+    head: 'M32 13.2 C41.6 13.2 48.6 18.4 49.4 26 C49.7 28 50.8 29.6 52.4 30.6 C51.2 31.7 50 32 48.8 32 C49 33.3 49.6 34.3 50.6 35 C48.4 36 46.4 36 44.8 35.6 C41.8 39.2 37.4 41 32 41 C26.6 41 22.2 39.2 19.2 35.6 C17.6 36 15.6 36 13.4 35 C14.4 34.3 15 33.3 15.2 32 C14 32 12.8 31.7 11.6 30.6 C13.2 29.6 14.3 28 14.6 26 C15.4 18.4 22.4 13.2 32 13.2 Z',
+    body: 'M24.6 37 C21.8 42.4 20.2 48.4 21 52 C21.8 54.8 26 55.6 32 55.6 C38 55.6 42.2 54.8 43 52 C43.8 48.4 42.2 42.4 39.4 37 Z',
+    rim: 'M19.2 22.4 C21 19 24.2 16.8 28 16',
+    topY: 13.2, faceCy: 28, eyeSpread: 6.3, mouthDy: 1.7,
+    crown: { x: 32, y: 13.6 }, halo: { x: 32, y: 8.6, rot: -8 },
+    scarf: { y: 40.2, half: 10 }, shoulder: { x: 23.4, y: 42 }, feet: 4.8,
+    belly: { cy: 47.4, rx: 4.9, ry: 5.2 },
   },
 
-  // 4. Mochi — silueta pera blanda con copete suave en la corona.
+  // 4. Mochi — una sola masa ancha y blanda, asentada, con un rizo en la coronilla.
   pebble: {
-    head: 'M26.6 16.8 C27.0 11.6 29.8 7.2 34.6 6.8 C38.2 6.5 39.4 9.8 37.0 11.2 C35.8 11.9 36.4 14.2 38.0 16.8 Z',
-    body: 'M32 14.2 C22.5 14.2 17.5 22.8 16.8 34.5 C16.0 46.8 21.8 53.8 32 53.8 C42.2 53.8 48.0 46.8 47.2 34.5 C46.5 22.8 41.5 14.2 32 14.2 Z',
-    rim: 'M23.2 18.0 C25.8 15.7 28.8 14.9 32 14.9 C35.2 14.9 38.2 15.7 40.8 18.0',
-    topY: 13.6,
-    faceCy: 28.8,
-    eyeSpread: 5.8,
-    earOffsetX: 11.0,
-    earY: 17.4,
-    scarfY: 36.2,
-    scarfHalf: 15.2,
-    belly: { cy: 45.4, rx: 8.6, ry: 6.2 },
+    head: 'M26.8 17 C26.8 11.4 30.2 6.6 35.2 6.8 C39.2 7 40.2 11 37.2 12 C35.6 12.5 36.2 14.8 38.2 17 Z',
+    body: 'M32 14.4 C40.2 14.4 46 20 49 28.4 C51.8 36 53.4 42.6 51.8 47.8 C50.2 53.4 43 55.8 32 55.8 C21 55.8 13.8 53.4 12.2 47.8 C10.6 42.6 12.2 36 15 28.4 C18 20 23.8 14.4 32 14.4 Z',
+    rim: 'M18.6 26.8 C20.2 22.6 22.6 19.6 26 18',
+    topY: 14.4, faceCy: 29.8, eyeSpread: 6.4,
+    crown: { x: 32, y: 14.8 }, halo: { x: 32.4, y: 9.6, rot: -9 }, ears: { x: 20.6, y: 18.2, rot: -36 },
+    scarf: { y: 39.4, half: 18.6 }, shoulder: { x: 16.4, y: 38.6 }, feet: 8.4,
+    belly: { cy: 48.6, rx: 10.4, ry: 5 },
   },
 
-  // 5. Búho — compañero ovalado con alitas recogidas y plumas en la barriga.
+  // 5. Búho — ovoide de una pieza: penachos, disco facial en corazón, pico, alas y pecho de plumas.
   egg: {
-    head: 'M21.0 26.8 C21.0 21.6 25.6 19.3 32 21.0 C38.4 19.3 43.0 21.6 43.0 26.8 C43.0 32.4 38.4 35.4 32 35.4 C25.6 35.4 21.0 32.4 21.0 26.8 Z',
-    body: 'M32 13.4 C21.2 13.4 16.8 21.8 16.8 34.2 C16.8 46.5 22.2 53.8 32 53.8 C41.8 53.8 47.2 46.5 47.2 34.2 C47.2 21.8 42.8 13.4 32 13.4 Z',
-    rim: 'M22.4 17.2 C25.3 14.9 28.5 14.1 32 14.1 C35.5 14.1 38.7 14.9 41.6 17.2',
-    topY: 13.4,
-    faceCy: 27.2,
-    eyeSpread: 5.8,
-    earOffsetX: 11.4,
-    earY: 16.2,
-    scarfY: 34.8,
-    scarfHalf: 15.2,
-    belly: { cy: 43.8, rx: 8.8, ry: 6.6 },
+    head: 'M32 22.6 C29.8 18.6 24.6 17.4 20.9 20.2 C16.4 23.8 17.4 31.6 22.2 34.8 C25.2 36.8 29.2 36.6 32 38.4 C34.8 36.6 38.8 36.8 41.8 34.8 C46.6 31.6 47.6 23.8 43.1 20.2 C39.4 17.4 34.2 18.6 32 22.6 Z',
+    body: 'M32 12.6 C43.6 12.6 49.6 20.4 49.6 32.4 C49.6 46 43 55.4 32 55.4 C21 55.4 14.4 46 14.4 32.4 C14.4 20.4 20.4 12.6 32 12.6 Z',
+    rim: 'M20.6 18.6 C22.6 16.4 25.2 15.2 28.2 14.8',
+    topY: 12.6, faceCy: 27.2, eyeSpread: 6.7, mouthDy: 3.4,
+    crown: { x: 32, y: 13 }, halo: { x: 32, y: 8.4, rot: -8 }, ears: { x: 19, y: 15.6, rot: -34 },
+    scarf: { y: 38.8, half: 16.6 }, shoulder: { x: 16.8, y: 36 }, feet: 5.8,
+    belly: { cy: 47.4, rx: 9.4, ry: 6 },
   },
 
-  // 6. Trébol — capucha esponjosa de tres lóbulos armoniosos.
+  // 6. Trébol — cabeza de tres hojas en corazón y cuello de hoja.
   clover: {
-    head: 'M32 11.8 C37.2 11.8 40.4 14.8 40.8 18.2 C45.4 18.6 48.6 22.4 48.2 27.2 C47.8 32.6 43.6 37.2 37.8 38.0 C35.8 38.4 34.0 38.6 32 38.6 C30.0 38.6 28.2 38.4 26.2 38.0 C20.4 37.2 16.2 32.6 15.8 27.2 C15.4 22.4 18.6 18.6 23.2 18.2 C23.6 14.8 26.8 11.8 32 11.8 Z',
-    body: 'M19.4 34.2 C18.0 42.5 20.0 53.6 32 53.8 C44.0 53.6 46.0 42.5 44.6 34.2 Z',
-    rim: 'M25.8 14.8 C27.5 13.1 29.6 12.5 32 12.5 C34.4 12.5 36.5 13.1 38.2 14.8',
-    topY: 11.8,
-    faceCy: 27.8,
-    eyeSpread: 5.8,
-    earOffsetX: 11.4,
-    earY: 16.4,
-    scarfY: 36.2,
-    scarfHalf: 13.2,
-    belly: { cy: 45.6, rx: 7.8, ry: 5.9 },
+    head: 'M32 12 C34.2 8.4 42.4 9.2 41.6 17.4 C49.2 14.6 54.4 21.2 50.6 26.4 C53.6 31.4 48.8 36.2 43.6 35.6 C41 39.4 37 41.2 32 41.2 C27 41.2 23 39.4 20.4 35.6 C15.2 36.2 10.4 31.4 13.4 26.4 C9.6 21.2 14.8 14.6 22.4 17.4 C21.6 9.2 29.8 8.4 32 12 Z',
+    body: 'M23 36.6 C20.2 42 19 47.8 19.6 51.4 C20.2 54.6 25.2 55.6 32 55.6 C38.8 55.6 43.8 54.6 44.4 51.4 C45 47.8 43.8 42 41 36.6 Z',
+    rim: 'M24.8 15.8 C24.9 13.8 26.2 12.6 28 12.4',
+    topY: 10, faceCy: 28.2, eyeSpread: 5.8,
+    crown: { x: 32, y: 12, k: .9 }, halo: { x: 32, y: 6.8, rot: -8, k: .94 }, ears: { x: 21, y: 13.8, rot: -30, k: .92 },
+    scarf: { y: 40.2, half: 11 }, shoulder: { x: 22, y: 41.6 }, feet: 5.6,
+    belly: { cy: 48.4, rx: 7, ry: 5.4 },
   },
 
-  // 7. Duende — gorro compacto y continuo sin vértices bruscos.
+  // 7. Duende — gorro caído con borla y vuelta de lana, orejas en punta y túnica con cinturón.
   triangle: {
-    head: 'M16.2 29.4 C16.6 21.6 22.8 12.2 32.0 11.6 C37.8 11.2 41.8 14.8 44.6 19.4 C46.8 23.0 47.8 26.2 47.8 29.4 C47.8 33.2 43.0 35.0 32 35.0 C21.0 35.0 16.2 33.2 16.2 29.4 Z',
-    body: 'M19.8 30.8 C18.6 40.0 19.6 53.6 32 53.8 C44.4 53.6 45.4 40.0 44.2 30.8 Z',
-    rim: 'M23.6 16.8 C26.4 13.7 29.4 12.5 32.2 12.4 C35.0 12.3 37.3 13.4 39.4 15.6',
-    topY: 11.6,
-    faceCy: 30.6,
-    eyeSpread: 5.8,
-    earOffsetX: 11.2,
-    earY: 18.8,
-    scarfY: 37.6,
-    scarfHalf: 13.0,
-    belly: { cy: 45.2, rx: 7.6, ry: 5.8 },
+    head: 'M15.4 27.6 C15.8 19.4 21.8 12.2 29.8 10.8 C35.8 9.8 42.4 11 45.6 15.4 C46.6 17 45.4 18 43.6 17.6 C46.6 20.4 48.4 23.8 48.6 27.6 C48.6 36.4 42.4 41.2 32 41.2 C21.6 41.2 15.4 36.4 15.4 27.6 Z',
+    body: 'M23 36.8 C20.4 42 18.4 47.6 17.6 52 C20.2 54.8 25.6 55.6 32 55.6 C38.4 55.6 43.8 54.8 46.4 52 C45.6 47.6 43.6 42 41 36.8 Z',
+    rim: 'M19.6 21.4 C21.4 17.4 24.6 14.6 28.8 13.6',
+    topY: 10.8, faceCy: 31.4, eyeSpread: 5.6,
+    crown: { x: 29.6, y: 11.2, rot: -8, k: .92 }, halo: { x: 30.6, y: 7.6, rot: -6 },
+    scarf: { y: 40.2, half: 11 }, shoulder: { x: 21.8, y: 41.8 }, feet: 5.8,
   },
 
-  // 8. Espíritu — capa fluida con bajo festoneado suave y patitas visibles.
+  // 8. Espíritu — de una pieza, sin pies: flota y se deshace en tres ondas.
   wave: {
-    head: 'M21.2 27.0 A10.8 8.7 0 1 0 42.8 27.0 A10.8 8.7 0 1 0 21.2 27.0 Z',
-    body: 'M16.8 28.0 C16.8 16.8 23.0 12.2 32 12.2 C41.0 12.2 47.2 16.8 47.2 28.0 L48.4 47.4 C48.6 50.6 45.4 52.6 42.6 51.0 C40.2 49.6 38.2 49.8 36.2 51.6 C34.0 53.4 30.0 53.4 27.8 51.6 C25.8 49.8 23.8 49.6 21.4 51.0 C18.6 52.6 15.4 50.6 15.6 47.4 Z',
-    rim: 'M21.2 16.2 C24.3 13.5 27.8 12.8 32 12.8 C36.2 12.8 39.7 13.5 42.8 16.2',
-    topY: 12.2,
-    faceCy: 27.0,
-    eyeSpread: 5.8,
-    earOffsetX: 11.6,
-    earY: 16.0,
-    scarfY: 35.4,
-    scarfHalf: 15.4,
-    belly: { cy: 43.4, rx: 8.2, ry: 5.8 },
+    head: 'M20 28 A12 9.6 0 1 0 44 28 A12 9.6 0 1 0 20 28 Z',
+    body: 'M32 11.6 C42.6 11.6 48.8 18.8 48.8 29 C48.8 37 49.6 41.6 52.4 45.8 C54 48.4 51.6 50.6 48.8 49.6 C46.4 48.7 44.6 49.5 43.4 51.8 C41.6 55 37.8 55.2 35.7 52.7 C33.9 50.6 31.6 50.6 29.8 52.9 C27.4 56 23 55.6 21.6 52 C20.5 49.2 18.7 49 16.2 50.3 C13 51.8 10.4 49.2 12.2 46.2 C14.8 42 15.2 37 15.2 29 C15.2 18.8 21.4 11.6 32 11.6 Z',
+    rim: 'M19.2 22.4 C20.8 18.4 23.6 15.8 27.4 14.6',
+    topY: 11.6, faceCy: 27.6, eyeSpread: 6,
+    crown: { x: 32, y: 12 }, halo: { x: 32, y: 7.8, rot: -9 }, ears: { x: 18.8, y: 15.6, rot: -34 },
+    scarf: { y: 39, half: 16.4 }, shoulder: { x: 17.4, y: 38 },
+    belly: { cy: 45.4, rx: 6.6, ry: 3.6 },
   },
 };
 
 /**
  * Encuadre por tamaño. Por debajo de 32 px desaparece la sombra y la cara crece; hasta 20 px, además,
- * se quitan brillos y adornos y el recorte se ciñe a la silueta.
+ * se quitan adornos y boca (sería un tercer agujero bajo los ojos) y el recorte se ciñe a la silueta.
  */
 export type BuddyLod = 'large' | 'small' | 'micro';
 export const buddyLod = (size: number): BuddyLod => (size <= 20 ? 'micro' : size < 32 ? 'small' : 'large');

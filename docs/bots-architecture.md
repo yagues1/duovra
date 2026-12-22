@@ -357,13 +357,13 @@ Los minutos cuentan tiempo de trabajo, no la espera de un permiso. Si se agotan 
 
 ## 8. Mascotas
 
-Función pura `buddy({shape, color, detail}) → SVG`, 64×64, sin dependencias y ajena al motor de Aura, Flujo y Nexo.
+Componente `<Buddy>`: SVG de 64×64 a partir de `{shape, color, detail}`, sin dependencias y ajeno al motor de Aura, Flujo y Nexo.
 
-- **8 formas:** círculo, cápsula, arco, guijarro, huevo, trébol, triángulo blando y onda. Se evitan la gota, la superelipse y la gema, que ya identifican a los proveedores.
-- **10 colores:** hueso `#E9E4D8`, pizarra `#8E9AAF`, rosa `#F0A8C0`, coral `#F07F6A`, mostaza `#D9A93F`, oliva `#9DB35B`, jade `#4FB592`, laguna `#4A9FD8`, índigo `#6F7FF0` y ciruela `#B072D6`. La lima queda reservada a Duovra.
-- **Detalle, uno o ninguno:** antena, orejas, mechón, pecas o mejillas.
-- Relleno plano, una luz superior suave y dos ojos iguales en todos. Sin boca, ropa ni accesorios. Son 480 combinaciones.
-- **Estados:** respira al trabajar, mira al usuario si lo necesita y cierra los ojos en pausa. Solo `transform` y `opacity`, quieto por debajo de 32 px y con movimiento reducido. El estado siempre lleva texto; nunca depende del color.
+- **8 formas** (los IDs guardados no cambian): Capucha, Osito, Gatito, Mochi, Búho, Trébol, Duende y Espíritu. Se evitan la gota, la superelipse y el hexágono, que ya identifican a los proveedores.
+- **10 colores** en `BUDDY_COLORS` (`src/lib/bots/buddy.ts`), cada uno con luz, base, sombra y tono profundo. La lima queda reservada a Duovra.
+- **Detalle, uno o ninguno:** antena, orejitas, brote, halo (`freckles`) o bufanda (`cheeks`). Cada silueta tiene sus propios anclajes; halo y bufanda se dibujan en dos capas, con el personaje en medio. Son 480 combinaciones.
+- **Dibujo (1.0.37):** `Buddy.tsx` compone las capas; `buddyBody.tsx`, `buddyFace.tsx` y `buddyDetails.tsx` dibujan cuerpo, cara y accesorios. Volumen con degradados, sin filtros SVG. Hasta 20 px no lleva boca: con los dos ojos formaría tres agujeros oscuros.
+- **Estados:** `idle`, `working` (portátil), `waiting` (mano alzada), `walking`, `paused` y `error`, distintos también quietos por postura, mirada y objeto. Se anima un solo grupo (`data-part="rig"`) con `transform`; quieto por debajo de 32 px, con movimiento reducido y con la ventana sin foco. El estado siempre lleva texto; nunca depende del color.
 
 El creador muestra la mascota en grande, tres filas de muestras y «Sorpréndeme».
 

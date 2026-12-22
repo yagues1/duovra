@@ -1,4 +1,4 @@
-/** 1.0.36 · Dibujo de Aura, Flujo y Nexo: 16 estados, halos fijos, sueño, anillo y tamaños pequeños. */
+/** Dibujo de Aura, Flujo y Nexo: 16 estados, halos fijos, sueño, anillo, órbita de Nexo y tamaños de icono (1.0.37). */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Brain } from './engine/brain';
 import { createCharacter, fixedCharacter } from './engine/characters';
@@ -147,7 +147,7 @@ describe('Flujo y Nexo', () => {
     for (const state of ALL) {
       let min = Infinity;
       live('codex', state, (nodes) => { min = Math.min(min, gapOf(nodes)); });
-      for (const size of [176, 32, 16]) min = Math.min(min, gapOf(fixed('codex', state, size)));
+      for (const size of [176, 32]) min = Math.min(min, gapOf(fixed('codex', state, size))); // En icono no hay boca.
       expect(min, state).toBeGreaterThan(0);
     }
   });
@@ -156,6 +156,27 @@ describe('Flujo y Nexo', () => {
     const cores = fixed('google', 'idle', 176).filter((n) => has(n, 'data-core'));
     expect(cores.map((n) => n.attrs.get('data-core')).sort()).toEqual(['executor', 'planner']);
     for (const n of cores) { expect(n.attrs.get('fill')).toBe('#a79ff6'); expect(Number(n.attrs.get('opacity'))).toBeGreaterThan(.8); }
+  });
+
+  it('las orejas de Nexo son simétricas en reposo y se acercan al pensar', () => {
+    const ears = (state: MascotState, size: number) => fixed('google', state, size).filter((n) => has(n, 'data-core')).map((n) => [Number(n.attrs.get('cx')), Number(n.attrs.get('cy'))]);
+    for (const size of [176, 32, 16]) {
+      const [[lx, ly], [rx, ry]] = ears('idle', size);
+      expect(lx + rx).toBeCloseTo(120, 0);
+      expect(ly).toBeCloseTo(ry, 0);
+      const near = ears('thinking', size), low = ears('error', size);
+      expect(near[1][0] - near[0][0]).toBeLessThan((rx - lx) * .8);
+      expect((low[0][1] + low[1][1]) / 2).toBeGreaterThan(ly + 5);
+    }
+  });
+
+  it('el enlace entre los dos nodos de Nexo se enciende al trabajar o pensar, también en un icono', () => {
+    const link = (state: MascotState, size: number) => Number(fixed('google', state, size).find((n) => has(n, 'data-link'))!.attrs.get('opacity'));
+    for (const size of [176, 32, 18]) {
+      for (const state of ['thinking', 'preparing', 'reading', 'editing', 'command', 'streaming'] as const) expect(link(state, size), state).toBeGreaterThan(.9);
+      expect(link('idle', size)).toBeLessThan(.35);
+      expect(link('permission', size)).toBeLessThan(.1); // La órbita entera pasa a ser el halo.
+    }
   });
 
   it('cada personaje pone caras distintas en los estados que hay que reconocer', () => {
@@ -168,8 +189,21 @@ describe('Flujo y Nexo', () => {
 });
 
 describe('tamaño pequeño', () => {
-  it('hasta 20 px quita sombra y adornos, engorda los trazos y llena el lienzo', () => {
-    expect([16, 18, 20, 21, 43, 44, 80].map(lodOf)).toEqual(['micro', 'micro', 'micro', 'small', 'small', 'mid', 'hero']);
+  it('un icono no lleva boca y sus dos ojos tienen un brillo que ocupa al menos un píxel a 18 px', () => {
+    for (const agent of AGENTS) for (const size of [16, 18, 20, 22, 24]) {
+      for (const state of ALL) expect(fixed(agent, state, size).find((n) => has(n, 'data-mouth'))!.attrs.get('opacity'), state).toBe('0');
+      const glints = fixed(agent, 'idle', size).filter((n) => has(n, 'data-glint'));
+      expect(glints).toHaveLength(2);
+      for (const g of glints) {
+        expect(Number(g.attrs.get('opacity'))).toBeGreaterThan(.9);
+        expect(Math.sqrt(Number(g.attrs.get('rx')) * Number(g.attrs.get('ry'))) * 2 * 1.48 * 18 / 120).toBeGreaterThan(1);
+      }
+    }
+    for (const agent of AGENTS) expect(fixed(agent, 'idle', 32).find((n) => has(n, 'data-mouth'))!.attrs.get('opacity')).toBe('1');
+  });
+
+  it('hasta 24 px quita sombra y adornos, engorda los trazos y llena el lienzo', () => {
+    expect([16, 18, 20, 22, 24, 25, 43, 44, 80].map(lodOf)).toEqual(['micro', 'micro', 'micro', 'micro', 'micro', 'small', 'small', 'mid', 'hero']);
     for (const agent of AGENTS) {
       const big = fixed(agent, 'idle', 176), tiny = fixed(agent, 'idle', 16);
       expect(big.some((n) => n.tag === 'ellipse' && n.attrs.get('cy') === '109')).toBe(true);

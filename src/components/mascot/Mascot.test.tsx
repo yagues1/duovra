@@ -116,7 +116,7 @@ describe('Nexo (Google)', () => {
     for (let t = 0; t < 1.5; t += 1 / 60) c.render(b.update(1 / 60));
     return c;
   };
-  const dashed = (c: ReturnType<typeof createCharacter>) => Number(nodes(c).find((n) => n.attrs.has('stroke-dasharray'))?.attrs.get('opacity'));
+  const link = (c: ReturnType<typeof createCharacter>) => nodes(c).find((n) => n.attrs.has('data-link'))!;
   const paths = (c: ReturnType<typeof createCharacter>) => nodes(c).filter((n) => n.tag === 'path');
 
   it('es un personaje propio, no reutiliza Flujo', () => {
@@ -128,19 +128,21 @@ describe('Nexo (Google)', () => {
     expect(createCharacter('codex').svg.getAttribute('data-agent')).toBe('codex');
   });
 
-  it('silueta facetada de aristas rectas (sin curvas en el cuerpo)', () => {
-    const c = drawn('idle');
-    const body = paths(c)[1].attrs.get('d') ?? '';
-    expect(body.startsWith('M')).toBe(true);
-    expect(body).not.toMatch(/[CQ]/);
-    expect(body.match(/L/g)?.length).toBe(7);
+  it('silueta de hexágono suave: simétrica, de techo plano y sin pico', () => {
+    const c = createCharacter('google'), b = new Brain('google', { autoSleep: false, reduced: true, clock: 0 });
+    c.render(b.update(1 / 60), true);
+    const body = paths(c)[2].attrs.get('d') ?? '';
+    // Extremo de cada tramo de Bézier: los 36 vértices del contorno.
+    const pts = [...body.matchAll(/(-?[\d.]+) (-?[\d.]+)(?=C|Z)/g)].map((m) => [Number(m[1]), Number(m[2])]);
+    const xs = pts.map((p) => p[0]), top = Math.min(...pts.map((p) => p[1]));
+    expect(Math.min(...xs) + Math.max(...xs)).toBeCloseTo(120, 0);
+    const roof = pts.filter((p) => p[1] < top + 1.5).map((p) => p[0]);
+    expect(Math.max(...roof) - Math.min(...roof)).toBeGreaterThan(18);
   });
 
-  it('los dos núcleos se enlazan al trabajar y el enlace desaparece en reposo', () => {
-    const idle = drawn('idle'), working = drawn('editing');
-    // El enlace punteado planificador → ejecutor es el único trazo con stroke-dasharray.
-    expect(dashed(idle)).toBeLessThan(.1);
-    expect(dashed(working)).toBeGreaterThan(.3);
+  it('los dos nodos se enlazan al trabajar y el enlace apenas se insinúa en reposo', () => {
+    expect(Number(link(drawn('idle')).attrs.get('opacity'))).toBeLessThan(.35);
+    expect(Number(link(drawn('editing')).attrs.get('opacity'))).toBeGreaterThan(.85);
   });
 
   it('el halo solo aparece con permiso pendiente o error', () => {
@@ -177,12 +179,9 @@ describe('Nexo (Google)', () => {
       expect(stops).toContain(AGENT_COLORS.google.main);
       expect(stops).toContain(AGENT_COLORS.google.light);
       expect(stops).toContain(AGENT_COLORS.google.deep);
-      const planner = paths(c).find((n) => n.attrs.has('fill') && (n.attrs.get('d') ?? '').includes('Z') && n.attrs.get('fill')?.startsWith('rgb('));
-      expect(planner?.attrs.get('fill')).toBe('rgb(167 159 246)');
-      const executor = list.find((n) => n.tag === 'circle');
-      expect(executor?.attrs.get('fill')).toBe('rgb(167 159 246)');
-      const linkNode = paths(c).find((n) => n.attrs.has('stroke-dasharray'));
-      expect(linkNode?.attrs.get('stroke')).toBe('rgb(167 159 246)');
+      const cores = list.filter((n) => n.attrs.has('data-core'));
+      expect(cores).toHaveLength(2);
+      for (const n of [...cores, link(c)]) expect(n.attrs.get(n.tag === 'path' ? 'stroke' : 'fill')).toBe('rgb(167 159 246)');
     }
     const tint = agentFieldTint('google', true);
     expect(tint).not.toBeNull();

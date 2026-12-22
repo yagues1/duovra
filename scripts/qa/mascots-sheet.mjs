@@ -70,8 +70,10 @@ try {
       async () => { const p = await open(`sheet=hero&agent=${agent}`, { wait: 1600, scale: zoom }); await shoot(p, `${agent}-176`); await p.close(); },
       async () => { const p = await open(`sheet=hero&fixed&agent=${agent}`, { reducedMotion: 'reduce', scale: zoom }); await shoot(p, `${agent}-176-fija`); await p.close(); },
     ]),
-    ...[['small', 4], ['buddy-small', 3]].filter(([sheet]) => wanted(sheet)).map(([sheet, k]) => async () => { const p = await open('sheet=' + sheet); await magnify(p, sheet + '-lupa', k); await p.close(); }),
-    ...['buddy-moods', 'buddy-details'].filter(wanted).map((sheet) => async () => { const p = await open('sheet=' + sheet, { scale: zoom }); await shoot(p, sheet); await p.close(); }),
+    ...[['icons', 5], ['small', 4], ['buddy-small', 3]].filter(([sheet]) => wanted(sheet)).map(([sheet, k]) => async () => { const p = await open('sheet=' + sheet); await magnify(p, sheet + '-lupa', k); await p.close(); }),
+    // La misma lámina con la escala de Windows al 150 %, la habitual en portátiles.
+    ...[['icons', 4]].filter(([sheet]) => wanted(sheet)).map(([sheet, k]) => async () => { const p = await open('sheet=' + sheet, { scale: 1.5 }); await magnify(p, sheet + '-lupa-150', k * 2 / 3); await p.close(); }),
+    ...['buddy-moods', 'buddy-details', 'buddy-hero', 'buddy-colors'].filter(wanted).map((sheet) => async () => { const p = await open('sheet=' + sheet, { scale: zoom }); await shoot(p, sheet); await p.close(); }),
   ];
   // La primera página calienta Vite; el resto va en tandas de cuatro para no saturar el equipo.
   await jobs.shift()();

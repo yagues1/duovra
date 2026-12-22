@@ -4,11 +4,11 @@
  *    suelta que flota sobre la cabeza y motas que orbitan solo con actividad real.
  *  · Flujo (Codex): superelipse de vidrio frío que se cuadra al trabajar, con un anillo que la ciñe por
  *    debajo de la cara, ondas de señal y una banda de lectura.
- *  · Nexo (Google): gema facetada de aristas rectas con dos núcleos engastados: el planificador, en la
- *    frente, y el ejecutor, en la base.
- * El contorno se recalcula por fotograma (32 vértices, Catmull-Rom), sin filtros SVG. El lienzo es
- * siempre 120 × 120; por debajo de 44 px se retiran los detalles finos (`m2-detail`) y el dibujo crece
- * dentro de él, y hasta 20 px se retira también lo secundario (`m2-fine`).
+ *  · Nexo (Google): hexágono de cantos muy suaves con dos nodos satélite por orejas, el planificador y
+ *    el ejecutor, que comparten órbita (redibujado en 1.0.37; antes era una gema apuntada).
+ * El contorno se recalcula por fotograma (Catmull-Rom), sin filtros SVG. El lienzo es siempre 120 × 120;
+ * por debajo de 44 px se retiran los detalles finos (`m2-detail`) y el dibujo crece dentro de él, y hasta
+ * 24 px se retira también lo secundario (`m2-fine`).
  */
 import type { AgentId } from '../../../lib/types';
 import { Brain, type Frame } from './brain';
@@ -30,8 +30,8 @@ type Pt = [number, number];
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 
 /** Encuadre del dibujo por nivel: escala y centro vertical que llenan el lienzo sin cortar halo ni anillo. */
-const FRAMING: Record<Lod, [scale: number, cy: number]> = { hero: [1, 60], mid: [1, 60], small: [1.2, 62], micro: [1.48, 69] };
-const HALO_WIDTH: Record<Lod, number> = { hero: 2, mid: 2.4, small: 3.4, micro: 4.6 };
+const FRAMING: Record<Lod, [scale: number, cy: number]> = { hero: [1, 60], mid: [1, 60], small: [1.24, 63], micro: [1.48, 69] };
+const HALO_WIDTH: Record<Lod, number> = { hero: 2, mid: 2.4, small: 3.2, micro: 4.4 };
 
 /** Partes comunes: lienzo, encuadre, reloj entre pintados, color de señal y fuerza del halo. */
 function stage(agent: AgentId) {
@@ -89,8 +89,7 @@ function createAura(): Character {
   const core = el('ellipse', { rx: 15, ry: 12, fill: U('c'), class: 'm2-fine' }, art);
   const spec = el('ellipse', { rx: 10, ry: 5.5, fill: U('s'), opacity: .6, class: 'm2-detail' }, art);
   const rim = el('path', { fill: 'none', stroke: '#fff6ee', 'stroke-width': 1.9, 'stroke-linecap': 'round', opacity: .7, class: 'm2-detail' }, art);
-  const cheeks = [0, 1].map(() => el('ellipse', { rx: 4, ry: 2.4, fill: '#e0694a', opacity: 0, class: 'm2-detail' }, art));
-  const face = createFace(art, { ink: '#2a1610', w: 8.4, h: 8.4, spread: 10.2, mouthY: 12.4, mouthW: 4.6, brow: 'soft', glint: 'round' });
+  const face = createFace(art, { ink: '#2e1a17', blush: '#e2603f', w: 9.2, h: 8.3, spread: 10.6, mouthY: 12.4, mouthW: 4.6, brow: 'soft', glint: 'round' });
   const motes = [0, 1, 2].map(() => el('circle', { r: 2, class: 'm2-detail' }, art));
   const spark = el('path', {}, art), sparkCore = el('circle', { fill: '#fff8f0', class: 'm2-fine' }, art);
   const snooze = createSnooze(art, c.light);
@@ -141,7 +140,7 @@ function createAura(): Character {
     else if (st === 'done') { gy -= Math.sin(Math.min(1, p.lt / 1.1) * Math.PI) * 9; size = 5.6; }
     else if (st === 'error' || st === 'cancelled') { gx += 21; gy = top[1] + 3; size = 3.6; op = .6; }
     if (p.sleeping) { gx = top[0]; gy = top[1] - 3.4; size = 3.2; op = .55; }
-    if (lod === 'micro') { gx = cx + 24; gy = cy - 28; size = p.sleeping || st === 'cancelled' ? 5 : 7; }
+    if (lod === 'micro') { gx = cx + 28; gy = cy - 29; size = p.sleeping || st === 'cancelled' ? 5.4 : 7.6; }
     else if (lod === 'small') size *= 1.45;
     if (first) { first = false; F.sx.v = gx; F.sy.v = gy; }
     const kx = F.sx.to(gx, dt), ky = F.sy.to(gy, dt);
@@ -156,9 +155,6 @@ function createAura(): Character {
     set(spec, { cx: f(cx - 12 + lean * .6), cy: f(cy - 20), transform: `rotate(-32 ${f(cx - 12)} ${f(cy - 20)})` });
 
     const eyX = cx + lean * .45 + p.gx * 7, eyY = cy - 6 + p.gy * 5;
-    const blush = f(p.sleeping ? .28 : .16 + p.smile * .4);
-    set(cheeks[0], { cx: f(eyX - 17), cy: f(eyY + 9), opacity: blush });
-    set(cheeks[1], { cx: f(eyX + 17), cy: f(eyY + 9), opacity: blush });
     face(p, eyX, eyY, lod);
     snooze(p.sleeping, cx + 24, cy - 27, t, dt, still);
 
@@ -201,7 +197,7 @@ function createFlujo(): Character {
   const clip = el('path', {}, el('clipPath', { id: id + 'k' }, defs));
   const scan = el('rect', { x: 20, width: 80, height: 5, rx: 2.5, fill: '#f2feff', opacity: 0, 'clip-path': U('k'), class: 'm2-detail' }, art);
   const spec = el('path', { fill: 'none', stroke: '#fff', 'stroke-width': 2.6, 'stroke-linecap': 'round', opacity: .6, class: 'm2-detail' }, art);
-  const face = createFace(art, { ink: '#0a2730', w: 7.2, h: 8.8, spread: 9.8, mouthY: 12.4, mouthW: 4.2, brow: 'straight', glint: 'bar' });
+  const face = createFace(art, { ink: '#12303b', blush: '#f2808c', w: 8.4, h: 8.4, spread: 10.4, mouthY: 12.4, mouthW: 4.2, brow: 'straight', glint: 'bar' });
   const ringShade = el('path', { fill: 'none', stroke: '#06303b', 'stroke-linecap': 'round', opacity: .4 }, art);
   const ringFront = el('path', { 'data-ring': '', fill: 'none', 'stroke-linecap': 'round' }, art);
   const ringLight = el('path', { fill: 'none', stroke: '#f2feff', 'stroke-width': .9, 'stroke-linecap': 'round', opacity: .75, class: 'm2-detail' }, art);
@@ -272,106 +268,127 @@ function createFlujo(): Character {
   return { svg: S.svg, render, setLOD: S.setLOD, center: [.5, .58], radius: .34 };
 }
 
+/** Radio de un hexágono de techo plano y cantos suaves con apotema 1; `p` alto, cantos más firmes. */
+const hexRadius = (a: number, p: number) => {
+  let sum = 0;
+  for (let i = 0; i < 3; i++) sum += Math.abs(Math.cos(a - Math.PI / 2 - i * Math.PI / 3)) ** p;
+  return sum ** (-1 / p);
+};
+const HEX = 36, RAD = Math.PI / 180;
+
+/** Apertura de las orejas de Nexo desde la vertical, en grados: alzadas al atender, caídas al fallar o dormir. */
+const EARS: Partial<Record<MascotState, number>> = {
+  sleep: 64, selected: 43, typing: 53, queued: 54, sent: 42, preparing: 37, thinking: 29,
+  permission: 44, done: 41, error: 66, cancelled: 62,
+};
+
 /**
- * Nexo (Google, 1.0.19): gema facetada de ocho vértices con aristas rectas (no usa Catmull-Rom, a
- * diferencia de Aura y Flujo). La arista central se desplaza al «girar», lo que da volumen sin motor
- * 3D. Lleva dos núcleos engastados —planificador en la frente y ejecutor en la base— que evocan
- * Orchestrator: el planificador sale de su engaste al pensar y trabajar, un pulso los enlaza rodeando
- * la cara, y al terminar vuelve a su sitio.
+ * Nexo (Google, 1.0.37): hexágono de techo plano, simétrico y satinado, con dos nodos satélite a modo de
+ * orejas. Los dos viven en la misma órbita que rodea al cuerpo: en reposo descansan sobre los hombros, al
+ * pensar se acercan, al trabajar se enciende el arco que los une y un pulso va de uno a otro, y con un
+ * permiso o un error la órbita entera se cierra como halo, con los dos nodos engarzados en ella.
  */
 function createNexo(): Character {
   const c = AGENT_COLORS.google, id = nextId('m2n'), S = stage('google'), { art, defs } = S;
-  gradient(defs, 'linearGradient', id + 'b', [[0, '#eceaff'], [.3, c.light], [.68, c.main], [1, c.deep]], { x1: .2, y1: 0, x2: .7, y2: 1 });
-  // Mismo núcleo blanco de dos paradas que Aura y Flujo: sin halo de color permanente (1.0.20).
-  gradient(defs, 'radialGradient', id + 'c', [[0, '#f4f2ff', .8], [1, '#f4f2ff', 0]], {});
+  gradient(defs, 'radialGradient', id + 'b', [[0, '#f0eeff'], [.32, c.light], [.72, c.main], [1, c.deep]], { cx: .38, cy: .28, r: .84 });
+  gradient(defs, 'radialGradient', id + 'c', [[0, '#f7f5ff', .75], [1, '#f7f5ff', 0]], {});
+  gradient(defs, 'radialGradient', id + 's', [[0, '#ffffff', .8], [1, '#ffffff', 0]], {});
+  gradient(defs, 'linearGradient', id + 'd', [[.5, '#2a1f7a', 0], [1, '#150d4a', .5]], { x1: .42, y1: 0, x2: .58, y2: 1 });
+  gradient(defs, 'linearGradient', id + 'v', [[0, '#ffffff', .34], [.6, '#ffffff', .06], [1, '#ffffff', 0]], { x1: .3, y1: 0, x2: .6, y2: 1 });
+  gradient(defs, 'radialGradient', id + 'n', [[0, '#ffffff', .62], [.42, '#ffffff', .08], [.6, '#1d1650', 0], [1, '#1d1650', .5]], { cx: .36, cy: .3, r: .78 });
   const U = (n: string) => `url(#${id}${n})`;
-  const hair = { fill: 'none', stroke: '#f6f4ff', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' };
 
   const shadow = groundShadow(art);
   const halo = haloPath(art);
-  const body = el('path', { fill: U('b'), stroke: U('b'), 'stroke-width': 4, 'stroke-linejoin': 'round' }, art);
-  const lit = el('path', { fill: '#ffffff', opacity: .14 }, art);
-  const dim = el('path', { fill: '#140f3a', opacity: .22 }, art);
-  const crownLit = el('path', { fill: '#ffffff', opacity: .2, class: 'm2-detail' }, art);
-  const baseDim = el('path', { fill: '#1b1250', opacity: .2, class: 'm2-detail' }, art);
-  const girdle = el('path', { ...hair, 'stroke-width': 1, opacity: .4, class: 'm2-detail' }, art);
-  const rim = el('path', { ...hair, stroke: '#ffffff', 'stroke-width': 1.7, opacity: .75, class: 'm2-detail' }, art);
-  const glow = el('ellipse', { rx: 14, ry: 11, fill: U('c'), class: 'm2-fine' }, art);
-  // Engastes oscuros: dan contraste a los núcleos y quedan vacíos cuando el planificador sale.
-  const plannerSeat = el('path', { fill: '#1d1650', opacity: .72 }, art);
-  const executorSeat = el('path', { fill: '#1d1650', opacity: .72, class: 'm2-fine' }, art);
-  const link = el('path', { fill: 'none', 'stroke-width': 1.7, 'stroke-linecap': 'round', 'stroke-dasharray': '2 3.4', opacity: 0, class: 'm2-detail' }, art);
-  const executor = el('circle', { 'data-core': 'executor', class: 'm2-fine' }, art);
-  const executorCore = el('circle', { fill: '#ffffff', class: 'm2-detail' }, art);
-  const planner = el('path', { 'data-core': 'planner', 'stroke-linejoin': 'round', 'stroke-width': 1.2 }, art);
-  const plannerCore = el('path', { fill: '#ffffff', opacity: .85 }, art);
-  const face = createFace(art, { ink: '#16123a', w: 8, h: 8.2, spread: 10.4, mouthY: 11.8, mouthW: 4.6, brow: 'straight', glint: 'bar' });
+  const link = el('path', { 'data-link': '', fill: 'none', 'stroke-linecap': 'round', opacity: 0 }, art);
+  const body = el('path', { fill: U('b') }, art);
+  const shade = el('path', { fill: U('d') }, art);
+  // Frente: un plano algo más claro bajo la luz, lo justo para que la cara se lea como un visor.
+  const visor = el('path', { fill: U('v'), class: 'm2-detail' }, art);
+  const core = el('ellipse', { rx: 15, ry: 11, fill: U('c'), class: 'm2-fine' }, art);
+  const spec = el('ellipse', { rx: 9.5, ry: 4.6, fill: U('s'), opacity: .6, class: 'm2-detail' }, art);
+  const rim = el('path', { fill: 'none', stroke: '#fbfaff', 'stroke-width': 1.9, 'stroke-linecap': 'round', opacity: .7, class: 'm2-detail' }, art);
+  const nodes = (['planner', 'executor'] as const).map((role) => ({
+    ball: el('circle', { 'data-core': role }, art),
+    shade: el('circle', { fill: U('n'), class: 'm2-fine' }, art),
+    seal: el('path', { fill: '#ffffff', class: 'm2-fine' }, art),
+  }));
+  const pulse = el('circle', { fill: '#ffffff', opacity: 0, class: 'm2-fine' }, art);
+  const face = createFace(art, { ink: '#221c48', blush: '#f07fc0', w: 8.9, h: 8.3, spread: 10.6, mouthY: 12.2, mouthW: 4.6, brow: 'soft', glint: 'round' });
   const snooze = createSnooze(art, c.light);
 
-  const F = { spin: new Follow(0, 30, 8), split: new Follow(0, 40, 8), link: new Follow(0, 30, 8), px: new Follow(60, 45, 8), py: new Follow(40, 45, 8) };
-  let lastT = 0, turn = 0, first = true;
+  const F = {
+    ear: new Follow(50, 70, 9), turn: new Follow(0, 40, 9), link: new Follow(0, 40, 11), firm: new Follow(12, 30, 9),
+    pos: [new Follow(0, 95, 11), new Follow(0, 95, 11), new Follow(0, 95, 11), new Follow(0, 95, 11)],
+  };
+  let lastT = 0, first = true;
 
   function render(p: Frame, still = false) {
     const { dt, tone, alert } = S.begin(p, lastT, still); lastT = p.t;
-    const { state: st, t, work } = p, { lod } = S;
+    const { state: st, t, work } = p, { lod } = S, icon = lod === 'micro';
     const working = st === 'reading' || st === 'editing' || st === 'command' || st === 'streaming';
-    // Giro de la gema: lento en reposo, más vivo al trabajar, quieto al esperar permiso o al dormir.
-    if (!still) turn += dt * (p.sleeping || st === 'permission' ? 0 : st === 'command' ? 1.6 : work > .3 ? 1 : .35);
-    const spin = F.spin.to(Math.sin(turn), dt);
-    const cx = 60 + p.x * .55, cy = 70 + p.y;
-    const W = 30.4 * (1 + p.sx), H = 32.4 * (1 + p.sy);
-    const rot = (p.rot + p.tilt * .3) * Math.PI / 180;
-    const R = (x: number, y: number): Pt => [cx + x * Math.cos(rot) - y * Math.sin(rot), cy + x * Math.sin(rot) + y * Math.cos(rot)];
-    const base = Math.min(H * .9, 105 - cy);
-    const v: Pt[] = [
-      R(0, -H), R(W * .72, -H * .48), R(W, H * .06), R(W * .64, base * .78),
-      R(0, base), R(-W * .64, base * .78), R(-W, H * .06), R(-W * .72, -H * .48),
-    ];
-    const poly = (pts: Pt[]) => 'M' + pts.map((q) => `${f(q[0])} ${f(q[1])}`).join('L') + 'Z';
-    const open = (pts: Pt[]) => poly(pts).slice(0, -1);
-    body.setAttribute('d', poly(v));
-    // Arista central desplazada por el giro: separa la cara iluminada de la sombreada.
-    const rx = spin * W * .34;
-    const top = v[0], bottom = v[4], mid = R(rx, H * .06), crown = R(rx * .8, -H * .48);
-    set(lit, { d: poly([top, v[7], v[6], v[5], bottom, mid, crown]), opacity: f(.1 + Math.max(0, -spin) * .1) });
-    set(dim, { d: poly([top, crown, mid, bottom, v[3], v[2], v[1]]), opacity: f(.14 + Math.max(0, spin) * .1) });
-    crownLit.setAttribute('d', poly([top, v[7], crown]));
-    baseDim.setAttribute('d', poly([v[6], R(rx, H * .5), v[2], v[3], bottom, v[5]]));
-    girdle.setAttribute('d', open([v[7], crown, v[1]]));
-    rim.setAttribute('d', open([v[6], v[7], top].map(([x, y]): Pt => [x + (cx - x) * .05, y + (cy - y) * .05])));
-    shadow.setAttribute('rx', f(21 * (1 + p.sx) - p.y * .4));
-    const grow = lod === 'micro' ? 1.24 : lod === 'small' ? 1.22 : 1.18;
-    setHalo(halo, poly(v.map(([x, y]): Pt => [cx + (x - cx) * grow, cy + (y - cy) * grow])), tone, alert, lod);
+    const joined = working || st === 'thinking' || st === 'preparing';
+    const cx = 60 + p.x * .55, cy = 71 + p.y;
+    // Cantos más firmes al trabajar y más blandos al celebrar o dormir.
+    const firm = F.firm.to(p.sleeping ? 8 : st === 'done' ? 10 : 12 + work * 4, dt);
+    const A = icon ? 28 : 28.6, off = icon ? 8.4 : 9.6;
+    const rot = (p.rot + p.tilt * .35) * RAD, cos = Math.cos(rot), sin = Math.sin(rot);
+    /** Punto del contorno (`extra` = 0) o de la órbita, con `a` medido desde el eje horizontal. */
+    const at = (a: number, extra = 0, k = 1, r = A * hexRadius(a, firm)): Pt => {
+      const x = Math.cos(a) * (r * (1 + p.sx) * k * 1.03 + extra), y = Math.sin(a) * (r * (1 + p.sy) * k + extra);
+      return [cx + x * cos - y * sin, cy + x * sin + y * cos];
+    };
+    // El contorno se calcula una vez por fotograma; cuerpo, frente, brillo y halo parten de él.
+    const radii = Array.from({ length: HEX }, (_, i) => A * hexRadius((i / HEX) * Math.PI * 2, firm));
+    const ringOf = (extra: number, k = 1) => radii.map((r, i) => at((i / HEX) * Math.PI * 2, extra, k, r));
+    const pts = ringOf(0).map(([x, y]): Pt => [x, Math.min(y, 106)]);
+    const d = smoothClosed(pts);
+    for (const n of [body, shade]) n.setAttribute('d', d);
+    visor.setAttribute('d', smoothClosed(ringOf(0, .84)));
+    rim.setAttribute('d', smoothOpen(ringOf(-3.1).slice(20, 26)));
+    shadow.setAttribute('rx', f(23 * (1 + p.sx) - p.y * .4));
+    setHalo(halo, smoothClosed(ringOf(off)), tone, alert, lod);
 
-    // Dos núcleos: planificador (rombo) y ejecutor (punto). Engastados en reposo; separados al trabajar.
-    const split = F.split.to(lod === 'micro' || p.sleeping ? 0 : st === 'thinking' || st === 'preparing' ? 1 : working ? .75 : 0, dt);
-    const lk = clamp(F.link.to(working || st === 'thinking' || st === 'preparing' ? 1 : 0, dt), 0, 1);
-    const seat = R(p.gx * 1.5, -H * .73), hold = R(p.gx * 1.5, base * .7);
-    const out = clamp(split * 1.6, 0, 1);
-    const gx = seat[0] + (cx + p.gx * 4 + Math.cos(t * 1.4) * 9 - seat[0]) * out, gy = seat[1] + (cy - H - 10 + Math.sin(t * 2) * 1.4 - seat[1]) * out;
-    if (first) { first = false; F.px.v = gx; F.py.v = gy; }
-    const kx = F.px.to(gx, dt), ky = F.py.to(gy, dt);
-    const unit = lod === 'micro' ? 6.2 : lod === 'small' ? 5.6 : 4.7;
-    const k = unit * (1 + out * .16 + (st === 'done' && !still ? Math.sin(Math.min(1, p.lt / .9) * Math.PI) * .5 : 0));
-    const gem = (x: number, y: number, r: number) => poly([[x, y - r], [x + r * .82, y], [x, y + r], [x - r * .82, y]]);
-    const asleep = p.sleeping ? .5 : 1;
-    plannerSeat.setAttribute('d', gem(seat[0], seat[1], unit + 2.4));
-    set(planner, { d: gem(kx, ky, k), fill: tone, stroke: tone, opacity: asleep });
-    set(plannerCore, { d: gem(kx - k * .06, ky - k * .1, k * .5), opacity: f(.9 * asleep) });
-    const er = (lod === 'small' ? 3.8 : 3.3) + (working && !still ? (Math.sin(t * 6) + 1) * .4 : 0);
-    const seatR = lod === 'small' ? 6.2 : 5.6;
-    executorSeat.setAttribute('d', poly(Array.from({ length: 6 }, (_, i): Pt => [hold[0] + Math.cos(i * Math.PI / 3) * seatR * 1.1, hold[1] + Math.sin(i * Math.PI / 3) * seatR])));
-    set(executor, { cx: f(hold[0]), cy: f(hold[1]), r: f(er), fill: tone, opacity: f(asleep * (.85 + lk * .15)) });
-    set(executorCore, { cx: f(hold[0] - .4), cy: f(hold[1] - .5), r: f(er * .46), opacity: f(.9 * asleep) });
-    // El enlace rodea la cara por la derecha; nunca cruza ojos ni boca.
-    set(link, {
-      d: `M${f(kx + k * .82)} ${f(ky)}C${f(cx + 37)} ${f(ky + 6)} ${f(cx + 37)} ${f(hold[1])} ${f(hold[0] + seatR * 1.2)} ${f(hold[1])}`,
-      stroke: tone, opacity: f(lk * .85), 'stroke-dashoffset': f(still ? 0 : -t * 14),
+    // Orejas: ángulo por estado, algo de deriva al pensar y rebote alterno al trabajar.
+    const ear = F.ear.to((EARS[st] ?? 50) - p.near * 5 - p.spread * 6, dt);
+    const turn = F.turn.to(st === 'thinking' && !still ? Math.sin(p.lt * 1.1) * 13 : 0, dt) + p.gx * 1.5;
+    const beat = still ? 0 : working ? Math.sin(t * (st === 'command' ? 9 : 6)) : Math.sin(t * 1.5) * .45;
+    const angles = [-90 - ear + turn, -90 + ear + turn];
+    const r = icon ? 7.4 : lod === 'small' ? 7.2 : 6.8;
+    nodes.forEach((node, i) => {
+      const side = i ? 1 : -1;
+      const [tx, ty] = at(angles[i] * RAD, off + side * beat * (working ? 1.1 : .5));
+      const [fx, fy] = [F.pos[i * 2], F.pos[i * 2 + 1]];
+      if (first) { fx.v = tx; fy.v = ty; }
+      const x = fx.to(tx, dt), y = fy.to(ty, dt);
+      const dim = p.sleeping ? .82 : 1;
+      set(node.ball, { cx: f(x), cy: f(y), r: f(r), fill: tone, opacity: dim });
+      set(node.shade, { cx: f(x), cy: f(y), r: f(r) });
+      // Sello: rombo el planificador, punto el ejecutor.
+      const k = i ? 1.9 : 2.7;
+      set(node.seal, {
+        d: i ? `M${f(x - k)} ${f(y)}a${k} ${k} 0 1 0 ${2 * k} 0a${k} ${k} 0 1 0 ${-2 * k} 0Z` : `M${f(x)} ${f(y - k)}L${f(x + k)} ${f(y)}L${f(x)} ${f(y + k)}L${f(x - k)} ${f(y)}Z`,
+        opacity: f(p.sleeping ? .25 : .55 + clamp(p.glow, 0, 1) * .45),
+      });
     });
-    set(glow, { cx: f(cx + p.gx * 7), cy: f(cy - 3 + p.gy * 5), opacity: f(.25 + p.glow * .45) });
+    first = false;
 
-    face(p, cx + p.gx * 6, cy - 6.5 + p.gy * 3.4, lod);
-    snooze(p.sleeping, cx + 25, cy - 27, t, dt, still);
+    // Enlace: el tramo de órbita entre los dos nodos. En reposo apenas se insinúa.
+    const lit = clamp(F.link.to(joined ? 1 : st === 'queued' ? .45 : 0, dt), 0, 1);
+    const along = (k: number) => at((angles[0] + (angles[1] - angles[0]) * k) * RAD, off);
+    set(link, {
+      d: smoothOpen(Array.from({ length: 9 }, (_, i) => along(i / 8))), stroke: tone,
+      'stroke-width': icon ? 3.4 : lod === 'small' ? 2.8 : 2,
+      opacity: f(Math.max(lit * .92, icon || lod === 'small' || p.sleeping ? 0 : .3) * (1 - alert)),
+    });
+    const beatK = still ? .5 : (1 - Math.cos(t * (st === 'command' ? 4.6 : st === 'thinking' ? 2.2 : 3.2))) / 2;
+    const [px, py] = along(.12 + beatK * .76);
+    set(pulse, { cx: f(px), cy: f(py), r: lod === 'small' ? 3 : 2.4, opacity: f(lit * (joined ? 1 : 0)) });
+
+    set(core, { cx: f(cx + p.gx * 8), cy: f(cy - 5 + p.gy * 5), opacity: f(.16 + p.glow * .42) });
+    set(spec, { cx: f(cx - 11.5), cy: f(cy - 20), transform: `rotate(-18 ${f(cx - 11.5)} ${f(cy - 20)})` });
+    face(p, cx + p.gx * 6.5, cy - 5.5 + p.gy * 4, lod);
+    snooze(p.sleeping, cx + 17, cy - 37, t, dt, still);
   }
 
   return { svg: S.svg, render, setLOD: S.setLOD, center: [.5, .58], radius: .34 };

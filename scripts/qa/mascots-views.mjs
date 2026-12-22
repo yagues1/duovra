@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Mascotas dentro de la aplicación real, con el IPC simulado (?mock): Chat, barra lateral, compositor,
-// Bots, sala y Estadísticas a 1440, 980 y 760 px, en ES y EN. No invoca proveedores ni toca datos.
+// selector de agente, Bots, creador, sala y Estadísticas a 1440, 980 y 760 px, en ES y EN. No invoca proveedores ni toca datos.
 // node scripts/qa/mascots-views.mjs [carpeta] [--ancho=760] [--idioma=es]
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
@@ -15,7 +15,7 @@ mkdirSync(out, { recursive: true });
 const port = 14742, origin = `http://127.0.0.1:${port}`;
 const server = await createServer({ root: process.cwd(), envDir: false, cacheDir: resolve('output/vite-cache-views'), logLevel: 'error', server: { host: '127.0.0.1', port, strictPort: true, hmr: false, open: false } });
 const browser = await chromium.launch({ channel: 'msedge' });
-const T = { es: { stats: 'Estadísticas', bots: 'Bots', nav: 'Mostrar conversaciones' }, en: { stats: 'Statistics', bots: 'Bots', nav: 'Show conversations' } };
+const T = { es: { stats: 'Estadísticas', bots: 'Bots', nav: 'Mostrar conversaciones', bot: 'Nuevo bot' }, en: { stats: 'Statistics', bots: 'Bots', nav: 'Show conversations', bot: 'New bot' } };
 
 /** Mascotas visibles: con dibujo, sin recortar por la ventana, sin IDs repetidos ni referencias rotas. */
 const audit = (page, label, within) => page.evaluate((scope) => {
@@ -52,7 +52,7 @@ async function tour(lang, width) {
     await page.waitForTimeout(900);
     return page;
   };
-  const VIEW = { chat: '.composer, .mascot-host', vacia: '.mascot-host', turno: '.mascot-host, .app-body', bots: '.bots', sala: '.bots', estadisticas: '.sv-bot-avatar' };
+  const VIEW = { chat: '.composer, .mascot-host', vacia: '.mascot-host', turno: '.mascot-host, .app-body', bots: '.bots', sala: '.bots', selector: '[role=menu]', creador: '.bot-create-canvas', estadisticas: '.sv-bot-avatar' };
   const shot = async (page, name) => {
     await page.waitForTimeout(350);
     const seen = await audit(page, `${lang} ${width} ${name}`, VIEW[name]);
@@ -65,6 +65,11 @@ async function tour(lang, width) {
     (async () => {
       const page = await load('');
       await shot(page, 'chat');
+      // Las tres mascotas juntas, a tamaño de icono y sobre la superficie del menú.
+      await page.locator('.agent-btn').click();
+      await page.locator('[role=menu] .mascot').first().waitFor();
+      await shot(page, 'selector');
+      await page.keyboard.press('Escape');
       // Conversación vacía (mascota grande) y un turno simulado hasta el permiso (barra lateral y halo).
       const row = page.getByText('Conversación vacía', { exact: true }).first();
       if (!await row.isVisible()) await page.locator('#conversation-nav-toggle').click();
@@ -93,6 +98,18 @@ async function tour(lang, width) {
       if (!await room.isVisible()) await page.locator('#conversation-nav-toggle').click();
       await room.click();
       await shot(page, 'sala');
+      await page.close();
+    })(),
+    (async () => {
+      const page = await load('bots=sala');
+      await dock(page, T[lang].bots);
+      await page.locator('.team-item').first().waitFor({ state: 'attached' });
+      const add = page.locator('.team-new');
+      if (!await add.isVisible()) await page.locator('#conversation-nav-toggle').click();
+      await add.click();
+      await page.getByRole('menuitem', { name: T[lang].bot }).click();
+      await page.locator('.bot-create-mascot svg.buddy').waitFor();
+      await shot(page, 'creador');
       await page.close();
     })(),
   ]);

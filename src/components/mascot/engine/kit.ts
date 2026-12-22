@@ -1,6 +1,8 @@
 /** Utilidades vectoriales de las mascotas 2.0. Sin dependencias. */
 import type { AgentId } from '../../../lib/types';
-import { AGENT_COLORS, STATES, TONES, TONE_TOKENS, type MascotState, type Pose } from './states';
+import { AGENT_COLORS, STATES, TONES, TONE_TOKENS, type MascotState, type Pose as BasePose } from './states';
+
+type Pose = BasePose & { sleeping: boolean };
 
 const NS = 'http://www.w3.org/2000/svg';
 let uid = 0;
@@ -46,50 +48,64 @@ export function mouthPath(cx: number, cy: number, w: number, curve: number, open
   return `M${f(l)} ${ends}Q${f(cx)} ${f(cy + c - o * .3 * (1 - clamp01(curve)))} ${f(r)} ${ends}C${f(r - w * .08)} ${f(cy + c + o)} ${f(l + w * .08)} ${f(cy + c + o)} ${f(l)} ${ends}Z`;
 }
 
-/** Nivel de detalle según el tamaño real en pantalla. */
+/** Nivel de detalle según el tamaño real en pantalla. `micro` son los iconos de la interfaz (16–24 px). */
 export type Lod = 'hero' | 'mid' | 'small' | 'micro';
-export const lodOf = (px: number): Lod => (px <= 20 ? 'micro' : px < 44 ? 'small' : px < 80 ? 'mid' : 'hero');
+export const lodOf = (px: number): Lod => (px <= 24 ? 'micro' : px < 44 ? 'small' : px < 80 ? 'mid' : 'hero');
 
-/** Trazos de la cara por nivel: cuanto más pequeña, menos trazos y más gruesos. */
-const FACE: Record<Lod, { w: number; h: number; spread: number; lid: number; mouth: number; mouthMin: number; mouthY: number; gaze: number }> = {
-  hero: { w: 1, h: 1, spread: 1, lid: 1.8, mouth: 1.9, mouthMin: 0, mouthY: 0, gaze: 1 },
-  mid: { w: 1.1, h: 1.04, spread: 1.02, lid: 2.2, mouth: 2.3, mouthMin: 6, mouthY: .5, gaze: 1 },
-  small: { w: 1.24, h: 1, spread: 1.08, lid: 3, mouth: 3, mouthMin: 8, mouthY: 1.2, gaze: .95 },
-  micro: { w: 1.42, h: .94, spread: 1.16, lid: 3.8, mouth: 3.9, mouthMin: 9.5, mouthY: 2.2, gaze: .8 },
+interface FaceLod {
+  /** Factores sobre las proporciones del personaje. */
+  w: number; h: number; spread: number; glint: number;
+  /** Baja los ojos: en un icono ocupan el sitio de la boca. */
+  drop: number;
+  lid: number; brow: number;
+  /** Trazo de la boca; 0, sin boca: a 16–24 px sería un tercer agujero oscuro bajo los ojos. */
+  mouth: number; mouthMin: number;
+  /** Cuánto se abre la boca. */
+  talk: number;
+}
+/** Trazos de la cara por nivel: cuanto más pequeña, ojos mayores, más separados y con un brillo que ocupe un píxel. */
+const FACE: Record<Lod, FaceLod> = {
+  hero: { w: 1, h: 1, spread: 1, glint: 1, drop: 0, lid: 1.8, brow: 1.8, mouth: 1.8, mouthMin: 0, talk: 1 },
+  mid: { w: 1.06, h: 1, spread: 1.03, glint: 1.05, drop: .4, lid: 2, brow: 2.1, mouth: 2.1, mouthMin: 6, talk: 1 },
+  small: { w: 1.16, h: .94, spread: 1.13, glint: 1.2, drop: 1.6, lid: 2.4, brow: 2.4, mouth: 2.3, mouthMin: 7.5, talk: .7 },
+  micro: { w: 1.32, h: .86, spread: 1.34, glint: 1.38, drop: 5, lid: 3.4, brow: 0, mouth: 0, mouthMin: 0, talk: 0 },
 };
 
-export interface FaceStyle { ink: string; w: number; h: number; spread: number; mouthY: number; mouthW: number; brow: 'soft' | 'straight'; glint: 'round' | 'bar' }
+export interface FaceStyle { ink: string; blush: string; w: number; h: number; spread: number; mouthY: number; mouthW: number; brow: 'soft' | 'straight'; glint: 'round' | 'bar' }
 
-/** Cara común de la familia: ojos, brillos, cejas y boca. Cada personaje aporta tinta y proporciones. */
+/** Cara común de la familia: rubor, ojos, brillos, cejas y boca. Cada personaje aporta tinta y proporciones. */
 export function createFace(parent: Element, s: FaceStyle) {
   const line = { fill: 'none', stroke: s.ink, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' };
+  const cheeks = [0, 1].map(() => el('ellipse', { fill: s.blush, 'data-cheek': '' }, parent));
   const eyes = [-1, 1].map((side) => el('path', { ...line, fill: s.ink, 'data-eye': side < 0 ? 'left' : 'right' }, parent));
-  const glints = [0, 1].map(() => el('ellipse', { fill: '#fff', class: 'm2-detail' }, parent));
+  const glints = [0, 1].map(() => el('ellipse', { fill: '#fff', 'data-glint': '' }, parent));
   const sparks = [0, 1].map(() => el('ellipse', { fill: '#fff', class: 'm2-detail' }, parent));
   const brows = [0, 1].map(() => el('path', { ...line, class: 'm2-fine', opacity: 0 }, parent));
   const mouth = el('path', { ...line, fill: s.ink, 'data-mouth': '' }, parent);
 
-  return (p: Pose, x: number, y: number, lod: Lod) => {
-    const L = FACE[lod];
+  return (p: Pose, x: number, y0: number, lod: Lod) => {
+    const L = FACE[lod], icon = lod === 'micro', y = y0 + L.drop;
     const w = s.w * L.w, h = s.h * L.h, spread = s.spread * L.spread;
     const level = p.tilt * .075;
     const strength = clamp01((Math.abs(p.brow) + Math.abs(p.browIn) * 1.2 - .33) * 6);
-    const lit = p.open > .5 && p.smile < .5 ? .9 : 0;
+    const lit = p.open > .5 && p.smile < .5 ? .96 : 0;
+    const blush = clamp01((p.sleeping ? .3 : .2 + p.smile * .4) * (icon ? 1.35 : 1));
     [-1, 1].forEach((side, i) => {
       const ex = x + side * spread, ey = y - side * level;
+      set(cheeks[i], { cx: f(ex + side * w * .72), cy: f(ey + h * (icon ? 1.02 : 1.12)), rx: f(w * .46), ry: f(w * .27), opacity: f(blush) });
       set(eyes[i], { d: eyePath(ex, ey, w - L.lid, h - L.lid / 2, p.open, p.smile, p.squint, -side * p.browIn * 2.6), 'stroke-width': L.lid });
-      const g = s.glint === 'round' ? { rx: w * .2, ry: w * .2 } : { rx: w * .13, ry: w * .25 };
-      set(glints[i], { cx: f(ex - w * .16), cy: f(ey - h * .42 * Math.min(1, p.open)), rx: f(g.rx), ry: f(g.ry), opacity: lit });
-      set(sparks[i], { cx: f(ex + w * .16), cy: f(ey + h * .42 * Math.min(1, p.open)), rx: f(w * .09), ry: f(w * .09), opacity: f(lit * .6 * clamp01(1 - p.smile * 3)) });
+      const g = (s.glint === 'round' ? [.21, .21] : [.17, .24]).map((n) => n * s.w * L.glint);
+      set(glints[i], { cx: f(ex - w * .17), cy: f(ey - h * .4 * Math.min(1, p.open) * (1 - p.squint * .35)), rx: f(g[0]), ry: f(g[1]), opacity: lit });
+      set(sparks[i], { cx: f(ex + w * .18), cy: f(ey + h * .44 * Math.min(1, p.open)), rx: f(w * .1), ry: f(w * .1), opacity: f(lit * .5 * clamp01(1 - p.smile * 3)) });
       // Cejas: solo cuando dicen algo. Hacia dentro, concentración; caídas por fuera, preocupación.
-      const by = ey - h * Math.max(.55, p.open) * (1 - p.squint * .4) - 3.4 - Math.max(0, p.brow) * 1.6 - side * p.tilt * .12;
+      const by = ey - h * Math.max(.55, p.open) * (1 - p.squint * .4) - 3.6 - Math.max(0, p.brow) * 1.6 - side * p.tilt * .12;
       const inner = p.browIn * 4.4 + Math.min(0, p.brow) * 3.2, outer = -Math.min(0, p.brow) * 1.8 - p.browIn * .8;
-      const x1 = ex + side * w * .58, x2 = ex - side * w * .5, y1 = by + outer, y2 = by + inner;
-      const bend = s.brow === 'soft' ? -1.7 : -.3;
-      set(brows[i], { d: `M${f(x1)} ${f(y1)}Q${f((x1 + x2) / 2)} ${f((y1 + y2) / 2 + bend)} ${f(x2)} ${f(y2)}`, 'stroke-width': L.lid, opacity: f(strength) });
+      const x1 = ex + side * w * .56, x2 = ex - side * w * .48, y1 = by + outer, y2 = by + inner;
+      const bend = s.brow === 'soft' ? -1.7 : -.8;
+      set(brows[i], { d: `M${f(x1)} ${f(y1)}Q${f((x1 + x2) / 2)} ${f((y1 + y2) / 2 + bend)} ${f(x2)} ${f(y2)}`, 'stroke-width': L.brow, opacity: f(strength * .9) });
     });
     const mw = Math.max(L.mouthMin, s.mouthW + p.mouthW * 6);
-    set(mouth, { d: mouthPath(x - p.gx * 2.6, y + s.mouthY + L.mouthY, mw, p.mouth, p.mouthOpen), 'stroke-width': L.mouth });
+    set(mouth, { d: mouthPath(x - p.gx * 2.6, y + s.mouthY, mw, p.mouth, p.mouthOpen * L.talk), 'stroke-width': L.mouth, opacity: L.mouth ? 1 : 0 });
   };
 }
 

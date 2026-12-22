@@ -43,7 +43,7 @@ import { useStore } from '../../state/store';
 import { api } from '../ipc';
 import type { ApprovalInfo } from '../types';
 import { DEFAULT_CAPABILITIES, botsApi, type Bot, type BotDelegation, type BotLive, type BotRoom, type BotRoomMessage, type BotRoomTeamRun, type BotRoomThread as BotRoomThreadData, type BotRoutine, type BotRoutineProposal, type BotRun, type BotSummary, type BotTask, type BotThread, type TeamMessage, type TeamPlan } from './api';
-import { BUDDY_COLORS, BUDDY_DETAILS, BUDDY_FEET, BUDDY_SHAPES, BUDDY_TONES, DEFAULT_LEADER_AVATAR, buddyScarfPalette, buddyShape, defaultLeaderAvatar, leaderAvatar, randomAvatar, type Avatar } from './buddy';
+import { BUDDY_COLORS, BUDDY_DETAILS, BUDDY_SHAPES, BUDDY_TONES, DEFAULT_LEADER_AVATAR, buddyScarfPalette, buddyShape, defaultLeaderAvatar, leaderAvatar, randomAvatar, type Avatar } from './buddy';
 import {
   botLine,
   botMoment,
@@ -163,7 +163,6 @@ describe('mascotas SVG de Duovra', () => {
       expect(tone.deep).toMatch(/^#[0-9A-Fa-f]{6}$/);
       expect(tone.rim).toMatch(/^#[0-9A-Fa-f]{6}$/);
     }
-    expect(BUDDY_FEET).toHaveLength(2);
     const heads = new Set<string>();
     for (const shape of BUDDY_SHAPES) {
       const geo = buddyShape(shape);
@@ -199,7 +198,7 @@ describe('mascotas SVG de Duovra', () => {
     expect(full).toContain('data-foot="right"');
 
     const smallAvatar = renderToStaticMarkup(<Buddy avatar={avatar} variant="avatar" size={28} mood="working" />);
-    expect(smallAvatar).toContain('viewBox="8 4 48 48"');
+    expect(smallAvatar).toContain('viewBox="7 1.5 50 50"');
     expect(smallAvatar).toContain('data-variant="avatar"');
     expect(smallAvatar).toContain('data-still="true"');
     expect(smallAvatar).toContain('<clipPath');
@@ -235,32 +234,29 @@ describe('mascotas SVG de Duovra', () => {
       </div>,
     );
     const ids = [...html.matchAll(/<(?:radialGradient|linearGradient|filter|clipPath)\b[^>]*\bid="([^"]+)"/g)].map((m) => m[1]);
-    // full: body + face + blur (3); avatar 1 con bufanda: body + face + scarf + scarf-tail + clip (5); avatar 2: body + face + clip (3) = 11 IDs únicos.
-    expect(ids).toHaveLength(11);
+    // Comunes: body + edge + face + shade (4). Full con antena: + metal + extra + shadow (7); avatar con bufanda: + scarf + clip (6); avatar con halo: + extra + clip (6).
+    expect(ids).toHaveLength(19);
     expect(new Set(ids).size).toBe(ids.length);
   });
 
-  it('la bufanda usa crema cálido con acento del bot e invierte a pizarra suave sobre bone sin colisionar IDs', () => {
+  it('la lana de la bufanda contrasta con el bot: azul noche sobre los cálidos y claros, ámbar sobre los fríos', () => {
     const coralScarf = buddyScarfPalette('coral');
-    expect(coralScarf.top).toBe('#F4EFE6');
-    expect(coralScarf.accent).toBe(BUDDY_TONES.coral.base);
-
-    const boneScarf = buddyScarfPalette('bone');
-    expect(boneScarf.top).toBe('#4E5869');
-    expect(boneScarf.bottom).toBe('#373F4D');
-    expect(boneScarf.accent).not.toBe(BUDDY_TONES.bone.base);
+    const slateScarf = buddyScarfPalette('slate');
+    expect(buddyScarfPalette('bone')).toEqual(coralScarf);
+    expect(buddyScarfPalette('lagoon')).toEqual(slateScarf);
+    expect(slateScarf.top).not.toBe(coralScarf.top);
 
     const html = renderToStaticMarkup(
       <div>
         <Buddy avatar={{ shape: 'circle', color: 'coral', detail: 'cheeks' }} variant="full" size={64} />
-        <Buddy avatar={{ shape: 'triangle', color: 'bone', detail: 'cheeks' }} variant="avatar" size={44} />
+        <Buddy avatar={{ shape: 'triangle', color: 'slate', detail: 'cheeks' }} variant="avatar" size={44} />
       </div>,
     );
-    const scarfIds = [...html.matchAll(/<linearGradient\b[^>]*\bid="([^"]*-scarf(?:-tail)?)"/g)].map((m) => m[1]);
-    expect(scarfIds).toHaveLength(4);
-    expect(new Set(scarfIds).size).toBe(4);
+    const scarfIds = [...html.matchAll(/<linearGradient\b[^>]*\bid="([^"]*-scarf)"/g)].map((m) => m[1]);
+    expect(scarfIds).toHaveLength(2);
+    expect(new Set(scarfIds).size).toBe(2);
     expect(html).toContain(coralScarf.top);
-    expect(html).toContain(boneScarf.top);
+    expect(html).toContain(slateScarf.top);
   });
 });
 
