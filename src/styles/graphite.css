@@ -167,11 +167,17 @@ html, body, #root {
    más clara. Ahora usa la superficie del diálogo y se alinea con las tarjetas. */
 .bg-head {
   margin: 0;
-  padding: 10px 44px 10px 0; /* el botón de cierre del diálogo queda encima al fijarse arriba */
+  padding: 10px 0;
   border-radius: 0;
   background: color-mix(in srgb, var(--glass-dialog) 96%, transparent);
   box-shadow: 0 1px 0 var(--hairline);
 }
+/* «Ver en la conversación» se alinea con las tarjetas; solo al fijarse arriba deja sitio al botón de cierre del diálogo. */
+@supports (container-type: scroll-state) {
+  .bg-head { container-type: scroll-state; }
+  @container scroll-state(stuck: top) { .bg-preview-trigger { margin-inline-end: 44px; } }
+}
+@supports not (container-type: scroll-state) { .bg-head { padding-inline-end: 44px; } }
 .background-preset-tick { color: var(--accent-ink); }
 /* Un botón principal desactivado no es lima apagada: es un botón neutro inactivo. */
 .btn-primary:disabled { opacity: 1; background: var(--surface-raised); color: var(--text-tertiary); box-shadow: none; }

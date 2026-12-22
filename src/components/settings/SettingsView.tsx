@@ -50,9 +50,10 @@ import { ErrorBoundary } from '../ui/ErrorBoundary';
 import { normalizeCatalog } from '../../lib/catalog';
 import { DEFAULT_HUE, HUE_IDS, HUES, hueLabel, type HueId } from '../../lib/hues';
 import { asLanguagePref, LANGUAGE_KEY, tr, type LanguagePref } from '../../i18n';
+import { trBackend } from '../../i18n/backend';
 import { UpdateSettings, useDistribution } from '../distribution/Distribution';
 import { SPRING } from '../../lib/motion';
-import { modLabel, withMod } from '../../lib/platform';
+import { defaultConfigDir, modLabel, platform, withMod } from '../../lib/platform';
 import { composerShortcutLabel } from '../../lib/shortcuts';
 import { AgentCapabilities } from './AgentCapabilities';
 import { ContextSettings } from './ContextSettings';
@@ -387,7 +388,7 @@ function SavedIndicator({ pulse }: { pulse: number }) {
             <motion.span initial={{ scale: 0 }} animate={{ scale: [0, 1.25, 1] }} transition={{ duration: 0.35 }} className="grid place-items-center">
               <Check size={13} strokeWidth={2.4} />
             </motion.span>
-            Guardado
+            {tr('Guardado')}
           </motion.div>
         )}
       </AnimatePresence>
@@ -623,7 +624,7 @@ function AgentPath({ agent, detected, version, installed }: { agent: AgentId; de
         </div>
         {updateError && (
           <div className="cli-diag-error mt-1.5" role="alert">
-            <span className="cli-diag-error-text">{updateError.message}</span>
+            <span className="cli-diag-error-text">{trBackend(updateError.message)}</span>
             {updateError.manualCommand && (
               <button
                 type="button"
@@ -843,14 +844,14 @@ function AccountCard({ agent }: { agent: AgentId }) {
         <span className="account-active-label">{tr('Cuenta activa')}</span>
         <div className="account-active-identity">
           <strong>{accounts.find((a) => a.id === active)?.label ?? tr('Configuración predeterminada del usuario')}</strong>
-          <span>{accounts.find((a) => a.id === active)?.configDir ?? (agent === 'codex' ? '%USERPROFILE%\\.codex' : '%USERPROFILE%\\.claude')}</span>
+          <span>{accounts.find((a) => a.id === active)?.configDir ?? defaultConfigDir(agent)}</span>
         </div>
       </div>
       <AccountStatus agent={agent} status={status} />
       <details className="account-management">
         <summary>{tr('Cambiar o gestionar cuentas')}</summary>
         <div className="mt-1 flex flex-col gap-1 pb-2">
-          {!!active && <AccountOption label={tr('Configuración predeterminada del usuario')} sub={agent === 'codex' ? '%USERPROFILE%\\.codex' : '%USERPROFILE%\\.claude'} disabled={busy || switching} onSelect={() => void choose(null)} />}
+          {!!active && <AccountOption label={tr('Configuración predeterminada del usuario')} sub={defaultConfigDir(agent)} disabled={busy || switching} onSelect={() => void choose(null)} />}
           {accounts.filter((a) => a.id !== active).map((a) => (
             <AccountOption key={a.id} label={a.label} sub={a.configDir ?? ''} disabled={busy || switching} onSelect={() => void choose(a.id)} onRemove={() => void remove(a.id, a.label)} />
           ))}
@@ -1031,7 +1032,7 @@ function Appearance({ effectiveIntensity, onPeek }: { effectiveIntensity: Intens
       <Card title={tr('Idioma')}>
         <Field label={tr('Idioma de la interfaz')} hint={tr('Se aplica al instante. Las respuestas de los agentes, el código y las rutas no se traducen.')}>
           <Segmented id="language" value={asLanguagePref(language)} onChange={(v) => setLanguage(v as LanguagePref)} options={[
-            { value: 'system', label: tr('Idioma de Windows') },
+            { value: 'system', label: platform() === 'windows' ? tr('Idioma de Windows') : tr('Idioma del sistema') },
             { value: 'es', label: 'Español' },
             { value: 'en', label: 'English' },
           ]} />
@@ -1081,7 +1082,7 @@ function Appearance({ effectiveIntensity, onPeek }: { effectiveIntensity: Intens
       </Card>
 
       <Card title={tr('Movimiento')}>
-        <Field label={tr('Animaciones')} hint={reduced ? tr('Windows pide reducir el movimiento: Duovra lo respeta siempre y usa transiciones mínimas.') : tr('Desactivadas, Duovra usa transiciones mínimas, fondo quieto y mascotas en pose fija.')}>
+        <Field label={tr('Animaciones')} hint={reduced ? (platform() === 'windows' ? tr('Windows pide reducir el movimiento: Duovra lo respeta siempre y usa transiciones mínimas.') : tr('El sistema pide reducir el movimiento: Duovra lo respeta siempre y usa transiciones mínimas.')) : tr('Desactivadas, Duovra usa transiciones mínimas, fondo quieto y mascotas en pose fija.')}>
           <Switch label={tr('Animaciones')} checked={animations} onChange={setAnimations} />
         </Field>
         <Field label={tr('Nivel de efectos')} hint={tr('Automático baja un nivel si el rendimiento medido cae de forma sostenida. Reducido equivale a la preferencia de movimiento reducido.')}>

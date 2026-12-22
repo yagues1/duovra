@@ -441,8 +441,10 @@ export const botsApi = {
   storageInfo: () => invoke<BotsStorageInfo>('bots_storage_info'),
   openStorageFolder: () => invoke<void>('bots_open_storage_folder'),
   create: (input: BotInput) => invoke<string>('bot_create', { input }),
-  update: (botId: string, input: BotInput) => invoke<void>('bot_update', { botId, input }),
-  remove: (botId: string, removeFiles: boolean) => invoke<void>('bot_delete', { botId, removeFiles }),
+  /** Solo los campos que cambian: el resto se queda como esté en el bot al guardar. */
+  update: (botId: string, changes: Partial<BotInput>) => invoke<void>('bot_update', { botId, changes }),
+  /** `false`: el bot ya no existe, pero su carpeta no se pudo borrar. */
+  remove: (botId: string, removeFiles: boolean) => invoke<boolean>('bot_delete', { botId, removeFiles }),
   pickFolder: (title: string) => invoke<string | null>('bot_pick_folder', { title }),
   thread: (botId: string, before?: number) => invoke<BotThread>('bot_thread', { botId, before: before ?? null }),
   send: (botId: string, text: string, attachments: string[]) => invoke<void>('bot_send', { botId, text, attachments }),

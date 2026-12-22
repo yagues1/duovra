@@ -35,10 +35,12 @@ import {
   roomInspectorStatus,
 } from '../../lib/bots/present';
 import { fmtTime } from '../../lib/format';
+import { errorText } from '../../lib/ipc';
 import { useBots } from '../../state/bots';
 import { tr, useTr } from '../../i18n';
 import { Segmented } from '../ui/Controls';
 import { confirmDialog } from '../ui/Dialog';
+import { LoadError } from '../ui/LoadState';
 import { IconSegmented } from './BotInspector';
 import { AvatarStack } from './BotRoomThread';
 import { Buddy } from './Buddy';
@@ -342,6 +344,7 @@ export function BotRoomInspector({
   const fallbackFiles = useMemo(() => fallbackRoomFiles(roomThread, botById), [roomThread, botById]);
   const [diskFiles, setDiskFiles] = useState<{ roomId: string; items: BotRoomFile[] } | null>(null);
   const [loadingFiles, setLoadingFiles] = useState(false);
+  const [filesError, setFilesError] = useState<string | null>(null);
   const [filesRev, setFilesRev] = useState(0);
 
   const filesEpoch = `${room.id}:${room.updatedAt}:${roomThread?.teamRun?.state ?? ''}:${roomThread?.teamRun?.handoffCount ?? 0}:${roomThread?.teamRuns?.length ?? 0}:${roomThread?.messages.length ?? 0}:${filesRev}`;
@@ -353,10 +356,13 @@ export function BotRoomInspector({
       (items) => {
         if (!alive) return;
         setDiskFiles({ roomId: room.id, items: Array.isArray(items) ? items : [] });
+        setFilesError(null);
         setLoadingFiles(false);
       },
-      () => {
-        if (alive) setLoadingFiles(false);
+      (error) => {
+        if (!alive) return;
+        setFilesError(errorText(error));
+        setLoadingFiles(false);
       },
     );
     return () => { alive = false; };
@@ -994,7 +1000,11 @@ export function BotRoomInspector({
               </div>
             )}
 
-            {!roomFiles.length ? (
+            {filesError !== null && (
+              <LoadError title={tr('No se pudieron leer los archivos de la sala.')} detail={filesError} onRetry={() => setFilesRev((r) => r + 1)} />
+            )}
+
+            {!roomFiles.length ? filesError === null && (
               <div className="bi-empty-state">
                 <span className="bi-empty-ico" aria-hidden><FileText size={18} /></span>
                 <p>{loadingFiles ? tr('Buscando entregables…') : tr('Sin archivos en la sala.')}</p>

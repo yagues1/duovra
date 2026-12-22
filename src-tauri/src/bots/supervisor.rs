@@ -104,9 +104,24 @@ fn set(studio: &Studio, task: &BotTask, change: TaskChange) -> Result<()> {
     Ok(())
 }
 
-/// Mensaje nuevo: otra tarea en la cola. Escribir después de un error es pasar página, así que cierra la fallida.
+/// Mensaje del usuario con los archivos que ha elegido. La copia va con `gate` tomado: dos envíos seguidos
+/// conservan su orden, no se pisan una copia y ninguno llega a un bot que se está eliminando.
+pub fn send_files(studio: &Arc<Studio>, bot_id: &str, text: &str, files: &[String]) -> Result<()> {
+    let _gate = studio.bots.gate.lock();
+    let work = studio.db.get_project(&studio.db.get_bot(bot_id)?.project_id)?.path;
+    let copies = home::receive(work.as_ref(), files)?;
+    send_locked(studio, bot_id, text, &copies).inspect_err(|_| home::discard(&copies))
+}
+
+#[cfg(test)]
 pub fn send(studio: &Arc<Studio>, bot_id: &str, text: &str, attachments: &[String]) -> Result<()> {
     let _gate = studio.bots.gate.lock();
+    send_locked(studio, bot_id, text, attachments)
+}
+
+/// Mensaje nuevo: otra tarea en la cola. Escribir después de un error es pasar página, así que cierra la fallida.
+/// Con `gate` tomado.
+fn send_locked(studio: &Arc<Studio>, bot_id: &str, text: &str, attachments: &[String]) -> Result<()> {
     let text = text.trim();
     if text.is_empty() && attachments.is_empty() {
         bail!("El mensaje está vacío");

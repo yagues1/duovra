@@ -16,6 +16,7 @@ import { OverlayHosts } from './components/shell/OverlayHosts';
 import { ViewBoundary } from './components/shell/ViewBoundary';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { Intro } from './components/shell/Intro';
+import { BootError } from './components/shell/BootError';
 import { DistributionProvider } from './components/distribution/Distribution';
 import { actions, actionAvailable, PALETTE_ID, runAction, shortcutBindings, usesShortcut } from './lib/actions';
 import { SPRING } from './lib/motion';
@@ -159,12 +160,7 @@ export default function App() {
         <a className="skip-link" href="#workspace-main">{tr('Ir al espacio de trabajo')}</a>
         <TitleBar />
         {bootError ? (
-          <div className="relative grid flex-1 place-items-center p-8">
-            <div className="surface-panel max-w-[520px] rounded-[22px] p-6">
-              <h1 className="m-0 text-[17px] font-semibold">{tr('No se pudo iniciar la aplicación')}</h1>
-              <p className="selectable mb-0 mt-2 text-[13px] muted">{bootError}</p>
-            </div>
-          </div>
+          <BootError error={bootError} />
         ) : (
           ready && (
             <LayoutGroup>

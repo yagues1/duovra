@@ -316,7 +316,7 @@
 .team-item[data-moment='working'] .team-text small { color: var(--text-secondary); }
 .team-item[data-moment='needs'] .team-text small { color: color-mix(in srgb, var(--warning) 86%, var(--text-primary)); }
 .team-item[data-mood='error'] .team-text small { color: var(--danger); }
-.team-row time { flex: none; align-self: center; font-size: 11px; opacity: .75; }
+.team-row time { flex: none; align-self: center; font-size: 11px; }
 
 .team-need-dot {
   flex: none;
@@ -735,6 +735,7 @@ button.work-file-chip:hover { border-color: var(--border-strong); background: va
 .work-actions .btn { min-height: 27px; padding: 3px 10px; font-size: var(--fs-xs); }
 
 .work-error { color: var(--danger); font-size: var(--fs-xs); overflow-wrap: anywhere; white-space: pre-wrap; }
+.art-notice { margin: 0; padding: 8px 14px; border-bottom: 1px solid var(--hairline); }
 .work-note { display: flex; align-items: center; gap: 6px; color: var(--text-secondary); font-size: var(--fs-xs); }
 .work-note svg { flex: none; color: var(--warning); }
 .work-diff { max-height: 240px; overflow: auto; }

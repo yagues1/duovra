@@ -54,6 +54,7 @@ import { SPRING } from '../../lib/motion';
 import { useBots } from '../../state/bots';
 import { fmt, tr, useTr } from '../../i18n';
 import { segmentedTarget } from '../ui/Controls';
+import { confirmDialog } from '../ui/Dialog';
 import { type BotConfigTab } from './BotCreator';
 import { Buddy } from './Buddy';
 import { inputOf, IntervalInput, modelLabel, useBotModels } from './fields';
@@ -357,6 +358,19 @@ function RoutinesSection({
     }
   };
 
+  const remove = async (routine: BotRoutine) => {
+    const ok = await confirmDialog({
+      title: tr('¿Eliminar la rutina «{name}»?', { name: routine.name }),
+      body: tr('Deja de ejecutarse y se borra. No se puede deshacer.'),
+      confirmLabel: tr('Eliminar rutina'),
+      danger: true,
+    });
+    if (!ok) return;
+    setBusyId(routine.id);
+    await act(() => botsApi.deleteRoutine(routine.id));
+    setBusyId(null);
+  };
+
   return (
     <section className="bi-routines" aria-label={tr('Rutinas')}>
       <div className="bi-routines-head">
@@ -474,10 +488,7 @@ function RoutinesSection({
                     className="btn-icon bi-routine-del"
                     aria-label={tr('Eliminar rutina {name}', { name: r.name })}
                     disabled={busyId === r.id}
-                    onClick={() => {
-                      setBusyId(r.id);
-                      void act(() => botsApi.deleteRoutine(r.id)).finally(() => setBusyId(null));
-                    }}
+                    onClick={() => void remove(r)}
                   >
                     <Trash2 size={12} aria-hidden />
                   </button>
@@ -511,7 +522,7 @@ function SecurityTab({ summary, onConfigure }: { summary: BotSummary; onConfigur
     if (savingCap) return;
     setSavingCap(key);
     await act(async () => {
-      await botsApi.update(bot.id, { ...inputOf(bot), capabilities: { ...caps, [key]: !caps[key] } });
+      await botsApi.update(bot.id, { capabilities: { ...caps, [key]: !caps[key] } });
       await useBots.getState().load();
     });
     setSavingCap(null);
@@ -521,7 +532,7 @@ function SecurityTab({ summary, onConfigure }: { summary: BotSummary; onConfigur
     if (savingCap || caps.delegationMode === mode) return;
     setSavingCap('delegationMode');
     await act(async () => {
-      await botsApi.update(bot.id, { ...inputOf(bot), capabilities: { ...caps, delegationMode: mode } });
+      await botsApi.update(bot.id, { capabilities: { ...caps, delegationMode: mode } });
       await useBots.getState().load();
     });
     setSavingCap(null);

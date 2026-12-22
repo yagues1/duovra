@@ -5,6 +5,46 @@ import { getLocale } from './index';
  * completo y conservan los detalles variables, como rutas, modelos y errores de las CLIs.
  */
 const BACKEND_EN: Record<string, string> = {
+  // 1.0.36 · Intervenciones en un turno
+  'El turno ya terminó.': 'The turn has already ended.',
+  'Este turno ya no admite intervenciones.': 'This turn no longer accepts steering messages.',
+  'Resuelve primero la autorización pendiente.': 'Resolve the pending permission request first.',
+  'Codex ya está confirmando una intervención.': 'Codex is already confirming a steering message.',
+  'El proveedor no admite intervenir en este turno.': 'The provider does not support steering this turn.',
+  'No se pudo guardar la intervención. Reinicia Duovra para revisarla.': 'The steering message could not be saved. Restart Duovra to review it.',
+  // 1.0.36 · Cola de encargos
+  'Revisa, reintenta o retira los encargos marcados antes de continuar.': 'Review, retry or remove the flagged tasks before continuing.',
+  'Reinicia Duovra para revisar la ejecución cuyo resultado no pudo guardarse.': 'Restart Duovra to review the run whose result could not be saved.',
+  'El encargo ya salió de la cola. Si está ejecutándose, puedes detenerlo.': 'The task has already left the queue. If it is running, you can stop it.',
+  'El encargo ya no está pendiente de revisión.': 'The task is no longer waiting for review.',
+  'Este encargo ya no se puede mover.': 'This task can no longer be moved.',
+  'La posición de destino ha cambiado.': 'The target position has changed.',
+  'La cuenta de este encargo ya no está disponible.': 'The account for this task is no longer available.',
+  'Resuelve los encargos de la cola antes de enviar otro directamente.': 'Resolve the queued tasks before sending another one directly.',
+  'Ya hay una ejecución activa o pendiente de guardar en esta conversación.': 'This conversation already has a run that is active or waiting to be saved.',
+  'El encargo ya cambió. Vuelve a cargar la cola.': 'The task has already changed. Reload the queue.',
+  'El encargo falló. Comprueba sus efectos antes de reintentarlo.': 'The task failed. Check its effects before retrying it.',
+  'Se detuvo este encargo. Comprueba sus efectos antes de reintentarlo.': 'This task was stopped. Check its effects before retrying it.',
+  'Se interrumpió este encargo. Comprueba sus efectos antes de reintentarlo.': 'This task was interrupted. Check its effects before retrying it.',
+  // 1.0.36 · Actualización de las CLI
+  'La actualización tardó demasiado en responder.': 'The update took too long to respond.',
+  'La actualización terminó con error.': 'The update ended with an error.',
+  'Permiso denegado al actualizar. Ejecuta el comando manualmente en tu terminal.': 'Permission denied while updating. Run the command manually in your terminal.',
+  'El archivo está en uso en Windows. Cierra procesos del agente o actualiza manualmente.': 'Windows has the file in use. Close the agent’s processes or update manually.',
+  // 1.0.36 · Copias de seguridad
+  'El archivo no es una copia de seguridad de Duovra.': 'The file is not a Duovra backup.',
+  'La selección de copia cambió. Vuelve a elegirla.': 'The selected backup changed. Choose it again.',
+  'Hay una restauración anterior sin reconciliar. Reinicia Duovra antes de continuar.': 'An earlier restore has not been reconciled. Restart Duovra before continuing.',
+  'Selecciona primero una copia de seguridad.': 'Select a backup first.',
+  'La restauración se interrumpió. Se recuperó la base anterior.': 'The restore was interrupted. The previous database was recovered.',
+  // 1.0.36 · Worktrees
+  'Git devolvió un error': 'Git returned an error',
+  'La carpeta del proyecto no existe.': 'The project folder does not exist.',
+  'Enlace de worktree Git no válido.': 'Invalid Git worktree link.',
+  'La carpeta no pertenece al directorio de worktrees del repositorio.': 'The folder does not belong to the repository’s worktrees directory.',
+  'No se pudo acreditar que esta carpeta sea el worktree original.': 'This folder could not be confirmed as the original worktree.',
+  'La rama del worktree no coincide con la registrada.': 'The worktree’s branch does not match the recorded one.',
+  'Git no confirmó la identidad del worktree original.': 'Git did not confirm the identity of the original worktree.',
   // Bots
   'Ponle un nombre al bot.': 'Give the bot a name.',
   'La mascota no es válida.': 'The mascot is not valid.',
@@ -427,6 +467,16 @@ const BACKEND_PATTERNS: ReadonlyArray<readonly [RegExp, string | ((match: string
   [/^La copia no se restauró: ([\s\S]+)\. Tus datos actuales se conservan\.$/, 'The backup could not be restored: $1. Your current data was kept.'],
   [/^La copia no se pudo abrir \(([\s\S]+)\)\. Tus datos anteriores se conservan\.$/, 'The backup could not be opened ($1). Your previous data was kept.'],
   [/^No se pudo guardar el archivo en ([\s\S]+)\.$/, 'The file could not be saved to $1.'],
+  // 1.0.36 · CLI, copias y worktrees. Un contexto de Rust llega como «mensaje: causa».
+  [/^No se pudo guardar el archivo en ([\s\S]+?)\.(: [\s\S]+)$/, 'The file could not be saved to $1$2'],
+  [/^(Codex|Claude Code|Antigravity) no está instalado en el sistema\.$/, '$1 is not installed on this system.'],
+  [/^Hay una ejecución activa de (.+)\. Espera a que termine antes de actualizar\.$/, '$1 has an active run. Wait for it to finish before updating.'],
+  [/^Ya hay una actualización en curso para (.+)\.$/, 'An update for $1 is already in progress.'],
+  [/^No se encontró «([\s\S]+)» en el PATH\.$/, '“$1” was not found in PATH.'],
+  [/^No se pudo lanzar el actualizador: ([\s\S]+)$/, 'The updater could not be started: $1'],
+  [/^No se pudo iniciar Git(:[\s\S]*)?$/, 'Git could not be started$1'],
+  [/^No se pudo crear la carpeta de worktrees(:[\s\S]*)?$/, 'The worktrees folder could not be created$1'],
+  [/^La carpeta no contiene un enlace de worktree Git\.(:[\s\S]*)?$/, 'The folder does not contain a Git worktree link$1'],
   [/^Windows no mostró el aviso: ([\s\S]+)$/, 'Windows did not show the notification: $1'],
   [/^No se pudo guardar el resultado\. Reinicia Duovra para revisarlo: ([\s\S]+)$/, 'The result could not be saved. Restart Duovra to review it: $1'],
   [/^No se pudo guardar el resultado\. Se conserva en memoria y se reintentará la escritura\.$/, 'The result could not be saved. It is kept in memory and saving will be retried.'],

@@ -9,7 +9,7 @@ import { Segmented } from '../ui/Controls';
 import { BotDialog } from './BotDialog';
 import { Buddy } from './Buddy';
 import { BuddyLookRows, BuddySwatches, COLOR_NAME, DETAIL_NAME, SHAPE_NAME } from './BuddyPicker';
-import { CapabilitiesField, defaultModelFromSettings, firstModel, inputOf, ModelField, PermissionField, ProviderModelField, QuotaStopField, Stepper, useBotModels } from './fields';
+import { CapabilitiesField, changedFields, defaultModelFromSettings, firstModel, inputOf, ModelField, PermissionField, ProviderModelField, QuotaStopField, Stepper, useBotModels } from './fields';
 
 export type BotConfigTab = 'identity' | 'security';
 
@@ -44,7 +44,8 @@ export function BotCreator({ bot, onBack, onClose }: { bot?: Bot; initialTab?: B
   const maxConcurrent = useBots((s) => s.maxConcurrent);
   const setMaxConcurrent = useBots((s) => s.setMaxConcurrent);
   const globalSettings = useBots((s) => s.globalSettings);
-  const [draft, setDraft] = useState<BotInput>(() => (bot ? inputOf(bot) : blank(globalSettings)));
+  const [initial] = useState<BotInput>(() => (bot ? inputOf(bot) : blank(globalSettings)));
+  const [draft, setDraft] = useState(initial);
   const [busy, setBusy] = useState(false);
   const set = (patch: Partial<BotInput>) => setDraft((d) => ({ ...d, ...patch }));
 
@@ -71,7 +72,8 @@ export function BotCreator({ bot, onBack, onClose }: { bot?: Bot; initialTab?: B
     setBusy(true);
     const ok = await act(async () => {
       if (bot) {
-        await botsApi.update(bot.id, draft);
+        // El bot puede haber aprendido algo con el editor abierto: solo se guarda lo que se ha tocado aquí.
+        await botsApi.update(bot.id, changedFields(initial, draft));
         await useBots.getState().load();
         return;
       }

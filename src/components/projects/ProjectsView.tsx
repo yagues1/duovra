@@ -70,24 +70,26 @@ export function ProjectsView() {
         {current ? (
           <>
             <div className="project-management-head flex flex-wrap items-center gap-2 border-b px-5 py-4" style={{ borderColor: 'var(--hairline)' }}>
-              <div className="min-w-0 flex-1">
+              <div className="project-management-title">
                 <h2 className="m-0 truncate text-[17px] font-semibold" style={{ color: 'var(--text-strong)' }}>
                   {current.name}
                 </h2>
-                <div className="truncate font-mono text-[12px] faint">{current.path}</div>
+                <div className="project-management-path truncate font-mono text-[12px] faint">{current.path}</div>
               </div>
-              <button className="btn" aria-label={tr('Renombrar proyecto')} onClick={() => void renameProjectFlow(current)}>
-                <Pencil size={14} /> <span className="btn-label">{tr('Renombrar')}</span>
-              </button>
-              <button className="btn" onClick={() => { void useStore.getState().selectProject(current.id); }}>
-                <MessageSquarePlus size={14} aria-hidden /> {tr('Abrir espacio de trabajo')}
-              </button>
-              <button className="btn" aria-label={tr('Mostrar en el Explorador')} onClick={() => void revealItemInDir(current.path)}>
-                <FolderOpen size={14} aria-hidden /> <span className="btn-label">{tr('Explorador')}</span>
-              </button>
-              <button className="btn btn-danger" aria-label={tr('Quitar proyecto')} onClick={() => void deleteProjectFlow(current)}>
-                <X size={14} /> <span className="btn-label">{tr('Quitar')}</span>
-              </button>
+              <div className="project-management-actions">
+                <button className="btn" aria-label={tr('Renombrar proyecto')} onClick={() => void renameProjectFlow(current)}>
+                  <Pencil size={14} /> <span className="btn-label">{tr('Renombrar')}</span>
+                </button>
+                <button className="btn" onClick={() => { void useStore.getState().selectProject(current.id); }}>
+                  <MessageSquarePlus size={14} aria-hidden /> {tr('Abrir espacio de trabajo')}
+                </button>
+                <button className="btn" aria-label={tr('Mostrar en el Explorador')} onClick={() => void revealItemInDir(current.path)}>
+                  <FolderOpen size={14} aria-hidden /> <span className="btn-label">{tr('Explorador')}</span>
+                </button>
+                <button className="btn btn-danger" aria-label={tr('Quitar proyecto')} onClick={() => void deleteProjectFlow(current)}>
+                  <X size={14} /> <span className="btn-label">{tr('Quitar')}</span>
+                </button>
+              </div>
             </div>
             <div className="flex items-center justify-between px-5 pb-2 pt-4">
               <span className="text-[13px] muted">{tr('Conversaciones')}</span>

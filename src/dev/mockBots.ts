@@ -2,6 +2,7 @@
 // `?bots=vacio` empieza sin ninguno; `?bots=sala` deja a Uma pidiendo permiso en una sala;
 // `?bots=flujo` enseña un flujo por su segundo paso y `?bots=fallo`, el mismo flujo parado por un error.
 import { emitFixture } from '../lib/tauriTransport';
+import { DEFAULT_BOT_GLOBAL_SETTINGS, type BotGlobalSettings } from '../lib/bots/api';
 
 type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 const now = Date.now();
@@ -70,6 +71,7 @@ const roomMessages: Record<string, Row[]> = {
 let maxConcurrent = 2;
 let globalPaused = false;
 let notificationsEnabled = true;
+let globalSettings: BotGlobalSettings = { ...DEFAULT_BOT_GLOBAL_SETTINGS };
 
 function task(botId: string, prompt: string, extra: Row = {}): Row {
   const t = { id: uid('t'), botId, prompt, attachments: [], state: 'done', waitReason: null, resumeAt: null, modelPosition: 0, summary: null, error: null, grants: 1, grantTurn: 0, createdAt: now - 4e6, startedAt: now - 4e6, finishedAt: null, ...extra };
@@ -298,6 +300,15 @@ export function mockBots(cmd: string, a: Row, query: URLSearchParams): unknown {
   const t = b && active(b.id);
   switch (cmd) {
     case 'bots_list': return { bots: bots.map(summary), rooms: structuredClone(rooms), maxConcurrent, globalPaused, notificationsEnabled };
+    case 'bots_settings_get': return structuredClone(globalSettings);
+    case 'bots_settings_set':
+      globalSettings = structuredClone(a.input) as BotGlobalSettings;
+      notificationsEnabled = globalSettings.notificationsEnabled;
+      emitFixture('bot-event', { type: 'settingsChanged', settings: globalSettings });
+      return structuredClone(globalSettings);
+    case 'bots_storage_info': return { path: 'C:\\Users\\Demo\\AppData\\Roaming\\Duovra\\bots', bytes: 4_300_000, fileCount: 38, botCount: bots.length };
+    case 'bot_team_assistant_get': case 'bot_team_assistant_send':
+      return { messages: structuredClone(leaderSaid[String(a.roomId)] ?? []), live: null, appliedMessageId: null };
     case 'bots_set_global_pause':
       globalPaused = Boolean(a.paused);
       emitFixture('bot-event', { type: 'globalPauseChanged', paused: globalPaused });
@@ -307,8 +318,8 @@ export function mockBots(cmd: string, a: Row, query: URLSearchParams): unknown {
       emitFixture('bot-event', { type: 'notificationsChanged', enabled: notificationsEnabled });
       return null;
     case 'bot_create': { const id = uid('bot'); bots.push(bot(id, '', '', 'circle', 'bone', 'none', structuredClone(a.input))); changed(id); return id; }
-    case 'bot_update': Object.assign(b!, structuredClone(a.input)); changed(b!.id); return null;
-    case 'bot_delete': bots.splice(bots.indexOf(b!), 1); changed(b!.id); return null;
+    case 'bot_update': Object.assign(b!, structuredClone(a.changes)); changed(b!.id); return null;
+    case 'bot_delete': bots.splice(bots.indexOf(b!), 1); changed(b!.id); return true;
     case 'bot_pick_folder': return 'C:\\Users\\Demo\\Documentos\\Informes trimestrales de la empresa\\2026';
     case 'bot_thread': {
       const mine = tasks.filter((x) => x.botId === b!.id);

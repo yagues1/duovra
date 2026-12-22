@@ -7,6 +7,7 @@ import { LEADER_ID, botMoment, botMood, isBusy, leaderDisplayName, leaderMood, r
 import { fmtShortRelative } from '../../lib/format';
 import { useLayout } from '../../hooks/useLayout';
 import { useBots } from '../../state/bots';
+import { useStore } from '../../state/store';
 import { tr, useTr } from '../../i18n';
 import { trBackend } from '../../i18n/backend';
 import { MenuItem, Popover } from '../ui/Popover';
@@ -589,7 +590,7 @@ function TeamRow({ summary, current, onPick }: { summary: BotSummary; current: b
   );
 }
 
-function DeleteBot({ bot, onClose }: { bot: Bot; onClose: () => void }) {
+export function DeleteBot({ bot, onClose }: { bot: Bot; onClose: () => void }) {
   const act = useBots((s) => s.act);
   const [files, setFiles] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -597,7 +598,10 @@ function DeleteBot({ bot, onClose }: { bot: Bot; onClose: () => void }) {
     if (busy) return;
     setBusy(true);
     const ok = await act(async () => {
-      await botsApi.remove(bot.id, files);
+      // `false` y no «sin respuesta»: solo se avisa si se sabe que la carpeta sigue ahí.
+      if (await botsApi.remove(bot.id, files) === false) {
+        useStore.getState().toast(tr('El bot se ha eliminado, pero no se pudo borrar su carpeta. Puedes borrarla a mano desde Ajustes → Bots → Abrir carpeta.'), 'error');
+      }
       await useBots.getState().load();
     });
     setBusy(false);

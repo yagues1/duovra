@@ -28,7 +28,7 @@ import {
 import { BotRoomThread } from '../../components/bots/BotRoomThread';
 import { RoomRow } from '../../components/bots/BotsView';
 import { BotThread as BotThreadView, JUMP_BOTTOM_THRESHOLD, shouldShowJumpBottom, welcomeGreeting } from '../../components/bots/BotThread';
-import { BotsSettingsSection } from '../../components/settings/BotsSettings';
+import { BotsSettingsForm, BotsSettingsSection } from '../../components/settings/BotsSettings';
 import { defaultModelFromSettings, ProviderModelField } from '../../components/bots/fields';
 import { StatsView } from '../../components/stats/StatsView';
 import { botsAsOverview, combineStatsOverviews, teamRunsOf, type BotsStatsOverview, type StatsOverview } from '../statsOverview';
@@ -1277,7 +1277,7 @@ describe('mejoras visuales y de UX en Bots (pasos humanos, subtítulo y creador 
   });
 
   it('1.0.35: Ajustes → Bots muestra predeterminados, cuota, rutinas, delegación, avisos y almacenamiento', () => {
-    const html = renderToStaticMarkup(<BotsSettingsSection />);
+    const html = renderToStaticMarkup(<><BotsSettingsForm /><BotsSettingsSection /></>);
     expect(html).toContain('Predeterminados al crear bots');
     expect(html).toContain('Cuota y límites');
     expect(html).toContain('Pausar rutinas programadas');
@@ -2855,7 +2855,7 @@ describe('Bloque C: rediseño del inspector de sala, archivos reales y limpieza 
     expect(botsCss).not.toContain('.bi-tabs');
 
     // BotsSettings: sin «flujos» ni «relevos».
-    const settingsHtml = renderToStaticMarkup(<BotsSettingsSection />);
+    const settingsHtml = renderToStaticMarkup(<BotsSettingsForm />);
     expect(settingsHtml).toContain('delegaciones encadenadas entre bots');
     expect(settingsHtml).toContain('Encargos y equipos completados');
     expect(settingsHtml).toContain('delegaciones o encargos de equipo.');

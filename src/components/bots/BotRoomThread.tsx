@@ -10,6 +10,7 @@ import { draftAfterSend, roomDraftOf, useBots } from '../../state/bots';
 import { tr, useTr } from '../../i18n';
 import { trBackend } from '../../i18n/backend';
 import { Markdown } from '../chat/Markdown';
+import { LoadError, LoadingState } from '../ui/LoadState';
 import { MenuItem, Popover } from '../ui/Popover';
 import { AssistantBubble, LeaderSender } from './BotRoomAssistant';
 import { shouldShowJumpBottom } from './BotThread';
@@ -122,6 +123,7 @@ export function BotRoomThread({
 }) {
   useTr();
   const globalPaused = useBots((s) => s.globalPaused);
+  const loadError = useBots((s) => (s.selectedRoom === room.id ? s.roomThreadError : null));
   const sending = useBots((s) => s.roomSending[room.id]);
   const act = useBots((s) => s.act);
   const summaries = useBots((s) => s.bots);
@@ -380,7 +382,11 @@ export function BotRoomThread({
         }}
       >
         <div className="bt-list">
-          {!timeline.length && !sending && !leaderLive && (
+          {!roomThread && (loadError !== null
+            ? <LoadError title={tr('No se pudo cargar la sala')} detail={loadError} onRetry={() => useBots.getState().loadRoomThread()} />
+            : <LoadingState label={tr('Cargando la sala…')} />)}
+
+          {roomThread && !timeline.length && !sending && !leaderLive && (
             <article className="bt-msg bt-welcome selectable" data-role="bot">
               <p>
                 {isTeamRoom

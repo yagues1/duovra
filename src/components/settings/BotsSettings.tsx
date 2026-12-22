@@ -1,5 +1,5 @@
 import { FolderOpen } from 'lucide-react';
-import { useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
   botsApi,
   BOT_AGENTS,
@@ -15,6 +15,7 @@ import { useStore } from '../../state/store';
 import { tr, useTr } from '../../i18n';
 import { formatModelName, Stepper, useBotModels } from '../bots/fields';
 import { Card, Field, Segmented, Select, Switch } from '../ui/Controls';
+import { LoadError, LoadingState } from '../ui/LoadState';
 
 function fmtBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 1024) return `${Math.max(0, Math.round(bytes))} B`;
@@ -25,24 +26,90 @@ function fmtBytes(bytes: number): string {
 
 export function BotsSettingsSection() {
   useTr();
-  const uid = useId();
   const toast = useStore((s) => s.toast);
+  const [storage, setStorage] = useState<BotsStorageInfo | null>(null);
+  const [openingFolder, setOpeningFolder] = useState(false);
+  const [settings, setSettings] = useState<{ ready: boolean; error: string | null }>({ ready: false, error: null });
+  const alive = useRef(true);
+
+  const loadSettings = useCallback(async () => {
+    try {
+      const loaded = await botsApi.getSettings();
+      if (!alive.current) return;
+      useBots.setState({ globalSettings: loaded, notificationsEnabled: loaded.notificationsEnabled });
+      setSettings({ ready: true, error: null });
+    } catch (error) {
+      if (alive.current) setSettings({ ready: false, error: errorText(error) });
+    }
+  }, []);
+
+  useEffect(() => {
+    alive.current = true;
+    void loadSettings();
+    void botsApi.storageInfo().then((info) => {
+      if (alive.current) setStorage(info);
+    }, () => undefined);
+    return () => { alive.current = false; };
+  }, [loadSettings]);
+
+  const openFolder = async () => {
+    if (openingFolder) return;
+    setOpeningFolder(true);
+    try {
+      await botsApi.openStorageFolder();
+    } catch (error) {
+      toast(errorText(error), 'error');
+    } finally {
+      setOpeningFolder(false);
+    }
+  };
+
+  return (
+    <>
+      {settings.error !== null && (
+        <LoadError title={tr('No se pudieron leer los ajustes de Bots')} detail={settings.error} onRetry={loadSettings} />
+      )}
+      {!settings.ready && settings.error === null && <LoadingState label={tr('Cargando los ajustes de Bots…')} />}
+      {settings.ready && <BotsSettingsForm />}
+
+      <Card title={tr('Almacenamiento local')}>
+        <Field
+          label={tr('Carpeta de archivos de Bots')}
+          hint={storage
+            ? tr('{size} en {files} archivos ({bots} bots).', {
+                size: fmtBytes(storage.bytes),
+                files: storage.fileCount,
+                bots: storage.botCount,
+              })
+            : tr('Calculando espacio ocupado en disco…')}
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="mono-path selectable">{storage?.path ?? '…'}</span>
+            <button
+              type="button"
+              className="btn"
+              disabled={openingFolder}
+              onClick={() => void openFolder()}
+            >
+              <FolderOpen size={13} aria-hidden /> {tr('Abrir carpeta')}
+            </button>
+          </div>
+        </Field>
+        <p className="mb-0 mt-2 text-[12.5px] faint">
+          {tr('En Copias de seguridad se guardan la configuración, el SOUL y la memoria de tus bots, pero no los archivos de esta carpeta: cópialos aparte si los necesitas.')}
+        </p>
+      </Card>
+    </>
+  );
+}
+
+/** Controles sobre los ajustes ya leídos. Solo se montan entonces: guardar parte de los predeterminados los pisaría. */
+export function BotsSettingsForm() {
+  useTr();
+  const uid = useId();
   const globalSettings = useBots((s) => s.globalSettings);
   const saveGlobalSettings = useBots((s) => s.saveGlobalSettings);
   const list = useBotModels();
-  const [storage, setStorage] = useState<BotsStorageInfo | null>(null);
-  const [openingFolder, setOpeningFolder] = useState(false);
-
-  useEffect(() => {
-    let alive = true;
-    void botsApi.getSettings().then((loaded) => {
-      if (alive) useBots.setState({ globalSettings: loaded, notificationsEnabled: loaded.notificationsEnabled });
-    }, () => undefined);
-    void botsApi.storageInfo().then((info) => {
-      if (alive) setStorage(info);
-    }, () => undefined);
-    return () => { alive = false; };
-  }, []);
 
   const update = (patch: Partial<BotGlobalSettings>) => {
     const next: BotGlobalSettings = { ...globalSettings, ...patch };
@@ -61,18 +128,6 @@ export function BotsSettingsSection() {
   if (globalSettings.defaultModel && !modelOptions.some((o) => o.value === globalSettings.defaultModel)) {
     modelOptions.push({ value: globalSettings.defaultModel, label: formatModelName(globalSettings.defaultModel) });
   }
-
-  const openFolder = async () => {
-    if (openingFolder) return;
-    setOpeningFolder(true);
-    try {
-      await botsApi.openStorageFolder();
-    } catch (error) {
-      toast(errorText(error), 'error');
-    } finally {
-      setOpeningFolder(false);
-    }
-  };
 
   return (
     <>
@@ -244,34 +299,6 @@ export function BotsSettingsSection() {
             onChange={(notifyErrors) => update({ notifyErrors })}
           />
         </Field>
-      </Card>
-
-      <Card title={tr('Almacenamiento local')}>
-        <Field
-          label={tr('Carpeta de archivos de Bots')}
-          hint={storage
-            ? tr('{size} en {files} archivos ({bots} bots).', {
-                size: fmtBytes(storage.bytes),
-                files: storage.fileCount,
-                bots: storage.botCount,
-              })
-            : tr('Calculando espacio ocupado en disco…')}
-        >
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="mono-path selectable">{storage?.path ?? '…'}</span>
-            <button
-              type="button"
-              className="btn"
-              disabled={openingFolder}
-              onClick={() => void openFolder()}
-            >
-              <FolderOpen size={13} aria-hidden /> {tr('Abrir carpeta')}
-            </button>
-          </div>
-        </Field>
-        <p className="mb-0 mt-2 text-[12.5px] faint">
-          {tr('En Copias de seguridad se guardan la configuración, el SOUL y la memoria de tus bots, pero no los archivos de esta carpeta: cópialos aparte si los necesitas.')}
-        </p>
       </Card>
     </>
   );

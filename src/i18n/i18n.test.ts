@@ -131,6 +131,47 @@ describe('trBackend', () => {
     expect(trBackend(message)).toBe('The conversation no longer exists.');
   });
 
+  it('traduce los errores frecuentes de la cola, las intervenciones, las CLI, las copias y los worktrees', () => {
+    setLocale('en');
+    const messages = [
+      // agents/steer.rs
+      'El turno ya terminó.', 'Este turno ya no admite intervenciones.', 'Resuelve primero la autorización pendiente.',
+      'Codex ya está confirmando una intervención.', 'El proveedor no admite intervenir en este turno.',
+      'No se pudo guardar la intervención. Reinicia Duovra para revisarla.',
+      // db/queue.rs
+      'El encargo ha cambiado. Abre de nuevo la edición.', 'Revisa, reintenta o retira los encargos marcados antes de continuar.',
+      'Reinicia Duovra para revisar la ejecución cuyo resultado no pudo guardarse.',
+      'El encargo ya salió de la cola. Si está ejecutándose, puedes detenerlo.', 'El encargo ya no está pendiente de revisión.',
+      'Este encargo ya no se puede mover.', 'La posición de destino ha cambiado.', 'La cuenta de este encargo ya no está disponible.',
+      'Resuelve los encargos de la cola antes de enviar otro directamente.', 'Ya hay una ejecución activa o pendiente de guardar en esta conversación.',
+      'El encargo ya cambió. Vuelve a cargar la cola.', 'El encargo falló. Comprueba sus efectos antes de reintentarlo.',
+      'Se detuvo este encargo. Comprueba sus efectos antes de reintentarlo.', 'Se interrumpió este encargo. Comprueba sus efectos antes de reintentarlo.',
+      // cli_updates.rs
+      'Codex no está instalado en el sistema.', 'Hay una ejecución activa de Claude Code. Espera a que termine antes de actualizar.',
+      'Ya hay una actualización en curso para Codex.', 'No se encontró «npm» en el PATH.', 'No se pudo lanzar el actualizador: Acceso denegado.',
+      'La actualización tardó demasiado en responder.', 'La actualización terminó con error.',
+      'Permiso denegado al actualizar. Ejecuta el comando manualmente en tu terminal.',
+      'El archivo está en uso en Windows. Cierra procesos del agente o actualiza manualmente.',
+      // backup.rs
+      'El archivo no es una copia de seguridad de Duovra.', 'La copia de seguridad está dañada y no se puede restaurar.',
+      'Esta copia usa un formato que esta versión de Duovra no entiende.',
+      'La copia se creó con una versión más reciente de Duovra. Actualiza Duovra antes de restaurarla.',
+      'La copia cambió mientras se preparaba. Vuelve a elegirla.', 'La selección de copia cambió. Vuelve a elegirla.',
+      'Hay una restauración anterior sin reconciliar. Reinicia Duovra antes de continuar.', 'Selecciona primero una copia de seguridad.',
+      'La restauración se interrumpió. Se recuperó la base anterior.', 'No se pudo guardar el archivo en D:/copia.duovra.: Acceso denegado. (os error 5)',
+      // worktrees.rs
+      'No se pudo iniciar Git: Acceso denegado. (os error 5)', 'Git tardó demasiado en responder', 'Git devolvió un error', 'La salida de Git supera el límite admitido por Duovra.',
+      'La carpeta del proyecto no existe.', 'Este proyecto no es un repositorio Git.', 'No se pudo localizar el directorio principal del repositorio.',
+      'La carpeta del worktree no existe o no se puede leer.', 'No se pudo crear la carpeta de worktrees: Acceso denegado. (os error 5)',
+      'Enlace de worktree Git no válido.', 'La carpeta no contiene un enlace de worktree Git.: Acceso denegado. (os error 5)',
+      'La carpeta no pertenece al directorio de worktrees del repositorio.', 'No se pudo acreditar que esta carpeta sea el worktree original.',
+      'La rama del worktree no coincide con la registrada.', 'Esa carpeta no es un worktree de este repositorio.', 'Git no confirmó la identidad del worktree original.',
+    ];
+    expect(messages.filter((text) => trBackend(text) === text)).toEqual([]);
+    expect(trBackend('Hay una ejecución activa de Claude Code. Espera a que termine antes de actualizar.')).toContain('Claude Code');
+    expect(trBackend('No se pudo iniciar Git: Acceso denegado.')).toContain('Acceso denegado.');
+  });
+
   it('traduce todos los errores y avisos que Bots genera en Rust', () => {
     const messages = botMessages();
     // Una muestra de cada origen: si la extracción deja de encontrarlos, la prueba no vale.

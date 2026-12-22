@@ -20,6 +20,7 @@ import { mentionText, overChat, planDrop } from '../../lib/chatDrop';
 import { rootOf, spaceOf } from '../../lib/worktrees';
 import { useWorkbenchDrag } from '../../lib/workbenchDrag';
 import { CliDiagnostics } from './CliDiagnostics';
+import { LoadError, LoadingState } from '../ui/LoadState';
 
 /** Entrada de los estados vacíos: aparecen y suben unos píxeles, sin escalar el texto. */
 const RISE = { initial: { opacity: 0, y: 10 }, animate: { opacity: 1, y: 0 }, transition: { type: 'spring', bounce: 0, duration: 0.6 } } as const;
@@ -41,6 +42,7 @@ export const ChatView = memo(function ChatView({ intensity }: { intensity: Inten
   const project = useStore((s) => s.projects.find((p) => p.id === s.activeProjectId));
   const root = useStore(activeRoot);
   const messages = useStore((s) => (convId ? s.messages[convId] : undefined));
+  const historyError = useStore((s) => (convId ? s.historyErrors[convId] : undefined));
   const liveMessage = useStore((s) => convId ? s.runs[convId]?.messageId : undefined);
   const activity = useActivity(convId ?? "");
   const attachments = conv?.draftAttachments ?? EMPTY_ATTACHMENTS;
@@ -217,7 +219,10 @@ export const ChatView = memo(function ChatView({ intensity }: { intensity: Inten
         <div className="chat-column">
           {/* El título visible vive en la barra superior; este encabezado conserva la estructura y el destino del foco. */}
           <h1 id="conversation-title" tabIndex={-1} className="sr-only">{displayTitle(conv.title)}</h1>
-          {empty && <EmptyConversation project={project.name} />}
+          {historyError !== undefined
+            ? <LoadError title={tr('No se pudo cargar la conversación')} detail={historyError} onRetry={() => useStore.getState().selectConversation(conv.id)} />
+            : !messages ? <LoadingState label={tr('Cargando la conversación…')} />
+              : empty && <EmptyConversation project={project.name} />}
           <FindSelection.Provider value={searching ? revealId : null}>
             <MessageList messages={list} liveMessage={liveMessage} root={root ?? project.path} />
           </FindSelection.Provider>

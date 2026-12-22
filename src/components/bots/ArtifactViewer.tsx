@@ -144,6 +144,7 @@ export function ArtifactViewer({
   const [state, setState] = useState<{ loading: boolean; artifact?: BotArtifactContent; error?: string }>({ loading: true });
   const [mode, setMode] = useState<'preview' | 'code'>('preview');
   const [copied, setCopied] = useState(false);
+  const [revealError, setRevealError] = useState<string | null>(null);
 
   useLayoutEffect(() => {
     const dialog = dialogRef.current!;
@@ -186,6 +187,16 @@ export function ArtifactViewer({
     }
   };
 
+  // Los avisos flotantes quedan detrás del diálogo modal: el error se enseña en el propio visor.
+  const reveal = async () => {
+    setRevealError(null);
+    try {
+      await botsApi.reveal(botId, path, roomRef);
+    } catch (error) {
+      setRevealError(errorText(error));
+    }
+  };
+
   const canToggleMode = state.artifact && (state.artifact.kind === 'markdown' || state.artifact.kind === 'csv' || state.artifact.kind === 'html');
   const icon = state.artifact?.kind === 'csv'
     ? <FileSpreadsheet size={15} aria-hidden />
@@ -223,7 +234,7 @@ export function ArtifactViewer({
             <button type="button" className="btn art-btn" disabled={!state.artifact} onClick={() => void copy()}>
               {copied ? <><Check size={13} aria-hidden /> {tr('Copiado')}</> : <><Copy size={13} aria-hidden /> {tr('Copiar')}</>}
             </button>
-            <button type="button" className="btn art-btn" onClick={() => void botsApi.reveal(botId, path, roomRef)}>
+            <button type="button" className="btn art-btn" onClick={() => void reveal()}>
               <ExternalLink size={13} aria-hidden /> {tr('Abrir en el sistema')}
             </button>
             <button type="button" className="btn-icon" aria-label={tr('Cerrar')} onClick={onClose}>
@@ -232,6 +243,7 @@ export function ArtifactViewer({
           </div>
         </header>
 
+        {revealError !== null && <p className="work-error art-notice" role="alert">{tr('No se pudo abrir en el sistema: {error}', { error: revealError })}</p>}
         <div className="art-body">
           {state.loading && <p className="art-status">{tr('Cargando archivo…')}</p>}
           {state.error && <p className="work-error">{state.error}</p>}

@@ -106,7 +106,7 @@ function RequestDialog({ req, close }: { req: DialogReq; close: DialogReq['resol
         {req.body && <p id={`${id}-body`} className="mb-0 mt-2 text-[13px] leading-relaxed muted">{req.body}</p>}
         {req.kind === 'prompt' && (
           <label className="mt-4 block">
-            <span className="sr-only">Nombre</span>
+            <span className="sr-only">{tr('Nombre')}</span>
             <input
               ref={inputRef}
               className="input"

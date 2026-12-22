@@ -34,6 +34,8 @@ html[data-platform='macos'] .titlebar { padding-left: 78px; padding-right: 12px;
   align-items: center;
   gap: 7px;
   min-width: 0;
+  /* Los topes de cada tramo salen del sitio disponible, no del ancho de la propia cápsula: con % se recortaban aunque sobrara espacio. */
+  --capsule-max: min(560px, var(--capsule-room, 560px));
   max-width: min(560px, 100%);
   height: 30px;
   padding: 0 9px 0 11px;
@@ -57,7 +59,7 @@ html[data-platform='macos'] .titlebar { padding-left: 78px; padding-right: 12px;
 .title-capsule[aria-expanded='true'] .capsule-chevron { rotate: 180deg; }
 .capsule-seg { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* El proyecto conserva su ancho natural; rama e hilo absorben la reducción de espacio. */
-.capsule-project { flex: 0 0 auto; max-width: min(240px, 52%); color: var(--text-strong); font-weight: 560; }
+.capsule-project { flex: 0 0 auto; max-width: min(240px, calc(var(--capsule-max) * .52)); color: var(--text-strong); font-weight: 560; }
 .capsule-thread { flex: 0 3 auto; color: var(--text-secondary); font-weight: 450; letter-spacing: -.008em; }
 [data-intensity='reduced'] .capsule-chevron { transition: none; }
 .titlebar-trailing { display: flex; flex: none; align-items: center; gap: 6px; height: 100%; }
@@ -490,9 +492,9 @@ html[data-platform='macos'] .titlebar { padding-left: 78px; padding-right: 12px;
 
 /* Cápsula: tramo del worktree activo */
 .capsule-branch { flex: none; color: var(--accent); opacity: .9; }
-.capsule-space { flex: 0 2 auto; max-width: 30%; color: var(--text-primary); }
+.capsule-space { flex: 0 2 auto; max-width: calc(var(--capsule-max) * .3); color: var(--text-primary); }
 @media (max-width: 839px) {
-  .capsule-space { max-width: 26%; }
+  .capsule-space { max-width: calc(var(--capsule-max) * .26); }
 }
 @media (max-width: 640px) {
   .capsule-branch { display: none; }
@@ -553,7 +555,10 @@ html[data-platform='macos'] .titlebar { padding-left: 78px; padding-right: 12px;
 .wt-row { flex-wrap: wrap; }
 .wt-row > .input { flex-basis: 130px; }
 .wt-segment { flex-wrap: wrap; }
-.project-management-head > div { flex-basis: 170px; }
+/* El nombre pide su ancho completo y las acciones bajan juntas: solo se recorta si no cabe en una línea propia. */
+.project-management-title { flex: 1 1 auto; min-width: min(170px, 100%); }
+.project-management-path { width: 0; min-width: 100%; }
+.project-management-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .welcome-project { padding-block: 16px; }
 .welcome-project .empty-thread { margin-block: auto; }
 

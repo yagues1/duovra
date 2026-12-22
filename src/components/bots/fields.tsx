@@ -327,5 +327,10 @@ export function CapabilitiesField({
 }
 
 /** Lo editable de un bot, sin los campos que solo lee la interfaz. */
+/** Campos de `after` que no están como en `before`. */
+export const changedFields = (before: BotInput, after: BotInput): Partial<BotInput> => Object.fromEntries(
+  Object.entries(after).filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(before[key as keyof BotInput])),
+);
+
 export const inputOf = ({ name, role, instructions, avatar, permissionLevel, models: list, folders, limits, fallbackMode, capabilities }: BotInput): BotInput =>
   ({ name, role, instructions, avatar, permissionLevel, models: list, folders, limits, fallbackMode, capabilities: { ...DEFAULT_CAPABILITIES, ...capabilities } });

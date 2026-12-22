@@ -104,8 +104,8 @@ export function Step({
           <span className="step-ic" aria-hidden>{icon}</span>
           <span className="step-title">{title}</span>
           {extra}
-          {status === 'declined' && <span className="step-badge" data-tone="warn"><CircleSlash size={11} /> Rechazado</span>}
-          {status === 'interrupted' && <span className="step-badge" data-tone="warn"><CircleSlash size={11} /> Interrumpido</span>}
+          {status === 'declined' && <span className="step-badge" data-tone="warn"><CircleSlash size={11} /> {tr('Rechazado')}</span>}
+          {status === 'interrupted' && <span className="step-badge" data-tone="warn"><CircleSlash size={11} /> {tr('Interrumpido')}</span>}
           {meta && <span className="step-meta">{meta}</span>}
           {expandable && <ChevronRight size={13} className="step-chev" aria-hidden />}
         </button>

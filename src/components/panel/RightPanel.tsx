@@ -35,7 +35,7 @@ const WorkspaceGit = lazy(() => import('./WorkspaceGit').then((m) => ({ default:
 const WidgetViewer = lazy(() => import('../widgets/WidgetViewer'));
 // Live Preview se carga bajo demanda: ni su código ni su WebView existen hasta abrir la vista.
 const LivePreview = lazy(() => import('../livepreview/LivePreview'));
-const loadingVisual = <p className="workspace-note" role="status">Abriendo visor…</p>;
+const LoadingVisual = () => <p className="workspace-note" role="status">{tr('Abriendo visor…')}</p>;
 
 const ICON = { file: FileCode2, diff: FileDiff, terminal: SquareTerminal, details: Info, gitDiff: GitBranch, visual: ScanEye, widget: PanelsTopLeft, files: FolderOpen, git: GitCompareArrows, activity: Activity, preview: AppWindow };
 
@@ -185,7 +185,7 @@ export function RightPanel({ mode }: { mode: 'inline' | 'overlay' }) {
         {kept.includes(ACTIVITY_VIEW) && <Keep mode={current === ACTIVITY_VIEW ? 'visible' : 'hidden'}><ActivityPanel /></Keep>}
         {projectId && <WorkspacePane key={projectId} projectId={projectId} active={panel.active} latest={latest} result={git.result} refresh={git.refresh} />}
         {projectId && kept.includes('preview') && <Keep mode={panel.open && current === 'preview' ? 'visible' : 'hidden'}>
-          <Suspense fallback={loadingVisual}><LivePreview key={projectId} space={projectId} /></Suspense>
+          <Suspense fallback={<LoadingVisual />}><LivePreview key={projectId} space={projectId} /></Suspense>
         </Keep>}
         {panel.tabs.filter((item) => kept.includes(item.id)).map((item) =>
           <Keep key={item.id} mode={item.id === current ? 'visible' : 'hidden'}><TabBody tab={item} /></Keep>)}
@@ -337,9 +337,9 @@ function TabBody({ tab }: { tab: PanelTab }) {
       return <FileView path={String(tab.payload.path)} projectId={String(tab.payload.projectId)}
         line={tab.payload.line as number | undefined} initialPreview={tab.payload.preview === true} />;
     case 'visual':
-      return <Suspense fallback={loadingVisual}><VisualViewer source={tab.payload.source} title={tab.title} /></Suspense>;
+      return <Suspense fallback={<LoadingVisual />}><VisualViewer source={tab.payload.source} title={tab.title} /></Suspense>;
     case 'widget':
-      return <Suspense fallback={loadingVisual}><WidgetViewer view={tab.payload.view} /></Suspense>;
+      return <Suspense fallback={<LoadingVisual />}><WidgetViewer view={tab.payload.view} /></Suspense>;
     case 'gitDiff':
       return <GitDiffView key={String(tab.payload.selectedAt)} projectId={String(tab.payload.projectId)} path={String(tab.payload.path)} scope={tab.payload.scope as GitScope} />;
     case 'diff':
@@ -419,7 +419,7 @@ function FileView({ path, projectId, line, initialPreview }: { path: string; pro
       <FolderOpen size={14} aria-hidden />
     </button>
   </>;
-  if (file && !file.binary && kind) return <Suspense fallback={loadingVisual}>
+  if (file && !file.binary && kind) return <Suspense fallback={<LoadingVisual />}>
     <VisualViewer key={String(line) + String(initialPreview)} source={{ kind, text: file.content }} title={basename(path)} path={file.relative}
       initialPreview={initialPreview && !line} truncated={file.truncated} reloadFile={() => reload.current()} actions={fileActions}
       codeBody={<div>

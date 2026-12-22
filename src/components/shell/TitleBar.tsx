@@ -268,7 +268,9 @@ function useCenteredCapsule(
       const clamped = Math.max(start + halfMin, Math.min(end - halfMin, center));
       target.dataset.placed = '';
       target.style.left = `${clamped}px`;
-      target.style.maxWidth = `${Math.max(0, 2 * Math.min(clamped - start, end - clamped))}px`;
+      const room = `${Math.max(0, 2 * Math.min(clamped - start, end - clamped))}px`;
+      target.style.maxWidth = room;
+      target.style.setProperty('--capsule-room', room);
     };
     measure();
     const observer = new ResizeObserver(measure);

@@ -205,6 +205,8 @@ interface State {
   /** «Mirar el fondo» pulsado: el diálogo se aparta y el fondo se anima. */
   settingsPeek: boolean;
   messages: Record<string, Message[]>;
+  /** Conversaciones cuyo historial no se pudo leer, con el motivo. */
+  historyErrors: Record<string, string>;
   runs: Record<string, RunView>;
   /** Planes y preguntas de cada conversación cargada (1.0.11, fase 4). */
   interactions: Record<string, Interaction[]>;
@@ -404,7 +406,7 @@ function purgeConversations(s: State, ids: Set<string>): Partial<State> {
     (tab.kind !== 'visual' && tab.kind !== 'widget') || !tab.payload.conversationId || !ids.has(tab.payload.conversationId));
   return {
     conversations: s.conversations.filter((c) => !ids.has(c.id)),
-    messages: withoutKeys(s.messages, ids), prefs: withoutKeys(s.prefs, ids),
+    messages: withoutKeys(s.messages, ids), historyErrors: withoutKeys(s.historyErrors, ids), prefs: withoutKeys(s.prefs, ids),
     queues: withoutKeys(s.queues, ids), runs: withoutKeys(s.runs, ids),
     interactions: withoutKeys(s.interactions, ids), pendingInteractions: withoutKeys(s.pendingInteractions, ids),
     planReply: s.planReply && ids.has(s.planReply.conversationId) ? null : s.planReply,
@@ -610,6 +612,7 @@ export const useStore = create<State>((set, get) => ({
   backgroundChangedAt: 0,
   settingsPeek: false,
   messages: {},
+  historyErrors: {},
   runs: {},
   interactions: {},
   pendingInteractions: {},
@@ -647,6 +650,7 @@ export const useStore = create<State>((set, get) => ({
         settings: b.settings,
         appVersion: b.appVersion,
         qaMode: b.qaMode,
+        bootError: null,
         ready: true,
       });
       const s = b.settings;
@@ -682,6 +686,7 @@ export const useStore = create<State>((set, get) => ({
       if (typeof requestIdleCallback === 'function') requestIdleCallback(detect, { timeout: 1500 });
       else setTimeout(detect, 0);
     } catch (e) {
+      initStarted = false; // «Reintentar» vuelve a llamar a `init`.
       set({ bootError: errorText(e), ready: true });
     }
   },
@@ -811,6 +816,9 @@ export const useStore = create<State>((set, get) => ({
     void api.setSetting('ui.lastWorktreeId', space);
     if (previous !== id) void discardIfEmpty(previous);
     const snapshot = get().messages[id];
+    // Lo que falló al cargar sigue incompleto aunque después hayan llegado mensajes de un turno.
+    const incomplete = snapshot === undefined || id in get().historyErrors;
+    if (id in get().historyErrors) set((s) => ({ historyErrors: withoutKeys(s.historyErrors, new Set([id])) }));
     const read = Symbol();
     historyReads.set(id, read);
     const queue = get().refreshQueue(id);
@@ -826,7 +834,10 @@ export const useStore = create<State>((set, get) => ({
         },
       }));
     } catch (e) {
-      if (historyReads.get(id) === read) get().toast(tr('No se pudo cargar la conversación: {error}', { error: errorText(e) }), 'error');
+      if (historyReads.get(id) === read) {
+        if (incomplete) set((s) => ({ historyErrors: { ...s.historyErrors, [id]: errorText(e) } }));
+        else get().toast(tr('No se pudo cargar la conversación: {error}', { error: errorText(e) }), 'error');
+      }
     } finally {
       if (historyReads.get(id) === read) historyReads.delete(id);
     }

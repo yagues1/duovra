@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { detectPlatform, modPressed, previewDevTools, setPlatform, withMod } from './platform';
+import { defaultConfigDir, detectPlatform, modPressed, previewDevTools, setPlatform, withMod } from './platform';
 import { checkBinding, comboFromEvent, effectiveBindings, formatCombo, matchesCombo, parseCombo, serializeCombo } from './shortcuts';
 import { onlyImageNames } from './attachments';
 import { insideRoot } from './chatDrop';
@@ -94,5 +94,13 @@ describe('rutas: mayúsculas solo sin distinguir en raíces de Windows', () => {
     expect(relativeFolder('/srv/App/lib/', '/srv/app')).toBe('/srv/App/lib/');
     expect(relativeFolder('/srv/app/lib/', '/srv/app')).toBe('lib/');
     expect(foldPath('A', '\\\\srv\\recurso')).toBe('a');
+  });
+});
+
+describe('carpeta predeterminada de cada CLI', () => {
+  it.each([['windows', '%USERPROFILE%\\.codex'], ['macos', '~/.codex'], ['linux', '~/.codex']] as const)('%s', (os, path) => {
+    setPlatform(os);
+    expect(defaultConfigDir('codex')).toBe(path);
+    setPlatform(null);
   });
 });

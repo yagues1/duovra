@@ -20,6 +20,16 @@ use crate::util::{new_id, now_ms, path_key};
 type Res<T> = Result<T, String>;
 type S<'a> = State<'a, Arc<Studio>>;
 
+/// Trabajo con disco (copiar adjuntos de hasta 100 MB, borrar carpetas) fuera del hilo de la ventana. Los
+/// cerrojos se toman y se sueltan dentro de `work`: nunca cruzan un `await`.
+pub(super) async fn off_main<T: Send + 'static>(
+    studio: &Arc<Studio>,
+    work: impl FnOnce(&Arc<Studio>) -> Result<T> + Send + 'static,
+) -> Res<T> {
+    let studio = studio.clone();
+    tauri::async_runtime::spawn_blocking(move || work(&studio)).await.map_err(|err| err.to_string())?.map_err(e)
+}
+
 /// Carpetas elegidas en el selector nativo durante esta sesión: la interfaz no puede proponer otras.
 #[derive(Default)]
 pub struct BotFolders(pub PathGrants);
@@ -189,25 +199,36 @@ pub(super) fn create(studio: &Studio, input: &BotInput) -> Result<String> {
     Ok(id)
 }
 
+/// `changes`: solo los campos que el usuario ha cambiado.
 #[tauri::command]
-pub fn bot_update(studio: S<'_>, folders: State<'_, BotFolders>, bot_id: String, input: BotInput) -> Res<()> {
-    (|| {
-        let _gate = studio.bots.gate.lock();
-        let known: Vec<String> = studio.db.get_bot(&bot_id)?.folders.iter().map(|f| path_key(&f.path)).collect();
-        let input = validate(&studio, input, |p| folders.0.contains(p.as_ref()) || known.contains(&path_key(p)))?;
-        studio.db.update_bot(&bot_id, &input)?;
-        studio.bots.changed(&studio, &bot_id);
-        Ok(())
-    })().map_err(e)
+pub fn bot_update(studio: S<'_>, folders: State<'_, BotFolders>, bot_id: String, changes: serde_json::Map<String, Value>) -> Res<()> {
+    update(&studio, &bot_id, changes, |p| folders.0.contains(p.as_ref())).map_err(e)
 }
 
-#[tauri::command]
-pub fn bot_delete(studio: S<'_>, bot_id: String, remove_files: bool) -> Res<()> {
-    delete(&studio, &bot_id, remove_files).map_err(e)
-}
-
-pub(super) fn delete(studio: &Arc<Studio>, bot_id: &str, remove_files: bool) -> Result<()> {
+/// Aplica los cambios sobre el bot tal como está ahora, con `gate` tomado: lo que él mismo haya aprendido
+/// mientras el usuario editaba otra cosa no se pisa.
+pub(super) fn update(studio: &Studio, bot_id: &str, changes: serde_json::Map<String, Value>, picked: impl Fn(&str) -> bool) -> Result<()> {
     let _gate = studio.bots.gate.lock();
+    let bot = studio.db.get_bot(bot_id)?;
+    let known: Vec<String> = bot.folders.iter().map(|f| path_key(&f.path)).collect();
+    let mut input = serde_json::to_value(&bot)?;
+    if let Some(fields) = input.as_object_mut() {
+        fields.extend(changes);
+    }
+    let input = validate(studio, serde_json::from_value(input)?, |p| picked(p) || known.contains(&path_key(p)))?;
+    studio.db.update_bot(bot_id, &input)?;
+    studio.bots.changed(studio, bot_id);
+    Ok(())
+}
+
+/// Elimina un bot. `false`: ya no existe, pero su carpeta no se pudo borrar.
+#[tauri::command]
+pub async fn bot_delete(studio: S<'_>, bot_id: String, remove_files: bool) -> Res<bool> {
+    off_main(&studio, move |studio| delete(studio, &bot_id, remove_files)).await
+}
+
+pub(super) fn delete(studio: &Arc<Studio>, bot_id: &str, remove_files: bool) -> Result<bool> {
+    let gate = studio.bots.gate.lock();
     let bot = studio.db.get_bot(bot_id)?;
     // Quien espera la respuesta de un compañero también está trabajando, aunque no tenga un turno vivo.
     if studio.bots.busy(studio, &bot) || studio.db.active_bot_task(bot_id)?.is_some_and(|t| t.state == "running") {
@@ -216,8 +237,17 @@ pub(super) fn delete(studio: &Arc<Studio>, bot_id: &str, remove_files: bool) -> 
     supervisor::drop_tasks_locked(studio, &bot)?;
     studio.db.delete_project(&bot.project_id)?;
     studio.bots.changed(studio, bot_id);
-    if remove_files { home::remove(&data_dir(studio)?, bot_id)?; }
-    Ok(())
+    // El bot ya no existe y nadie más usa su carpeta: borrarla no retiene a los demás ni convierte en error
+    // una eliminación que ha salido bien.
+    drop(gate);
+    if !remove_files {
+        return Ok(true);
+    }
+    let removed = data_dir(studio).and_then(|data| home::remove(&data, bot_id));
+    if let Err(err) = &removed {
+        eprintln!("No se pudo borrar la carpeta del bot eliminado {bot_id}: {}", supervisor::reason_of(err));
+    }
+    Ok(removed.is_ok())
 }
 
 #[tauri::command]
@@ -232,7 +262,7 @@ pub async fn bot_pick_folder(app: AppHandle, folders: State<'_, BotFolders>, tit
 }
 
 /// Hilo de un bot: una página de mensajes con los turnos y tareas a los que pertenecen.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn bot_thread(studio: S<'_>, bot_id: String, before: Option<i64>) -> Res<Value> {
     thread(&studio, &bot_id, before).map_err(e)
 }
@@ -269,17 +299,18 @@ pub(super) fn thread(studio: &Studio, bot_id: &str, before: Option<i64>) -> Resu
     }))
 }
 
+/// Solo se aceptan archivos que el usuario ha elegido en el selector o ha soltado en la ventana.
+fn granted(grants: &crate::grants::Attachments, attachments: &[String]) -> Res<()> {
+    if attachments.iter().any(|p| !grants.0.contains(p.as_ref())) {
+        return Err("Vuelve a adjuntar los archivos.".into());
+    }
+    Ok(())
+}
+
 #[tauri::command]
-pub fn bot_send(studio: S<'_>, grants: State<'_, crate::grants::Attachments>, bot_id: String, text: String, attachments: Vec<String>) -> Res<()> {
-    (|| {
-        if attachments.iter().any(|p| !grants.0.contains(p.as_ref())) {
-            bail!("Vuelve a adjuntar los archivos.");
-        }
-        let bot = studio.db.get_bot(&bot_id)?;
-        let work = studio.db.get_project(&bot.project_id)?.path;
-        let copies = home::receive(work.as_ref(), &attachments)?;
-        supervisor::send(&studio, &bot_id, &text, &copies)
-    })().map_err(e)
+pub async fn bot_send(studio: S<'_>, grants: State<'_, crate::grants::Attachments>, bot_id: String, text: String, attachments: Vec<String>) -> Res<()> {
+    granted(&grants, &attachments)?;
+    off_main(&studio, move |studio| supervisor::send_files(studio, &bot_id, &text, &attachments)).await
 }
 
 #[tauri::command]
@@ -616,7 +647,7 @@ pub fn bot_delegation_cancel(studio: S<'_>, delegation_id: String) -> Res<BotDel
 }
 
 #[tauri::command]
-pub fn bot_send_mention(
+pub async fn bot_send_mention(
     studio: S<'_>,
     grants: State<'_, crate::grants::Attachments>,
     from_bot_id: String,
@@ -624,13 +655,8 @@ pub fn bot_send_mention(
     text: String,
     attachments: Vec<String>,
 ) -> Res<BotDelegation> {
-    (|| {
-        if attachments.iter().any(|p| !grants.0.contains(p.as_ref())) {
-            bail!("Vuelve a adjuntar los archivos.");
-        }
-        supervisor::send_mention_delegation(&studio, &from_bot_id, &to_bot_id, &text, &attachments)
-    })()
-    .map_err(e)
+    granted(&grants, &attachments)?;
+    off_main(&studio, move |studio| supervisor::send_mention_delegation(studio, &from_bot_id, &to_bot_id, &text, &attachments)).await
 }
 
 #[tauri::command]
@@ -689,25 +715,28 @@ pub(super) fn room_busy(studio: &Studio, room: &BotRoom) -> Result<bool> {
 }
 
 #[tauri::command]
-pub fn bot_room_delete(studio: S<'_>, room_id: String) -> Res<()> {
-    (|| {
-        let _gate = studio.bots.gate.lock();
-        let room = studio.db.get_bot_room(&room_id)?;
-        if room_busy(&studio, &room)? {
-            bail!("Detén los bots activos en esta sala antes de eliminarla.");
-        }
-        if studio.db.team_draft(&room_id)?.is_some_and(|d| studio.run_in(&d.conversation_id).is_some()) {
-            bail!("Detén al Líder antes de eliminar la sala.");
-        }
-        studio.bots.room_queues.lock().remove(&room_id);
-        studio.db.delete_bot_room(&room_id)?;
-        if let Ok(data) = data_dir(&studio) {
-            let _ = home::remove_room_dir(&data, &room_id);
-        }
-        studio.bots.room_changed(&studio, &room_id);
-        Ok(())
-    })()
-    .map_err(e)
+pub async fn bot_room_delete(studio: S<'_>, room_id: String) -> Res<()> {
+    off_main(&studio, move |studio| delete_room(studio, &room_id)).await
+}
+
+fn delete_room(studio: &Arc<Studio>, room_id: &str) -> Result<()> {
+    let gate = studio.bots.gate.lock();
+    let room = studio.db.get_bot_room(room_id)?;
+    if room_busy(studio, &room)? {
+        bail!("Detén los bots activos en esta sala antes de eliminarla.");
+    }
+    if studio.db.team_draft(room_id)?.is_some_and(|d| studio.run_in(&d.conversation_id).is_some()) {
+        bail!("Detén al Líder antes de eliminar la sala.");
+    }
+    studio.bots.room_queues.lock().remove(room_id);
+    studio.db.delete_bot_room(room_id)?;
+    studio.bots.room_changed(studio, room_id);
+    // Igual que con un bot: la sala ya no existe y su carpeta se borra sin retener a los demás.
+    drop(gate);
+    if let Err(err) = data_dir(studio).and_then(|data| home::remove_room_dir(&data, room_id)) {
+        eprintln!("No se pudo borrar la carpeta de la sala eliminada {room_id}: {}", supervisor::reason_of(&err));
+    }
+    Ok(())
 }
 
 // ---------- Líder de equipo (1.0.36). Sin `room_id`, la sala todavía no existe ----------
@@ -925,7 +954,7 @@ pub async fn bot_room_files(studio: S<'_>, room_id: String) -> Res<Vec<BotRoomFi
     .map_err(|err| err.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn bot_room_thread(studio: S<'_>, room_id: String) -> Res<Value> {
     room_thread(&studio, &room_id).map_err(e)
 }
@@ -1064,7 +1093,7 @@ pub(super) fn room_thread(studio: &Studio, room_id: &str) -> Result<Value> {
 }
 
 #[tauri::command]
-pub fn bot_room_send(
+pub async fn bot_room_send(
     studio: S<'_>,
     grants: State<'_, crate::grants::Attachments>,
     room_id: String,
@@ -1072,11 +1101,6 @@ pub fn bot_room_send(
     attachments: Vec<String>,
     recipient_bot_id: Option<String>,
 ) -> Res<BotRoomMessage> {
-    (|| {
-        if attachments.iter().any(|p| !grants.0.contains(p.as_ref())) {
-            bail!("Vuelve a adjuntar los archivos.");
-        }
-        rooms::send_message(&studio, &room_id, &text, &attachments, recipient_bot_id.as_deref())
-    })()
-    .map_err(e)
+    granted(&grants, &attachments)?;
+    off_main(&studio, move |studio| rooms::send_message(studio, &room_id, &text, &attachments, recipient_bot_id.as_deref())).await
 }

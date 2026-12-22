@@ -83,9 +83,12 @@ export function BotRoomAssistant({
         ? 'waiting'
         : 'idle';
 
+  // Quien sube a leer se queda donde está; al enviar un mensaje se vuelve al final.
+  const stuck = useRef(true);
+  useLayoutEffect(() => { if (sending) stuck.current = true; }, [sending]);
   useLayoutEffect(() => {
     const el = scroller.current;
-    if (el) el.scrollTop = el.scrollHeight;
+    if (el && stuck.current) el.scrollTop = el.scrollHeight;
   }, [messages.length, live?.items, sending]);
 
   const sendText = async (raw: string) => {
@@ -163,7 +166,15 @@ export function BotRoomAssistant({
         </div>
       </header>
 
-      <div ref={scroller} className="bt-scroll" role="log" aria-live="off" tabIndex={0} aria-label={tr('Conversación con el Líder')}>
+      <div
+        ref={scroller}
+        className="bt-scroll"
+        role="log"
+        aria-live="off"
+        tabIndex={0}
+        aria-label={tr('Conversación con el Líder')}
+        onScroll={({ currentTarget: el }) => { stuck.current = el.scrollHeight - el.scrollTop - el.clientHeight < 72; }}
+      >
         <div className="bt-list ba-list">
           {!messages.length && !sending && !live && (
             <div className="ba-welcome">

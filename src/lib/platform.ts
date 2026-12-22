@@ -1,3 +1,5 @@
+import type { AgentId } from './types';
+
 // Plataforma de escritorio actual (1.0.25): Windows (WebView2), macOS (WKWebView) o Linux (WebKitGTK).
 //
 // Se deduce del agente de usuario del propio WebView, que identifica el sistema sin pedir nada al
@@ -39,6 +41,9 @@ export function applyPlatform() {
  * solo existen en Windows. En macOS y Linux la vista previa y el servidor de desarrollo sí funcionan.
  */
 export const previewDevTools = () => platform() === 'windows';
+
+/** Carpeta de configuración predeterminada de una CLI, escrita como la conoce el usuario de cada sistema. */
+export const defaultConfigDir = (agent: AgentId) => (platform() === 'windows' ? `%USERPROFILE%\\.${agent}` : `~/.${agent}`);
 
 /** Tecla principal de los atajos: Cmd (⌘) en macOS, Ctrl en Windows y Linux. */
 export function modPressed(event: { ctrlKey: boolean; metaKey: boolean }): boolean {

@@ -274,3 +274,94 @@ fn la_guarda_protege_las_cuentas_adicionales_y_todas_las_copias_de_la_base() {
     // El resto de la carpeta de la cuenta la usa la propia CLI (salidas largas, skills…).
     assert!(!reads(work_claude.join("projects/p/tool-results/1.txt")));
 }
+
+#[test]
+fn si_la_carpeta_no_se_puede_borrar_el_bot_ya_eliminado_no_da_error() {
+    let sim = Sim::new("bot-delete-folder");
+    let (lia, nilo) = (specialist(&sim, "Lía", ""), specialist(&sim, "Nilo", ""));
+    // En el sitio de la carpeta hay un archivo: no se reconoce como la del bot y no se toca.
+    let folder = sim.dir.join("bots").join(&lia);
+    std::fs::remove_dir_all(&folder).unwrap();
+    std::fs::write(&folder, "ajeno").unwrap();
+
+    assert!(!commands::delete(&sim.studio, &lia, true).unwrap(), "se avisa de que la carpeta sigue ahí");
+    assert!(sim.studio.db.get_bot(&lia).is_err());
+    assert!(folder.is_file());
+
+    assert!(commands::delete(&sim.studio, &nilo, true).unwrap());
+    assert!(!sim.dir.join("bots").join(&nilo).exists());
+}
+
+#[test]
+fn envios_a_la_vez_con_adjuntos_del_mismo_nombre_no_se_pisan_ni_dejan_copias_sueltas() {
+    let sim = Sim::new("bot-parallel-sends");
+    claude(&sim, &always("listo"));
+    let id = specialist(&sim, "Lía", "");
+    sim.studio.db.set_setting(supervisor::GLOBAL_PAUSE_SETTING, &json!(true)).unwrap();
+    assert!(supervisor::global_paused(&sim.studio));
+    let files: Vec<String> = (0..8).map(|n| {
+        let dir = sim.dir.join(format!("origen-{n}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("nota.md"), n.to_string()).unwrap();
+        dir.join("nota.md").to_string_lossy().into_owned()
+    }).collect();
+    std::thread::scope(|scope| {
+        for (n, file) in files.iter().enumerate() {
+            let (studio, id) = (&sim.studio, &id);
+            scope.spawn(move || supervisor::send_files(studio, id, &n.to_string(), std::slice::from_ref(file)).unwrap());
+        }
+    });
+    let tasks = sim.studio.db.list_bot_tasks(&id, 20).unwrap();
+    assert_eq!(tasks.len(), 8);
+    for task in tasks {
+        assert_eq!(std::fs::read_to_string(&task.attachments[0]).unwrap(), task.prompt, "cada tarea lleva su archivo");
+    }
+
+    // Un envío que no se guarda retira su copia.
+    let inbox = work_of(&sim, &id).join("recibidos");
+    sim.studio.db.exec_for_tests("CREATE TEMP TRIGGER sin_tarea BEFORE INSERT ON bot_tasks BEGIN SELECT RAISE(ABORT, 'disco lleno'); END;").unwrap();
+    assert!(supervisor::send_files(&sim.studio, &id, "x", &files[..1]).is_err());
+    sim.studio.db.exec_for_tests("DROP TRIGGER sin_tarea;").unwrap();
+    assert_eq!(std::fs::read_dir(inbox).unwrap().count(), 8);
+}
+
+#[test]
+fn un_envio_que_llega_tras_eliminar_el_bot_no_recrea_su_carpeta() {
+    let sim = Sim::new("bot-send-after-delete");
+    let id = specialist(&sim, "Lía", "");
+    let good = attachment(&sim, "nota.md");
+    assert!(commands::delete(&sim.studio, &id, true).unwrap());
+    assert!(supervisor::send_files(&sim.studio, &id, "hola", &[good]).is_err());
+    assert!(!sim.dir.join("bots").join(&id).exists());
+}
+
+#[tokio::test]
+async fn los_comandos_con_disco_corren_fuera_del_hilo_que_los_llama_y_conservan_su_error() {
+    let sim = Sim::new("bot-off-main");
+    let here = std::thread::current().id();
+    let there = commands::off_main(&sim.studio, |_| Ok(std::thread::current().id())).await.unwrap();
+    assert_ne!(here, there);
+    let gone = commands::off_main(&sim.studio, |studio| commands::delete(studio, "no-existe", true)).await.unwrap_err();
+    assert_eq!(gone, "El bot ya no existe.");
+}
+
+#[test]
+fn editar_un_campo_no_pisa_el_soul_que_el_bot_acaba_de_aprender() {
+    let sim = Sim::new("bot-partial-update");
+    let id = specialist(&sim, "Lía", "SOUL inicial");
+    let mut learned = input("Lía");
+    learned.instructions = "SOUL aprendido".into();
+    learned.capabilities.commands = false;
+    sim.studio.db.update_bot(&id, &learned).unwrap();
+    let edit = |changes: Value| commands::update(&sim.studio, &id, changes.as_object().unwrap().clone(), |_| false);
+
+    edit(json!({ "name": "Lía 2" })).unwrap();
+    let bot = sim.studio.db.get_bot(&id).unwrap();
+    assert_eq!((bot.name.as_str(), bot.instructions.as_str(), bot.capabilities.commands), ("Lía 2", "SOUL aprendido", false));
+    assert_eq!(bot.models, learned.models);
+
+    // Lo que se cambia se sigue validando entero.
+    assert!(edit(json!({ "name": "  " })).is_err());
+    assert!(edit(json!({ "folders": [{ "path": sim.dir.to_string_lossy(), "access": "write" }] })).is_err(), "una carpeta sin elegir en el selector");
+    assert_eq!(sim.studio.db.get_bot(&id).unwrap().name, "Lía 2");
+}

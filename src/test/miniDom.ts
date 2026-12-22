@@ -103,6 +103,8 @@ class MiniDocument extends MiniNode {
   hasFocus() { return true; }
 }
 
+class MiniFragment extends MiniNode { constructor() { super(11, '#document-fragment'); } }
+
 const doc = () => globalThis.document as unknown as MiniDocument;
 function textNode(text: string) { const node = new MiniNode(3, '#text'); node.nodeValue = text; return node; }
 
@@ -112,7 +114,8 @@ class MiniObserver { observe() {} unobserve() {} disconnect() {} }
 export function installMiniDom() {
   const view = globalThis as unknown as Record<string, unknown>;
   Object.assign(view, {
-    window: globalThis, HTMLElement: MiniElement, Element: MiniElement, Node: MiniNode, HTMLIFrameElement: class {},
+    window: globalThis, HTMLElement: MiniElement, Element: MiniElement, Node: MiniNode, DocumentFragment: MiniFragment, HTMLIFrameElement: class {},
+    HTMLFormElement: class {}, HTMLSelectElement: class { get value() { return ''; } set value(_value: string) { /* Radix solo sincroniza su select oculto */ } }, HTMLInputElement: class {}, HTMLTextAreaElement: class {},
     ResizeObserver: MiniObserver, MutationObserver: MiniObserver, IntersectionObserver: MiniObserver,
     requestAnimationFrame: (run: () => void) => setTimeout(run, 0), cancelAnimationFrame: clearTimeout,
     getComputedStyle: () => ({ getPropertyValue: () => '' }),

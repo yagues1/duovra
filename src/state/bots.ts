@@ -76,6 +76,8 @@ interface BotsState {
   selectedRoom: string | null;
   thread: BotThread | null;
   roomThread: BotRoomThread | null;
+  /** Por qué no se pudo leer la sala abierta, si no hay nada suyo que enseñar. */
+  roomThreadError: string | null;
   /** Turno en vivo del Líder de la sala abierta, seguido letra a letra. */
   leaderLive: TeamLive | null;
   /** Turno en curso de cada bot. */
@@ -131,6 +133,8 @@ let listRead = 0;
 let threadRead = 0;
 let roomThreadRead = 0;
 let assistantRead = 0;
+/** Se llama cada vez que una lectura de la lista llega a aplicarse. */
+let listApplied: (() => void) | null = null;
 
 /** Estado del asistente que llega del backend, sin perder lo que ya se ha seguido letra a letra. */
 function withAssistant(known: TeamAssistant, fresh: TeamAssistantState): TeamAssistant {
@@ -274,6 +278,7 @@ export const useBots = create<BotsState>((set, get) => ({
   selectedRoom: null,
   thread: null,
   roomThread: null,
+  roomThreadError: null,
   leaderLive: null,
   live: {},
   sending: {},
@@ -365,6 +370,7 @@ export const useBots = create<BotsState>((set, get) => ({
         ...(s.selectedRoom && !roomIds.has(s.selectedRoom) ? { selectedRoom: null, roomThread: null, leaderLive: null } : {}),
         ...(s.assistant?.roomId && !roomIds.has(s.assistant.roomId) ? { assistant: null } : {}),
       }));
+      listApplied?.();
     } catch (e) {
       if (read === listRead) set({ loaded: true, error: errorText(e) });
     }
@@ -375,7 +381,7 @@ export const useBots = create<BotsState>((set, get) => ({
     if (botId === get().selected && get().selectedRoom === null) return;
     threadRead++;
     roomThreadRead++;
-    set({ selected: botId, selectedRoom: null, thread: null, roomThread: null, leaderLive: null });
+    set({ selected: botId, selectedRoom: null, thread: null, roomThread: null, roomThreadError: null, leaderLive: null });
     if (botId) void get().loadThread();
   },
 
@@ -384,7 +390,7 @@ export const useBots = create<BotsState>((set, get) => ({
     if (roomId === get().selectedRoom && get().selected === null) return;
     threadRead++;
     roomThreadRead++;
-    set({ selected: null, selectedRoom: roomId, thread: null, roomThread: null, leaderLive: null });
+    set({ selected: null, selectedRoom: roomId, thread: null, roomThread: null, roomThreadError: null, leaderLive: null });
     if (roomId) void get().loadRoomThread();
   },
 
@@ -445,10 +451,13 @@ export const useBots = create<BotsState>((set, get) => ({
           leaderLive: fresher && { ...fresher, items: leaderItems?.length ? leaderItems : fresher.items.map(sanitizeTimelineItem) },
           roomSending: fresh.messages.length !== (s.roomThread?.messages.length ?? -1) ? roomSending : s.roomSending,
           roomThread: fresh,
+          roomThreadError: null,
         };
       });
     } catch (e) {
-      if (read === roomThreadRead) useStore.getState().toast(errorText(e), 'error');
+      if (read !== roomThreadRead) return;
+      if (get().roomThread) useStore.getState().toast(errorText(e), 'error');
+      else set({ roomThreadError: errorText(e) });
     }
   },
 
@@ -653,25 +662,32 @@ export async function subscribeBotEvents(): Promise<() => void> {
     queue = [];
     if (batch.length) useBots.getState().handle(batch);
   };
+  // Avisos nativos: cada bot y cada sala con cambios se compara con lo último que se vio de ellos en la primera
+  // lectura que se aplique. Si otra lectura adelanta a la suya, siguen pendientes en vez de perderse.
+  const seenBots = new Map(useBots.getState().bots.map((b) => [b.bot.id, b]));
+  const seenRooms = new Map(useBots.getState().rooms.map((r) => [r.id, r]));
+  const pendingBots = new Set<string>();
+  const pendingRooms = new Set<string>();
   const refresh = async () => {
     timer = 0;
-    const prevBots = new Map(useBots.getState().bots.map((b) => [b.bot.id, b]));
-    const prevRooms = new Map(useBots.getState().rooms.map((r) => [r.id, r]));
     const { selected, selectedRoom, load, loadThread, loadRoomThread } = useBots.getState();
     const touched = new Set(changed);
     const touchedRooms = new Set(changedRooms);
     changed.clear();
     changedRooms.clear();
+    for (const id of touched) pendingBots.add(id);
+    for (const id of touchedRooms) pendingRooms.add(id);
     await load();
     if (selected && touched.has(selected)) void loadThread();
     if (selectedRoom && touchedRooms.has(selectedRoom)) void loadRoomThread();
-
-    // Evalúa cambios de estado para emitir notificaciones nativas solo cuando procede.
-    const nextBots = useBots.getState().bots;
-    for (const next of nextBots) {
-      if (!touched.has(next.bot.id)) continue;
-      const prev = prevBots.get(next.bot.id);
-      if (!prev) continue;
+  };
+  /** Evalúa cambios de estado para emitir notificaciones nativas solo cuando procede. */
+  const notifyChanges = () => {
+    for (const next of useBots.getState().bots) {
+      const prev = seenBots.get(next.bot.id);
+      const due = pendingBots.delete(next.bot.id);
+      if (due || !prev) seenBots.set(next.bot.id, next);
+      if (!due || !prev) continue;
       const task = next.task;
       if (task && task.state === 'waiting') {
         const prevWait = prev.task?.id === task.id ? prev.task.waitReason : null;
@@ -692,10 +708,11 @@ export async function subscribeBotEvents(): Promise<() => void> {
       }
     }
 
-    const nextRooms = useBots.getState().rooms;
-    for (const room of nextRooms) {
-      if (!touchedRooms.has(room.id)) continue;
-      const prev = prevRooms.get(room.id);
+    for (const room of useBots.getState().rooms) {
+      const prev = seenRooms.get(room.id);
+      const due = pendingRooms.delete(room.id);
+      if (due || !prev) seenRooms.set(room.id, room);
+      if (!due) continue;
       if (
         room.lastMessage
         && (room.lastMessage.senderKind === 'bot' || room.lastMessage.senderKind === 'leader')
@@ -705,6 +722,7 @@ export async function subscribeBotEvents(): Promise<() => void> {
       }
     }
   };
+  listApplied = notifyChanges;
   const unlisten = await listen<BotEvent>('bot-event', ({ payload }) => {
     if (payload.type === 'botChanged') {
       flush();
@@ -805,6 +823,7 @@ export async function subscribeBotEvents(): Promise<() => void> {
   void useBots.getState().load();
   return () => {
     unlisten();
+    if (listApplied === notifyChanges) listApplied = null;
     cancelAnimationFrame(frame);
     clearTimeout(timer);
   };
