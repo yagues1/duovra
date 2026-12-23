@@ -151,6 +151,7 @@ const FROM: &str = "FROM run_insights r
 /// Tokens por tipo y número de turnos con dato (para no presentar huecos como cero).
 const TOKENS: &str = "'fresh',coalesce(SUM(r.fresh),0),'freshCount',COUNT(r.fresh),
     'cacheRead',coalesce(SUM(r.cache_read),0),'cacheWrite',coalesce(SUM(r.cache_write),0),
+    'cacheWrite5m',coalesce(SUM(json_extract(r.metrics,'$.cacheWrite5mInputTokens')),0),
     'output',coalesce(SUM(r.output),0),'outputCount',COUNT(r.output),
     'partial',COUNT(*) FILTER(WHERE r.partial=1 OR (r.input IS NOT NULL AND m.status<>'done')),
     'legacy',coalesce(SUM(r.legacy),0)";
@@ -232,7 +233,7 @@ const BOT_TURNS: &str = "WITH turns AS (
            br.agent AS agent, base_model(br.agent,coalesce(nullif(m.model,''),br.model),r.details) AS model, br.outcome AS outcome, br.auto_denied AS denied,
            br.started_at AS started_at,
            CASE WHEN br.finished_at>=br.started_at THEN MAX(0,br.finished_at-br.started_at-br.waited_ms) END AS active_ms,
-           r.input, r.fresh, r.cache_read, r.cache_write, r.output, r.partial, r.legacy
+           r.input, r.fresh, r.cache_read, r.cache_write, json_extract(r.metrics,'$.cacheWrite5mInputTokens') AS cache_write_5m, r.output, r.partial, r.legacy
       FROM bot_runs br
       JOIN bot_tasks k ON k.id=br.task_id
       LEFT JOIN messages m ON m.id=br.message_id
@@ -241,7 +242,7 @@ const BOT_TURNS: &str = "WITH turns AS (
     SELECT 'leader', NULL, m.id, 'leader', d.id, NULL, m.agent, base_model(m.agent,m.model,r.details),
            CASE WHEN m.status IN ('done','failed','cancelled','interrupted') THEN m.status END, 0, m.created_at,
            CASE WHEN r.observed_end>=r.started_at THEN r.observed_end-r.started_at END,
-           r.input, r.fresh, r.cache_read, r.cache_write, r.output, r.partial, r.legacy
+           r.input, r.fresh, r.cache_read, r.cache_write, json_extract(r.metrics,'$.cacheWrite5mInputTokens') AS cache_write_5m, r.output, r.partial, r.legacy
       FROM bot_team_drafts d
       JOIN conversations c ON c.project_id=d.project_id
       JOIN messages m ON m.conversation_id=c.id AND m.role='assistant' AND m.agent IS NOT NULL
@@ -276,7 +277,7 @@ const BOT_TEAM_RUNS: &str = ", sel AS (
   )
 ";
 const BOT_TOKENS: &str = "'fresh',coalesce(SUM(fresh),0),'freshCount',COUNT(fresh),
-    'cacheRead',coalesce(SUM(cache_read),0),'cacheWrite',coalesce(SUM(cache_write),0),
+    'cacheRead',coalesce(SUM(cache_read),0),'cacheWrite',coalesce(SUM(cache_write),0),'cacheWrite5m',coalesce(SUM(cache_write_5m),0),
     'output',coalesce(SUM(output),0),'outputCount',COUNT(output),
     'partial',COUNT(*) FILTER(WHERE partial=1 OR (input IS NOT NULL AND outcome IS NOT 'done')),
     'legacy',coalesce(SUM(legacy),0)";
@@ -747,7 +748,7 @@ mod tests {
         rows.as_array().unwrap().iter().find(|r| r[key] == value).unwrap_or_else(|| panic!("falta {value} en {rows}"))
     }
 
-    const USAGE: &str = r#"{"inputTokens":1000,"freshInputTokens":100,"cachedInputTokens":850,"cacheWriteInputTokens":50,"outputTokens":40}"#;
+    const USAGE: &str = r#"{"inputTokens":1000,"freshInputTokens":100,"cachedInputTokens":850,"cacheWriteInputTokens":50,"cacheWrite5mInputTokens":10,"outputTokens":40}"#;
 
     /// Sala en modo Equipo con un encargo: Líder → Lía, Líder → Nilo, Líder → Lía (devolución) y cierre.
     fn team_fixture() -> (Db, String, String) {
@@ -816,6 +817,7 @@ mod tests {
         assert_eq!((leader["turns"].as_i64(), leader["tasks"].as_i64()), (Some(4), Some(0)));
         let tokens = find(&v["botModels"], "botId", "leader");
         assert_eq!((tokens["fresh"].as_i64(), tokens["cacheRead"].as_i64(), tokens["cacheWrite"].as_i64(), tokens["output"].as_i64()), (Some(400), Some(3400), Some(200), Some(160)));
+        assert_eq!(tokens["cacheWrite5m"], 40);
         // Los desgloses por bot, por sala y por modelo suman lo mismo que el total.
         for key in ["bots", "rooms", "models", "daily", "botModels", "roomModels"] {
             assert_eq!(v[key].as_array().unwrap().iter().map(|r| r["turns"].as_i64().unwrap()).sum::<i64>(), 7, "{key}");
@@ -920,6 +922,9 @@ mod tests {
         let v = db.stats_overview(&filter("today", None, None)).unwrap();
         let neon = find(&v["models"], "model", "gemini-4-neon");
         assert_eq!((neon["turns"].as_i64(), neon["fresh"].as_i64(), neon["cacheWrite"].as_i64()), (Some(2), Some(200), Some(100)));
+        assert_eq!(neon["cacheWrite5m"], 20);
+        // Los turnos anteriores a la 1.0.38 no detallan la vigencia: cero a 5 min.
+        assert_eq!(find(&v["models"], "agent", "codex")["cacheWrite5m"], 0);
         assert_eq!(find(&v["models"], "model", "claude-opus-5-5")["turns"], 2);
         assert_eq!(find(&v["models"], "model", "opus")["turns"], 1);
         assert_eq!(v["models"].as_array().unwrap().len(), 5);

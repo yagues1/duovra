@@ -42,10 +42,13 @@ describe('medidas', () => {
     });
     expect(measureOf([haiku], tokens('total'))).toBe(5_100_000);
     expect(measureOf([haiku], tokens('cache'))).toBe(4_000_000);
-    // Lo que se guarda en caché se procesa por primera vez: es entrada nueva, no leída, y su coste no cambia de tarifa.
+    // Lo que se guarda en caché se procesa por primera vez: es entrada nueva, no leída, y paga la escritura de 1 h.
     const stored = { ...haiku, cacheWrite: 1_000_000 };
     expect(tokensOf([stored])).toMatchObject({ input: 6_000_000, fresh: 2_000_000, stored: 1_000_000, cache: 4_000_000 });
-    expect(valueOf([stored]).withCache! - valueOf([haiku]).withCache!).toBeCloseTo(0.125, 10);
+    expect(valueOf([stored]).withCache! - valueOf([haiku]).withCache!).toBeCloseTo(0.20, 10);
+    // Si el turno dice qué parte se guardó a 5 min, esa parte paga su tarifa.
+    expect(valueOf([{ ...stored, cacheWrite5m: 1_000_000 }]).withCache - valueOf([haiku]).withCache).toBeCloseTo(0.125, 10);
+    expect(mergeModels([model({ ...stored, cacheWrite5m: 10 })], [model({ ...stored, cacheWrite5m: 5 }), model(stored)])[0].cacheWrite5m).toBe(15);
   });
 
   it('Claude Code con caché alta: la entrada no se reduce a los pocos tokens sin caché', () => {

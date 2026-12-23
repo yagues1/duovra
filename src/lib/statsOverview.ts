@@ -14,7 +14,7 @@
 import type { Avatar } from './bots/buddy';
 import type { AgentId } from './types';
 import { modelName } from './modelNames';
-import { rateFor } from './pricing';
+import { rateFor, tokenCost } from './pricing';
 import { PROVIDER_IDS, isProviderId } from './providers';
 import { align, bucketLabel, grainFor, localOffset, step, type Grain } from './stats';
 import { delta, fmtNum, fmtTokensCompact, fmtUsd } from './statsFormat';
@@ -68,6 +68,8 @@ export interface TokenRow extends ModelRef {
   turns: number;
   fresh: number; freshCount: number;
   cacheRead: number; cacheWrite: number;
+  /** Parte de `cacheWrite` que Claude Code guardó a 5 min. El resto, y los turnos que no lo detallan, a 1 h. */
+  cacheWrite5m?: number;
   output: number; outputCount: number;
   partial: number; legacy: number;
 }
@@ -205,7 +207,7 @@ export function valueOf(rows: readonly TokenRow[]): Value {
     if (!rate || !measuredTurns(row)) continue;
     const input = row.fresh + row.cacheRead + row.cacheWrite;
     out.noCache += (input * rate.input + row.output * rate.output) / 1_000_000;
-    out.withCache += (row.fresh * rate.input + row.cacheRead * rate.cachedInput + row.cacheWrite * rate.cacheWrite + row.output * rate.output) / 1_000_000;
+    out.withCache += tokenCost(rate, row);
     out.priced += measuredTurns(row);
   }
   out.saved = Math.max(0, out.noCache - out.withCache);
@@ -453,14 +455,14 @@ export function modelRows(models: readonly ModelRow[], by: StatsMeasure, sort: M
 
 /* ── Combinado ── */
 
-const SUMMED = ['turns', 'completed', 'finished', 'durationMs', 'durationCount', 'fresh', 'freshCount', 'cacheRead', 'cacheWrite', 'output', 'outputCount', 'partial', 'legacy'] as const;
+const SUMMED = ['turns', 'completed', 'finished', 'durationMs', 'durationCount', 'fresh', 'freshCount', 'cacheRead', 'cacheWrite', 'cacheWrite5m', 'output', 'outputCount', 'partial', 'legacy'] as const;
 
 /** Suma las filas del mismo proveedor y modelo de Chat y Bots. */
 export function mergeModels(...lists: readonly (readonly ModelRow[])[]): ModelRow[] {
   const map = new Map<string, ModelRow>();
   for (const row of lists.flat()) {
     const cur = map.get(modelKey(row));
-    if (cur) for (const field of SUMMED) cur[field] += row[field];
+    if (cur) for (const field of SUMMED) cur[field] = (cur[field] ?? 0) + (row[field] ?? 0);
     else map.set(modelKey(row), { ...row });
   }
   return [...map.values()].map((r) => ({

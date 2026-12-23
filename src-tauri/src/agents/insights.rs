@@ -120,6 +120,10 @@ pub struct ClaudeUsage {
     outputs: HashMap<String, i64>,
     /// Entrada nueva, lectura de caché, creación de caché y salida de los tramos cerrados.
     settled: Option<[Option<i64>; 4]>,
+    /// Parte de la creación de caché con vigencia de 5 min, por petición del tramo abierto y de los cerrados.
+    /// Claude Code guarda casi todo a 1 h, que cuesta más: `None` es que la CLI no lo detalló.
+    short_writes: HashMap<String, i64>,
+    settled_short: Option<i64>,
     results: HashSet<String>,
     /// Algún tramo cerrado terminó mal o llegó incompleto.
     incomplete: bool,
@@ -134,6 +138,11 @@ fn plus(a: Option<i64>, b: Option<i64>) -> Option<i64> {
 /// Suma lo que haya: un tramo sin el dato no borra el de los demás.
 fn plus_known(a: Option<i64>, b: Option<i64>) -> Option<i64> {
     match (a, b) { (Some(a), Some(b)) => a.checked_add(b), (a, b) => a.or(b) }
+}
+
+/// Tokens guardados en caché a 5 min según el desglose de Anthropic (`cache_creation`).
+fn short_write(usage: &Value) -> Option<i64> {
+    number(&usage["cache_creation"]["ephemeral_5m_input_tokens"])
 }
 
 impl ClaudeUsage {
@@ -152,6 +161,7 @@ impl ClaudeUsage {
         if id.is_empty() || !usage.is_object() || self.seen.contains(id) { return false; }
         self.seen.insert(id.to_owned());
         self.requests.insert(id.to_owned(), CLAUDE_INPUT.map(|key| number(&usage[key])));
+        if let Some(n) = short_write(usage) { self.short_writes.insert(id.to_owned(), n); }
         true
     }
     pub fn record_output(&mut self, id: &str, usage: &Value) -> bool {
@@ -175,6 +185,10 @@ impl ClaudeUsage {
             self.outputs.values().try_fold(0i64, |acc, v| acc.checked_add(*v))
         };
         Some([input(0), input(1), input(2), output])
+    }
+
+    fn open_short(&self) -> Option<i64> {
+        self.short_writes.values().fold(None, |acc, n| plus_known(acc, Some(*n)))
     }
 
     /// Cierra el tramo abierto con su `result`. Devuelve `false` si ese `result` ya se había contado.
@@ -214,10 +228,13 @@ impl ClaudeUsage {
             Some(b) => std::array::from_fn(|i| plus(b[i], part[i])),
             None => part,
         });
+        let short = if crash { None } else { short_write(usage) };
+        self.settled_short = plus_known(self.settled_short, short.or_else(|| self.open_short()));
         self.incomplete |= crash || part.iter().any(Option::is_none) || result["subtype"] != "success" || result["is_error"] == true;
         self.turns = plus_known(self.turns, number(&result["num_turns"]));
         self.duration_ms = plus_known(self.duration_ms, number(&result["duration_ms"]));
         self.requests.clear();
+        self.short_writes.clear();
         self.outputs.clear();
         true
     }
@@ -234,7 +251,8 @@ impl ClaudeUsage {
         json!({
             "accountingVersion": 1, "source": "claude", "scope": "main",
             "inputTokens": input, "freshInputTokens": fresh, "cachedInputTokens": read,
-            "cacheWriteInputTokens": write, "outputTokens": output, "totalTokens": sum(&[input, output]),
+            "cacheWriteInputTokens": write, "cacheWrite5mInputTokens": plus_known(self.settled_short, self.open_short()),
+            "outputTokens": output, "totalTokens": sum(&[input, output]),
             "turns": self.turns, "durationMs": self.duration_ms,
             "partial": self.settled.is_none() || open.is_some() || self.incomplete || input.is_none() || output.is_none(),
         })
@@ -355,6 +373,30 @@ mod tests {
         empty.settle(&json!({ "subtype": "success", "usage": {} }));
         assert!(empty.metrics()["outputTokens"].is_null());
         assert_eq!(empty.metrics()["partial"], true);
+    }
+
+    #[test]
+    fn claude_separa_la_cache_guardada_a_5_min_de_la_de_1_h() {
+        let usage = |write: i64, short: i64| json!({
+            "input_tokens": 2, "cache_read_input_tokens": 0, "cache_creation_input_tokens": write, "output_tokens": 5,
+            "cache_creation": { "ephemeral_5m_input_tokens": short, "ephemeral_1h_input_tokens": write - short },
+        });
+        let mut run = ClaudeUsage::default();
+        run.request("a", &usage(300, 0));
+        run.request("b", &usage(100, 40));
+        assert_eq!(run.metrics()["cacheWrite5mInputTokens"], 40, "tramo abierto: suma de las peticiones");
+        run.settle(&json!({ "subtype": "success", "uuid": "r1", "usage": usage(400, 40) }));
+        assert_eq!(run.metrics()["cacheWrite5mInputTokens"], 40, "el `result` cubre las peticiones, no se suma a ellas");
+        // Un segundo tramo cuyo `result` no trae el desglose usa el de sus peticiones.
+        run.request("c", &usage(50, 50));
+        run.settle(&json!({ "subtype": "success", "uuid": "r2", "usage": { "input_tokens": 2, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 50, "output_tokens": 5 } }));
+        let total = run.metrics();
+        assert_eq!((total["cacheWriteInputTokens"].as_i64(), total["cacheWrite5mInputTokens"].as_i64()), (Some(450), Some(90)));
+        assert_eq!(total["partial"], false);
+        // Sin desglose no se inventa.
+        let mut old = ClaudeUsage::default();
+        old.request("a", &json!({ "input_tokens": 1, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 9 }));
+        assert!(old.metrics()["cacheWrite5mInputTokens"].is_null());
     }
 
     #[test]

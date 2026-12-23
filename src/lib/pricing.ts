@@ -4,12 +4,13 @@ import type { AgentId } from './types';
 /**
  * Tarifas de API de referencia (USD por millón de tokens, nivel estándar y contexto corto) para calcular
  * una estimación ORIENTATIVA de lo que costaría el uso a precio de API. No es un cargo: con suscripción
- * no se factura. Valores leídos de las páginas oficiales el 22/12/2026 (Claude, Helium y
+ * no se factura. Valores leídos de las páginas oficiales el 23/12/2026 (Claude), el 22/12/2026 (Helium y
  * los modelos Claude de Google Cloud) y entre el 07 y el 10/12/2026 (el resto); revísalos al actualizar.
- * Claude: escritura de caché de 5 min (la que usa Claude Code). Codex: sin escritura de caché facturable.
+ * Claude Code guarda la caché a 1 h, cuya escritura cuesta 2× la entrada (1.0.38: antes se aplicaba la de
+ * 5 min, 1,25×, y el coste salía por debajo del de la CLI). Codex: sin escritura de caché facturable.
  * Haiku 5.5 se tarifa con el nivel de hasta 100 000 tokens por prompt.
  */
-export const PRICING_AS_OF = '2026-12-22';
+export const PRICING_AS_OF = '2026-12-23';
 
 export const PRICING_SOURCES: Record<AgentId, string> = {
   claude: 'https://platform.claude.com/docs/en/about-claude/pricing',
@@ -26,6 +27,8 @@ export interface Rate {
   input: number;
   cachedInput: number;
   cacheWrite: number;
+  /** Escritura a 5 min, para la parte de un turno que la use. Sin ella, toda la escritura paga `cacheWrite`. */
+  cacheWrite5m?: number;
   output: number;
   /** Tarifa estimada (sin precio API único publicado): se presenta como aproximación. */
   estimate?: boolean;
@@ -38,8 +41,11 @@ const r = (agent: AgentId, match: RegExp, label: string, input: number, cachedIn
  * Una versión concreta de Claude. `claude-opus-5` no casa con `claude-opus-5-6` (otra versión, otra
  * tarifa), pero sí con `claude-opus-5-20260401`, `claude-opus-5[1m]` o `claude-opus-5-high`.
  */
-const claude = (agent: AgentId, id: string, label: string, input: number, cachedInput: number, cacheWrite: number, output: number) =>
-  r(agent, new RegExp(`^claude-${id}(?!\\d|-\\d{1,2}(?!\\d))`), `Claude ${label}`, input, cachedInput, cacheWrite, output);
+const version = (id: string) => new RegExp(`^claude-${id}(?!\\d|-\\d{1,2}(?!\\d))`);
+
+/** Modelo en Claude Code: escritura de caché a 1 h (2× la entrada) y a 5 min (1,25×), como publica Anthropic. */
+const claude = (match: RegExp, label: string, input: number, cachedInput: number, output: number): Rate =>
+  ({ ...r('claude', match, `Claude ${label}`, input, cachedInput, input * 2, output), cacheWrite5m: input * 1.25 });
 
 const HYDROGEN = r('google', /^gemini-4-hydrogen\b/, 'Gemini 4 Hydrogen', 1.50, 0.075, 0, 7.50);
 const NEON = r('google', /^gemini-4-neon\b/, 'Gemini 4 Neon', 3, 0.15, 0, 15);
@@ -64,21 +70,21 @@ const hybrid = (match: RegExp, label: string, planner: Rate): Rate => ({
  * excepción: la CLI lo resuelve a Haiku 5.5, la única versión a la que ha apuntado desde que existe Duovra.
  */
 export const RATES: readonly Rate[] = [
-  r('claude', /^(haiku$|claude-haiku-5-5\b)/, 'Claude Haiku 5.5', 0.10, 0.01, 0.125, 0.50),
-  claude('claude', 'haiku-4-5', 'Haiku 4.5', 1, 0.10, 1.25, 5),
-  claude('claude', 'sonnet-5-6', 'Sonnet 5.6', 2, 0.10, 2.50, 10),
-  claude('claude', 'sonnet-5-5', 'Sonnet 5.5', 2, 0.10, 2.50, 10),
-  claude('claude', 'sonnet-5', 'Sonnet 5', 2, 0.20, 2.50, 10),
-  claude('claude', 'sonnet-4-6', 'Sonnet 4.6', 3, 0.30, 3.75, 15),
-  claude('claude', 'opus-5-6', 'Opus 5.6', 4, 0.20, 5, 20),
-  claude('claude', 'opus-5-5', 'Opus 5.5', 4, 0.20, 5, 20),
-  claude('claude', 'opus-5', 'Opus 5', 5, 0.50, 6.25, 25),
-  claude('claude', 'opus-4-8', 'Opus 4.8', 5, 0.50, 6.25, 25),
-  claude('claude', 'opus-4-7', 'Opus 4.7', 5, 0.50, 6.25, 25),
-  claude('claude', 'opus-4-6', 'Opus 4.6', 5, 0.50, 6.25, 25),
-  claude('claude', 'fable-5-2', 'Fable 5.2', 8, 0.20, 10, 40),
-  claude('claude', 'fable-5-1', 'Fable 5.1', 10, 0.25, 12.50, 50),
-  claude('claude', 'fable-5', 'Fable 5', 10, 1, 12.50, 50),
+  claude(/^(haiku$|claude-haiku-5-5\b)/, 'Haiku 5.5', 0.10, 0.01, 0.50),
+  claude(version('haiku-4-5'), 'Haiku 4.5', 1, 0.10, 5),
+  claude(version('sonnet-5-6'), 'Sonnet 5.6', 2, 0.10, 10),
+  claude(version('sonnet-5-5'), 'Sonnet 5.5', 2, 0.10, 10),
+  claude(version('sonnet-5'), 'Sonnet 5', 2, 0.20, 10),
+  claude(version('sonnet-4-6'), 'Sonnet 4.6', 3, 0.30, 15),
+  claude(version('opus-5-6'), 'Opus 5.6', 4, 0.20, 20),
+  claude(version('opus-5-5'), 'Opus 5.5', 4, 0.20, 20),
+  claude(version('opus-5'), 'Opus 5', 5, 0.50, 25),
+  claude(version('opus-4-8'), 'Opus 4.8', 5, 0.50, 25),
+  claude(version('opus-4-7'), 'Opus 4.7', 5, 0.50, 25),
+  claude(version('opus-4-6'), 'Opus 4.6', 5, 0.50, 25),
+  claude(version('fable-5-2'), 'Fable 5.2', 8, 0.20, 40),
+  claude(version('fable-5-1'), 'Fable 5.1', 10, 0.25, 50),
+  claude(version('fable-5'), 'Fable 5', 10, 1, 50),
   r('codex', /^gpt-6-luna\b/, 'GPT-6 Luna', 0.10, 0.01, 0, 0.50),
   r('codex', /^gpt-6-sol\b/, 'GPT-6 Sol', 2, 0.20, 0, 10),
   r('codex', /^gpt-6-astra\b/, 'GPT-6 Astra', 10, 1, 0, 50),
@@ -97,14 +103,24 @@ export const RATES: readonly Rate[] = [
   r('google', /^gemini-helium\b/, 'Gemini Helium', 1.50, 0.075, 0, 7.50),
   // Claude en Antigravity: Google no publica un precio propio de Antigravity; es la tarifa de API de estos
   // modelos en Google Cloud (cloud.google.com/model-garden/partner-models/pricing, punto de acceso global).
-  claude('google', 'opus-5-5', 'Opus 5.5', 4, 0.20, 5, 20),
-  claude('google', 'sonnet-5-5', 'Sonnet 5.5', 2, 0.10, 2.50, 10),
+  r('google', version('opus-5-5'), 'Claude Opus 5.5', 4, 0.20, 5, 20),
+  r('google', version('sonnet-5-5'), 'Claude Sonnet 5.5', 2, 0.10, 2.50, 10),
   r('google', /^gemini-4-argon\b/, 'Gemini 4 Argon', 4, 0.20, 0, 20),
   r('google', /^gemini-3\.5-flash-lite\b/, 'Gemini 3.5 Flash-Lite', 0.30, 0.03, 0, 2.50),
   r('google', /^gemini-3\.[678]-flash(?!-lite)\b/, 'Gemini 3.x Flash', 0.75, 0.075, 0, 3.75),
   hybrid(/^(?:gemini-pro-)?orchestrator-neon\b/, 'Orchestrator · Neon + Hydrogen (estimada)', NEON),
   hybrid(/^(?:gemini-pro-)?orchestrator\b/, 'Orchestrator · Carbon + Hydrogen (estimada)', CARBON),
 ];
+
+/** Tokens de un turno o de una suma de turnos. `cacheWrite5m`: parte de `cacheWrite` guardada a 5 min, si consta. */
+export interface TokenCounts { fresh: number; cacheRead: number; cacheWrite: number; cacheWrite5m?: number; output: number }
+
+/** USD a tarifa API, cada contador con la suya. */
+export function tokenCost(rate: Rate, t: TokenCounts): number {
+  const short = Math.min(t.cacheWrite, t.cacheWrite5m ?? 0);
+  return (t.fresh * rate.input + t.cacheRead * rate.cachedInput + (t.cacheWrite - short) * rate.cacheWrite
+    + short * (rate.cacheWrite5m ?? rate.cacheWrite) + t.output * rate.output) / 1_000_000;
+}
 
 export function rateFor(agent: AgentId, model: string | null | undefined): Rate | null {
   const id = (model ?? '').trim().toLowerCase();
@@ -133,8 +149,9 @@ export function apiCost(rows: readonly InsightUsageRow[]): ApiCost {
     const usable = Math.max(0, row.runs - row.partial - row.legacy);
     const measured = row.freshCount > 0 && row.outputCount > 0;
     if (!rate || !measured || !usable) { out.excluded += row.runs; continue; }
-    const usd = ((row.freshInputTokens ?? 0) * rate.input + (row.cachedInputTokens ?? 0) * rate.cachedInput
-      + (row.cacheWriteInputTokens ?? 0) * rate.cacheWrite + (row.outputTokens ?? 0) * rate.output) / 1_000_000;
+    const usd = tokenCost(rate, {
+      fresh: row.freshInputTokens ?? 0, cacheRead: row.cachedInputTokens ?? 0, cacheWrite: row.cacheWriteInputTokens ?? 0, output: row.outputTokens ?? 0,
+    });
     out.usd += usd;
     out.priced += usable;
     out.excluded += row.runs - usable;

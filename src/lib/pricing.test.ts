@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { InsightUsageRow } from './insights';
-import { apiCost, PRICING_AS_OF, PRICING_SOURCES, rateFor } from './pricing';
+import { apiCost, PRICING_AS_OF, PRICING_SOURCES, rateFor, tokenCost } from './pricing';
 
 const usage = (patch: Partial<InsightUsageRow>): InsightUsageRow => ({
   agent: 'claude', model: 'claude-haiku-5-5', projectId: 'p', project: 'p', conversationId: 'c', conversation: 'c',
@@ -51,17 +51,17 @@ describe('tarifas de referencia', () => {
     const cost = apiCost([usage({ model: 'opus', freshInputTokens: 1e6, outputTokens: 1e6 })]);
     expect(cost).toEqual({ usd: 0, priced: 0, excluded: 1, byAgent: {} });
   });
-  it('tarifas de Claude verificadas el 22/12/2026, cada versión con la suya', () => {
+  it('tarifas de Claude verificadas el 23/12/2026, cada versión con la suya y la caché a 1 h y a 5 min', () => {
     const rates: [string, string, number, number, number, number][] = [
-      ['claude-opus-5-6', 'Claude Opus 5.6', 4, 0.2, 5, 20], ['claude-opus-5-6[1m]', 'Claude Opus 5.6', 4, 0.2, 5, 20], ['claude-opus-5-5', 'Claude Opus 5.5', 4, 0.2, 5, 20],
-      ['claude-opus-5', 'Claude Opus 5', 5, 0.5, 6.25, 25], ['claude-opus-5-20260401', 'Claude Opus 5', 5, 0.5, 6.25, 25],
-      ['claude-opus-4-8', 'Claude Opus 4.8', 5, 0.5, 6.25, 25], ['claude-opus-4-7', 'Claude Opus 4.7', 5, 0.5, 6.25, 25], ['claude-opus-4-6', 'Claude Opus 4.6', 5, 0.5, 6.25, 25],
-      ['claude-sonnet-5-6', 'Claude Sonnet 5.6', 2, 0.1, 2.5, 10], ['claude-sonnet-5-5', 'Claude Sonnet 5.5', 2, 0.1, 2.5, 10],
-      ['claude-sonnet-5', 'Claude Sonnet 5', 2, 0.2, 2.5, 10], ['claude-sonnet-4-6', 'Claude Sonnet 4.6', 3, 0.3, 3.75, 15],
-      ['claude-fable-5-2', 'Claude Fable 5.2', 8, 0.2, 10, 40], ['claude-fable-5', 'Claude Fable 5', 10, 1, 12.5, 50],
-      ['claude-haiku-4-5-20251001', 'Claude Haiku 4.5', 1, 0.1, 1.25, 5],
+      ['claude-opus-5-6', 'Claude Opus 5.6', 4, 0.2, 8, 20], ['claude-opus-5-6[1m]', 'Claude Opus 5.6', 4, 0.2, 8, 20], ['claude-opus-5-5', 'Claude Opus 5.5', 4, 0.2, 8, 20],
+      ['claude-opus-5', 'Claude Opus 5', 5, 0.5, 10, 25], ['claude-opus-5-20260401', 'Claude Opus 5', 5, 0.5, 10, 25],
+      ['claude-opus-4-8', 'Claude Opus 4.8', 5, 0.5, 10, 25], ['claude-opus-4-7', 'Claude Opus 4.7', 5, 0.5, 10, 25], ['claude-opus-4-6', 'Claude Opus 4.6', 5, 0.5, 10, 25],
+      ['claude-sonnet-5-6', 'Claude Sonnet 5.6', 2, 0.1, 4, 10], ['claude-sonnet-5-5', 'Claude Sonnet 5.5', 2, 0.1, 4, 10],
+      ['claude-sonnet-5', 'Claude Sonnet 5', 2, 0.2, 4, 10], ['claude-sonnet-4-6', 'Claude Sonnet 4.6', 3, 0.3, 6, 15],
+      ['claude-fable-5-2', 'Claude Fable 5.2', 8, 0.2, 16, 40], ['claude-fable-5', 'Claude Fable 5', 10, 1, 20, 50],
+      ['claude-haiku-4-5-20251001', 'Claude Haiku 4.5', 1, 0.1, 2, 5],
     ];
-    for (const [id, label, input, cachedInput, cacheWrite, output] of rates) expect(rateFor('claude', id), id).toMatchObject({ label, input, cachedInput, cacheWrite, output });
+    for (const [id, label, input, cachedInput, cacheWrite, output] of rates) expect(rateFor('claude', id), id).toMatchObject({ label, input, cachedInput, cacheWrite, cacheWrite5m: input * 1.25, output });
     for (const id of ['claude-opus-5-7', 'claude-sonnet-6', 'claude-haiku-5', 'claude-opus-4-1', 'claude-opus-55']) expect(rateFor('claude', id), id).toBeNull();
   });
   it('Gemini Helium y los modelos Claude de Antigravity usan su tarifa publicada', () => {
@@ -74,11 +74,25 @@ describe('tarifas de referencia', () => {
 
 describe('coste equivalente en tarifa API', () => {
   it('aplica tarifas distintas a entrada, caché y salida', () => {
-    // Haiku 5.5: 1 M frescos (0,10) + 10 M leídos (0,01) + 1 M escritos (0,125) + 1 M de salida (0,50).
+    // Haiku 5.5: 1 M frescos (0,10) + 10 M leídos (0,01) + 1 M escritos a 1 h (0,20) + 1 M de salida (0,50).
     const cost = apiCost([usage({ freshInputTokens: 1e6, cachedInputTokens: 10e6, cacheWriteInputTokens: 1e6, outputTokens: 1e6 })]);
-    expect(cost.usd).toBeCloseTo(0.10 + 0.10 + 0.125 + 0.50, 6);
+    expect(cost.usd).toBeCloseTo(0.10 + 0.10 + 0.20 + 0.50, 6);
     expect(cost.priced).toBe(1);
-    expect(cost.byAgent.claude).toBeCloseTo(0.825, 6);
+    expect(cost.byAgent.claude).toBeCloseTo(0.90, 6);
+  });
+  it('cuadra con el coste de la CLI en turnos reales de Claude Code', () => {
+    // Capturas de claude 2.1.356 con Haiku 5.5 (src-tauri/src/agents/fixtures) y su `total_cost_usd`.
+    const haiku = rateFor('claude', 'claude-haiku-5-5')!;
+    expect(tokenCost(haiku, { fresh: 6, cacheRead: 108_472, cacheWrite: 29_035, output: 322 })).toBeCloseTo(0.00705332, 10);
+    expect(tokenCost(haiku, { fresh: 6, cacheRead: 108_670, cacheWrite: 29_963, output: 303 })).toBeCloseTo(0.0072314, 10);
+  });
+  it('la parte que se guardó a 5 min paga su tarifa, nunca más de lo escrito', () => {
+    const opus = rateFor('claude', 'claude-opus-5-6')!;
+    const cost = (cacheWrite5m?: number) => tokenCost(opus, { fresh: 0, cacheRead: 0, cacheWrite: 1e6, cacheWrite5m, output: 0 });
+    expect(cost()).toBeCloseTo(8, 10);
+    expect(cost(400_000)).toBeCloseTo(0.6 * 8 + 0.4 * 5, 10);
+    expect(cost(1e6)).toBeCloseTo(5, 10);
+    expect(cost(3e6)).toBeCloseTo(5, 10);
   });
   it('Codex no factura escritura de caché y Google usa su tarifa', () => {
     const codex = apiCost([usage({ agent: 'codex', model: 'gpt-6-luna', freshInputTokens: 2e6, cachedInputTokens: 1e6, cacheWriteInputTokens: null, outputTokens: 1e6 })]);

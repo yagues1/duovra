@@ -135,9 +135,9 @@ const usageRow = (patch: Partial<InsightUsageRow> = {}): InsightUsageRow => ({
 describe('resumen de costes, ahorro por caché y desglose (rework 1.0.19)', () => {
   it('calcula el equivalente API y el ahorro por caché en Claude, Codex y Google', () => {
     const rows: InsightUsageRow[] = [
-      // Claude Haiku 5.5 (in 0.10, read 0.01, write 0.125, out 0.50)
-      // Con caché: 1*0.10 + 10*0.01 + 1*0.125 + 1*0.50 = 0.825
-      // Sin caché: (1+10+1)*0.10 + 1*0.50 = 1.70 -> ahorro 0.875
+      // Claude Haiku 5.5 (in 0.10, read 0.01, escritura a 1 h 0.20, out 0.50)
+      // Con caché: 1*0.10 + 10*0.01 + 1*0.20 + 1*0.50 = 0.90
+      // Sin caché: (1+10+1)*0.10 + 1*0.50 = 1.70 -> ahorro 0.80
       usageRow({
         agent: 'claude',
         model: 'claude-haiku-5-5',
@@ -176,14 +176,14 @@ describe('resumen de costes, ahorro por caché y desglose (rework 1.0.19)', () =
     const cost = apiCostSummary(rows);
     expect(cost.priced).toBe(3);
     expect(cost.excluded).toBe(4);
-    expect(cost.byAgent.claude.usd).toBeCloseTo(0.825, 6);
-    expect(cost.byAgent.claude.savedUsd).toBeCloseTo(0.875, 6);
+    expect(cost.byAgent.claude.usd).toBeCloseTo(0.90, 6);
+    expect(cost.byAgent.claude.savedUsd).toBeCloseTo(0.80, 6);
     expect(cost.byAgent.codex.usd).toBeCloseTo(0.71, 6);
     expect(cost.byAgent.codex.savedUsd).toBeCloseTo(0.09, 6);
     expect(cost.byAgent.google.usd).toBeCloseTo(3.15, 6);
     expect(cost.byAgent.google.savedUsd).toBeCloseTo(2.85, 6);
-    expect(cost.usd).toBeCloseTo(0.825 + 0.71 + 3.15, 6);
-    expect(cost.savedUsd).toBeCloseTo(0.875 + 0.09 + 2.85, 6);
+    expect(cost.usd).toBeCloseTo(0.90 + 0.71 + 3.15, 6);
+    expect(cost.savedUsd).toBeCloseTo(0.80 + 0.09 + 2.85, 6);
   });
 
   it('asigna el coste API por intervalo sumando exactamente el coste de cada proveedor', () => {

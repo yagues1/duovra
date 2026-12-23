@@ -7,7 +7,7 @@
  */
 import type { AgentId } from './types';
 import type { InsightUsageRow } from './insights';
-import { apiCost, rateFor } from './pricing';
+import { apiCost, rateFor, tokenCost } from './pricing';
 import { PROVIDER_IDS, isProviderId, perProvider } from './providers';
 import { fmt, tr } from '../i18n';
 
@@ -262,7 +262,7 @@ export function apiCostSummary(rows: readonly InsightUsageRow[]): ApiCostSummary
     const cacheWrite = row.cacheWriteInputTokens ?? 0;
     const output = row.outputTokens ?? 0;
 
-    const rowUsd = (fresh * rate.input + cacheRead * rate.cachedInput + cacheWrite * rate.cacheWrite + output * rate.output) / 1_000_000;
+    const rowUsd = tokenCost(rate, { fresh, cacheRead, cacheWrite, output });
     const rowWithoutCacheUsd = ((fresh + cacheRead + cacheWrite) * rate.input + output * rate.output) / 1_000_000;
 
     usd += rowUsd;
