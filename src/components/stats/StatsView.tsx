@@ -1,50 +1,29 @@
 /**
- * Estadísticas a pantalla completa. Vista principal propia, a todo el ancho, con tres ámbitos:
+ * Estadísticas a pantalla completa: de un vistazo, cifras clave, una gráfica protagonista y rankings. Tres ámbitos:
  *
+ * - Todo (`CombinedStats`): total del periodo y reparto entre Chat y Bots.
  * - Chat (`ChatStats`): sesiones con los agentes, sin nada de Bots.
- * - Bots (`BotsStats`): miembros y Líder, encargos de equipo, origen del trabajo y desglose por bot y sala.
- * - Combinado (`CombinedStats`): total del periodo y reparto entre ambos.
+ * - Bots (`BotsStats`): miembros y Líder, encargos de equipo y desglose por bot y sala.
  *
- * Periodo, proyecto, proveedor y modelo filtran en el backend; la medida (coste, tokens o turnos) se
- * aplica igual a tarjetas, gráficas, tablas y rankings. Todos los números pasan por `statsFormat`.
+ * Periodo, proyecto, proveedor y modelo filtran en el backend; la medida (coste, tokens o turnos) se aplica
+ * igual a la gráfica, el reparto y los rankings. El detalle fino vive en los flotantes de `Tip`.
  */
-import { ChartNoAxesCombined, RefreshCw, RotateCcw } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { tr, useTr } from '../../i18n';
+import { DEFAULT_LEADER_AVATAR } from '../../lib/bots/buddy';
 import { api, errorText } from '../../lib/ipc';
-import { AGENT_NAME } from '../../lib/format';
-import { PROVIDER_IDS } from '../../lib/providers';
 import {
   DEFAULT_FILTER, DEFAULT_MEASURE, hasBotActivity, modelOptions, statsQuery,
-  type BotsStatsOverview, type StatsFilter, type StatsMeasure, type StatsMetric, type StatsOverview, type StatsRange, type StatsScope, type TokenKind,
+  type BotsStatsOverview, type StatsFilter, type StatsMeasure, type StatsOverview, type StatsScope,
 } from '../../lib/statsOverview';
 import { useBots } from '../../state/bots';
 import { useStore } from '../../state/store';
-import { Segmented, Select } from '../ui/Controls';
+import { Buddy } from '../bots/Buddy';
+import { Mascot } from '../mascot/Mascot';
 import { BotsStats } from './BotsStats';
 import { ChatStats } from './ChatStats';
 import { CombinedStats } from './CombinedStats';
-import { TOKEN_LABEL } from './parts';
-
-const SCOPES: { value: StatsScope; label: () => string }[] = [
-  { value: 'all', label: () => tr('Combinado') },
-  { value: 'chat', label: () => tr('Chat') },
-  { value: 'bots', label: () => tr('Bots') },
-];
-
-const RANGES: { value: StatsRange; label: () => string }[] = [
-  { value: 'today', label: () => tr('Hoy') },
-  { value: '7d', label: () => tr('7 días') },
-  { value: '30d', label: () => tr('30 días') },
-  { value: 'all', label: () => tr('Todo') },
-];
-
-const METRICS: { value: StatsMetric; label: () => string }[] = [
-  { value: 'cost', label: () => tr('Coste') },
-  { value: 'tokens', label: () => tr('Tokens') },
-  { value: 'turns', label: () => tr('Turnos') },
-];
-const TOKENS: TokenKind[] = ['total', 'input', 'output', 'cache'];
+import { StatsFilters } from './StatsFilters';
 
 export interface StatsState { key: string; chat?: StatsOverview; bots?: BotsStatsOverview; error?: string }
 
@@ -77,90 +56,68 @@ export function StatsView() {
   }, [key, activity, botActivity, filter, scope]);
 
   const change = (patch: Partial<StatsFilter>) => setFilter((f) => ({ ...f, ...patch }));
-  const reset = () => { setFilter(DEFAULT_FILTER); setBy(DEFAULT_MEASURE); };
-  const dirty = (Object.keys(DEFAULT_FILTER) as (keyof StatsFilter)[]).some((k) => filter[k] !== DEFAULT_FILTER[k] && !(k === 'projectId' && scope === 'bots'))
-    || by.metric !== DEFAULT_MEASURE.metric || by.tokens !== DEFAULT_MEASURE.tokens;
+  const refresh = () => setRevision((n) => n + 1);
   const loading = state?.key !== key;
   const models = modelOptions([scope === 'bots' ? undefined : state?.chat?.availableModels, scope === 'chat' ? undefined : state?.bots?.availableModels], filter.model);
 
   return (
     <section className="sv" aria-labelledby="sv-title">
-      <header className="sv-head">
-        <div className="sv-row">
-          <div className="sv-title">
-            <ChartNoAxesCombined size={20} strokeWidth={1.6} aria-hidden />
-            <h1 id="sv-title" ref={heading} tabIndex={-1}>{tr('Estadísticas')}</h1>
-            <Segmented id="sv-scope" className="sv-scope" label={tr('Ámbito de estadísticas')} value={scope} onChange={setScope}
-              options={SCOPES.map((s) => ({ value: s.value, label: s.label() }))} />
-          </div>
-          <div className="sv-actions">
-            <button type="button" className="btn btn-ghost sv-reset" disabled={!dirty} onClick={reset}>
-              <RotateCcw size={14} aria-hidden /> {tr('Restablecer filtros')}
-            </button>
-            <button type="button" className="btn-icon" aria-label={tr('Actualizar estadísticas')} onClick={() => setRevision((n) => n + 1)}>
-              <RefreshCw size={15} aria-hidden className={loading ? 'sv-spin' : undefined} />
-            </button>
-          </div>
-        </div>
-        <div className="sv-row">
-          <div className="sv-filters" role="group" aria-label={tr('Filtros de estadísticas')}>
-            <Segmented id="sv-range" label={tr('Periodo')} value={filter.range} onChange={(range) => change({ range })}
-              options={RANGES.map((r) => ({ value: r.value, label: r.label() }))} />
-            {scope !== 'bots' && (
-              <Select label={tr('Proyecto')} value={filter.projectId ?? ''} align="start" onChange={(v) => change({ projectId: v || null })}
-                options={[{ value: '', label: tr('Todos los proyectos') }, ...projects.map((p) => ({ value: p.id, label: p.name }))]} />
-            )}
-            <Select label={tr('Proveedor')} value={filter.provider} align="start"
-              // Un modelo es de un solo proveedor: al cambiar de proveedor deja de tener sentido.
-              onChange={(v) => change({ provider: v as StatsFilter['provider'], model: v === 'all' || filter.model?.startsWith(`${v}/`) ? filter.model : null })}
-              options={[{ value: 'all', label: tr('Todos los proveedores') }, ...PROVIDER_IDS.map((id) => ({ value: id, label: AGENT_NAME[id] }))]} />
-            <Select label={tr('Modelo')} value={filter.model ?? ''} align="start" onChange={(v) => change({ model: v || null })}
-              options={[{ value: '', label: tr('Todos los modelos') }, ...models.map((m) => ({ value: m, label: m.slice(m.indexOf('/') + 1) }))]} />
-          </div>
-          <div className="sv-filters sv-measure" role="group" aria-label={tr('Qué se mide')}>
-            <Segmented id="sv-metric" label={tr('Métrica')} value={by.metric} onChange={(metric) => setBy({ metric, tokens: 'total' })}
-              options={METRICS.map((m) => ({ value: m.value, label: m.label() }))} />
-            {by.metric === 'tokens' && (
-              <Segmented id="sv-tokens" label={tr('Tipo de tokens')} value={by.tokens} onChange={(tokens) => setBy({ metric: 'tokens', tokens })}
-                options={TOKENS.map((t) => ({ value: t, label: TOKEN_LABEL[t]() }))} />
-            )}
-          </div>
-        </div>
-      </header>
+      <StatsFilters heading={heading} scope={scope} filter={filter} by={by} projects={projects} models={models} loading={loading}
+        onScope={setScope} onFilter={change} onMeasure={setBy} onRefresh={refresh} />
       <div className="sv-body" aria-busy={loading || undefined}>
-        <StatsContent scope={scope} state={state} loading={loading} filter={filter} by={by}
-          onProject={(projectId) => change({ projectId })} onRetry={() => setRevision((n) => n + 1)} />
+        <StatsContent scope={scope} state={state} loading={loading} filter={filter} by={by} onChange={change} onRetry={refresh} />
       </div>
     </section>
   );
 }
 
 /** Contenido del ámbito: carga, error, vacío o datos. Mientras se recarga se conserva lo anterior, atenuado. */
-export function StatsContent({ scope, state, loading, filter, by, onProject, onRetry }: {
+export function StatsContent({ scope, state, loading, filter, by, onChange, onRetry }: {
   scope: StatsScope; state: StatsState | undefined; loading: boolean; filter: StatsFilter; by: StatsMeasure;
-  onProject: (id: string) => void; onRetry: () => void;
+  onChange: (patch: Partial<StatsFilter>) => void; onRetry: () => void;
 }) {
   if (state?.error && !loading) {
     return (
       <div className="sv-empty" role="alert">
+        <Mascot agent="codex" state="error" size={84} />
         <strong>{tr('No se pudieron leer las estadísticas')}</strong>
-        <p>{state.error}</p>
+        <p className="selectable">{state.error}</p>
         <button type="button" className="btn" onClick={onRetry}>{tr('Reintentar')}</button>
       </div>
     );
   }
   const { chat, bots } = state ?? {};
-  if ((scope !== 'bots' && !chat) || (scope !== 'chat' && !bots)) return <p className="sv-note" role="status">{tr('Cargando estadísticas…')}</p>;
+  if ((scope !== 'bots' && !chat) || (scope !== 'chat' && !bots)) return <Skeleton />;
   const empty = !(scope !== 'bots' && chat!.kpis.turns > 0) && !(scope !== 'chat' && hasBotActivity(bots!));
   if (empty) {
     return (
       <div className="sv-empty" role="status">
+        {scope === 'bots' ? <Buddy avatar={DEFAULT_LEADER_AVATAR} size={92} mood="idle" /> : <Mascot agent="codex" state="idle" size={84} />}
         <strong>{scope === 'bots' ? tr('Sin actividad de Bots con estos filtros') : tr('Sin actividad con estos filtros')}</strong>
-        <p>{scope === 'bots' ? tr('Habla con un bot, usa una sala o amplía el periodo para ver datos aquí.') : tr('Cambia el periodo, el proyecto, el proveedor o el modelo para ver datos.')}</p>
       </div>
     );
   }
-  if (scope === 'chat') return <ChatStats data={chat!} filter={filter} by={by} onProject={onProject} />;
-  if (scope === 'bots') return <BotsStats data={bots!} filter={filter} by={by} />;
-  return <CombinedStats chat={chat!} bots={bots!} filter={filter} by={by} onProject={onProject} />;
+  const props = { filter, by, onChange };
+  if (scope === 'chat') return <ChatStats data={chat!} {...props} />;
+  if (scope === 'bots') return <BotsStats data={bots!} {...props} />;
+  return <CombinedStats chat={chat!} bots={bots!} {...props} />;
+}
+
+const BARS = [38, 62, 45, 80, 56, 92, 70];
+
+/** Silueta de la vista mientras llega la primera lectura. */
+function Skeleton() {
+  return (
+    <>
+      <span className="sr-only" role="status">{tr('Cargando estadísticas…')}</span>
+      <div className="sv-skeleton" aria-hidden>
+        <div className="sv-hero"><div className="sv-stats">{[0, 1, 2, 3].map((i) => <div key={i} className="sv-stat"><i style={{ width: 52 }} /><i style={{ width: 104, height: 26 }} /></div>)}</div></div>
+        <div className="sv-main">
+          <div className="sv-panel sv-skeleton-bars">{BARS.map((h, i) => <i key={i} style={{ height: `${h}%` }} />)}</div>
+          <div className="sv-panel" />
+        </div>
+        <div className="sv-grid">{[0, 1].map((p) => <div key={p} className="sv-panel">{[92, 70, 48].map((w) => <i key={w} style={{ width: `${w}%`, height: 34 }} />)}</div>)}</div>
+      </div>
+    </>
+  );
 }

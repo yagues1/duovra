@@ -1282,10 +1282,10 @@ describe('mejoras visuales y de UX en Bots (pasos humanos, subtítulo y creador 
     expect(html).toContain('Abrir carpeta');
   });
 
-  it('Estadísticas ofrece el ámbito Combinado | Chat | Bots', () => {
+  it('Estadísticas ofrece el ámbito Todo | Chat | Bots', () => {
     const statsHtml = renderToStaticMarkup(<StatsView />);
     expect(statsHtml).toContain('Ámbito de estadísticas');
-    expect(statsHtml).toMatch(/Combinado.*Chat.*Bots/s);
+    expect(statsHtml).toMatch(/Todo.*Chat.*Bots/s);
   });
 });
 

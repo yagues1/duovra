@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  buildSeries, byProvider, cacheEfficiency, comparedMeasure, coverageOf, fmtMeasure, measureOf, mergeModels, modelOptions, modelRows, projectRanking,
+  activeStreak, activityGrid, buildSeries, byProvider, cacheShare, cacheEfficiency, comparedMeasure, coverageOf, fmtMeasure, layersOf, measureOf, mergeModels, modelOptions, modelRows, projectRanking,
   providerSplit, rankGroups, sourceSplit, statsQuery, tokensOf, valueOf, DEFAULT_FILTER, type ModelRow, type StatsMeasure, type TimedRow, type TokenKind, type TokenRow,
 } from './statsOverview';
 
@@ -15,6 +15,8 @@ const model = (r: TokenRow, over: Partial<ModelRow> = {}): ModelRow => ({ ...r, 
 const haiku = row('claude', 'haiku', 4, 1_000_000, 4_000_000, 100_000);
 const luna = row('codex', 'gpt-6-luna', 2, 500_000, 0, 50_000);
 const unpriced = row('google', 'modelo-sin-tarifa', 1, 10, 0, 10);
+/** Fila de la serie temporal: un segundo por turno. */
+const timed = (r: TokenRow, at: number): TimedRow => ({ ...r, at, durationMs: r.turns * 1000 });
 const old = row('codex', 'gpt-6-luna', 9, 0, 0, 0, 0);
 
 afterEach(() => vi.unstubAllEnvs());
@@ -49,6 +51,9 @@ describe('medidas', () => {
     expect(measureOf([claude], tokens('input'))).toBe(137_513);
     expect(measureOf([claude], tokens('total'))).toBe(137_835);
     expect(measureOf([claude], tokens('cache'))).toBe(137_507);
+    expect(measureOf([claude], tokens('fresh'))).toBe(6);
+    expect(cacheShare(tokensOf([claude]))).toBeCloseTo(99.9956, 3);
+    expect(cacheShare(tokensOf([old]))).toBeNull();
   });
 
   it('un turno antiguo sin tokens es «sin dato», no cero; en turnos sí cuenta', () => {
@@ -86,22 +91,62 @@ describe('serie temporal', () => {
   const total = (s: { points: { rows: Record<string, TokenRow[]> }[] }) => s.points.flatMap((p) => Object.values(p.rows).flat()).reduce((n, r) => n + r.turns, 0);
 
   it('es continua, por horas en «Hoy» y por días en 7 días', () => {
-    const week = buildSeries({ chat: [{ ...haiku, at: at(2) }], bots: [{ ...luna, at: at(0) }] }, '7d', { since: at(6, 0) - 15 * 60_000, until: now + 1 });
+    const week = buildSeries({ chat: [timed(haiku, at(2))], bots: [timed(luna, at(0))] }, '7d', { since: at(6, 0) - 15 * 60_000, until: now + 1 });
     expect(week.grain).toBe('day');
     expect(week.points).toHaveLength(7);
     expect(week.points.map((p) => [p.rows.chat.length, p.rows.bots.length])).toEqual([[0, 0], [0, 0], [0, 0], [0, 0], [1, 0], [0, 0], [0, 1]]);
-    const today = buildSeries({ chat: [{ ...haiku, at: at(0) }] }, 'today', { since: new Date(2026, 11, 20).getTime(), until: now + 1 });
+    const today = buildSeries({ chat: [timed(haiku, at(0))] }, 'today', { since: new Date(2026, 11, 20).getTime(), until: now + 1 });
     expect(today.grain).toBe('hour');
     expect(today.points).toHaveLength(16);
     expect(today.points[10].rows.chat).toHaveLength(1);
   });
 
   it('«Todo» no recorta el historial: la gráfica suma lo mismo que los KPI', () => {
-    const rows: TimedRow[] = [0, 45, 120, 400].map((d) => ({ ...haiku, at: at(d) }));
+    const rows: TimedRow[] = [0, 45, 120, 400].map((d) => timed(haiku, at(d)));
     const s = buildSeries({ chat: rows }, 'all', { since: 0, until: now + 1 });
     expect(total(s)).toBe(16);
     expect(s.points.length).toBeLessThan(100);
     expect(byProvider(rows)).toEqual({ claude: rows });
+  });
+
+  it('las capas de la gráfica suman la medida: partes en tokens totales, grupos en el resto', () => {
+    const s = buildSeries<string>({ chat: [timed(haiku, at(1)), timed(old, at(0))], bots: [timed(luna, at(1))] }, '7d', { since: at(6, 0), until: now + 1 });
+    const parts = layersOf(s, tokens('total'));
+    expect(parts.map((l) => [l.key, l.values[5]])).toEqual([['cache', 4_000_000], ['fresh', 1_500_000], ['output', 150_000]]);
+    expect(parts.reduce((n, l) => n + l.values[5]!, 0)).toBe(measureOf([haiku, luna], tokens('total')));
+    // Un turno antiguo sin registro es un hueco, no un cero.
+    expect(parts.every((l) => l.values[6] === null)).toBe(true);
+    expect(layersOf(s, tokens('cache')).map((l) => [l.key, l.values[5]])).toEqual([['chat', 4_000_000], ['bots', 0]]);
+    expect(layersOf(s, TURNS).map((l) => l.values[6])).toEqual([9, 0]);
+  });
+});
+
+describe('ritmo de actividad', () => {
+  const day = (d: number, hour = 10) => new Date(2026, 11, d, hour, 30).getTime();
+  const until = day(20, 15);
+
+  it('reparte los turnos por día de la semana y tramo de 2 horas en hora local, sin perder ninguno', () => {
+    // El 20/12/2026 es domingo; el 14, lunes.
+    const grid = activityGrid([timed(haiku, day(14, 0)), timed(luna, day(20, 23)), timed(luna, day(13, 22))]);
+    expect(grid[0][0]).toBe(4);
+    expect(grid[6][11]).toBe(4);
+    expect(grid.flat().reduce((a, b) => a + b, 0)).toBe(8);
+  });
+
+  it('racha: cuenta hacia atrás desde hoy o ayer, se corta en un hueco y avisa si el periodo la recorta', () => {
+    const rows = (...days: number[]) => days.map((d) => timed(luna, day(d)));
+    expect(activeStreak(rows(20, 19, 18, 16), { since: day(14, 0), until })).toEqual({ days: 3, open: false });
+    expect(activeStreak(rows(19, 18), { since: day(14, 0), until }).days).toBe(2);
+    expect(activeStreak(rows(18), { since: day(14, 0), until })).toEqual({ days: 0, open: false });
+    const since = new Date(2026, 11, 18).getTime();
+    expect(activeStreak(rows(20, 19, 18), { since, until })).toEqual({ days: 3, open: true });
+    expect(activeStreak(rows(20, 19, 18), { since: 0, until }).open).toBe(false);
+  });
+
+  it('la racha cruza un cambio de hora', () => {
+    vi.stubEnv('TZ', 'Europe/Madrid');
+    const rows = [24, 25, 26, 27].map((d) => timed(luna, new Date(2026, 9, d, 0, 15).getTime()));
+    expect(activeStreak(rows, { since: 0, until: new Date(2026, 9, 27, 12).getTime() }).days).toBe(4);
   });
 });
 

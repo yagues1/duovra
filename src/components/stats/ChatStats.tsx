@@ -1,98 +1,74 @@
-/** Estadísticas del Chat: medida elegida, fiabilidad, evolución, modelos, proyectos y herramientas. */
+/** Estadísticas del Chat: cifras clave, evolución y rankings de modelos, proyectos y herramientas. */
+import { Bot, FileText, Folder, Globe, ListChecks, PencilLine, Search, Terminal, Workflow, Wrench, type LucideIcon } from 'lucide-react';
 import { useMemo } from 'react';
 import { tr } from '../../i18n';
-import { AGENT_NAME } from '../../lib/format';
-import { fmtNum, fmtPct, fmtUsd } from '../../lib/statsFormat';
-import {
-  buildSeries, byProvider, cacheEfficiency, compared, fmtMeasure, measureOf, projectRanking, valueOf,
-  type StatsFilter, type StatsMeasure, type StatsOverview, type ToolCategory,
-} from '../../lib/statsOverview';
-import { CoverageNote, Kpi, MeasureKpi, Meter, ModelTable, Panel, ProviderDonut, ReliabilityKpi, SeriesChart, measureLabel } from './parts';
+import { fmtNum, fmtPct } from '../../lib/statsFormat';
+import { buildSeries, byProvider, compared, fmtMeasure, projectRanking, type StatsFilter, type StatsMeasure, type StatsOverview, type TimedRow, type ToolCategory } from '../../lib/statsOverview';
+import { ActivityMap } from './ActivityMap';
+import { Change, ModelRank, Panel, ProviderSplit, RankList, Ring, Stat, UsageStats, toneOf, usageRows, type RankItem } from './parts';
+import { SeriesChart } from './SeriesChart';
 
-const TOOL_LABEL: Record<ToolCategory, () => string> = {
-  terminal: () => tr('Terminal'),
-  edit: () => tr('Edición de archivos'),
-  read: () => tr('Lectura'),
-  search: () => tr('Búsqueda'),
-  web: () => tr('Web'),
-  plan: () => tr('Plan y tareas'),
-  subagent: () => tr('Subagentes'),
-  orchestrator: () => tr('Orchestrator'),
-  other: () => tr('Otras herramientas'),
+const TOOL: Record<ToolCategory, { label: () => string; icon: LucideIcon }> = {
+  terminal: { label: () => tr('Terminal'), icon: Terminal },
+  edit: { label: () => tr('Edición'), icon: PencilLine },
+  read: { label: () => tr('Lectura'), icon: FileText },
+  search: { label: () => tr('Búsqueda'), icon: Search },
+  web: { label: () => tr('Web'), icon: Globe },
+  plan: { label: () => tr('Plan y tareas'), icon: ListChecks },
+  subagent: { label: () => tr('Subagentes'), icon: Bot },
+  orchestrator: { label: () => tr('Orchestrator'), icon: Workflow },
+  other: { label: () => tr('Otras'), icon: Wrench },
 };
-const TOP = 8;
 
-export function ChatStats({ data, filter, by, onProject }: { data: StatsOverview; filter: StatsFilter; by: StatsMeasure; onProject: (id: string) => void }) {
-  const series = useMemo(() => buildSeries(byProvider(data.daily) as Record<string, StatsOverview['daily']>, filter.range, data.range), [data, filter.range]);
-  const spark = useMemo(() => series.points.map((p) => measureOf(Object.values(p.rows).flat(), by) ?? 0), [series, by]);
-  const [now, before] = [valueOf(data.models), data.previousModels && valueOf(data.previousModels)];
-  const compare = filter.range !== 'all';
+export interface ScopeProps { filter: StatsFilter; by: StatsMeasure; onChange: (patch: Partial<StatsFilter>) => void }
+
+export function ChatStats({ data, filter, by, onChange }: ScopeProps & { data: StatsOverview }) {
+  const series = useMemo(() => buildSeries<string>(byProvider(data.daily) as Record<string, TimedRow[]>, filter.range, data.range), [data, filter.range]);
   const { kpis: k, previousKpis: prev } = data;
-  const sessions = tr('{avg} turnos por sesión · {sessions} sesiones', { avg: fmtNum(k.turnsPerSession), sessions: fmtNum(k.sessions, 0) });
+  const reliability = compared(k.reliability, prev?.reliability ?? null);
+  const tools = data.tools.reduce((n, t) => n + t.count, 0);
   return (
     <>
-      <div className="sv-kpis">
-        <MeasureKpi primary models={data.models} previous={data.previousModels} by={by} compare={compare} spark={spark} turnsSub={sessions} />
-        <MeasureKpi models={data.models} previous={data.previousModels} by={{ ...by, metric: by.metric === 'turns' ? 'cost' : 'turns' }} compare={compare} turnsSub={sessions} />
-        <ReliabilityKpi data={compared(k.reliability, prev?.reliability ?? null)} completed={k.completed} finished={k.finished} compare={compare} />
-        <Kpi label={tr('Eficiencia de caché')} text={fmtPct(cacheEfficiency(now))} data={compared(cacheEfficiency(now), before && cacheEfficiency(before))} compare={compare} points
-          sub={tr('Ahorro: {value}', { value: fmtUsd(now.priced ? now.saved : null) })}>
-          <Meter value={cacheEfficiency(now)} />
-        </Kpi>
+      <div className="sv-hero">
+        <div className="sv-stats">
+          <UsageStats models={data.models} previous={data.previousModels} by={by}
+            turns={[{ label: tr('Sesiones'), value: fmtNum(k.sessions, 0) }, { label: tr('Turnos por sesión'), value: fmtNum(k.turnsPerSession, 1) }]} />
+          <Stat label={tr('Fiabilidad')} value={fmtPct(k.reliability, 0)} clue={<Change data={reliability} good="up" points />}
+            figure={k.reliability != null && <span className="sv-stat-ring" data-tone={toneOf(k.reliability)}><Ring parts={[{ key: 'rate', value: k.reliability }]} total={100} width={14} /></span>}
+            tip={{ rows: [
+              { label: tr('Completados'), value: fmtNum(k.completed, 0) }, { label: tr('Terminados'), value: fmtNum(k.finished, 0) }, { label: tr('Fallidos'), value: fmtNum(k.failed, 0) },
+              ...(k.quota > 0 ? [{ label: tr('Cuota agotada'), value: fmtNum(k.quota, 0) }] : []),
+            ] }} />
+        </div>
+        <ProviderSplit models={data.models} by={by} />
       </div>
-      <p className="sv-meta">
-        {k.top && <span>{tr('Principal: {agent} · {model}', { agent: AGENT_NAME[k.top.agent] ?? k.top.agent, model: k.top.model || '—' })}</span>}
-        {k.quota > 0 && <span>{tr('{n} con cuota agotada', { n: fmtNum(k.quota, 0) })}</span>}
-        <CoverageNote models={data.models} by={by} />
-      </p>
-      <div className="sv-grid sv-grid-main">
-        <Panel id="sv-daily" title={tr('Evolución por proveedor')}><SeriesChart series={series} by={by} label={tr('Evolución por proveedor')} /></Panel>
-        <Panel id="sv-split" title={tr('Distribución por proveedor')}><ProviderDonut models={data.models} by={by} /></Panel>
+      <div className="sv-main">
+        <SeriesChart series={series} by={by} />
+        <ActivityMap rows={data.daily} bounds={data.range} />
       </div>
-      <Panel id="sv-models" title={tr('Comparativa por modelo')}><ModelTable models={data.models} by={by} /></Panel>
-      <div className="sv-grid">
-        <Panel id="sv-projects" title={tr('Consumo por proyecto')} note={measureLabel(by)}>
-          <ProjectList data={data} by={by} active={filter.projectId} onProject={onProject} />
-        </Panel>
-        <Panel id="sv-tools" title={tr('Herramientas más ejecutadas')}>
-          {data.tools.length === 0 ? <p className="sv-note">{tr('Sin herramientas registradas en este periodo.')}</p> : (
-            <ul className="sv-tools">
-              {data.tools.slice(0, TOP).map((t) => (
-                <li key={t.category}>
-                  <span className="sv-tools-name">{TOOL_LABEL[t.category]?.() ?? t.category}</span>
-                  <span className="sv-bar" aria-hidden><span style={{ width: `${(t.count / data.tools[0].count) * 100}%` }} /></span>
-                  <span className="sv-num">{fmtNum(t.count, 0)}</span>
-                </li>
-              ))}
-            </ul>
-          )}
+      <div className="sv-grid" data-columns="3">
+        <Panel id="sv-models" title={tr('Modelos')}><ModelRank models={data.models} by={by} active={filter.model} onModel={(model) => onChange({ model })} /></Panel>
+        <Panel id="sv-projects" title={tr('Proyectos')}><RankList items={projectItems(data, by, filter.projectId, onChange)} empty={tr('Sin proyectos en este periodo.')} /></Panel>
+        <Panel id="sv-tools" title={tr('Herramientas')}>
+          <RankList empty={tr('Sin herramientas en este periodo.')} items={data.tools.map((t): RankItem => {
+            const { label, icon: Icon } = TOOL[t.category] ?? TOOL.other;
+            return { id: t.category, name: label(), icon: <Icon size={15} />, value: fmtNum(t.count, 0), size: t.count, tip: { title: label(), rows: [{ label: tr('Peso'), value: fmtPct((t.count * 100) / tools, 1) }] } };
+          })} />
         </Panel>
       </div>
     </>
   );
 }
 
-export function ProjectList({ data, by, active, onProject }: { data: StatsOverview; by: StatsMeasure; active: string | null; onProject: (id: string) => void }) {
-  const projects = useMemo(() => projectRanking(data, by), [data, by]);
-  if (!projects.length) return <p className="sv-note">{tr('Sin proyectos con actividad en este periodo.')}</p>;
-  const max = Math.max(0, ...projects.map((p) => p.measure ?? 0));
-  const rest = projects.length - TOP;
-  return (
-    <>
-      <ol className="sv-rank">
-        {projects.slice(0, TOP).map((p) => (
-          <li key={p.projectId}>
-            <button type="button" className="sv-rank-row" data-on={active === p.projectId || undefined}
-              aria-label={tr('Filtrar por {project}', { project: p.project })} onClick={() => onProject(p.projectId)}>
-              <span className="sv-rank-name">{p.project}</span>
-              <span className="sv-num sv-faint">{by.metric === 'turns' ? tr('Sesiones: {n}', { n: fmtNum(p.sessions, 0) }) : tr('Turnos: {n}', { n: fmtNum(p.turns, 0) })}</span>
-              <span className="sv-num sv-strong">{fmtMeasure(p.measure, by)}</span>
-              <span className="sv-bar sv-rank-bar" aria-hidden><span style={{ width: `${max > 0 ? ((p.measure ?? 0) / max) * 100 : 0}%` }} /></span>
-            </button>
-          </li>
-        ))}
-      </ol>
-      {rest > 0 && <p className="sv-panel-note">{rest === 1 ? tr('Y 1 proyecto más.') : tr('Y {n} proyectos más.', { n: fmtNum(rest, 0) })}</p>}
-    </>
-  );
+/** Proyectos por la medida elegida; al pulsar uno se filtra por él. */
+export function projectItems(data: StatsOverview, by: StatsMeasure, active: string | null, onChange: ScopeProps['onChange']): RankItem[] {
+  return projectRanking(data, by).map((p) => ({
+    id: p.projectId, name: p.project, icon: <Folder size={15} />, value: fmtMeasure(p.measure, by), size: p.measure,
+    active: active === p.projectId, onSelect: () => onChange({ projectId: active === p.projectId ? null : p.projectId }),
+    tip: {
+      title: p.project,
+      rows: [{ label: tr('Turnos'), value: fmtNum(p.turns, 0) }, { label: tr('Sesiones'), value: fmtNum(p.sessions, 0) }],
+      more: usageRows(data.projectModels.filter((m) => m.projectId === p.projectId)),
+    },
+  }));
 }

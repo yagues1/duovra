@@ -19,7 +19,8 @@ export type StatsRange = 'today' | '7d' | '30d' | 'all';
 export type StatsProvider = 'all' | AgentId;
 export type StatsScope = 'chat' | 'bots' | 'all';
 export type StatsMetric = 'cost' | 'tokens' | 'turns';
-export type TokenKind = 'total' | 'input' | 'output' | 'cache';
+/** `input` = `fresh` + `cache`; `total` le suma `output`. */
+export type TokenKind = 'total' | 'input' | 'fresh' | 'cache' | 'output';
 
 export interface StatsFilter {
   range: StatsRange;
@@ -66,8 +67,8 @@ export interface TokenRow extends ModelRef {
   partial: number; legacy: number;
 }
 
-/** Fila de la serie temporal: `at` es el inicio de un intervalo UTC de 15 minutos. */
-export type TimedRow = TokenRow & { at: number };
+/** Fila de la serie temporal: `at` es el inicio de un intervalo UTC de 15 minutos; `durationMs`, su tiempo de ejecución. */
+export type TimedRow = TokenRow & { at: number; durationMs: number };
 
 export interface ModelRow extends TokenRow {
   completed: number;
@@ -212,7 +213,7 @@ export function cacheEfficiency(v: Value): number | null {
 }
 
 /** `input` es toda la entrada; `fresh`, `cacheRead` y `cacheWrite` son sus partes, y `cache` la suma de las dos últimas. */
-export type Tokens = Record<TokenKind, number> & { fresh: number; cacheRead: number; cacheWrite: number; measured: number };
+export type Tokens = Record<TokenKind, number> & { cacheRead: number; cacheWrite: number; measured: number };
 
 /** Tokens de un conjunto de filas. `measured` son los turnos con dato: 0 significa «sin registro», no «cero tokens». */
 export function tokensOf(rows: readonly TokenRow[]): Tokens {
@@ -230,9 +231,12 @@ export function tokensOf(rows: readonly TokenRow[]): Tokens {
   return out;
 }
 
+/** Qué parte de la entrada llegó de la caché, 0–100; `null` sin entrada registrada. */
+export const cacheShare = (t: Tokens): number | null => (t.input > 0 ? (t.cache / t.input) * 100 : null);
+
 const sumBy = <T,>(rows: readonly T[], pick: (row: T) => number) => rows.reduce((n, row) => n + pick(row), 0);
 export const turnsOf = (rows: readonly TokenRow[]) => sumBy(rows, (r) => r.turns);
-export const durationOf = (rows: readonly ModelRow[]) => sumBy(rows, (r) => r.durationMs);
+export const durationOf = (rows: readonly { durationMs: number }[]) => sumBy(rows, (r) => r.durationMs);
 
 /** Medida de un conjunto de filas, o `null` si ningún turno tiene el dato (nunca un cero inventado). */
 export function measureOf(rows: readonly TokenRow[], by: StatsMeasure): number | null {
@@ -276,7 +280,7 @@ export function comparedMeasure(rows: readonly TokenRow[], previous: readonly To
 
 /* ── Serie temporal ── */
 
-export interface SeriesPoint<K extends string = string> { start: number; rows: Record<K, TokenRow[]> }
+export interface SeriesPoint<K extends string = string> { start: number; rows: Record<K, TimedRow[]> }
 export interface Series<K extends string = string> { grain: Grain; points: SeriesPoint<K>[] }
 
 /**
@@ -292,7 +296,7 @@ export function buildSeries<K extends string>(groups: Record<K, readonly TimedRo
   const points: SeriesPoint<K>[] = [];
   const index = new Map<number, SeriesPoint<K>>();
   for (let t = align(range === 'all' ? first : bounds.since, grain); t <= now; t = step(t, grain)) {
-    const point = { start: t, rows: Object.fromEntries(keys.map((k) => [k, []])) as unknown as Record<K, TokenRow[]> };
+    const point = { start: t, rows: Object.fromEntries(keys.map((k) => [k, []])) as unknown as Record<K, TimedRow[]> };
     points.push(point);
     index.set(t, point);
   }
@@ -316,10 +320,56 @@ export function pointLabel(start: number, grain: Grain, long = false): string {
   return bucketLabel(start, grain);
 }
 
+/** Partes del total de tokens, de abajo arriba en la gráfica. */
+export const TOKEN_PARTS = ['cache', 'fresh', 'output'] as const;
+
+export interface Layer { key: string; values: (number | null)[] }
+
+/**
+ * Capas apiladas de la gráfica. El total de tokens se reparte en caché, entrada nueva y salida; cualquier otra
+ * medida, por grupo (proveedor, o Chat y Bots). Las capas de un punto siempre suman su medida.
+ */
+export function layersOf(series: Series, by: StatsMeasure): Layer[] {
+  if (by.metric === 'tokens' && by.tokens === 'total') {
+    const all = series.points.map((p) => tokensOf(Object.values(p.rows).flat()));
+    return TOKEN_PARTS.map((key) => ({ key, values: all.map((t) => (t.measured ? t[key] : null)) }));
+  }
+  return Object.keys(series.points[0]?.rows ?? {}).map((key) => ({ key, values: series.points.map((p) => measureOf(p.rows[key], by)) }));
+}
+
+/* ── Ritmo de actividad ── */
+
+/** Tramos de 2 horas del mapa de actividad. */
+export const SLOTS = 12;
+
+/** Turnos por día de la semana (lunes primero) y tramo de 2 horas, en hora local. */
+export function activityGrid(rows: readonly TimedRow[]): number[][] {
+  const grid = Array.from({ length: 7 }, () => Array<number>(SLOTS).fill(0));
+  for (const row of rows) {
+    const d = new Date(row.at);
+    grid[(d.getDay() + 6) % 7][Math.floor(d.getHours() / (24 / SLOTS))] += row.turns;
+  }
+  return grid;
+}
+
+/**
+ * Días seguidos con actividad hasta hoy (o hasta ayer, si hoy aún no hay). `open`: la racha llega al inicio del
+ * periodo consultado, así que puede ser más larga.
+ */
+export function activeStreak(rows: readonly TimedRow[], bounds: { since: number; until: number }): { days: number; open: boolean } {
+  const active = new Set(rows.filter((r) => r.turns > 0).map((r) => align(r.at, 'day')));
+  const back = (t: number) => { const d = new Date(t); return new Date(d.getFullYear(), d.getMonth(), d.getDate() - 1).getTime(); };
+  let day = align(bounds.until - 1, 'day');
+  if (!active.has(day)) day = back(day);
+  let days = 0;
+  for (; active.has(day); day = back(day)) days++;
+  return { days, open: days > 0 && bounds.since > 0 && day < bounds.since };
+}
+
 /* ── Rankings ── */
 
 /** Mayor medida primero; sin dato, al final; a igualdad, más turnos. */
-const byMeasure = <T extends { measure: number | null; turns: number }>(a: T, b: T) =>
+export const byMeasure = <T extends { measure: number | null; turns: number }>(a: T, b: T) =>
   (b.measure ?? -1) - (a.measure ?? -1) || b.turns - a.turns;
 
 export interface ProviderShare { agent: AgentId; turns: number; measure: number | null; share: number | null }

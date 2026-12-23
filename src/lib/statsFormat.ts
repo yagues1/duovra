@@ -88,10 +88,10 @@ export function delta(current: number | null | undefined, previous: number | nul
 }
 
 /** Variación con signo explícito: «+12,5 %», «−3 %», «0 %». */
-export function fmtDelta(d: number | null): string {
+export function fmtDelta(d: number | null, digits = MAX): string {
   if (d == null || !Number.isFinite(d)) return '—';
-  const text = fmtPct(Math.abs(d));
-  const rounded = Math.round(Math.abs(d) * 100) / 100;
+  const text = fmtPct(Math.abs(d), digits);
+  const rounded = Math.round(Math.abs(d) * 10 ** digits) / 10 ** digits;
   if (rounded === 0) return fmtPct(0);
   return `${d > 0 ? '+' : '−'}${text}`;
 }

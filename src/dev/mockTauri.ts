@@ -331,6 +331,7 @@ export function install(native = false) {
       if (inDatabase && localCommands.has(cmd)) return invoke(cmd, args);
       if (inDatabase && cmd === 'send_message') throw new Error('Los envíos están deshabilitados en la comprobación de persistencia.');
       const a = (args ?? {}) as Record<string, unknown>;
+      if (/^(bots_)?stats_overview$/.test(cmd) && QS.get('estadisticas') === 'carga') return new Promise(() => {});
       if (cmd === 'stats_overview') return mockChatStats(a.filter as StatsQuery, QS.get('estadisticas'));
       if (cmd === 'bots_stats_overview') return mockBotsStats(a.filter as StatsQuery, QS.get('estadisticas'));
       if (/^bots?_/.test(cmd)) return mockBots(cmd, a, QS);

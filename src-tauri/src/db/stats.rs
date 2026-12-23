@@ -320,7 +320,7 @@ impl Db {
 
         let daily = rows(&conn, &format!(
             "SELECT json_object('at',(r.started_at/{BUCKET})*{BUCKET},'agent',m.agent,'model',coalesce(m.model,''),
-               'turns',COUNT(*),{TOKENS}) {FROM} WHERE {WHERE}
+               'turns',COUNT(*),'durationMs',coalesce(SUM(r.observed_end-r.started_at) FILTER(WHERE r.observed_end>=r.started_at),0),{TOKENS}) {FROM} WHERE {WHERE}
              GROUP BY r.started_at/{BUCKET},m.agent,m.model ORDER BY r.started_at/{BUCKET},m.agent,m.model"
         ), scope)?;
         // Modelos entre los que se puede elegir: los del periodo, sin aplicar el propio filtro de modelo.
@@ -399,7 +399,8 @@ impl Db {
         let now = within(w.since, w.until);
 
         let daily = now.rows(&format!(
-            "SELECT json_object('at',(started_at/{BUCKET})*{BUCKET},'agent',agent,'model',model,'turns',COUNT(*),{BOT_TOKENS}) FROM f
+            "SELECT json_object('at',(started_at/{BUCKET})*{BUCKET},'agent',agent,'model',model,'turns',COUNT(*),
+               'durationMs',coalesce(SUM(active_ms),0),{BOT_TOKENS}) FROM f
              GROUP BY started_at/{BUCKET},agent,model ORDER BY started_at/{BUCKET},agent,model"
         ))?;
         let available = BotStats { model: None, ..within(w.since, w.until) }.rows(
@@ -585,6 +586,10 @@ mod tests {
         assert_eq!(haiku["cacheRead"], 600);
         let days: std::collections::BTreeSet<i64> = v["daily"].as_array().unwrap().iter().map(|d| d["at"].as_i64().unwrap()).collect();
         assert_eq!(days.into_iter().collect::<Vec<_>>(), vec![today() - DAY, today()]);
+        // El tiempo de la serie suma lo mismo que el de los modelos.
+        let time = |key: &str| v[key].as_array().unwrap().iter().map(|r| r["durationMs"].as_i64().unwrap()).sum::<i64>();
+        assert!(time("daily") > 0);
+        assert_eq!(time("daily"), time("models"));
         let tools: std::collections::HashMap<String, i64> = v["tools"].as_array().unwrap().iter()
             .map(|t| (t["category"].as_str().unwrap().to_owned(), t["count"].as_i64().unwrap())).collect();
         assert_eq!(tools["terminal"], 2);
@@ -670,6 +675,7 @@ mod tests {
         assert_eq!(bots["kpis"]["completed"], 1);
         assert_eq!(bots["kpis"]["failed"], 1);
         assert_eq!(bots["kpis"]["durationMs"], 14_000);
+        assert_eq!(bots["daily"].as_array().unwrap().iter().map(|r| r["durationMs"].as_i64().unwrap()).sum::<i64>(), 14_000);
         assert_eq!(bots["kpis"]["avgSeconds"], 7.0);
         assert_eq!(bots["kpis"]["artifacts"], 1);
         assert_eq!(bots["kpis"]["leaderTurns"], 0);
