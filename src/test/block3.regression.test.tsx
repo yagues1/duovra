@@ -224,10 +224,10 @@ describe('Ediciones con datos antiguos', () => {
   it('un interruptor de la ficha solo envía las capacidades', async () => {
     const update = vi.spyOn(botsApi, 'update').mockResolvedValue(undefined);
     useBots.setState({ bots: [summary()], thread: thread(), load: async () => undefined });
-    await mount(<BotInspector summary={summary()} initialTab="security" onOpenArtifact={noop} onEdit={noop} onClose={noop} />);
+    await mount(<BotInspector summary={summary()} onOpenArtifact={noop} onEdit={noop} onClose={noop} />);
     await click('Ejecutar comandos');
     expect(update).toHaveBeenLastCalledWith('lia', { capabilities: { ...DEFAULT_CAPABILITIES, commands: false } });
-    await click('Automática');
+    await act(async () => fire(elements().find((el) => el.attributes.role === 'radio' && el.textContent === 'Automática')!, 'onClick'));
     expect(update).toHaveBeenLastCalledWith('lia', { capabilities: { ...DEFAULT_CAPABILITIES, delegationMode: 'auto' } });
   });
 });
@@ -271,7 +271,7 @@ describe('Eliminar', () => {
     const remove = vi.spyOn(botsApi, 'deleteRoutine').mockResolvedValue(undefined);
     const routine = { id: 'r1', botId: 'lia', name: 'Matinal', prompt: 'Revisa', kind: 'daily', scheduleTime: '09:00', intervalMinutes: null, watchTarget: null, enabled: false, createdAt: 1 };
     useBots.setState({ bots: [summary()], thread: thread({ routines: [routine as never] }) });
-    await mount(<><BotInspector summary={summary()} onOpenArtifact={noop} onEdit={noop} onClose={noop} /><DialogHost /></>);
+    await mount(<><BotInspector summary={summary()} initialTab="routines" onOpenArtifact={noop} onEdit={noop} onClose={noop} /><DialogHost /></>);
     await click('Eliminar rutina Matinal');
     expect(remove).not.toHaveBeenCalled();
     expect(body()).toContain('¿Eliminar la rutina «Matinal»?');

@@ -1,5 +1,5 @@
 import { Dices } from 'lucide-react';
-import type { ReactNode } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import {
   BUDDY_COLORS,
   BUDDY_DETAILS,
@@ -40,7 +40,7 @@ export const COLOR_NAME: Record<BuddyColor, () => string> = {
 };
 
 export const DETAIL_NAME: Record<BuddyDetail, () => string> = {
-  none: () => tr('Sin detalle'),
+  none: () => tr('Sin accesorio'),
   antenna: () => tr('Antena'),
   ears: () => tr('Orejitas'),
   tuft: () => tr('Brote'),
@@ -92,34 +92,33 @@ export function BuddySwatches<T extends string>({
   );
 }
 
-/** Selector compacto reutilizable de forma, color y detalle `<Buddy>` (modal de bot y ficha de sala). */
+/** Una fila de muestras con el nombre de lo elegido a la vista. */
+function LookRow({ label, current, action, children }: { label: string; current: string; action?: ReactNode; children: ReactNode }) {
+  return (
+    <div className="bot-swatch-group">
+      <div className="bot-swatch-head">
+        <span className="bot-label">{label}</span>
+        <span className="bot-swatch-current">{current}</span>
+        {action}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+/** Forma, color y accesorio, todo a un clic. `showRandom` cuando la vista previa no trae el dado. */
 export function BuddyLookRows({
   value,
   onChange,
   showRandom = false,
-  className = '',
 }: {
   value: Avatar;
   onChange: (next: Avatar) => void;
   showRandom?: boolean;
-  className?: string;
 }) {
   return (
-    <div className={`bot-look-rows ${className}`.trim()}>
-      <div className="bot-swatch-group">
-        <div className="bot-swatch-head">
-          <span className="bot-label">{tr('Forma')}</span>
-          {showRandom ? (
-            <button
-              type="button"
-              className="btn-link room-random-link"
-              aria-label={tr('Aspecto aleatorio')}
-              onClick={() => onChange(randomAvatar(value))}
-            >
-              <Dices size={12} aria-hidden /> {SHAPE_NAME[value.shape]()}
-            </button>
-          ) : null}
-        </div>
+    <div className="bot-look-rows">
+      <LookRow label={tr('Forma')} current={SHAPE_NAME[value.shape]()} action={showRandom && <RandomLook value={value} onChange={onChange} />}>
         <BuddySwatches
           className="bot-swatches-shapes"
           label={tr('Forma')}
@@ -127,11 +126,10 @@ export function BuddyLookRows({
           options={BUDDY_SHAPES}
           name={(v) => SHAPE_NAME[v]()}
           onChange={(shape) => onChange({ ...value, shape })}
-          render={(shape) => <Buddy avatar={{ ...value, shape, detail: 'none' }} variant="full" size={28} still />}
+          render={(shape) => <Buddy avatar={{ ...value, shape, detail: 'none' }} variant="full" size={34} still />}
         />
-      </div>
-      <div className="bot-swatch-group">
-        <span className="bot-label">{tr('Color')}</span>
+      </LookRow>
+      <LookRow label={tr('Color')} current={COLOR_NAME[value.color]()}>
         <BuddySwatches
           className="bot-swatches-colors"
           label={tr('Color')}
@@ -152,19 +150,39 @@ export function BuddyLookRows({
             );
           }}
         />
-      </div>
-      <div className="bot-swatch-group">
-        <span className="bot-label">{tr('Detalle')}</span>
+      </LookRow>
+      <LookRow label={tr('Accesorio')} current={DETAIL_NAME[value.detail]()}>
         <BuddySwatches
           className="bot-swatches-details"
-          label={tr('Detalle')}
+          label={tr('Accesorio')}
           value={value.detail}
           options={BUDDY_DETAILS}
           name={(v) => DETAIL_NAME[v]()}
           onChange={(detail) => onChange({ ...value, detail })}
-          render={(detail) => <Buddy avatar={{ ...value, detail }} variant="avatar" size={24} still />}
+          render={(detail) => <Buddy avatar={{ ...value, detail }} variant="full" size={34} still />}
         />
+      </LookRow>
+    </div>
+  );
+}
+
+function RandomLook({ value, onChange }: { value: Avatar; onChange: (next: Avatar) => void }) {
+  return (
+    <button type="button" className="btn-icon bot-random-btn" aria-label={tr('Aspecto aleatorio')} onClick={() => onChange(randomAvatar(value))}>
+      <Dices size={15} aria-hidden />
+    </button>
+  );
+}
+
+/** Aspecto de la mascota con vista previa grande: el mismo selector al crear y al editar un bot. */
+export function BuddyPicker({ value, onChange, size = 104, className = '' }: { value: Avatar; onChange: (next: Avatar) => void; size?: number; className?: string }) {
+  return (
+    <div className={`bot-look ${className}`.trim()}>
+      <div className="bot-look-stage" style={{ '--bot': BUDDY_COLORS[value.color] } as CSSProperties}>
+        <Buddy avatar={value} variant="full" size={size} mood="idle" />
+        <RandomLook value={value} onChange={onChange} />
       </div>
+      <BuddyLookRows value={value} onChange={onChange} />
     </div>
   );
 }

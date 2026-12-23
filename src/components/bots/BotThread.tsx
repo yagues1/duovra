@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, ChevronLeft, Clock, Ellipsis, Paperclip, Pencil, RotateCcw, Square, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronLeft, Clock, Ellipsis, Paperclip, Square, X } from 'lucide-react';
 import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import { botsApi, type BotLive, type BotSummary } from '../../lib/bots/api';
 import { BUDDY_COLORS } from '../../lib/bots/buddy';
@@ -10,8 +10,8 @@ import type { Message } from '../../lib/types';
 import { draftAfterSend, draftOf, useBots } from '../../state/bots';
 import { tr, useTr } from '../../i18n';
 import { Markdown } from '../chat/Markdown';
-import { confirmDialog } from '../ui/Dialog';
-import { MenuItem, MenuSeparator, Popover } from '../ui/Popover';
+import { Popover } from '../ui/Popover';
+import { BotMenuItems } from './BotMenus';
 import { Buddy, type BuddyMood } from './Buddy';
 import { DelegationCard } from './DelegationCard';
 import { filterMentionOptions, MentionAutocomplete, type MentionOption } from './MentionAutocomplete';
@@ -75,7 +75,6 @@ export function BotThread({
   const sending = useBots((s) => s.sending[bot.id]);
   const lastAckAt = useBots((s) => s.lastAckAt[bot.id]);
   const globalPaused = useBots((s) => s.globalPaused);
-  const act = useBots((s) => s.act);
   const loadOlder = useBots((s) => s.loadOlder);
   const entries = useMemo(() => (thread ? threadEntries(thread) : []), [thread]);
   const orphanDelegations = useMemo(() => {
@@ -157,15 +156,6 @@ export function BotThread({
     el.scrollTo({ top: el.scrollHeight, behavior: reduced ? 'auto' : 'smooth' });
   };
 
-  const reset = async () => {
-    const ok = await confirmDialog({
-      title: tr('¿Empezar de cero con {name}?', { name: bot.name }),
-      body: tr('Deja de tener en cuenta la conversación anterior, pero conserva su perfil, su memoria y sus archivos. Los mensajes siguen a la vista.'),
-      confirmLabel: tr('Empezar de cero'),
-    });
-    if (ok) void act(() => botsApi.resetContext(bot.id));
-  };
-
   const hasQueue = (thread?.tasks.some((t) => t.state === 'queued' && !t.source?.startsWith('room:')) ?? false);
   // Evita duplicar la burbuja optimista si el mensaje ya llegó en `thread.messages`.
   const showSendingBubble = !!sending && !live && !(
@@ -206,12 +196,7 @@ export function BotThread({
         </button>
 
         <div className="bt-head-right">
-          {working && (
-            <button type="button" className="btn bt-stop-btn" onClick={() => void act(() => botsApi.stop(bot.id))}>
-              <Square size={11} aria-hidden /> {tr('Detener')}
-            </button>
-          )}
-          <Menu busy={working} onEdit={onEdit} onDelete={onDelete} onReset={() => void reset()} />
+          <Menu summary={summary} onEdit={onEdit} onDelete={onDelete} />
         </div>
       </header>
 
@@ -308,6 +293,7 @@ export function BotThread({
       <BotComposer
         summary={summary}
         hasSoul={hasSoul}
+        working={working}
         globalPaused={globalPaused}
         inputRef={inputRef}
         showJumpBottom={showJump}
@@ -356,11 +342,10 @@ const Bubble = memo(function Bubble({ message, turnBreak, live, workDir }: {
   );
 });
 
-function Menu({ busy, onEdit, onReset, onDelete }: { busy: boolean; onEdit: () => void; onReset: () => void; onDelete: () => void }) {
+function Menu({ summary, onEdit, onDelete }: { summary: BotSummary; onEdit: () => void; onDelete: () => void }) {
   const ref = useRef<HTMLButtonElement>(null);
   const id = useId();
   const [open, setOpen] = useState(false);
-  const pick = (action: () => void) => () => { setOpen(false); action(); };
   return (
     <>
       <button
@@ -375,11 +360,8 @@ function Menu({ busy, onEdit, onReset, onDelete }: { busy: boolean; onEdit: () =
       >
         <Ellipsis size={15} aria-hidden />
       </button>
-      <Popover open={open} onClose={() => setOpen(false)} anchor={ref.current} placement="bottom-end" width={220} menuId={id} ariaLabel={tr('Más acciones')}>
-        <MenuItem icon={<Pencil size={14} />} label={tr('Configuración del bot')} onSelect={pick(onEdit)} />
-        <MenuItem icon={<RotateCcw size={14} />} label={tr('Empezar de cero')} disabled={busy} onSelect={pick(onReset)} />
-        <MenuSeparator />
-        <MenuItem icon={<Trash2 size={14} />} label={tr('Eliminar bot')} danger disabled={busy} onSelect={pick(onDelete)} />
+      <Popover open={open} onClose={() => setOpen(false)} anchor={ref.current} placement="bottom-end" width={188} menuId={id} ariaLabel={tr('Más acciones')}>
+        <BotMenuItems summary={summary} onEdit={onEdit} onDelete={onDelete} onClose={() => setOpen(false)} />
       </Popover>
     </>
   );
@@ -388,6 +370,7 @@ function Menu({ busy, onEdit, onReset, onDelete }: { busy: boolean; onEdit: () =
 function BotComposer({
   summary,
   hasSoul,
+  working,
   globalPaused,
   inputRef,
   showJumpBottom,
@@ -396,6 +379,7 @@ function BotComposer({
 }: {
   summary: BotSummary;
   hasSoul: boolean;
+  working: boolean;
   globalPaused: boolean;
   inputRef: RefObject<HTMLTextAreaElement | null>;
   showJumpBottom: boolean;
@@ -411,6 +395,7 @@ function BotComposer({
   const tasks = useBots((s) => s.thread?.tasks);
   const queued = tasks?.filter((t) => t.state === 'queued' && !t.source?.startsWith('room:')) ?? [];
   const [busy, setBusy] = useState(false);
+  const [stopping, setStopping] = useState(false);
   const [cursor, setCursor] = useState(0);
   const [mentionIdx, setMentionIdx] = useState(0);
   const [routeToMention, setRouteToMention] = useState(true);
@@ -484,6 +469,10 @@ function BotComposer({
     }
     setBusy(false);
   };
+  const stop = () => {
+    setStopping(true);
+    void act(() => botsApi.stop(bot.id)).finally(() => setStopping(false));
+  };
   const attach = () => void act(async () => {
     const picked = await api.pickAttachments(tr('Adjuntar archivos'));
     if (picked.length) setDraft(bot.id, { files: [...new Set([...files, ...picked])] });
@@ -507,25 +496,22 @@ function BotComposer({
         )}
         {queued.length > 0 && (
           <section className="bt-queue-box" aria-label={tr('Cola pendiente')}>
-            <header className="bt-queue-head">
-              <Clock size={12} aria-hidden />
-              <span>{queueCountLabel(queued.length)}</span>
-            </header>
-            <ul className="bt-queue" aria-label={tr('En cola')}>
-              {queued.map((t, index) => (
-                <li key={t.id}>
-                  <span className="bt-queue-pos">#{index + 1}</span>
-                  <p>{t.prompt || tr('{n} archivos', { n: t.attachments.length })}</p>
-                  <button
-                    type="button"
-                    className="btn-link bt-queue-cancel"
-                    aria-label={tr('Quitar de la cola: {text}', { text: t.prompt || tr('{n} archivos', { n: t.attachments.length }) })}
-                    onClick={() => void act(() => botsApi.closeTask(t.id))}
-                  >
-                    <X size={12} aria-hidden /> {tr('Cancelar')}
-                  </button>
-                </li>
-              ))}
+            <span className="bt-queue-head">
+              <Clock size={12} aria-hidden /> {queueCountLabel(queued.length)}
+            </span>
+            <ul className="bt-queue">
+              {queued.map((t) => {
+                const label = t.prompt || tr('{n} archivos', { n: t.attachments.length });
+                return (
+                  <li key={t.id}>
+                    <p>{label}</p>
+                    <button type="button" className="btn-icon bt-queue-cancel" aria-label={tr('Quitar de la cola: {text}', { text: label })}
+                      onClick={() => void act(() => botsApi.closeTask(t.id))}>
+                      <X size={12} aria-hidden />
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
           </section>
         )}
@@ -618,9 +604,20 @@ function BotComposer({
               <button type="button" className="btn-icon composer-attach" aria-label={tr('Adjuntar archivos')} onClick={attach}>
                 <Paperclip size={16} aria-hidden />
               </button>
-              <button type="button" className="send-btn bt-send" disabled={!ready} aria-label={tr('Enviar')} onClick={() => void send()}>
-                <ArrowUp size={17} aria-hidden />
-              </button>
+              <div className="bt-bar-right">
+                {working && (
+                  <button type="button" className="stop-btn" aria-label={tr('Detener')} disabled={stopping} onClick={stop}>
+                    <Square size={10} fill="currentColor" strokeWidth={0} aria-hidden />
+                    <span className="stop-btn-label" aria-hidden>{tr('Detener')}</span>
+                  </button>
+                )}
+                {/* Como en el Chat: sin nada escrito, mientras trabaja solo hace falta Detener. */}
+                {(!working || !!text.trim() || files.length > 0) && (
+                  <button type="button" className="send-btn bt-send" disabled={!ready} aria-label={tr('Enviar')} onClick={() => void send()}>
+                    <ArrowUp size={17} aria-hidden />
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         </div>

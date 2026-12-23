@@ -4,20 +4,20 @@ import {
   Brain,
   CalendarClock,
   Check,
+  ChevronRight,
   Clock,
   FileText,
-  Fingerprint,
   FolderOpen,
   List,
   Pencil,
   Play,
   Plus,
   RefreshCw,
-  Shield,
   SlidersHorizontal,
   Sparkles,
   Trash2,
   Undo2,
+  UserRound,
   X,
 } from 'lucide-react';
 import { motion } from 'motion/react';
@@ -28,6 +28,7 @@ import {
   type BotCapabilities,
   type BotFile,
   type BotLive,
+  type BotModel,
   type BotQuota,
   type BotRoutine,
   type BotRoutineInput,
@@ -48,7 +49,7 @@ import {
   taskLine,
 } from '../../lib/bots/present';
 import type { Memory } from '../../lib/context';
-import { AGENT_NAME, basename, effortLabel, fmtRelative, fmtTime } from '../../lib/format';
+import { AGENT_NAME, basename, fmtRelative, fmtTime } from '../../lib/format';
 import { errorText } from '../../lib/ipc';
 import { SPRING } from '../../lib/motion';
 import { useBots } from '../../state/bots';
@@ -57,9 +58,9 @@ import { segmentedTarget } from '../ui/Controls';
 import { confirmDialog } from '../ui/Dialog';
 import { type BotConfigTab } from './BotCreator';
 import { Buddy } from './Buddy';
-import { inputOf, IntervalInput, modelLabel, useBotModels } from './fields';
+import { Advanced, BotSwitch, CapabilitiesField, inputOf, IntervalInput, ModelField, modelLabel, useBotModels } from './fields';
 
-export type InspectorTab = 'activity' | 'security' | 'identity';
+export type InspectorTab = 'profile' | 'routines' | 'activity';
 export type IdentityView = 'overview' | 'soul' | 'memory' | 'files';
 
 const EMPTY_ROUTINES: BotRoutine[] = [];
@@ -93,7 +94,7 @@ function groupTasksByDay(tasks: readonly BotTask[], now = new Date()): DayGroup[
   return out;
 }
 
-function fileSize(bytes: number): string {
+export function fileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   const mega = bytes >= 1024 ** 2;
   return `${fmt.number(bytes / (mega ? 1024 ** 2 : 1024), { maximumFractionDigits: mega ? 1 : 0 })} ${mega ? 'MB' : 'KB'}`;
@@ -113,7 +114,7 @@ export function BotInspector({
   summary,
   live,
   routines,
-  initialTab = 'activity',
+  initialTab = 'profile',
   initialIdentityView = 'overview',
   onOpenArtifact,
   onEdit,
@@ -136,7 +137,7 @@ export function BotInspector({
   const status = inspectorStatus(summary, live);
 
   useEffect(() => {
-    setIdentityView(tab === 'identity' ? initialIdentityView : 'overview');
+    setIdentityView(tab === 'profile' ? initialIdentityView : 'overview');
   }, [bot.id, tab, initialIdentityView]);
 
   return (
@@ -146,59 +147,49 @@ export function BotInspector({
       style={{ '--bot': BUDDY_COLORS[bot.avatar.color] } as CSSProperties}
     >
       <header className="bi-head">
-        <button type="button" className="btn-icon bi-close" aria-label={tr('Cerrar ficha')} onClick={onClose}>
-          <X size={15} aria-hidden />
-        </button>
-
-        <div className="bi-avatar-wrap">
+        <div className="bi-head-main">
           <span className="bi-avatar-ring">
-            <Buddy avatar={bot.avatar} variant="avatar" size={74} mood={mood} />
+            <Buddy avatar={bot.avatar} variant="avatar" size={46} mood={mood} />
           </span>
-          <button
-            type="button"
-            className="bi-avatar-edit"
-            aria-label={tr('Editar perfil de {name}', { name: bot.name })}
-            onClick={() => onEdit('identity')}
-          >
-            <Pencil size={12} aria-hidden />
+          <div className="bi-head-copy">
+            <h2 className="bi-name">{bot.name}</h2>
+            <span className="bi-status" data-tone={status.tone}>
+              <span className="bi-status-dot" aria-hidden />
+              {status.label}
+            </span>
+          </div>
+          <button type="button" className="btn-icon" aria-label={tr('Editar a {name}', { name: bot.name })} onClick={() => onEdit('identity')}>
+            <Pencil size={14} aria-hidden />
+          </button>
+          <button type="button" className="btn-icon" aria-label={tr('Cerrar ficha')} onClick={onClose}>
+            <X size={15} aria-hidden />
           </button>
         </div>
-
-        <h2 className="bi-name">{bot.name}</h2>
-        <span className="bi-status" data-tone={status.tone}>
-          <span className="bi-status-dot" aria-hidden />
-          {status.label}
-        </span>
 
         <IconSegmented
           value={tab}
           onChange={setTab}
           label={tr('Secciones de la ficha')}
           options={[
-            { value: 'activity', label: tr('Actividad'), icon: <List size={15} aria-hidden /> },
-            { value: 'security', label: tr('Seguridad y permisos'), icon: <Shield size={15} aria-hidden /> },
-            { value: 'identity', label: tr('Identidad'), icon: <Fingerprint size={15} aria-hidden /> },
+            { value: 'profile', label: tr('Perfil'), icon: <UserRound size={13} aria-hidden /> },
+            { value: 'routines', label: tr('Rutinas'), icon: <CalendarClock size={13} aria-hidden /> },
+            { value: 'activity', label: tr('Actividad'), icon: <List size={13} aria-hidden /> },
           ]}
         />
       </header>
 
       <div className="bi-body" key={`${bot.id}-${tab}-${identityView}`}>
-        {tab === 'activity' && <ActivityTab summary={summary} routinesProp={routines} />}
-        {tab === 'security' && <SecurityTab summary={summary} onConfigure={() => onEdit('security')} />}
-        {tab === 'identity' && (
-          <IdentityTab
-            summary={summary}
-            view={identityView}
-            onView={setIdentityView}
-            onOpenArtifact={onOpenArtifact}
-            onEdit={() => onEdit('identity')}
-          />
+        {tab === 'profile' && (
+          <ProfileTab summary={summary} view={identityView} onView={setIdentityView} onOpenArtifact={onOpenArtifact} onConfigure={() => onEdit('security')} />
         )}
+        {tab === 'routines' && <RoutinesTab summary={summary} routinesProp={routines} />}
+        {tab === 'activity' && <ActivityTab summary={summary} />}
       </div>
     </aside>
   );
 }
 
+/** Pestañas de una ficha: icono y nombre siempre a la vista. */
 export function IconSegmented<T extends string>({
   value,
   options,
@@ -234,7 +225,6 @@ export function IconSegmented<T extends string>({
             type="button"
             role="tab"
             aria-selected={active}
-            aria-label={opt.label}
             data-active={active || undefined}
             tabIndex={index === (selected < 0 ? 0 : selected) ? 0 : -1}
             className="bi-seg-btn"
@@ -243,6 +233,7 @@ export function IconSegmented<T extends string>({
           >
             {active && <motion.span layoutId={layoutId} className="bi-seg-pill" transition={SPRING.pill} />}
             <span className="bi-seg-ico">{opt.icon}</span>
+            <span className="bi-seg-label">{opt.label}</span>
           </button>
         );
       })}
@@ -250,23 +241,17 @@ export function IconSegmented<T extends string>({
   );
 }
 
-function ActivityTab({ summary, routinesProp }: { summary: BotSummary; routinesProp?: BotRoutine[] }) {
+function ActivityTab({ summary }: { summary: BotSummary }) {
   const tasks = useBots((s) => s.thread?.tasks);
-  const storeRoutines = useBots((s) => s.thread?.routines);
-  const routines = routinesProp ?? storeRoutines ?? EMPTY_ROUTINES;
-  const globalPaused = useBots((s) => s.globalPaused);
   const act = useBots((s) => s.act);
   const groups = useMemo(() => groupTasksByDay(tasks ?? []), [tasks]);
 
   return (
     <div className="bi-activity">
-      <RoutinesSection summary={summary} routines={routines} globalPaused={globalPaused} />
-
       {!groups.length ? (
         <div className="bi-empty-state">
           <span className="bi-empty-ico" aria-hidden><List size={18} /></span>
           <p>{tr('Sin actividad todavía.')}</p>
-          <small>{tr('Aquí aparecerán sus encargos ordenados por fecha.')}</small>
         </div>
       ) : (
         groups.map((group) => (
@@ -316,15 +301,10 @@ function ActivityTab({ summary, routinesProp }: { summary: BotSummary; routinesP
   );
 }
 
-function RoutinesSection({
-  summary,
-  routines,
-  globalPaused,
-}: {
-  summary: BotSummary;
-  routines: BotRoutine[];
-  globalPaused: boolean;
-}) {
+function RoutinesTab({ summary, routinesProp }: { summary: BotSummary; routinesProp?: BotRoutine[] }) {
+  const storeRoutines = useBots((s) => s.thread?.routines);
+  const routines = routinesProp ?? storeRoutines ?? EMPTY_ROUTINES;
+  const globalPaused = useBots((s) => s.globalPaused);
   const act = useBots((s) => s.act);
   const { bot } = summary;
   const [adding, setAdding] = useState(false);
@@ -373,12 +353,11 @@ function RoutinesSection({
 
   return (
     <section className="bi-routines" aria-label={tr('Rutinas')}>
-      <div className="bi-routines-head">
-        <span className="bi-card-kicker"><CalendarClock size={12} aria-hidden /> {tr('Rutinas')}</span>
-        <button type="button" className="btn-link" onClick={() => setAdding((v) => !v)}>
-          {adding ? tr('Cancelar') : <><Plus size={12} aria-hidden /> {tr('Nueva')}</>}
+      {!adding && (
+        <button type="button" className="btn bi-add-btn" onClick={() => setAdding(true)}>
+          <Plus size={13} aria-hidden /> {tr('Nueva rutina')}
         </button>
-      </div>
+      )}
 
       {adding && (
         <form
@@ -434,8 +413,9 @@ function RoutinesSection({
               </select>
             )}
           </div>
-          <p className="bi-routine-hint">{tr('Se crea en pausa; actívala cuando quieras. Solo se ejecuta con Duovra abierta.')}</p>
+          <p className="bi-routine-hint">{tr('Se crea en pausa. Solo se ejecuta con Duovra abierta.')}</p>
           <div className="bi-mem-edit-actions">
+            <button type="button" className="btn" onClick={() => setAdding(false)}>{tr('Cancelar')}</button>
             <button type="submit" className="btn btn-primary" disabled={busyId === 'new' || !name.trim() || !prompt.trim()}>
               {tr('Guardar rutina')}
             </button>
@@ -443,8 +423,12 @@ function RoutinesSection({
         </form>
       )}
 
-      {routines.length === 0 && !adding ? (
-        <p className="bi-routine-empty">{tr('Sin rutinas. Pídele una en el chat o créala aquí.')}</p>
+      {routines.length === 0 ? !adding && (
+        <div className="bi-empty-state">
+          <span className="bi-empty-ico" aria-hidden><CalendarClock size={18} /></span>
+          <p>{tr('Sin rutinas')}</p>
+          <small>{tr('Créala aquí o pídesela en el chat.')}</small>
+        </div>
       ) : (
         <ul className="bi-routine-list">
           {routines.map((r) => (
@@ -452,21 +436,15 @@ function RoutinesSection({
               <div className="bi-routine-main">
                 <div className="bi-routine-top">
                   <strong>{r.name}</strong>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={r.enabled}
-                    aria-label={r.enabled ? tr('Pausar rutina {name}', { name: r.name }) : tr('Activar rutina {name}', { name: r.name })}
-                    className="bot-switch"
-                    data-checked={r.enabled || undefined}
+                  <BotSwitch
+                    checked={r.enabled}
+                    label={r.enabled ? tr('Pausar rutina {name}', { name: r.name }) : tr('Activar rutina {name}', { name: r.name })}
                     disabled={busyId === r.id}
-                    onClick={() => {
+                    onChange={(enabled) => {
                       setBusyId(r.id);
-                      void act(() => botsApi.toggleRoutine(r.id, !r.enabled)).finally(() => setBusyId(null));
+                      void act(() => botsApi.toggleRoutine(r.id, enabled)).finally(() => setBusyId(null));
                     }}
-                  >
-                    <span className="bot-switch-thumb" aria-hidden />
-                  </button>
+                  />
                 </div>
                 <small className="bi-routine-meta">
                   {routineScheduleLabel(r)} · {globalPaused && r.enabled ? tr('En pausa global') : nextRunLabel(r)}
@@ -502,180 +480,102 @@ function RoutinesSection({
   );
 }
 
-function SecurityTab({ summary, onConfigure }: { summary: BotSummary; onConfigure: () => void }) {
+/** Lo técnico de la ficha: permisos, capacidades y proveedor. La cuota se consulta al abrirlo. */
+function AdvancedZone({ summary, onConfigure }: { summary: BotSummary; onConfigure: () => void }) {
   const { bot, turnsToday } = summary;
   const act = useBots((s) => s.act);
   const list = useBotModels();
+  const [open, setOpen] = useState(false);
   const [quota, setQuota] = useState<BotQuota[]>([]);
-  const [savingCap, setSavingCap] = useState<'files' | 'git' | 'commands' | 'autoMemory' | 'canDelegate' | 'delegationMode' | null>(null);
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
+    if (!open) return;
     let alive = true;
     botsApi.quota(bot.id).then((q) => { if (alive) setQuota(q); }, () => undefined);
     return () => { alive = false; };
-  }, [bot.id, bot.models, turnsToday]);
+  }, [open, bot.id, bot.models, turnsToday]);
 
-  const lines = isolationLines(bot.models.map((m) => m.agent), bot.permissionLevel);
+  const agents = bot.models.map((m) => m.agent);
   const caps: BotCapabilities = { ...DEFAULT_CAPABILITIES, ...bot.capabilities };
 
-  const toggleCap = async (key: 'files' | 'git' | 'commands' | 'autoMemory' | 'canDelegate') => {
-    if (savingCap) return;
-    setSavingCap(key);
+  const saveCaps = async (capabilities: BotCapabilities) => {
+    if (saving) return;
+    setSaving(true);
     await act(async () => {
-      await botsApi.update(bot.id, { capabilities: { ...caps, [key]: !caps[key] } });
+      await botsApi.update(bot.id, { capabilities });
       await useBots.getState().load();
     });
-    setSavingCap(null);
+    setSaving(false);
   };
-
-  const setDelegationMode = async (mode: 'confirm' | 'auto') => {
-    if (savingCap || caps.delegationMode === mode) return;
-    setSavingCap('delegationMode');
-    await act(async () => {
-      await botsApi.update(bot.id, { capabilities: { ...caps, delegationMode: mode } });
-      await useBots.getState().load();
-    });
-    setSavingCap(null);
-  };
-
-  const capRows: Array<{ key: 'files' | 'git' | 'commands' | 'autoMemory' | 'canDelegate'; label: string }> = [
-    { key: 'files', label: tr('Archivos de sus carpetas') },
-    { key: 'git', label: tr('Estado y diffs de Git') },
-    { key: 'commands', label: tr('Ejecutar comandos') },
-    { key: 'autoMemory', label: tr('Memoria y SOUL automáticos') },
-    { key: 'canDelegate', label: tr('Delegar tareas a otros bots') },
-  ];
 
   return (
-    <div className="bi-stack">
-      <section className="bi-card">
-        <div className="bi-card-head">
-          <span className="bi-card-kicker"><Shield size={13} aria-hidden /> {tr('Nivel de permiso')}</span>
-          <span className="bi-pill-badge" data-level={bot.permissionLevel}>{levelName(bot.permissionLevel)}</span>
+    <Advanced note={levelName(bot.permissionLevel)} onOpen={() => setOpen(true)}>
+      <div className="bot-field">
+        <span className="bot-label">{tr('Permisos')} · {levelName(bot.permissionLevel)}</span>
+        <div className="bot-hint">
+          {isolationLines(agents, bot.permissionLevel).map((line) => <p key={line}>{line}</p>)}
+          {bot.folders.length > 0 && (
+            <p>{bot.folders.length === 1 ? tr('+1 carpeta adicional conectada') : tr('+{n} carpetas adicionales conectadas', { n: bot.folders.length })}</p>
+          )}
         </div>
-        <div className="bi-card-copy">
-          {lines.map((line) => <p key={line}>{line}</p>)}
-        </div>
-        {bot.folders.length > 0 && (
-          <p className="bi-card-footnote">
-            {bot.folders.length === 1
-              ? tr('+1 carpeta adicional conectada')
-              : tr('+{n} carpetas adicionales conectadas', { n: bot.folders.length })}
-          </p>
-        )}
-      </section>
+      </div>
 
-      <section className="bi-card">
-        <div className="bi-card-head">
-          <span className="bi-card-kicker">{tr('Capacidades')}</span>
-        </div>
-        <ul className="bi-cap-list">
-          {capRows.map((row) => (
-            <li key={row.key} className="bi-cap-row">
-              <div className="bi-cap-copy">
-                <span>{row.label}</span>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={caps[row.key]}
-                aria-label={row.label}
-                disabled={savingCap === row.key}
-                className="bot-switch"
-                data-checked={caps[row.key] || undefined}
-                onClick={() => void toggleCap(row.key)}
-              >
-                <span className="bot-switch-thumb" aria-hidden />
-              </button>
-            </li>
-          ))}
-        </ul>
-        {caps.canDelegate && (
-          <div className="bi-del-mode">
-            <span className="bi-del-mode-label">{tr('Al delegar')}</span>
-            <div className="bi-del-mode-btns" role="group" aria-label={tr('Modo de delegación')}>
-              <button
-                type="button"
-                className={caps.delegationMode !== 'auto' ? 'btn btn-primary' : 'btn'}
-                disabled={savingCap === 'delegationMode'}
-                onClick={() => void setDelegationMode('confirm')}
-              >
-                {tr('Confirmar (1 clic)')}
-              </button>
-              <button
-                type="button"
-                className={caps.delegationMode === 'auto' ? 'btn btn-primary' : 'btn'}
-                disabled={savingCap === 'delegationMode'}
-                onClick={() => void setDelegationMode('auto')}
-              >
-                {tr('Automática')}
-              </button>
-            </div>
-          </div>
-        )}
-      </section>
+      <CapabilitiesField value={caps} level={bot.permissionLevel} agents={agents} disabled={saving} onChange={(next) => void saveCaps(next)} />
 
-      <section className="bi-card">
-        <div className="bi-card-head">
-          <span className="bi-card-kicker">{bot.models.length > 1 ? tr('Proveedor y respaldo') : tr('Proveedor y modelo')}</span>
+      <div className="bot-field">
+        <div className="bot-field-row">
+          <span className="bot-label">{bot.models.length > 1 ? tr('Cuota y respaldo') : tr('Cuota')}</span>
           {bot.models.length > 1 && <span className="bi-chip">{fallbackModeLabel(bot.fallbackMode)}</span>}
         </div>
         <ul className="bi-models">
           {bot.models.map((m, i) => {
             const used = quota[i]?.usedPercent;
             return (
-              <li key={i} data-primary={i === 0 || undefined}>
-                <div className="bi-model-line">
-                  <span className="bi-model-tag">{i === 0 ? tr('Principal') : tr('Respaldo {n}', { n: i })}</span>
-                  <strong>{AGENT_NAME[m.agent]} · {modelLabel(list, m)}</strong>
-                </div>
-                <small>
-                  {effortLabel(m.effort)} · {used == null ? tr('cuota sin datos') : tr('{n} % de cuota usada', { n: fmt.number(used, { maximumFractionDigits: 0 }) })}
-                </small>
+              <li key={i}>
+                <strong>{AGENT_NAME[m.agent]} · {modelLabel(list, m)}</strong>
+                <small>{used == null ? tr('Sin datos') : tr('{n} % usado', { n: fmt.number(used, { maximumFractionDigits: 0 }) })}</small>
               </li>
             );
           })}
         </ul>
-      </section>
+      </div>
 
       <button type="button" className="btn bi-adjust-btn" onClick={onConfigure}>
-        <SlidersHorizontal size={14} aria-hidden /> {tr('Ajustar permisos')}
+        <SlidersHorizontal size={14} aria-hidden /> {tr('Permisos, carpetas y respaldos')}
       </button>
-    </div>
+    </Advanced>
   );
 }
 
-function IdentityTab({
+function ProfileTab({
   summary,
   view,
   onView,
   onOpenArtifact,
-  onEdit,
+  onConfigure,
 }: {
   summary: BotSummary;
   view: IdentityView;
   onView: (next: IdentityView) => void;
   onOpenArtifact?: (path: string) => void;
-  onEdit: () => void;
+  onConfigure: () => void;
 }) {
   const { bot } = summary;
   const act = useBots((s) => s.act);
+  const [savingModel, setSavingModel] = useState(false);
   const memories = useBots((s) => s.thread?.memories ?? EMPTY_MEMORIES);
   const list = useBotModels();
-  const [filesInfo, setFilesInfo] = useState<{ count: number; updatedAt: number | null }>({ count: 0, updatedAt: null });
+  const [fileCount, setFileCount] = useState(0);
 
   useEffect(() => {
     let alive = true;
-    botsApi.files(bot.id).then((items) => {
-      if (!alive) return;
-      const latest = items.reduce<number | null>((acc, f) => (acc == null || f.modifiedAt > acc ? f.modifiedAt : acc), null);
-      setFilesInfo({ count: items.length, updatedAt: latest });
-    }, () => undefined);
+    botsApi.files(bot.id).then((items) => { if (alive) setFileCount(items.length); }, () => undefined);
     return () => { alive = false; };
   }, [bot.id, summary.turnsToday, summary.task?.state]);
 
   if (view === 'soul') {
-    return <SoulDetail summary={summary} onBack={() => onView('overview')} onEdit={onEdit} />;
+    return <SoulDetail summary={summary} onBack={() => onView('overview')} />;
   }
   if (view === 'memory') {
     return <MemoryDetail botId={bot.id} name={bot.name} onBack={() => onView('overview')} />;
@@ -692,18 +592,23 @@ function IdentityTab({
       ? bot.role.trim()
       : tr('Se define en vuestra primera charla');
   const primary = bot.models[0];
-  const primaryModelText = primary ? `${AGENT_NAME[primary.agent]} · ${modelLabel(list, primary)}` : tr('Sin modelo');
+  const changeModel = async (model: BotModel) => {
+    if (savingModel) return;
+    setSavingModel(true);
+    await act(async () => {
+      await botsApi.update(bot.id, { models: bot.models.with(0, model) });
+      await useBots.getState().load();
+    });
+    setSavingModel(false);
+  };
 
   return (
     <div className="bi-stack">
-      <section className="bi-id-card">
-        <div className="bi-id-text">
-          <strong>{bot.role || primaryModelText}</strong>
-          <span>{bot.role ? primaryModelText : tr('Aspecto, modelo y permisos')}</span>
-        </div>
-        <button type="button" className="btn bi-id-edit" onClick={onEdit}>
-          <Pencil size={12} aria-hidden /> {tr('Editar')}
-        </button>
+      <section className="bi-card">
+        {bot.role && <p className="bi-role">{bot.role}</p>}
+        {primary
+          ? <ModelField label={tr('Modelo')} list={list} value={primary} taken={bot.models} onChange={(m) => void changeModel(m)} />
+          : <p className="bot-hint">{tr('Sin modelo')}</p>}
       </section>
 
       <div className="bi-tile-grid">
@@ -721,7 +626,7 @@ function IdentityTab({
         <button type="button" className="bi-tile" data-kind="memory" onClick={() => onView('memory')}>
           <span className="bi-tile-ico" aria-hidden><Brain size={15} /></span>
           <div className="bi-tile-copy">
-            <strong className="bi-tile-title">{tr('MEMORIA')}</strong>
+            <strong className="bi-tile-title">{tr('Memoria')}</strong>
             <span className="bi-tile-sub">
               {memories.length === 0
                 ? tr('Sin recuerdos todavía')
@@ -736,29 +641,20 @@ function IdentityTab({
         </button>
       </div>
 
-      <div className="bi-files-row">
-        <button type="button" className="bi-files-open" onClick={() => onView('files')}>
-          <span className="bi-files-ico" aria-hidden><FolderOpen size={15} /></span>
-          <span className="bi-files-copy">
-            <strong>{tr('ARCHIVOS')}</strong>
-            <small>
-              {filesInfo.count === 0
-                ? tr('Carpeta work vacía')
-                : filesInfo.count === 1
-                  ? tr('1 archivo en work')
-                  : tr('{n} archivos en work', { n: filesInfo.count })}
-            </small>
-          </span>
-        </button>
-        <button
-          type="button"
-          className="btn-icon bi-files-reveal"
-          aria-label={tr('Abrir carpeta work')}
-          onClick={() => void act(() => botsApi.reveal(bot.id))}
-        >
-          <FolderOpen size={14} aria-hidden />
-        </button>
-      </div>
+      <button type="button" className="bi-files-open" onClick={() => onView('files')}>
+        <span className="bi-files-ico" aria-hidden><FolderOpen size={15} /></span>
+        <strong>{tr('Archivos')}</strong>
+        <small>
+          {fileCount === 0
+            ? tr('Carpeta vacía')
+            : fileCount === 1
+              ? tr('1 archivo')
+              : tr('{n} archivos', { n: fileCount })}
+        </small>
+        <ChevronRight size={14} aria-hidden />
+      </button>
+
+      <AdvancedZone summary={summary} onConfigure={onConfigure} />
     </div>
   );
 }
@@ -766,7 +662,7 @@ function IdentityTab({
 function SubviewHeader({ title, onBack }: { title: string; onBack: () => void }) {
   return (
     <div className="bi-subhead">
-      <button type="button" className="btn-icon bi-back-btn" aria-label={tr('Volver a Identidad')} onClick={onBack}>
+      <button type="button" className="btn-icon bi-back-btn" aria-label={tr('Volver al perfil')} onClick={onBack}>
         <ArrowLeft size={15} aria-hidden />
       </button>
       <h3>{title}</h3>
@@ -774,7 +670,7 @@ function SubviewHeader({ title, onBack }: { title: string; onBack: () => void })
   );
 }
 
-function SoulDetail({ summary, onBack, onEdit }: { summary: BotSummary; onBack: () => void; onEdit: () => void }) {
+function SoulDetail({ summary, onBack }: { summary: BotSummary; onBack: () => void }) {
   const { bot } = summary;
   const act = useBots((s) => s.act);
   const [editing, setEditing] = useState(false);
@@ -843,9 +739,6 @@ function SoulDetail({ summary, onBack, onEdit }: { summary: BotSummary; onBack: 
             <button type="button" className="btn btn-primary" onClick={() => setEditing(true)}>
               <Pencil size={13} aria-hidden /> {tr('Editar SOUL')}
             </button>
-            <button type="button" className="btn" onClick={onEdit}>
-              {tr('Configuración')}
-            </button>
           </div>
         </div>
       )}
@@ -893,7 +786,7 @@ function MemoryDetail({ botId, name, onBack }: { botId: string; name: string; on
 
   return (
     <div className="bi-subview">
-      <SubviewHeader title={tr('MEMORIA')} onBack={onBack} />
+      <SubviewHeader title={tr('Memoria')} onBack={onBack} />
       <p className="bot-hint">{tr('Lo que {name} recuerda entre tareas.', { name })}</p>
       <form className="bi-add" onSubmit={(event) => { event.preventDefault(); void add(); }}>
         <input
@@ -994,10 +887,10 @@ function FilesDetail({
 
   return (
     <div className="bi-subview">
-      <SubviewHeader title={tr('ARCHIVOS')} onBack={onBack} />
+      <SubviewHeader title={tr('Archivos')} onBack={onBack} />
       <div className="bi-files-bar">
         <button type="button" className="btn" onClick={() => void act(() => botsApi.reveal(id))}>
-          <FolderOpen size={14} aria-hidden /> {tr('Abrir carpeta work')}
+          <FolderOpen size={14} aria-hidden /> {tr('Abrir carpeta')}
         </button>
         <button type="button" className="btn-icon" aria-label={tr('Actualizar archivos')} disabled={state.loading} onClick={() => void refresh()}>
           <RefreshCw size={14} aria-hidden />

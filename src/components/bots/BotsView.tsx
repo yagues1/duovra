@@ -1,6 +1,6 @@
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { Bell, BellOff, Bot as BotIcon, Pause, Play, Plus, Square, Users } from 'lucide-react';
-import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { Bell, BellOff, Bot as BotIcon, Ellipsis, Pause, Play, Plus, Square, Users } from 'lucide-react';
+import { memo, useCallback, useEffect, useId, useMemo, useState, type CSSProperties } from 'react';
 import { botsApi, type Bot, type BotRoom, type BotSummary } from '../../lib/bots/api';
 import { BUDDY_COLORS, leaderAvatar } from '../../lib/bots/buddy';
 import { LEADER_ID, botMoment, botMood, isBusy, leaderDisplayName, leaderMood, roomNeeds, teamSubtitle, type BotMoment } from '../../lib/bots/present';
@@ -10,10 +10,11 @@ import { useBots } from '../../state/bots';
 import { useStore } from '../../state/store';
 import { tr, useTr } from '../../i18n';
 import { trBackend } from '../../i18n/backend';
-import { MenuItem, Popover } from '../ui/Popover';
+import { MenuItem, MenuSeparator, Popover } from '../ui/Popover';
 import { ArtifactViewer } from './ArtifactViewer';
 import { BotCreator, type BotConfigTab } from './BotCreator';
 import { BotDialog } from './BotDialog';
+import { BotMenuItems, openRowMenu, RoomMenuItems, type MenuTarget } from './BotMenus';
 import { BotInspector, type IdentityView, type InspectorTab } from './BotInspector';
 import { BotRoomAssistant } from './BotRoomAssistant';
 import { BotRoomCreator } from './BotRoomCreator';
@@ -50,12 +51,12 @@ export function BotsView() {
   const reduced = useReducedMotion();
   // Cerrado por defecto para que el hilo respire; se abre desde la cabecera flotante del bot o la sala.
   const [inspector, setInspector] = useState(false);
-  const [inspectorTarget, setInspectorTarget] = useState<{ tab: InspectorTab; identityView?: IdentityView; seq: number }>({ tab: 'activity', seq: 0 });
-  // Al cambiar de bot, la ficha vuelve a Actividad: el destino pedido («Ver SOUL») era del anterior.
+  const [inspectorTarget, setInspectorTarget] = useState<{ tab: InspectorTab; identityView?: IdentityView; seq: number }>({ tab: 'profile', seq: 0 });
+  // Al cambiar de bot, la ficha vuelve al Perfil: el destino pedido («Ver SOUL») era del anterior.
   const [targetBot, setTargetBot] = useState(selected);
   if (targetBot !== selected) {
     setTargetBot(selected);
-    setInspectorTarget((prev) => ({ tab: 'activity', seq: prev.seq }));
+    setInspectorTarget((prev) => ({ tab: 'profile', seq: prev.seq }));
   }
   const [artifact, setArtifact] = useState<{ botId: string; path: string; workDir: string; roomRef?: { roomId: string; runId: string } } | null>(null);
   const [creating, setCreating] = useState(false);
@@ -87,7 +88,7 @@ export function BotsView() {
 
   const openEdit = (bot: Bot, tab: BotConfigTab = 'identity') => setEditing({ bot, tab });
   const openSoul = () => {
-    setInspectorTarget((prev) => ({ tab: 'identity', identityView: 'soul', seq: prev.seq + 1 }));
+    setInspectorTarget((prev) => ({ tab: 'profile', identityView: 'soul', seq: prev.seq + 1 }));
     setInspector(true);
   };
   const openBotArtifact = (botId: string, path: string, roomRef?: { roomId: string; runId: string }) => {
@@ -100,6 +101,12 @@ export function BotsView() {
     select(botId);
     setPane('thread');
   }, [select]);
+  const openRoom = (id: string) => { setCreating(false); selectRoom(id); setPane('thread'); };
+  const roomDeleted = (id: string) => {
+    if (id !== selectedRoom) return;
+    setInspector(false);
+    selectRoom(null);
+  };
   const startCreatingBot = () => {
     closeAssistant();
     setInspector(false);
@@ -185,7 +192,11 @@ export function BotsView() {
         onCreateBot={startCreatingBot}
         onCreateRoom={() => startNewTeam()}
         onPickBot={jumpToBot}
-        onPickRoom={(id) => { setCreating(false); selectRoom(id); setPane('thread'); }}
+        onPickRoom={openRoom}
+        onEditBot={(bot) => openEdit(bot)}
+        onDeleteBot={setDeleting}
+        onManageRoom={(id) => { openRoom(id); setInspector(true); }}
+        onRoomDeleted={roomDeleted}
       />
       {creating ? (
         <BotCreator
@@ -278,10 +289,7 @@ export function BotsView() {
                 onAskLeader={askLeader}
                 onJumpToBot={jumpToBot}
                 onOpenArtifact={openBotArtifact}
-                onDeleted={() => {
-                  setInspector(false);
-                  selectRoom(null);
-                }}
+                onDeleted={() => roomDeleted(currentRoom.id)}
                 onClose={() => setInspector(false)}
               />
             )}
@@ -301,12 +309,33 @@ export function BotsView() {
       {creatingRoom && (
         <BotRoomCreator
           bots={allBots}
-          onCreated={(roomId) => { setCreating(false); selectRoom(roomId); setPane('thread'); }}
+          onCreated={openRoom}
           onClose={() => setCreatingRoom(false)}
         />
       )}
       {deleting && <DeleteBot bot={deleting} onClose={() => setDeleting(null)} />}
     </div>
+  );
+}
+
+type TeamMenu = MenuTarget & ({ kind: 'create' | 'all' } | { kind: 'bot' | 'room'; id: string });
+
+/** Pulsar otra vez el mismo botón cierra su menú. */
+const toggled = (prev: TeamMenu | null, next: TeamMenu) => (prev && !next.point && prev.anchor === next.anchor ? null : next);
+
+/** Botón `...` de una fila: aparece al pasar por ella, al enfocarla o con su menú abierto. */
+function RowMore({ name, open, onMenu }: { name: string; open: boolean; onMenu: (target: MenuTarget) => void }) {
+  return (
+    <button
+      type="button"
+      className="btn-icon team-more"
+      aria-label={tr('Acciones de {name}', { name })}
+      aria-haspopup="menu"
+      aria-expanded={open}
+      onClick={(event) => onMenu({ anchor: event.currentTarget })}
+    >
+      <Ellipsis size={15} aria-hidden />
+    </button>
   );
 }
 
@@ -316,12 +345,20 @@ function TeamColumn({
   onCreateRoom,
   onPickBot,
   onPickRoom,
+  onEditBot,
+  onDeleteBot,
+  onManageRoom,
+  onRoomDeleted,
 }: {
   creating: boolean;
   onCreateBot: () => void;
   onCreateRoom: () => void;
   onPickBot: (id: string) => void;
   onPickRoom: (id: string) => void;
+  onEditBot: (bot: Bot) => void;
+  onDeleteBot: (bot: Bot) => void;
+  onManageRoom: (id: string) => void;
+  onRoomDeleted: (id: string) => void;
 }) {
   const bots = useBots((s) => s.bots);
   const rooms = useBots((s) => s.rooms);
@@ -335,9 +372,12 @@ function TeamColumn({
   const setGlobalPaused = useBots((s) => s.setGlobalPaused);
   const setNotificationsEnabled = useBots((s) => s.setNotificationsEnabled);
   const act = useBots((s) => s.act);
-  const addRef = useRef<HTMLButtonElement>(null);
-  const addMenuId = useId();
-  const [addOpen, setAddOpen] = useState(false);
+  const menuId = useId();
+  // Un solo menú para la columna: crear, lo que afecta a todos y el de cada fila.
+  const [menu, setMenu] = useState<TeamMenu | null>(null);
+  const closeMenu = useCallback(() => setMenu(null), []);
+  const openBotMenu = useCallback((id: string, target: MenuTarget) => setMenu((prev) => toggled(prev, { kind: 'bot', id, ...target })), []);
+  const openRoomMenu = useCallback((id: string, target: MenuTarget) => setMenu((prev) => toggled(prev, { kind: 'room', id, ...target })), []);
   const [pausing, setPausing] = useState(false);
   const busy = bots.some((b) => isBusy(b, live[b.bot.id]));
   const ordered = useMemo(
@@ -345,7 +385,15 @@ function TeamColumn({
     [bots, live],
   );
   const botById = useMemo(() => new Map(bots.map((b) => [b.bot.id, b.bot])), [bots]);
-  const canCreateRoom = true;
+  const menuBot = menu?.kind === 'bot' ? bots.find((b) => b.bot.id === menu.id) : undefined;
+  const menuRoom = menu?.kind === 'room' ? rooms.find((r) => r.id === menu.id) : undefined;
+  const headMenu = (kind: 'create' | 'all') => ({
+    'aria-haspopup': 'menu' as const,
+    'aria-expanded': menu?.kind === kind,
+    'aria-controls': menu?.kind === kind ? menuId : undefined,
+    onClick: ({ currentTarget }: { currentTarget: HTMLButtonElement }) => setMenu((prev) => toggled(prev, { kind, anchor: currentTarget })),
+  });
+  const pick = (action: () => void) => () => { setMenu(null); action(); };
 
   const toggleGlobal = async () => {
     if (pausing) return;
@@ -359,60 +407,12 @@ function TeamColumn({
       <header className="team-head">
         <h2>{tr('Bots')}</h2>
         <div className="team-head-actions">
-          <button
-            type="button"
-            className="btn-icon team-head-btn"
-            aria-pressed={notificationsEnabled}
-            aria-label={notificationsEnabled ? tr('Silenciar avisos de Bots') : tr('Activar avisos de Bots')}
-            onClick={() => void setNotificationsEnabled(!notificationsEnabled)}
-          >
-            {notificationsEnabled ? <Bell size={14} aria-hidden /> : <BellOff size={14} aria-hidden />}
+          <button type="button" className="btn-icon team-head-btn" aria-label={tr('Opciones de todos los bots')} {...headMenu('all')}>
+            <Ellipsis size={15} aria-hidden />
           </button>
-          <button
-            type="button"
-            className="btn-icon team-head-btn team-global-pause"
-            data-paused={globalPaused || undefined}
-            disabled={pausing}
-            aria-pressed={globalPaused}
-            aria-label={globalPaused ? tr('Reanudar todos los bots y rutinas') : tr('Pausar todos los bots y rutinas')}
-            onClick={() => void toggleGlobal()}
-          >
-            {globalPaused ? <Play size={14} aria-hidden /> : <Pause size={14} aria-hidden />}
+          <button type="button" className="team-new" {...headMenu('create')}>
+            <Plus size={14} aria-hidden /> {tr('Crear')}
           </button>
-          <button
-            ref={addRef}
-            type="button"
-            className="btn-icon team-new"
-            aria-label={canCreateRoom ? tr('Crear bot o sala') : tr('Nuevo bot')}
-            aria-haspopup={canCreateRoom ? 'menu' : undefined}
-            aria-expanded={canCreateRoom ? addOpen : undefined}
-            aria-controls={canCreateRoom && addOpen ? addMenuId : undefined}
-            onClick={() => (canCreateRoom ? setAddOpen((v) => !v) : onCreateBot())}
-          >
-            <Plus size={16} aria-hidden />
-          </button>
-          {canCreateRoom && (
-            <Popover
-              open={addOpen}
-              onClose={() => setAddOpen(false)}
-              anchor={addRef.current}
-              placement="bottom-end"
-              width={184}
-              menuId={addMenuId}
-              ariaLabel={tr('Crear')}
-            >
-              <MenuItem
-                icon={<BotIcon size={14} />}
-                label={tr('Nuevo bot')}
-                onSelect={() => { setAddOpen(false); onCreateBot(); }}
-              />
-              <MenuItem
-                icon={<Users size={14} />}
-                label={tr('Nueva sala')}
-                onSelect={() => { setAddOpen(false); onCreateRoom(); }}
-              />
-            </Popover>
-          )}
         </div>
       </header>
       {globalPaused && (
@@ -427,7 +427,7 @@ function TeamColumn({
         <ul>
           {ordered.map((b) => (
             <li key={b.bot.id}>
-              <TeamRow summary={b} current={!creating && b.bot.id === selected && !selectedRoom} onPick={onPickBot} />
+              <TeamRow summary={b} current={!creating && b.bot.id === selected && !selectedRoom} onPick={onPickBot} onMenu={openBotMenu} menuOpen={menu?.kind === 'bot' && menu.id === b.bot.id} />
             </li>
           ))}
         </ul>
@@ -459,6 +459,8 @@ function TeamColumn({
                       leaderMood={effectiveMood}
                       current={!creating && room.id === selectedRoom}
                       onPick={onPickRoom}
+                      onMenu={openRoomMenu}
+                      menuOpen={menu?.kind === 'room' && menu.id === room.id}
                     />
                   </li>
                 );
@@ -467,13 +469,58 @@ function TeamColumn({
           </section>
         )}
       </div>
-      {busy && !globalPaused && (
-        <footer>
-          <button type="button" className="btn" onClick={() => void act(() => botsApi.stopAll())}>
-            <Square size={12} aria-hidden /> {tr('Detener todos')}
-          </button>
-        </footer>
-      )}
+      <Popover
+        open={menu !== null}
+        onClose={closeMenu}
+        anchor={menu?.anchor ?? null}
+        point={menu?.point}
+        placement="bottom-end"
+        width={menu?.kind === 'all' ? 232 : 188}
+        menuId={menuId}
+        ariaLabel={menu?.kind === 'create' ? tr('Crear') : tr('Más acciones')}
+      >
+        {menu?.kind === 'create' && (
+          <>
+            <MenuItem icon={<BotIcon size={14} />} label={tr('Nuevo bot')} onSelect={pick(onCreateBot)} />
+            <MenuItem icon={<Users size={14} />} label={tr('Nuevo equipo')} onSelect={pick(onCreateRoom)} />
+          </>
+        )}
+        {menu?.kind === 'all' && (
+          <>
+            <MenuItem
+              icon={globalPaused ? <Play size={14} /> : <Pause size={14} />}
+              label={globalPaused ? tr('Reanudar bots y rutinas') : tr('Pausar bots y rutinas')}
+              disabled={pausing}
+              onSelect={pick(() => void toggleGlobal())}
+            />
+            <MenuItem
+              icon={notificationsEnabled ? <BellOff size={14} /> : <Bell size={14} />}
+              label={notificationsEnabled ? tr('Silenciar avisos') : tr('Activar avisos')}
+              onSelect={pick(() => void setNotificationsEnabled(!notificationsEnabled))}
+            />
+            <MenuSeparator />
+            <MenuItem icon={<Square size={13} />} label={tr('Detener todos')} disabled={!busy} onSelect={pick(() => void act(() => botsApi.stopAll()))} />
+          </>
+        )}
+        {menuBot && (
+          <BotMenuItems
+            summary={menuBot}
+            onOpen={() => onPickBot(menuBot.bot.id)}
+            onEdit={() => onEditBot(menuBot.bot)}
+            onDelete={() => onDeleteBot(menuBot.bot)}
+            onClose={closeMenu}
+          />
+        )}
+        {menuRoom && (
+          <RoomMenuItems
+            room={menuRoom}
+            onOpen={() => onPickRoom(menuRoom.id)}
+            onManage={() => onManageRoom(menuRoom.id)}
+            onDeleted={() => onRoomDeleted(menuRoom.id)}
+            onClose={closeMenu}
+          />
+        )}
+      </Popover>
     </nav>
   );
 }
@@ -485,6 +532,8 @@ export function RoomRow({
   leaderMood: roomLeaderMood = 'idle',
   current,
   onPick,
+  onMenu,
+  menuOpen = false,
 }: {
   room: BotRoom;
   botById: Map<string, Bot>;
@@ -492,7 +541,10 @@ export function RoomRow({
   leaderMood?: BuddyMood;
   current: boolean;
   onPick: (id: string) => void;
+  onMenu?: (id: string, target: MenuTarget) => void;
+  menuOpen?: boolean;
 }) {
+  const openMenu = onMenu && ((target: MenuTarget) => onMenu(room.id, target));
   const members = room.memberIds.map((id) => botById.get(id)).filter((b): b is Bot => !!b);
   const leaderTitle = leaderDisplayName(room);
   const last = room.lastMessage;
@@ -517,7 +569,13 @@ export function RoomRow({
       : tr('{n} bots', { n: members.length });
 
   return (
-    <div className="team-item room-item" data-moment={needs ? 'needs' : undefined} data-current={current || undefined}>
+    <div
+      className="team-item room-item"
+      data-moment={needs ? 'needs' : undefined}
+      data-current={current || undefined}
+      data-menu={menuOpen || undefined}
+      onContextMenu={openMenu && ((event) => openRowMenu(event, openMenu))}
+    >
       <button type="button" className="team-row room-row" aria-current={current || undefined} onClick={() => onPick(room.id)}>
         <AvatarStack
           bots={members}
@@ -535,34 +593,34 @@ export function RoomRow({
           ? <span className="team-need-dot" aria-hidden />
           : last?.createdAt && <time>{fmtShortRelative(last.createdAt)}</time>}
       </button>
+      {openMenu && <RowMore name={room.name} open={menuOpen} onMenu={openMenu} />}
     </div>
   );
 }
 
-export const TeamRow = memo(function TeamRow({ summary, current, onPick }: { summary: BotSummary; current: boolean; onPick: (id: string) => void }) {
+export const TeamRow = memo(function TeamRow({ summary, current, onPick, onMenu, menuOpen = false }: {
+  summary: BotSummary;
+  current: boolean;
+  onPick: (id: string) => void;
+  onMenu?: (id: string, target: MenuTarget) => void;
+  menuOpen?: boolean;
+}) {
   useTr();
   const live = useBots((s) => s.live[summary.bot.id]);
-  const act = useBots((s) => s.act);
-  const [stopping, setStopping] = useState(false);
   const { bot, last } = summary;
   const moment = botMoment(summary, live);
   const mood = botMood(summary, live);
-  const busy = isBusy(summary, live);
+  const openMenu = onMenu && ((target: MenuTarget) => onMenu(bot.id, target));
   const subtitle = teamSubtitle(summary, live);
-
-  const stop = () => {
-    if (stopping) return;
-    setStopping(true);
-    void act(() => botsApi.stop(bot.id)).finally(() => setStopping(false));
-  };
 
   return (
     <div
       className="team-item"
       data-moment={moment}
       data-mood={mood}
-      data-busy={busy || undefined}
       data-current={current || undefined}
+      data-menu={menuOpen || undefined}
+      onContextMenu={openMenu && ((event) => openRowMenu(event, openMenu))}
       style={{ '--bot': BUDDY_COLORS[bot.avatar.color] } as CSSProperties}
     >
       <button type="button" className="team-row" aria-current={current || undefined} onClick={() => onPick(bot.id)}>
@@ -583,11 +641,7 @@ export const TeamRow = memo(function TeamRow({ summary, current, onPick }: { sum
           ? <span className="team-need-dot" aria-hidden />
           : moment === 'free' && last?.finishedAt && <time>{fmtShortRelative(last.finishedAt)}</time>}
       </button>
-      {busy && (
-        <button type="button" className="btn-icon team-quick" disabled={stopping} aria-label={tr('Detener a {name}', { name: bot.name })} onClick={stop}>
-          <Square size={11} aria-hidden />
-        </button>
-      )}
+      {openMenu && <RowMore name={bot.name} open={menuOpen} onMenu={openMenu} />}
     </div>
   );
 });

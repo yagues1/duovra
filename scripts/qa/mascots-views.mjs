@@ -108,7 +108,7 @@ async function tour(lang, width) {
       if (!await add.isVisible()) await page.locator('#conversation-nav-toggle').click();
       await add.click();
       await page.getByRole('menuitem', { name: T[lang].bot }).click();
-      await page.locator('.bot-create-mascot svg.buddy').waitFor();
+      await page.locator('.bot-look-stage svg.buddy').waitFor();
       await shot(page, 'creador');
       await page.close();
     })(),

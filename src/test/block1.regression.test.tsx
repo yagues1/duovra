@@ -89,6 +89,7 @@ const ROOM: BotRoom = {
   id: 'sala', name: 'Sala', memberIds: ['lia', 'noa'], mode: 'team', maxHandoffs: 6, leaderName: 'Capi', createdAt: 1, updatedAt: 1, lastMessage: null,
 };
 const number = () => all(document.body as never).find((el) => el.type === 'number')!;
+const openTab = (name: string) => act(async () => fire(all(document.body as never).find((el) => el.attributes.role === 'tab' && el.textContent === name)!, 'onClick'));
 const textarea = () => all(document.body as never).find((el) => el.tagName === 'TEXTAREA')!;
 
 const mountBot = () => {
@@ -147,22 +148,22 @@ const inspector = (bot: Bot, extra = {}) => (
 describe('A1: identidad del bot sin hilo cargado', () => {
   it('se muestra sin bucle mientras llega el hilo', async () => {
     useBots.setState({ bots: [summary()], thread: null });
-    await mount(inspector(BOT, { initialTab: 'identity' }));
+    await mount(inspector(BOT, { initialTab: 'profile' }));
     expect(document.body.textContent).not.toContain('No se pudo mostrar');
     expect(document.body.textContent).toContain('SOUL');
   });
 
-  it('al cambiar de bot la ficha vuelve a Actividad en vez de heredar el SOUL del anterior', async () => {
+  it('al cambiar de bot la ficha vuelve a empezar en vez de heredar el SOUL del anterior', async () => {
     const quiet = async () => undefined;
     useBots.setState({ loaded: true, bots: [summary(), summary(NOA)], selected: 'lia', load: quiet, loadThread: quiet, loadRoomThread: quiet,
       thread: thread({ tasks: [TASK], runs: [RUN], messages: [REPLY], soulUpdates: [{ messageId: 'm' } as never] }) });
     await mount(<BotsView />);
     await click('Ver SOUL');
     expect(hasLabel('Ficha de Lía')).toBe(true);
-    expect(hasLabel('Volver a Identidad')).toBe(true);
+    expect(hasLabel('Volver al perfil')).toBe(true);
     await act(async () => useBots.setState({ selected: 'noa' }));
     expect(hasLabel('Ficha de Noa')).toBe(true);
-    expect(hasLabel('Volver a Identidad')).toBe(false);
+    expect(hasLabel('Volver al perfil')).toBe(false);
   });
 });
 
@@ -171,7 +172,7 @@ describe('A2: Escape en la ficha de la sala', () => {
     const update = vi.spyOn(botsApi, 'updateRoomConfig').mockResolvedValue(ROOM as never);
     useBots.setState({ rooms: [ROOM], bots: [summary(), summary(NOA)] });
     await mount(<BotRoomInspector room={ROOM} roomThread={null} allBots={[BOT, NOA]} onAskLeader={noop} onJumpToBot={noop} onOpenArtifact={noop} onDeleted={noop} onClose={noop} />);
-    await click(tab);
+    await openTab(tab);
     const field = tab === 'Ajustes' ? number() : byLabel(label);
     await act(async () => field.focus());
     await write(field, typed);
@@ -179,7 +180,7 @@ describe('A2: Escape en la ficha de la sala', () => {
     return { update, field };
   };
 
-  it.each([['Nombre del Líder', 'Equipo', 'Otro', 'Capi'], ['Límite de delegaciones', 'Ajustes', '9', '6']])('%s: restaura el valor y no guarda', async (label, tab, typed, before) => {
+  it.each([['Nombre del Líder', 'Equipo', 'Otro', 'Capi'], ['Delegaciones por encargo', 'Ajustes', '9', '6']])('%s: restaura el valor y no guarda', async (label, tab, typed, before) => {
     const { update, field } = await save(label, tab, typed, 'Escape');
     expect(update).not.toHaveBeenCalled();
     expect(field.value).toBe(before);
@@ -221,7 +222,7 @@ describe('A3: escribir mientras se envía', () => {
 describe('A4: SOUL actualizado durante la edición', () => {
   it('no reinicia el formulario abierto; sin edición, muestra lo nuevo', async () => {
     useBots.setState({ bots: [summary()], thread: thread() });
-    const soul = { initialTab: 'identity', initialIdentityView: 'soul' };
+    const soul = { initialTab: 'profile', initialIdentityView: 'soul' };
     const update = await mount(inspector(BOT, soul));
     await click('Editar SOUL');
     await write(textarea(), 'Mi texto');
@@ -237,7 +238,7 @@ describe('A4: SOUL actualizado durante la edición', () => {
   it('al guardar un campo no revierte lo que el bot cambió en el otro', async () => {
     const save = vi.spyOn(botsApi, 'update').mockResolvedValue(undefined);
     useBots.setState({ bots: [summary()], thread: thread(), load: async () => undefined });
-    const soul = { initialTab: 'identity', initialIdentityView: 'soul' };
+    const soul = { initialTab: 'profile', initialIdentityView: 'soul' };
     const update = await mount(inspector(BOT, soul));
     await click('Editar SOUL');
     await write(all(document.body as never).find((el) => el.tagName === 'INPUT')!, 'Revisión');
@@ -257,8 +258,8 @@ describe('Intervalo de las rutinas', () => {
 
   it('nueva rutina: teclear 45 deja 45 y el mínimo se aplica al salir', async () => {
     useBots.setState({ bots: [summary()], thread: thread() });
-    await mount(inspector(BOT));
-    await click('Nueva');
+    await mount(inspector(BOT, { initialTab: 'routines' }));
+    await click('Nueva rutina');
     await act(async () => type(byLabel('Frecuencia'), 'interval'));
     await keys('45');
     expect(number().value).toBe('45');

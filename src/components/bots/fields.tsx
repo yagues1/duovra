@@ -1,5 +1,5 @@
-import { Minus, Plus } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { ChevronRight, Minus, Plus } from 'lucide-react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
 import type { BotCapabilities, BotGlobalSettings, BotInput, BotLimits, BotModel, DelegationMode, PermissionLevel } from '../../lib/bots/api';
 import { BOT_AGENTS, DEFAULT_CAPABILITIES } from '../../lib/bots/api';
 import { isolationLines, LEVELS, levelName } from '../../lib/bots/present';
@@ -15,6 +15,36 @@ export function formatModelName(id: string, label?: string | null): string {
   if (/^default\s*\(recommended\)$/i.test(raw)) return tr('Predeterminado (recomendado)');
   if (/^default$/i.test(raw)) return tr('Predeterminado');
   return raw;
+}
+
+/**
+ * Bloque plegado con lo menos frecuente. `note` resume en una línea cómo está sin tener que abrirlo.
+ * Con `name`, abrir uno cierra los demás del mismo grupo.
+ */
+export function Advanced({ label = tr('Avanzado'), note, name, defaultOpen = false, onOpen, className = '', children }: {
+  label?: ReactNode; note?: ReactNode; name?: string; defaultOpen?: boolean; onOpen?: () => void; className?: string; children: ReactNode;
+}) {
+  return (
+    <details className={`bot-advanced ${className}`.trim()} name={name} open={defaultOpen || undefined}
+      onToggle={(event) => { if (event.currentTarget.open) onOpen?.(); }}>
+      <summary>
+        <ChevronRight size={13} aria-hidden />
+        <span className="bot-advanced-label">{label}</span>
+        {note && <span className="bot-advanced-note">{note}</span>}
+      </summary>
+      <div className="bot-advanced-body">{children}</div>
+    </details>
+  );
+}
+
+/** Interruptor compacto de Bots. */
+export function BotSwitch({ checked, label, disabled, onChange }: { checked: boolean; label: string; disabled?: boolean; onChange: (next: boolean) => void }) {
+  return (
+    <button type="button" role="switch" aria-checked={checked} aria-label={label} className="bot-switch" data-checked={checked || undefined}
+      disabled={disabled} onClick={() => onChange(!checked)}>
+      <span className="bot-switch-thumb" aria-hidden />
+    </button>
+  );
 }
 
 /** Nivel de permisos con lo que protege de verdad el proveedor elegido. */
@@ -71,11 +101,8 @@ export function QuotaStopField({ limits, onChange }: { limits: BotLimits; onChan
       <div className="bot-stepper">
         <span className="bot-stepper-text">
           {tr('Parar antes de agotar la cuota')}
-          <small>{tr('Reserva parte de la cuota del proveedor para ti.')}</small>
         </span>
-        <button type="button" role="switch" aria-checked={on} aria-label={tr('Parar antes de agotar la cuota')} className="bot-switch" data-checked={on || undefined} onClick={() => set(on ? 0 : 85)}>
-          <span className="bot-switch-thumb" aria-hidden />
-        </button>
+        <BotSwitch checked={on} label={tr('Parar antes de agotar la cuota')} onChange={(next) => set(next ? 85 : 0)} />
       </div>
       {on && <Stepper label={tr('Parar con la cuota al (%)')} value={limits.quotaStopPercent} min={10} max={100} step={5} onChange={set} />}
     </div>
@@ -132,78 +159,12 @@ export function defaultModelFromSettings(list: BotModels, settings?: BotGlobalSe
   return firstModel(list);
 }
 
-/**
- * Selector explícito de Proveedor + Modelo concreto + Esfuerzo de razonamiento.
- * Reutiliza el mismo catálogo `useBotModels()` que la ficha del bot.
- */
-export function ProviderModelField({
-  id,
-  value,
-  list,
-  onChange,
-}: {
-  id: string;
-  value: BotModel;
-  list: BotModels;
+/** Proveedor y modelo en un solo desplegable, más el razonamiento. `inherit` añade la opción de usar el predeterminado. */
+export function ModelField({ label, value, list, taken = [], inherit, onChange }: {
+  label: string; value: BotModel; list: BotModels; taken?: readonly BotModel[];
+  inherit?: { active: boolean; label: string; onSelect: () => void };
   onChange: (m: BotModel) => void;
 }) {
-  const agentModels = list[value.agent];
-  const modelOptions = agentModels.map((m) => ({
-    value: m.id,
-    label: formatModelName(m.id, m.label),
-  }));
-  if (value.model && !modelOptions.some((o) => o.value === value.model)) {
-    modelOptions.unshift({ value: value.model, label: formatModelName(value.model) });
-  }
-  const info = agentModels.find((m) => m.id === value.model);
-
-  const changeAgent = (agent: BotModel['agent']) => {
-    if (agent === value.agent) return;
-    const nextList = list[agent];
-    const picked = nextList.find((m) => m.isDefault) ?? nextList[0];
-    onChange({
-      agent,
-      model: picked?.id ?? '',
-      effort: picked?.defaultEffort ?? null,
-    });
-  };
-
-  return (
-    <div className="bot-provider-model">
-      <Segmented<BotModel['agent']>
-        id={id}
-        label={tr('Proveedor')}
-        className="bot-segmented"
-        value={value.agent}
-        onChange={changeAgent}
-        options={BOT_AGENTS.map((a) => ({ value: a, label: AGENT_NAME[a] }))}
-      />
-      <div className="bot-model">
-        <Select
-          label={tr('Modelo')}
-          align="start"
-          value={value.model}
-          options={modelOptions.length ? modelOptions : [{ value: '', label: tr('Sin modelos disponibles') }]}
-          onChange={(model) => {
-            const nextInfo = list[value.agent].find((m) => m.id === model);
-            const keepEffort = value.effort && nextInfo?.efforts.includes(value.effort) ? value.effort : (nextInfo?.defaultEffort ?? null);
-            onChange({ ...value, model, effort: keepEffort });
-          }}
-        />
-        {!!info?.efforts.length && (
-          <Select
-            label={tr('Razonamiento')}
-            value={value.effort ?? ''}
-            onChange={(effort) => onChange({ ...value, effort: effort || null })}
-            options={[{ value: '', label: effortLabel(null) }, ...info.efforts.map((e) => ({ value: e, label: effortLabel(e) }))]}
-          />
-        )}
-      </div>
-    </div>
-  );
-}
-
-export function ModelField({ label, value, list, taken = [], onChange }: { label: string; value: BotModel; list: BotModels; taken?: readonly BotModel[]; onChange: (m: BotModel) => void }) {
   const key = (agent: string, model: string) => `${agent}|${model}`;
   const current = key(value.agent, value.model);
   const used = new Set(taken.map((m) => key(m.agent, m.model)));
@@ -214,68 +175,50 @@ export function ModelField({ label, value, list, taken = [], onChange }: { label
   if (!options.some((o) => o.value === current)) {
     options.unshift({ value: current, label: `${AGENT_NAME[value.agent]} · ${formatModelName(value.model)}` });
   }
+  if (inherit) options.unshift({ value: '', label: inherit.label });
   const info = list[value.agent].find((m) => m.id === value.model);
   return (
     <div className="bot-model">
-      <Select label={label} align="start" value={current} options={options} onChange={(next) => {
+      <Select label={label} align="start" value={inherit?.active ? '' : current} options={options} onChange={(next) => {
+        if (!next) { inherit?.onSelect(); return; }
         const at = next.indexOf('|');
         const agent = next.slice(0, at) as BotModel['agent'];
         const model = next.slice(at + 1);
         onChange({ agent, model, effort: list[agent].find((m) => m.id === model)?.defaultEffort ?? null });
       }} />
-      {!!info?.efforts.length && <Select label={tr('Razonamiento')} value={value.effort ?? ''} onChange={(effort) => onChange({ ...value, effort: effort || null })}
+      {!inherit?.active && !!info?.efforts.length && <Select label={tr('Razonamiento')} value={value.effort ?? ''} onChange={(effort) => onChange({ ...value, effort: effort || null })}
         options={[{ value: '', label: effortLabel(null) }, ...info.efforts.map((e) => ({ value: e, label: effortLabel(e) }))]} />}
     </div>
   );
 }
 
-/** Interruptores de capacidades (skills) activables por bot, reflejando con honestidad el alcance de cada nivel. */
+/** Interruptores de lo que puede hacer un bot. Son los mismos en su ficha, en el alta y en la edición. */
 export function CapabilitiesField({
   value,
   level,
   agents,
+  disabled,
   onChange,
 }: {
   value: BotCapabilities;
   level: PermissionLevel;
   agents: BotModel['agent'][];
+  disabled?: boolean;
   onChange: (next: BotCapabilities) => void;
 }) {
-  const codexPrimary = agents[0] === 'codex';
-  const items: Array<{
-    key: 'files' | 'git' | 'commands' | 'autoMemory' | 'canDelegate';
-    label: string;
-    hint?: string;
-  }> = [
-    {
-      key: 'files',
-      label: tr('Trabajar con archivos de sus carpetas'),
-      hint: tr('Permite leer, crear y editar archivos en su carpeta work y carpetas conectadas.'),
-    },
-    {
-      key: 'git',
-      label: tr('Consultar estado y diffs de Git'),
-      hint: tr('Permite revisar ramas, cambios pendientes y diferencias en repositorios conectados.'),
-    },
+  const id = useId();
+  const items: Array<{ key: 'files' | 'git' | 'commands' | 'autoMemory' | 'canDelegate'; label: string; hint?: string }> = [
+    { key: 'files', label: tr('Archivos de sus carpetas') },
+    { key: 'git', label: tr('Estado y diffs de Git') },
     {
       key: 'commands',
       label: tr('Ejecutar comandos'),
-      hint: level === 'autonomous'
-        ? tr('En modo Autónomo ejecuta comandos y scripts libremente, con protección frente a acciones catastróficas.')
-        : codexPrimary
-          ? tr('Ejecuta comandos respetando el sandbox de «Su espacio» en Codex.')
-          : tr('Respeta el nivel de permiso elegido y bloquea siempre acciones catastróficas.'),
+      hint: level === 'autonomous' ? tr('Sin preguntar, salvo acciones catastróficas.')
+        : agents[0] === 'codex' ? tr('Dentro del sandbox de Codex.')
+          : tr('Según su nivel de permisos.'),
     },
-    {
-      key: 'autoMemory',
-      label: tr('Actualizar su memoria y SOUL automáticamente'),
-      hint: tr('Permite que el bot guarde preferencias aprendidas y ajuste su SOUL al conversar.'),
-    },
-    {
-      key: 'canDelegate',
-      label: tr('Delegar tareas a otros bots'),
-      hint: tr('Permite proponer o pasar subtareas a otros bots del equipo respetando sus permisos.'),
-    },
+    { key: 'autoMemory', label: tr('Memoria y SOUL automáticos'), hint: tr('Guarda lo que aprende al conversar.') },
+    { key: 'canDelegate', label: tr('Delegar tareas a otros bots') },
   ];
   const delegationMode: DelegationMode = value.delegationMode === 'auto' ? 'auto' : 'confirm';
 
@@ -283,54 +226,41 @@ export function CapabilitiesField({
     <div className="bot-field">
       <span className="bot-label">{tr('Capacidades')}</span>
       <ul className="bot-cap-list">
-        {items.map((item) => {
-          const checked = value[item.key];
-          return (
-            <li key={item.key} className="bot-cap-row">
-              <div className="bot-cap-copy">
-                <strong>{item.label}</strong>
-                {item.hint && <small>{item.hint}</small>}
-              </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={checked}
-                aria-label={item.label}
-                className="bot-switch"
-                data-checked={checked || undefined}
-                onClick={() => onChange({ ...value, [item.key]: !checked })}
-              >
-                <span className="bot-switch-thumb" aria-hidden />
-              </button>
-            </li>
-          );
-        })}
+        {items.map((item) => (
+          <li key={item.key} className="bot-cap-row">
+            <div className="bot-cap-copy">
+              <span>{item.label}</span>
+              {item.hint && value[item.key] && <small>{item.hint}</small>}
+            </div>
+            <BotSwitch checked={value[item.key]} label={item.label} disabled={disabled} onChange={(next) => onChange({ ...value, [item.key]: next })} />
+          </li>
+        ))}
+        {value.canDelegate && (
+          <li className="bot-cap-row bot-cap-sub">
+            <span className="bot-cap-copy">{tr('Al delegar')}</span>
+            <Segmented
+              id={`delegation${id}`}
+              label={tr('Modo de delegación')}
+              value={delegationMode}
+              disabled={disabled}
+              onChange={(next) => onChange({ ...value, delegationMode: next })}
+              options={[
+                { value: 'confirm', label: tr('Confirmar') },
+                { value: 'auto', label: tr('Automática') },
+              ]}
+            />
+          </li>
+        )}
       </ul>
-      {value.canDelegate && (
-        <div className="bot-delegation-mode">
-          <span className="bot-label">{tr('Modo de delegación')}</span>
-          <Segmented
-            id="bot-delegation-mode"
-            label={tr('Modo de delegación')}
-            className="bot-segmented"
-            value={delegationMode}
-            onChange={(next) => onChange({ ...value, delegationMode: next })}
-            options={[
-              { value: 'confirm', label: tr('Pedir confirmación (1 clic)') },
-              { value: 'auto', label: tr('Delegación automática') },
-            ]}
-          />
-        </div>
-      )}
     </div>
   );
 }
 
-/** Lo editable de un bot, sin los campos que solo lee la interfaz. */
 /** Campos de `after` que no están como en `before`. */
 export const changedFields = (before: BotInput, after: BotInput): Partial<BotInput> => Object.fromEntries(
   Object.entries(after).filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(before[key as keyof BotInput])),
 );
 
+/** Lo editable de un bot, sin los campos que solo lee la interfaz. */
 export const inputOf = ({ name, role, instructions, avatar, permissionLevel, models: list, folders, limits, fallbackMode, capabilities }: BotInput): BotInput =>
   ({ name, role, instructions, avatar, permissionLevel, models: list, folders, limits, fallbackMode, capabilities: { ...DEFAULT_CAPABILITIES, ...capabilities } });

@@ -339,7 +339,7 @@ Una línea bajo los tres niveles, según el proveedor del modelo principal. Si u
 
 Los minutos cuentan tiempo de trabajo, no la espera de un permiso. Si se agotan a mitad de un turno, el turno termina y la tarea se pausa después, para no dejar archivos a medias. Si la CLI no informa de cuota, lo dice y aplica solo los límites propios.
 
-**Detener.** «Detener» cancela la tarea en curso (`cancelled`) y el bot sigue disponible: si tenía algo en cola, empieza después. Solo aparece con un turno activo. «Detener todos» solo aparece si alguno trabaja, y vacía también las colas. Escribir a un bot cuya tarea acabó en error la cierra y empieza con el mensaje nuevo. Al reabrir Duovra no se reanuda nada solo: la tarea a medias queda en `review`.
+**Detener.** «Detener» cancela la tarea en curso (`cancelled`) y el bot sigue disponible: si tenía algo en cola, empieza después. Está en el compositor y en el menú `...` del bot, solo con un turno activo. «Detener todos» está en el menú `...` de la cabecera, solo si alguno trabaja, y vacía también las colas. Escribir a un bot cuya tarea acabó en error la cierra y empieza con el mensaje nuevo. Al reabrir Duovra no se reanuda nada solo: la tarea a medias queda en `review`.
 
 **Respaldo:**
 
@@ -447,15 +447,15 @@ Tablas añadidas en `src-tauri/src/db/bots.rs` con `CREATE TABLE IF NOT EXISTS` 
 
 ### 11.4 Capacidades (*skills*) activables por bot
 
-- Cuatro interruptores explícitos en `BotCreator.tsx` y en la pestaña *Seguridad y permisos* de `BotInspector.tsx`:
-  1. *Trabajar con archivos de sus carpetas* (`files`): si se desactiva, el perfil restringe el uso de archivos y no se inyectan carpetas adicionales.
-  2. *Consultar estado y diffs de Git* (`git`): si se desactiva, el perfil prohíbe inspeccionar estado/diffs de Git.
+- Cuatro interruptores explícitos (`CapabilitiesField`), los mismos en el bloque **Avanzado** de `BotCreator.tsx` y de la pestaña *Perfil* de `BotInspector.tsx`:
+  1. *Archivos de sus carpetas* (`files`): si se desactiva, el perfil restringe el uso de archivos y no se inyectan carpetas adicionales.
+  2. *Estado y diffs de Git* (`git`): si se desactiva, el perfil prohíbe inspeccionar estado/diffs de Git.
   3. *Ejecutar comandos* (`commands`): activa por defecto. Si se desactiva, el perfil lo prohíbe y en Claude Code se añaden `Bash`, `PowerShell` y `Monitor` a `permissions.deny` + rechazo inmediato en `decide_claude_tool` (en Codex, con `untrusted` y rechazo en `decide_codex_request`, §6.2). En «Autónomo» permite ejecutar comandos y scripts libremente, manteniendo solo la guarda catastrófica.
-  4. *Actualizar su memoria y SOUL automáticamente* (`auto_memory`): si se desactiva, `supervisor::settle_turn` ignora `remember`, `forget` y `soul`.
+  4. *Memoria y SOUL automáticos* (`auto_memory`): si se desactiva, `supervisor::settle_turn` ignora `remember`, `forget` y `soul`.
 
 ### 11.5 Notificaciones nativas de escritorio
 
-- Toggle global persistido en `bots.notifications` (activado por defecto) en la cabecera de la barra lateral de Bots.
+- Toggle global persistido en `bots.notifications` (activado por defecto) en Ajustes → Bots y en el menú `...` de la cabecera de Bots.
 - `notify::notify_bot_native` emite avisos del SO sin filtrar prompts, respuestas ni rutas (respetando el estado de permisos del SO sin fallar en Windows, Linux o macOS).
 - Solo se disparan cuando Duovra está en segundo plano o el usuario no está mirando ese bot, ante tareas largas (≥ 20 s), tareas programadas completadas o esperas de permiso/respuesta/atención.
 - Al pulsar la notificación (`notification-open` con `{ botId }`), la app viene al frente, abre la vista `bots` y selecciona ese bot concreto.
@@ -501,9 +501,10 @@ Nuevas tablas creadas con `CREATE TABLE IF NOT EXISTS` en `src-tauri/src/db/bots
 
 ### 12.4 Interfaz conversacional y notificaciones
 
-- **Barra lateral (`BotsView.tsx`):** sección compacta **Salas** (visible solo cuando existen salas) con avatares circulares solapados (`<clipPath>` estricto), botón `+` con menú *Nuevo bot* / *Nueva sala* y modal `BotRoomCreator.tsx` sin scroll.
+- **Barra lateral (`BotsView.tsx`):** sección compacta **Salas** (visible solo cuando existen salas) con avatares circulares solapados (`<clipPath>` estricto) y una sola acción principal, **Crear** (*Nuevo bot* / *Nuevo equipo*). Lo que afecta a todos los bots (pausar, avisos, detener) está en el `...` de la cabecera, y cada fila tiene el suyo, también con clic derecho (`BotMenus.tsx`): lo habitual arriba y borrar al final, con confirmación.
+- **Lo esencial a la vista (`fields.tsx::Advanced`):** alta, edición, fichas y Ajustes → Bots enseñan lo de uso diario; permisos, capacidades, carpetas, respaldos, cuota, dinámica y límites van en bloques plegados cuyo resumen se lee sin abrirlos.
 - **Menciones y tarjetas inline (`MentionAutocomplete.tsx`, `DelegationCard.tsx`, `BotThread.tsx`, `WorkCard.tsx`):** autocompletado `@` en 1-a-1 y salas, envío limpio por `@OtroBot` en 1-a-1 y tarjeta discreta de delegación (confirmación en 1 clic o estado compacto `A → B` con resumen plegable, artefactos en `ArtifactViewer` y salto rápido a `Bot B`).
-- **Vista de Sala (`BotRoomThread.tsx` y `BotRoomInspector.tsx`):** cabecera flotante centrada con avatares solapados + píldora del nombre que abre la ficha derecha (pestañas Equipo, Flujo y Archivos), mensajes de bots directos sobre el fondo oscuro sin cajas pesadas, la misma tarjeta de permiso del 1-a-1 bajo el avatar y el nombre del bot que la pide, y selector explícito `Para: @Bot ▾` en el compositor.
+- **Vista de Sala (`BotRoomThread.tsx` y `BotRoomInspector.tsx`):** cabecera flotante centrada con avatares solapados + píldora del nombre que abre la ficha derecha (pestañas Equipo, Ajustes y Archivos, estos agrupados por encargo), mensajes de bots directos sobre el fondo oscuro sin cajas pesadas, la misma tarjeta de permiso del 1-a-1 bajo el avatar y el nombre del bot que la pide, y selector explícito `Para: @Bot ▾` en el compositor.
 - **Pasos en la sala (`WorkSteps.tsx`, `RoomConsult.tsx`):** el desglose humano del 1-a-1 (operaciones, subagentes, archivos y detalle técnico) se ve bajo el nombre de cada bot: desplegado mientras trabaja y plegado en su respuesta. Una consulta a otro bot de la sala es un paso más (`RoomConsult`), con lo que está haciendo en vivo, su respuesta y sus archivos; `DelegationCard` queda para la que espera confirmación o sin turno al que unirse.
 - **Roles en sala (`bot_room_members.role`) y ayuda autónoma:** cada miembro es `principal` (participa en el flujo y en `@todos`/destinatario por defecto) o `support` (*Apoyo*: no tiene pasos propios; los demás reciben su especialidad en el contexto y le piden ayuda bajo demanda). Dentro de una sala, las consultas entre miembros (`return_to_me`) se lanzan sin pedir aprobación manual, respetando el límite de profundidad configurado y el bloqueo de ciclos; si el consultado pide permiso, la tarjeta aparece visible bajo el turno de quien preguntó.
 - **Asistente conversacional de equipos (`src-tauri/src/bots/assistant.rs`, `BotRoomAssistant.tsx`):** conversación guiada sobre un proyecto oculto (`bot_team_drafts`, excluido del Chat vía `hidden_projects`) sin herramientas ni acceso a carpetas, usando el proveedor/modelo predeterminado de Ajustes → Bots. Propone el equipo completo en un bloque `duovra-team` oculto que se muestra como tarjeta resumen (bots nuevos/actualizados/reutilizados, roles, instrucciones, pasos y miembros que salen) y se aplica de forma atómica en un clic (`bot_team_assistant_apply`), tanto al crear una sala nueva como al editar una existente desde «Configurar con asistente».

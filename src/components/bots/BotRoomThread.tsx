@@ -1,5 +1,5 @@
 import { ArrowDown, ArrowUp, ChevronDown, ChevronLeft, FileCode2, FileSpreadsheet, FileText, Paperclip, Square, X } from 'lucide-react';
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { botsApi, type Bot, type BotDelegation, type BotLive, type BotRoom, type BotRoomMessage, type BotRoomTeamRun, type BotRoomThread as RoomThreadData } from '../../lib/bots/api';
 import { BUDDY_COLORS, leaderAvatar, type Avatar } from '../../lib/bots/buddy';
 import { LEADER_ID, canContinue, findMentionQuery, isPreviewableArtifact, isRoomTask, leaderDisplayName, leaderMood, levelName, liveLine, roomNeeds, roomTarget, roomTimeline, roomWork, taskLine, teamRunBar, withoutReply, type TeamRunBar } from '../../lib/bots/present';
@@ -268,6 +268,12 @@ export function BotRoomThread({
     />
   );
 
+  /** Ajustar una propuesta es escribirle al Líder: destinatario listo y cursor en el compositor. */
+  const askLeader = () => {
+    useBots.getState().setRoomDraft(room.id, { recipientBotId: null });
+    inputRef.current?.focus();
+  };
+
   const lastSpeakerId = useMemo(() => {
     const allowed = new Set(principals.map((b) => b.id));
     for (let i = messages.length - 1; i >= 0; i--) {
@@ -279,6 +285,7 @@ export function BotRoomThread({
   }, [messages, principals, members]);
 
   const scroller = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const stuck = useRef(true);
   const [showJump, setShowJump] = useState(false);
 
@@ -353,7 +360,7 @@ export function BotRoomThread({
             bots={members}
             leader={isTeamRoom ? { avatar: leaderBuddy, name: leaderTitle, mood: currentLeaderMood } : null}
             size={32}
-            max={6}
+            max={4}
           />
           <span className="bt-identity-meta">
             <span className="bt-identity-pill">
@@ -390,10 +397,10 @@ export function BotRoomThread({
             <article className="bt-msg bt-welcome selectable" data-role="bot">
               <p>
                 {isTeamRoom
-                  ? tr('Equipo listo con {names}. Escribe el encargo: el Líder lo reparte, revisa cada resultado y te entrega el trabajo final. Menciona @bot para hablar con alguien directamente.', {
+                  ? tr('Equipo listo con {names}. Escribe el encargo y el Líder lo reparte, o menciona a alguien con @.', {
                       names: members.map((m) => m.name).join(', '),
                     })
-                  : tr('Sala lista con {names}. Menciona @NombreBot o @todos, o elige quién responde abajo.', {
+                  : tr('Sala lista con {names}. Menciona a alguien con @ o elige abajo quién responde.', {
                       names: members.map((m) => m.name).join(', '),
                     })}
               </p>
@@ -429,6 +436,7 @@ export function BotRoomThread({
                         modelName={defaultModel ? modelLabel(models, defaultModel) : ''}
                         defaultLevel={levelName(globalSettings.defaultPermission)}
                         onApply={() => void applyTeam(said.id)}
+                        onAdjust={askLeader}
                         onFix={(reason) => useBots.getState().setRoomDraft(room.id, { text: tr('Corrige la propuesta: {reason}', { reason }), recipientBotId: null })}
                       />
                       {said.artifacts && said.artifacts.length > 0 && (
@@ -595,6 +603,7 @@ export function BotRoomThread({
 
       <RoomComposer
         room={room}
+        inputRef={inputRef}
         members={members}
         principals={principals}
         defaultBotId={lastSpeakerId}
@@ -737,6 +746,7 @@ function RoomBubble({
 
 function RoomComposer({
   room,
+  inputRef,
   members,
   principals,
   defaultBotId,
@@ -752,6 +762,7 @@ function RoomComposer({
   onSent,
 }: {
   room: BotRoom;
+  inputRef: RefObject<HTMLTextAreaElement | null>;
   members: readonly Bot[];
   principals: readonly Bot[];
   defaultBotId: string | null;
@@ -771,7 +782,6 @@ function RoomComposer({
   const setRoomDraft = useBots((s) => s.setRoomDraft);
   const setRoomSending = useBots((s) => s.setRoomSending);
   const act = useBots((s) => s.act);
-  const inputRef = useRef<HTMLTextAreaElement>(null);
   const pickerRef = useRef<HTMLButtonElement>(null);
   const pickerId = useId();
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -852,7 +862,6 @@ function RoomComposer({
     const picked = await api.pickAttachments(tr('Adjuntar archivos'));
     if (picked.length) setRoomDraft(room.id, { files: [...new Set([...files, ...picked])] });
   });
-
 
   return (
     <footer className="bt-foot">

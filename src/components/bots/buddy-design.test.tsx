@@ -27,10 +27,10 @@ describe('compatibilidad de lo guardado', () => {
   });
 
   it('las etiquetas ES/EN describen lo que se dibuja', () => {
-    expect(BUDDY_DETAILS.map((d) => DETAIL_NAME[d]())).toEqual(['Sin detalle', 'Antena', 'Orejitas', 'Brote', 'Halo', 'Bufanda']);
+    expect(BUDDY_DETAILS.map((d) => DETAIL_NAME[d]())).toEqual(['Sin accesorio', 'Antena', 'Orejitas', 'Brote', 'Halo', 'Bufanda']);
     expect(BUDDY_SHAPES.map((s) => SHAPE_NAME[s]())).toEqual(['Capucha', 'Osito', 'Gatito', 'Mochi', 'Búho', 'Trébol', 'Duende', 'Espíritu']);
     setLocale('en');
-    expect(BUDDY_DETAILS.map((d) => DETAIL_NAME[d]())).toEqual(['No detail', 'Antenna', 'Ears', 'Sprout', 'Halo', 'Scarf']);
+    expect(BUDDY_DETAILS.map((d) => DETAIL_NAME[d]())).toEqual(['No accessory', 'Antenna', 'Ears', 'Sprout', 'Halo', 'Scarf']);
     expect(BUDDY_SHAPES.map((s) => SHAPE_NAME[s]())).toEqual(['Hood', 'Bear', 'Kitty', 'Mochi', 'Owl', 'Clover', 'Elf', 'Spirit']);
     const html = renderToStaticMarkup(<BuddyLookRows value={look()} onChange={() => undefined} />);
     expect(html).toContain('aria-label="Scarf"');

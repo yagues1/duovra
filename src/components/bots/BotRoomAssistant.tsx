@@ -1,4 +1,4 @@
-import { ArrowUp, Check, ChevronLeft, RotateCcw, Square, X } from 'lucide-react';
+import { ArrowUp, Check, ChevronLeft, ChevronRight, RotateCcw, Square, X } from 'lucide-react';
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { botsApi, type Bot, type TeamMessage, type TeamPlan } from '../../lib/bots/api';
 import { BUDDY_COLORS, DEFAULT_LEADER_AVATAR, type Avatar } from '../../lib/bots/buddy';
@@ -9,7 +9,7 @@ import { tr, useTr } from '../../i18n';
 import { trBackend } from '../../i18n/backend';
 import { Markdown } from '../chat/Markdown';
 import { Buddy, type BuddyMood } from './Buddy';
-import { defaultModelFromSettings, modelLabel, useBotModels } from './fields';
+import { Advanced, defaultModelFromSettings, modelLabel, useBotModels } from './fields';
 
 /** El Líder de la sala, como remitente con su mascota `<Buddy>` viva y nombre visible. */
 export function LeaderSender({
@@ -62,6 +62,7 @@ export function BotRoomAssistant({
   const [applying, setApplying] = useState(false);
   const [stopping, setStopping] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
 
   const model = useMemo(() => defaultModelFromSettings(list, globalSettings), [list, globalSettings]);
   const modelName = model ? modelLabel(list, model) : '';
@@ -123,9 +124,9 @@ export function BotRoomAssistant({
   };
 
   const ideas = [
-    tr('Un equipo de investigación con redactor, juez sin sesgo que devuelva fallos y apoyo técnico'),
-    tr('Un equipo de producto que analice ideas, revise riesgos entre sí y cierre el plan'),
-    tr('Una sala libre con dos especialistas para contrastar enfoques'),
+    { label: tr('Investigación'), prompt: tr('Un equipo de investigación con redactor, juez sin sesgo que devuelva fallos y apoyo técnico') },
+    { label: tr('Producto'), prompt: tr('Un equipo de producto que analice ideas, revise riesgos entre sí y cierre el plan') },
+    { label: tr('Debate entre dos'), prompt: tr('Una sala libre con dos especialistas para contrastar enfoques') },
   ];
 
   return (
@@ -155,11 +156,6 @@ export function BotRoomAssistant({
               <RotateCcw size={12} aria-hidden /> {tr('Empezar de cero')}
             </button>
           )}
-          {canManual && (
-            <button type="button" className="btn-link ba-head-link" onClick={onManual}>
-              {tr('Configurar manualmente')}
-            </button>
-          )}
           <button type="button" className="btn-icon" aria-label={tr('Cerrar')} onClick={onClose}>
             <X size={15} aria-hidden />
           </button>
@@ -179,20 +175,25 @@ export function BotRoomAssistant({
           {!messages.length && !sending && !live && (
             <div className="ba-welcome">
               <h2>{tr('¿Qué equipo necesitas?')}</h2>
-              <p>{tr('Soy el Líder del equipo. Dime el objetivo en una frase: te ayudo a elegir bots y repartir roles, y después coordino su trabajo.')}</p>
+              <p>{tr('Soy el Líder del equipo. Dime el objetivo y te propongo quién hace qué.')}</p>
               <div className="ba-ideas">
                 {ideas.map((idea) => (
                   <button
-                    key={idea}
+                    key={idea.label}
                     type="button"
                     className="ba-idea"
                     disabled={!model}
-                    onClick={() => void sendText(idea)}
+                    onClick={() => void sendText(idea.prompt)}
                   >
-                    {idea}
+                    {idea.label}
                   </button>
                 ))}
               </div>
+              {canManual && (
+                <button type="button" className="btn-link ba-manual" onClick={onManual}>
+                  {tr('Configurar manualmente')}
+                </button>
+              )}
             </div>
           )}
 
@@ -237,6 +238,7 @@ export function BotRoomAssistant({
                   modelName={modelName}
                   defaultLevel={defaultLevel}
                   onApply={() => void handleApply(msg.id)}
+                  onAdjust={() => inputRef.current?.focus()}
                   onFix={(reason) => void sendText(tr('Corrige la propuesta: {reason}', { reason }))}
                   onRetry={() => retryMessage(idx)}
                 />
@@ -275,11 +277,12 @@ export function BotRoomAssistant({
         <div className="bt-foot-inner">
           <div className="composer bt-composer">
             <textarea
+              ref={inputRef}
               className="composer-input"
               rows={1}
               value={input}
               aria-label={tr('Mensaje para el Líder')}
-              placeholder={tr('Describe el equipo que necesitas…')}
+              placeholder={messages.length ? tr('Pide cambios o cuéntale más…') : tr('Describe el equipo que necesitas…')}
               onChange={(event) => setInput(event.target.value)}
               onKeyDown={(event) => {
                 if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
@@ -294,8 +297,9 @@ export function BotRoomAssistant({
                 )}
               </div>
               {live ? (
-                <button type="button" className="btn ba-stop-btn" disabled={stopping} onClick={() => void stop()}>
-                  <Square size={11} aria-hidden /> {tr('Detener')}
+                <button type="button" className="stop-btn" aria-label={tr('Detener')} disabled={stopping} onClick={() => void stop()}>
+                  <Square size={10} fill="currentColor" strokeWidth={0} aria-hidden />
+                  <span className="stop-btn-label" aria-hidden>{tr('Detener')}</span>
                 </button>
               ) : (
                 <button
@@ -328,6 +332,7 @@ export function AssistantBubble({
   modelName,
   defaultLevel,
   onApply,
+  onAdjust,
   onFix,
   onRetry,
 }: {
@@ -342,6 +347,8 @@ export function AssistantBubble({
   modelName: string;
   defaultLevel: string;
   onApply: () => void;
+  /** Lleva al compositor para pedir cambios. Sin él, la propuesta solo se aplica. */
+  onAdjust?: () => void;
   onFix: (reason: string) => void;
   /** Sin él no se ofrece reintentar. */
   onRetry?: () => void;
@@ -386,6 +393,7 @@ export function AssistantBubble({
           modelName={modelName}
           defaultLevel={defaultLevel}
           onApply={onApply}
+          onAdjust={onAdjust}
         />
       )}
       {message.planError && (
@@ -405,7 +413,10 @@ export function AssistantBubble({
   );
 }
 
-/** Propuesta de equipo del Líder. `existing`: cambia una sala que ya existe («Aplicar cambios»). */
+/**
+ * Propuesta de equipo del Líder, para decidir de un vistazo: quién entra, con qué papel y un botón. Las
+ * instrucciones y la dinámica quedan plegadas. `existing`: cambia una sala que ya existe («Aplicar cambios»).
+ */
 export function TeamPlanCard({
   plan,
   existing,
@@ -416,6 +427,7 @@ export function TeamPlanCard({
   modelName,
   defaultLevel,
   onApply,
+  onAdjust,
 }: {
   plan: TeamPlan;
   existing: boolean;
@@ -426,24 +438,38 @@ export function TeamPlanCard({
   modelName: string;
   defaultLevel: string;
   onApply: () => void;
+  onAdjust?: () => void;
 }) {
   const hasUpdates = plan.bots.some((b) => b.action === 'update');
   const hasNew = plan.bots.some((b) => b.action === 'create');
   const isTeam = plan.mode === 'team';
+  const blocked = busy || applying;
   return (
     <section className="ba-plan" aria-label={tr('Propuesta de equipo')}>
       <header className="ba-plan-head">
-        <div className="ba-plan-head-row">
-          <h3>{plan.name}</h3>
-          <span className="ba-tag" data-tone={isTeam ? 'entry' : undefined}>
-            {isTeam ? tr('Modo equipo') : tr('Modo libre')}
-          </span>
-        </div>
-        {plan.context && <p className="selectable">{plan.context}</p>}
+        <h3>{plan.name}</h3>
+        <span className="ba-plan-mode">{isTeam ? tr('Modo equipo') : tr('Modo libre')}</span>
       </header>
 
       <ul className="ba-plan-bots">
         {plan.bots.map((bot) => {
+          const row = (
+            <>
+              <span className="ba-plan-avatar" aria-hidden>
+                <Buddy avatar={bot.avatar} variant="avatar" size={34} mood="idle" still={bot.action === 'keep'} />
+              </span>
+              <span className="ba-plan-bot-info">
+                <span className="ba-plan-bot-name">
+                  <strong>{bot.name}</strong>
+                  {bot.action === 'create' && <span className="ba-tag" data-tone="new">{tr('Nuevo')}</span>}
+                  {bot.action === 'update' && <span className="ba-tag" data-tone="edit">{tr('Cambia')}</span>}
+                  {bot.support && <span className="ba-tag" data-tone="support">{tr('Apoyo')}</span>}
+                  {bot.blind && <span className="ba-tag" data-tone="blind">{tr('Sin sesgo')}</span>}
+                </span>
+                {bot.specialty && <small className="ba-plan-spec">{bot.specialty}</small>}
+              </span>
+            </>
+          );
           return (
             <li
               key={bot.name}
@@ -451,44 +477,32 @@ export function TeamPlanCard({
               data-action={bot.action}
               style={{ '--bot': BUDDY_COLORS[bot.avatar.color] } as CSSProperties}
             >
-              <div className="ba-plan-bot-top">
-                <span className="room-member-avatar" aria-hidden>
-                  <Buddy avatar={bot.avatar} variant="avatar" size={26} mood="idle" still />
-                </span>
-                <div className="ba-plan-bot-info">
-                  <div className="ba-plan-bot-name">
-                    <strong>{bot.name}</strong>
-                    {bot.action === 'create' && <span className="ba-tag" data-tone="new">{tr('Nuevo')}</span>}
-                    {bot.action === 'update' && <span className="ba-tag" data-tone="edit">{tr('Cambia')}</span>}
-                    {bot.support && <span className="ba-tag" data-tone="support">{tr('Apoyo')}</span>}
-                    {bot.blind && <span className="ba-tag" data-tone="blind">{tr('Sin sesgo')}</span>}
-                  </div>
-                  {bot.specialty && <small className="ba-plan-spec">{bot.specialty}</small>}
-                </div>
-              </div>
-              {bot.soul && (
-                <details className="ba-plan-soul" open={bot.action !== 'keep' || undefined}>
-                  <summary>{tr('Instrucciones')}</summary>
+              {bot.soul ? (
+                <details className="ba-plan-soul">
+                  <summary aria-label={tr('Instrucciones de {name}', { name: bot.name })}>
+                    {row}
+                    <ChevronRight size={13} aria-hidden />
+                  </summary>
                   <p className="selectable">{bot.soul}</p>
                 </details>
-              )}
+              ) : <div className="ba-plan-row">{row}</div>}
             </li>
           );
         })}
       </ul>
 
-      {hasUpdates && (
-        <p className="ba-plan-note">{tr('Sus instrucciones cambian también fuera de esta sala.')}</p>
+      {(plan.context || isTeam) && (
+        <Advanced
+          label={tr('Cómo trabajarán')}
+          note={isTeam ? tr('Hasta {n} delegaciones', { n: plan.maxHandoffs }) : undefined}
+        >
+          {plan.context && <p className="ba-plan-dynamics selectable">{plan.context}</p>}
+          {isTeam && plan.dynamics && <p className="ba-plan-dynamics selectable">{plan.dynamics}</p>}
+        </Advanced>
       )}
 
-      {isTeam ? (
-        <div className="ba-plan-section">
-          <span className="ba-plan-kicker">{tr('Dinámica del equipo')}</span>
-          {plan.dynamics && <p className="ba-plan-dynamics selectable">{plan.dynamics}</p>}
-          <p className="ba-plan-meta">{tr('Coordina el Líder · Hasta {n} delegaciones por encargo', { n: plan.maxHandoffs })}</p>
-        </div>
-      ) : (
-        <p className="ba-plan-note">{tr('Modo libre: conversación directa con menciones.')}</p>
+      {hasUpdates && (
+        <p className="ba-plan-note">{tr('Sus instrucciones cambian también fuera de esta sala.')}</p>
       )}
 
       {plan.leaving.length > 0 && (
@@ -501,23 +515,19 @@ export function TeamPlanCard({
 
       <footer className="ba-plan-foot">
         {hasNew && modelName && (
-          <span className="ba-plan-defaults">
-            {tr('Los bots nuevos usarán {model} y permisos «{level}».', { model: modelName, level: defaultLevel })}
-          </span>
+          <span className="ba-plan-defaults">{tr('Nuevos con {model} · {level}', { model: modelName, level: defaultLevel })}</span>
         )}
         {applied ? (
           <span className="ba-applied">
             <Check size={13} aria-hidden /> {tr('Aplicado')}
           </span>
         ) : (
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={busy || applying || !hasModel}
-            onClick={onApply}
-          >
-            {existing ? tr('Aplicar cambios') : tr('Aplicar equipo')}
-          </button>
+          <span className="ba-plan-actions">
+            {onAdjust && <button type="button" className="btn" disabled={blocked} onClick={onAdjust}>{tr('Pedir cambios')}</button>}
+            <button type="button" className="btn btn-primary" disabled={blocked || !hasModel} onClick={onApply}>
+              {existing ? tr('Aplicar cambios') : tr('Aplicar equipo')}
+            </button>
+          </span>
         )}
       </footer>
     </section>

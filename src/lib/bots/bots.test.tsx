@@ -29,7 +29,7 @@ import { BotRoomThread } from '../../components/bots/BotRoomThread';
 import { RoomRow } from '../../components/bots/BotsView';
 import { BotThread as BotThreadView, JUMP_BOTTOM_THRESHOLD, shouldShowJumpBottom, welcomeGreeting } from '../../components/bots/BotThread';
 import { BotsSettingsForm, BotsSettingsSection } from '../../components/settings/BotsSettings';
-import { defaultModelFromSettings, ProviderModelField } from '../../components/bots/fields';
+import { defaultModelFromSettings, ModelField } from '../../components/bots/fields';
 import { StatsView } from '../../components/stats/StatsView';
 import { Buddy, type BuddyMood } from '../../components/bots/Buddy';
 import { BuddyLookRows } from '../../components/bots/BuddyPicker';
@@ -515,21 +515,23 @@ describe('componentes de Bots', () => {
     });
     const summary = makeSummary({ bot, turnsToday: 7 });
 
-    const security = renderToStaticMarkup(<BotInspector summary={summary} initialTab="security" onEdit={() => undefined} onClose={() => undefined} />);
-    expect(security).toContain('data-variant="avatar"');
-    expect(security).toContain('Online');
-    expect(security).not.toMatch(/Consumo de hoy|turnos|min\/tarea|Tope/);
-    expect(security).toContain('Proveedor y respaldo');
-    expect(security).toContain('Ajustar permisos');
-
-    const identity = renderToStaticMarkup(<BotInspector summary={summary} initialTab="identity" onEdit={() => undefined} onClose={() => undefined} />);
-    expect(identity).toContain('bi-tile-grid');
-    expect(identity).toContain('SOUL');
-    expect(identity).toContain('Se define en vuestra primera charla');
-    expect(identity).toContain('MEMORIA');
-    expect(identity).toContain('ARCHIVOS');
-    // El nombre del bot no se duplica dentro de la pestaña Identidad.
-    expect(identity.match(/>Lía</g)).toHaveLength(1);
+    const html = renderToStaticMarkup(<BotInspector summary={summary} onEdit={() => undefined} onClose={() => undefined} />);
+    expect(html).toContain('data-variant="avatar"');
+    expect(html).toContain('Online');
+    expect([...html.matchAll(/class="bi-seg-label">([^<]+)</g)].map((m) => m[1])).toEqual(['Perfil', 'Rutinas', 'Actividad']);
+    expect(html).toContain('bi-tile-grid');
+    expect(html).toContain('SOUL');
+    expect(html).toContain('Se define en vuestra primera charla');
+    expect(html).toContain('Memoria');
+    expect(html).toContain('Archivos');
+    // El nombre del bot no se duplica dentro de la pestaña Perfil.
+    expect(html.match(/>Lía</g)).toHaveLength(1);
+    // Permisos, capacidades y respaldo van plegados y sin contadores de turnos.
+    const folded = html.slice(html.indexOf('<details class="bot-advanced"'));
+    expect(folded).not.toMatch(/^<details[^>]*\sopen/);
+    expect(folded).toContain('Cuota y respaldo');
+    expect(folded).toContain('Permisos, carpetas y respaldos');
+    expect(html).not.toMatch(/Consumo de hoy|turnos|min\/tarea|Tope/);
   });
 
   it('PermissionField muestra las frases honestas de autonomía sin atributo title', () => {
@@ -654,7 +656,7 @@ describe('componentes de Bots', () => {
     expect(jsonCode).toContain('&quot;ok&quot;: true');
   });
 
-  it('BotInspector muestra rutinas en Actividad, delegación activa por defecto y sin bloqueos artificiales en Claude Autónomo', () => {
+  it('BotInspector muestra rutinas en su pestaña, delegación activa por defecto y sin bloqueos artificiales en Claude Autónomo', () => {
     expect(DEFAULT_CAPABILITIES).toEqual({
       files: true,
       git: true,
@@ -676,25 +678,25 @@ describe('componentes de Bots', () => {
       thread: { summary, hasMore: false, messages: [], runs: [], tasks: [], live: null, interactions: [], memories: [], routines: [routine] },
     });
 
-    const actHtml = renderToStaticMarkup(<BotInspector summary={summary} routines={[routine]} initialTab="activity" onEdit={() => undefined} onClose={() => undefined} />);
+    const actHtml = renderToStaticMarkup(<BotInspector summary={summary} routines={[routine]} initialTab="routines" onEdit={() => undefined} onClose={() => undefined} />);
     expect(actHtml).toContain('Rutinas');
     expect(actHtml).toContain('Resumen diario');
     expect(actHtml).toContain('Lunes a viernes · 09:00');
     expect(actHtml).toContain('Ejecutar ahora');
 
-    const secHtml = renderToStaticMarkup(<BotInspector summary={summary} initialTab="security" onEdit={() => undefined} onClose={() => undefined} />);
-    expect(secHtml).toContain('Confirmar (1 clic)');
+    const secHtml = renderToStaticMarkup(<BotInspector summary={summary} onEdit={() => undefined} onClose={() => undefined} />);
+    expect(secHtml).toContain('Confirmar');
     expect(secHtml).toContain('Automática');
     expect(secHtml).not.toContain('Restringido en Claude Autónomo');
 
     const capsHtml = renderToStaticMarkup(
       <CapabilitiesField value={DEFAULT_CAPABILITIES} level="autonomous" agents={['claude']} onChange={() => undefined} />,
     );
-    expect(capsHtml).toContain('Trabajar con archivos de sus carpetas');
-    expect(capsHtml).toContain('Consultar estado y diffs de Git');
+    expect(capsHtml).toContain('Archivos de sus carpetas');
+    expect(capsHtml).toContain('Estado y diffs de Git');
     expect(capsHtml).toContain('Ejecutar comandos');
-    expect(capsHtml).toContain('Actualizar su memoria y SOUL automáticamente');
-    expect(capsHtml).toContain('En modo Autónomo ejecuta comandos y scripts libremente');
+    expect(capsHtml).toContain('Memoria y SOUL automáticos');
+    expect(capsHtml).toContain('Sin preguntar, salvo acciones catastróficas.');
     expect(capsHtml).not.toContain('Restringido por el nivel «Autónomo»');
 
     expect(routineScheduleLabel({ kind: 'interval', intervalMinutes: 120 })).toBe('Cada 2 h');
@@ -822,8 +824,9 @@ describe('componentes de Bots', () => {
       <CapabilitiesField value={{ ...DEFAULT_CAPABILITIES, canDelegate: true, delegationMode: 'confirm' }} level="workspace" agents={['claude']} onChange={() => undefined} />,
     );
     expect(capsHtml).toContain('Delegar tareas a otros bots');
-    expect(capsHtml).toContain('Pedir confirmación (1 clic)');
-    expect(capsHtml).toContain('Delegación automática');
+    expect(capsHtml).toContain('Al delegar');
+    expect(capsHtml).toContain('Confirmar');
+    expect(capsHtml).toContain('Automática');
 
     expect(shouldNotifyRoom({ notificationsEnabled: true, view: 'bots', selectedRoomId: 'room-1', roomId: 'room-1', documentHidden: false, windowFocused: true })).toBe(false);
     expect(shouldNotifyRoom({ notificationsEnabled: true, view: 'bots', selectedRoomId: null, roomId: 'room-1', documentHidden: false, windowFocused: true })).toBe(true);
@@ -1071,15 +1074,20 @@ describe('mejoras visuales y de UX en Bots (pasos humanos, subtítulo y creador 
     expect(teamSubtitle(chattedWithoutSummary)).not.toContain('Nuevo · listo para charlar');
   });
 
-  it('BotCreator se renderiza integrado en el lienzo con selectores grandes y encuadrados sin modal ni compositor', () => {
+  it('BotCreator se renderiza integrado en el lienzo con vista previa grande y lo técnico plegado, sin modal ni compositor', () => {
     const createHtml = renderToStaticMarkup(<BotCreator onClose={() => undefined} />);
     expect(createHtml).toContain('bot-create-canvas');
-    expect(createHtml).toContain('bot-swatches-shapes-lg');
-    expect(createHtml).toContain('bot-swatches-colors-lg');
-    expect(createHtml).toContain('bot-swatches-details-lg');
-    expect(createHtml).toContain('width="168"');
-    expect(createHtml).toContain('width="46"');
-    expect(createHtml).toContain('width="40"');
+    expect(createHtml).toContain('bot-look-stage');
+    expect(createHtml).toContain('width="136"');
+    for (const row of ['Forma', 'Color', 'Accesorio']) expect(createHtml).toContain(`role="radiogroup" aria-label="${row}"`);
+    const at = createHtml.indexOf('<details class="bot-advanced"');
+    const [visible, folded] = [createHtml.slice(0, at), createHtml.slice(at)];
+    expect(folded).not.toMatch(/^<details[^>]*\sopen/);
+    for (const text of ['Nombre', 'Especialidad', 'Modelo']) expect(visible).toContain(text);
+    for (const text of ['Permisos', 'Capacidades', 'Personalidad e instrucciones', 'Carpetas adicionales', 'Modelos de respaldo', 'Parar antes de agotar la cuota']) {
+      expect(visible).not.toContain(text);
+      expect(folded).toContain(text);
+    }
     expect(createHtml).toContain('Crear bot');
     expect(createHtml).not.toContain('bot-dialog');
     expect(createHtml).not.toContain('bt-composer');
@@ -1115,16 +1123,15 @@ describe('mejoras visuales y de UX en Bots (pasos humanos, subtítulo y creador 
     expect(picked).toEqual({ agent: 'codex', model: 'gpt-6-luna', effort: 'high' });
 
     const pickerHtml = renderToStaticMarkup(
-      <ProviderModelField
-        id="pm-test"
+      <ModelField
+        label="Modelo"
         list={models}
         value={{ agent: 'claude', model: 'claude-sonnet-5-5', effort: 'high' }}
         onChange={() => undefined}
       />,
     );
-    expect(pickerHtml).toContain('Claude Code');
-    expect(pickerHtml).toContain('Codex');
-    expect(pickerHtml).toContain('Sonnet 5.5');
+    expect(pickerHtml).toContain('Claude Code · Sonnet 5.5');
+    expect(pickerHtml).toContain('aria-label="Razonamiento"');
 
     const prevInit = useBots.getInitialState().globalSettings;
     useBots.getInitialState().globalSettings = {
@@ -1137,11 +1144,10 @@ describe('mejoras visuales y de UX en Bots (pasos humanos, subtítulo y creador 
     const html = renderToStaticMarkup(<BotCreator onClose={() => undefined} />);
     useBots.getInitialState().globalSettings = prevInit;
 
-    expect(html).toContain('Permisos y autonomía');
-    expect(html).toContain('Solo consultar');
+    // El nivel heredado se lee sin abrir Avanzado.
+    expect(html).toContain('<span class="bot-advanced-note">Solo consultar</span>');
     expect(html).toContain('Su espacio');
     expect(html).toContain('Autónomo');
-    expect(html).toContain('Pide permiso antes de modificar archivos');
   });
 
   it('1.0.35: el umbral del botón «Último mensaje» solo aparece con scroll real suficiente (>= 160 px)', () => {
@@ -1245,11 +1251,11 @@ describe('mejoras visuales y de UX en Bots (pasos humanos, subtítulo y creador 
         onClose={() => undefined}
       />,
     );
-    expect(inspectorSettingsHtml).toContain('Contexto del departamento');
+    expect(inspectorSettingsHtml).toContain('Objetivo y contexto de la sala');
     expect(inspectorSettingsHtml).toContain('Evaluar arquitectura con rigor.');
     expect(inspectorSettingsHtml).toContain('Dinámica del equipo');
     expect(inspectorSettingsHtml).toContain('Equipo con Líder');
-    expect(inspectorSettingsHtml).toContain('Límite de delegaciones');
+    expect(inspectorSettingsHtml).toContain('Delegaciones por encargo');
     expect(inspectorSettingsHtml).toContain('Carpetas compartidas');
     expect(inspectorSettingsHtml).toContain('C:/proyecto/docs');
     expect(inspectorSettingsHtml).not.toContain('Guardar contexto');
@@ -1273,12 +1279,16 @@ describe('mejoras visuales y de UX en Bots (pasos humanos, subtítulo y creador 
 
   it('1.0.35: Ajustes → Bots muestra predeterminados, cuota, rutinas, delegación, avisos y almacenamiento', () => {
     const html = renderToStaticMarkup(<><BotsSettingsForm /><BotsSettingsSection /></>);
-    expect(html).toContain('Predeterminados al crear bots');
-    expect(html).toContain('Cuota y límites');
+    expect(html).toContain('Al crear un bot');
+    expect(html).toContain('Corte de cuota para bots');
     expect(html).toContain('Pausar rutinas programadas');
-    expect(html).toContain('Profundidad máxima de delegación');
-    expect(html).toContain('Notificaciones de Bots');
-    expect(html).toContain('Almacenamiento local');
+    expect(html).toContain('Avisos de Bots');
+    // Lo técnico está, pero plegado.
+    const folded = html.slice(html.lastIndexOf('<details class="bot-advanced"'));
+    expect(folded).toContain('Bots trabajando a la vez');
+    expect(folded).toContain('Delegaciones encadenadas');
+    expect(html).not.toMatch(/<details[^>]*\sopen/);
+    expect(html).toContain('Archivos de los bots');
     expect(html).toContain('Abrir carpeta');
   });
 
@@ -1500,7 +1510,7 @@ describe('salas en vivo: pasos, barra cooperativa y errores', () => {
       <BotRoomInspector room={room} roomThread={null} allBots={[lia, nilo]} onJumpToBot={() => undefined} onOpenArtifact={() => undefined} onDeleted={() => undefined} onClose={() => undefined} />,
     );
     expect(out).toContain('class="bi-seg"');
-    const tabLabels = [...out.matchAll(/role="tab"[^>]*aria-label="([^"]+)"/g)].map((m) => m[1]);
+    const tabLabels = [...out.matchAll(/class="bi-seg-label">([^<]+)</g)].map((m) => m[1]);
     expect(tabLabels).toEqual(['Equipo', 'Ajustes', 'Archivos']);
     expect(out).not.toContain('Actividad');
     expect(out).not.toContain('bi-tabs');
@@ -1675,7 +1685,7 @@ describe('equipos: consultas en vivo, papeles y asistente', () => {
   });
 
   describe('papeles y configuración cooperativa', () => {
-    it('la ficha enseña el selector de papel Especialista/Apoyo y el switch Sin sesgo en Equipo, y el atajo discreto al Líder en Ajustes', () => {
+    it('la ficha enseña el papel Especialista/Apoyo en Equipo, y en Ajustes el switch Sin sesgo y el atajo discreto al Líder', () => {
       const teamOut = renderToStaticMarkup(
         <BotRoomInspector room={room} roomThread={null} allBots={[lia, nilo, uma]} initialTab="team" onAskLeader={() => undefined} onJumpToBot={() => undefined} onOpenArtifact={() => undefined} onDeleted={() => undefined} onClose={() => undefined} />,
       );
@@ -1686,15 +1696,16 @@ describe('equipos: consultas en vivo, papeles y asistente', () => {
       expect(teamOut).toContain('role="radiogroup" aria-label="Papel de Lía"');
       expect(teamOut).toContain('role="radiogroup" aria-label="Papel de Uma"');
       expect(teamOut).toContain('role="radiogroup" aria-label="Papel de Nilo"');
-      expect(teamOut).toContain('role="switch" aria-checked="true" aria-label="Sin sesgo para Uma"');
-      expect(teamOut).toContain('role="switch" aria-checked="false" aria-label="Sin sesgo para Lía"');
-      expect(teamOut).toContain('«Sin sesgo» aísla al bot');
+      expect(teamOut.match(/data-tone="blind"/g)).toHaveLength(1);
+      expect(teamOut.match(/data-tone="support"/g)).toHaveLength(1);
 
       const settingsOut = renderToStaticMarkup(
         <BotRoomInspector room={room} roomThread={null} allBots={[lia, nilo, uma]} initialTab="settings" onAskLeader={() => undefined} onJumpToBot={() => undefined} onOpenArtifact={() => undefined} onDeleted={() => undefined} onClose={() => undefined} />,
       );
+      expect(settingsOut).toContain('role="switch" aria-checked="true" aria-label="Sin sesgo para Uma"');
+      expect(settingsOut).toContain('role="switch" aria-checked="false" aria-label="Sin sesgo para Lía"');
+      expect(settingsOut).toContain('Evalúa solo con tu encargo');
       expect(settingsOut).toContain('Pedir cambios al Líder');
-      expect(settingsOut).toContain('room-leader-note');
     });
 
     it('la configuración conserva el Líder de la sala (modelo, apariencia y nombre), limpia los papeles de quien sale y acota el límite de delegaciones', () => {
@@ -1849,9 +1860,12 @@ describe('equipos: consultas en vivo, papeles y asistente', () => {
       expect(text).toContain('Sin sesgo');
       expect(text.match(/Apoyo/g)).toHaveLength(1);
       expect(text).toContain('Busca fallos.');
-      expect(text).toContain('Dinámica del equipo');
+      expect(text).toContain('Cómo trabajarán');
       expect(text).toContain('Contraste la devuelve a Lía');
-      expect(text).toContain('Coordina el Líder · Hasta 10 delegaciones por encargo');
+      expect(text).toContain('Hasta 10 delegaciones');
+      // Instrucciones y dinámica están a un clic: la propuesta se lee de un vistazo.
+      expect(out).not.toMatch(/<details[^>]*\sopen/);
+      expect(text).toContain('Pedir cambios');
       expect(text).toContain('Uma sale de la sala. El bot no se borra.');
       expect(text).toContain('Sus instrucciones cambian también fuera de esta sala');
       expect(text).toContain('Aplicar equipo');
@@ -2518,29 +2532,31 @@ describe('Bloque C: rediseño del inspector de sala, archivos reales y limpieza 
 
     const teamHtml = renderTab('team');
     expect(teamHtml).toContain('class="bi-seg"');
-    expect([...teamHtml.matchAll(/role="tab"[^>]*aria-label="([^"]+)"/g)].map((m) => m[1])).toEqual(['Equipo', 'Ajustes', 'Archivos']);
-    expect(teamHtml).toContain('aria-selected="true" aria-label="Equipo"');
-    // El Líder aparece arriba del todo antes de Miembros, y Añadir bot muestra al bot disponible.
+    expect([...teamHtml.matchAll(/class="bi-seg-label">([^<]+)</g)].map((m) => m[1])).toEqual(['Equipo', 'Ajustes', 'Archivos']);
+    const activeTab = (html: string) => html.match(/aria-selected="true".*?class="bi-seg-label">([^<]+)</)?.[1];
+    expect(activeTab(teamHtml)).toBe('Equipo');
+    // El Líder aparece arriba del todo antes de Miembros; a quién añadir se elige en el menú de «Añadir bot».
     expect(teamHtml.indexOf('Líder de la sala')).toBeLessThan(teamHtml.indexOf('Miembros (2/5)'));
     expect(teamHtml).toContain('Añadir bot');
-    expect(teamHtml).toContain('Tester');
-    // Controles interactivos diferenciados de chips pasivos (Segmented + role="switch").
+    // Controles interactivos diferenciados de chips pasivos (Segmented; el switch Sin sesgo vive en Ajustes).
     expect(teamHtml).toContain('role="radiogroup" aria-label="Papel de Autor"');
-    expect(teamHtml).toContain('role="switch" aria-checked="true" aria-label="Sin sesgo para Juez"');
     expect(teamHtml).not.toContain('room-role-btn');
     expect(teamHtml).not.toContain('room-blind-btn');
     expect(teamHtml).not.toMatch(/\stitle=/);
 
     const settingsHtml = renderTab('settings');
-    expect(settingsHtml).toContain('aria-selected="true" aria-label="Ajustes"');
+    expect(activeTab(settingsHtml)).toBe('Ajustes');
+    expect(settingsHtml).toContain('role="switch" aria-checked="true" aria-label="Sin sesgo para Juez"');
     expect(settingsHtml).toContain('Modo de sala');
-    expect(settingsHtml).toContain('Contexto del departamento');
+    expect(settingsHtml).toContain('Objetivo y contexto de la sala');
     expect(settingsHtml).toContain('Dinámica del equipo');
-    expect(settingsHtml).toContain('Límite de delegaciones');
+    expect(settingsHtml).toContain('Delegaciones por encargo');
     expect(settingsHtml).toContain('Carpetas compartidas');
     expect(settingsHtml).toContain('room-folder-top');
     expect(settingsHtml).toContain('room-folder-access');
-    expect(settingsHtml).toContain('room-leader-note');
+    // Solo modo y contexto están abiertos; el resto se despliega.
+    expect(settingsHtml.match(/<details class="bot-advanced/g)).toHaveLength(3);
+    expect(settingsHtml).not.toMatch(/<details[^>]*\sopen/);
     expect(settingsHtml).toContain('Pedir cambios al Líder');
     expect(settingsHtml).toContain('Eliminar sala');
     expect(settingsHtml).not.toContain('Guardar contexto');
@@ -2548,7 +2564,7 @@ describe('Bloque C: rediseño del inspector de sala, archivos reales y limpieza 
     expect(settingsHtml).not.toMatch(/\stitle=/);
 
     const filesHtml = renderTab('files');
-    expect(filesHtml).toContain('aria-selected="true" aria-label="Archivos"');
+    expect(activeTab(filesHtml)).toBe('Archivos');
     expect(filesHtml).toContain('Sin archivos en la sala.');
     expect(filesHtml).not.toMatch(/\stitle=/);
 
@@ -2700,16 +2716,15 @@ describe('Bloque C: rediseño del inspector de sala, archivos reales y limpieza 
     expect(html).toContain('aria-label="Nombre del Líder"');
     expect(html).toContain('value="Directora"');
     expect(html).toContain('aria-label="Cambiar aspecto del Líder"');
-    expect(html).toContain('Cambiar aspecto');
     expect(html).toContain('data-shape="wave"');
 
-    // El selector reutilizable `<BuddyLookRows>` ofrece las mismas 8 formas, 10 colores y 6 detalles que los bots.
+    // El selector reutilizable `<BuddyLookRows>` ofrece las mismas 8 formas, 10 colores y 6 accesorios que los bots.
     const pickerHtml = renderToStaticMarkup(
       <BuddyLookRows value={{ v: 1, shape: 'wave', color: 'plum', detail: 'cheeks' }} showRandom onChange={() => undefined} />,
     );
     expect(pickerHtml).toContain('aria-label="Forma"');
     expect(pickerHtml).toContain('aria-label="Color"');
-    expect(pickerHtml).toContain('aria-label="Detalle"');
+    expect(pickerHtml).toContain('aria-label="Accesorio"');
     expect(pickerHtml).toContain('aria-label="Aspecto aleatorio"');
 
     const nextAvatar: Avatar = { v: 1, shape: 'egg', color: 'jade', detail: 'ears' };
@@ -2790,10 +2805,10 @@ describe('Bloque C: rediseño del inspector de sala, archivos reales y limpieza 
         onClose={() => undefined}
       />,
     );
-    expect(filesHtml).toContain('1 entregable');
+    expect(filesHtml).toContain('1 archivo');
     expect(filesHtml).toContain('buscadores.md');
-    expect(filesHtml).toContain('Autor · entregas/buscadores.md');
-    expect(filesHtml).toContain('Compara motores de búsqueda locales');
+    expect(filesHtml).toContain('Autor · ');
+    expect(filesHtml).toContain('<h3>Compara motores de búsqueda locales</h3>');
 
     // Contrato IPC `botsApi.roomFiles` hacia `bot_room_files`.
     transport.invoke.mockReset().mockResolvedValueOnce(fallback);
@@ -2819,10 +2834,8 @@ describe('Bloque C: rediseño del inspector de sala, archivos reales y limpieza 
 
     // BotsSettings: sin «flujos» ni «relevos».
     const settingsHtml = renderToStaticMarkup(<BotsSettingsForm />);
-    expect(settingsHtml).toContain('delegaciones encadenadas entre bots');
-    expect(settingsHtml).toContain('Encargos y equipos completados');
-    expect(settingsHtml).toContain('delegaciones o encargos de equipo.');
-    expect(settingsHtml).toContain('turno, encargo de equipo o rutina');
+    expect(settingsHtml).toContain('Delegaciones encadenadas');
+    expect(settingsHtml).toContain('Cuántas veces puede pasar un encargo de bot a bot.');
     expect(settingsHtml).not.toMatch(/flujos|relevos|turno, flujo/i);
 
     // Estadísticas: «encargos», «delegaciones» y «devoluciones», sin la terminología retirada.

@@ -1,5 +1,6 @@
 // Equipo simulado para revisar la sección Bots en un navegador. No es una prueba de los proveedores.
 // `?bots=vacio` empieza sin ninguno; `?bots=sala` deja a Uma pidiendo permiso en una sala;
+// `?bots=equipo` hace que el asistente responda con una propuesta de equipo;
 // `?bots=flujo` enseña un flujo por su segundo paso y `?bots=fallo`, el mismo flujo parado por un error.
 import { emitFixture } from '../lib/tauriTransport';
 import { DEFAULT_BOT_GLOBAL_SETTINGS, type BotGlobalSettings } from '../lib/bots/api';
@@ -239,6 +240,27 @@ function roomScene() {
 const teamRuns: Record<string, Row> = {};
 const leaderSaid: Record<string, Row[]> = {};
 const roomTurns: Record<string, Row[]> = {};
+const assistantState = (roomId: string) => ({ messages: structuredClone(leaderSaid[roomId] ?? []), live: null, appliedMessageId: null });
+/** Lo que propone el Líder de un equipo nuevo: dos bots por crear, uno que cambia y otro que sigue igual. */
+function teamProposal(roomId: string, text: string) {
+  const at = Date.now();
+  leaderSaid[roomId] = [...(leaderSaid[roomId] ?? []),
+    { id: uid('ld'), seq: 1, role: 'user', content: text, status: 'done', error: null, createdAt: at, plan: null, planError: null },
+    {
+      id: uid('ld'), seq: 2, role: 'assistant', action: 'propose_team', content: 'Tres se reparten el trabajo y Vera lo juzga desde fuera.', status: 'done', error: null, createdAt: at, planError: null,
+      plan: {
+        name: 'Investigación de mercado', mode: 'team', maxHandoffs: 12, leaving: [],
+        context: 'Informes breves y con fuentes, para decidir qué construir después.',
+        dynamics: 'Lía reúne los datos, Bruno redacta el informe y Vera lo revisa sin ver lo anterior. Si encuentra fallos, vuelve a Bruno.',
+        bots: [
+          { id: 'lia', name: 'Lía', support: false, blind: false, specialty: 'Investigación y documentación', soul: 'Busca fuentes primarias y cita siempre de dónde sale cada dato.', avatar: bots.find((b) => b.id === 'lia')?.avatar, action: 'update' },
+          { id: null, name: 'Bruno', support: false, blind: false, specialty: 'Redacción de informes', soul: 'Escribe claro y sin relleno: primero la conclusión y después los datos que la sostienen.', avatar: { shape: 'egg', color: 'mustard', detail: 'cheeks' }, action: 'create' },
+          { id: null, name: 'Vera', support: false, blind: true, specialty: 'Revisión crítica', soul: 'Juzga solo lo entregado y devuelve los fallos con una propuesta concreta.', avatar: { shape: 'clover', color: 'plum', detail: 'antenna' }, action: 'create' },
+          { id: 'tobi', name: 'Tobi', support: true, blind: false, specialty: 'QA y pruebas', soul: '', avatar: bots.find((b) => b.id === 'tobi')?.avatar, action: 'keep' },
+        ],
+      },
+    }];
+}
 function flowScene(failed: boolean) {
   const room = rooms[0];
   if (teamRuns[room.id]) return;
@@ -252,12 +274,12 @@ function flowScene(failed: boolean) {
   const t = active('uma')!;
   Object.assign(t, { source: `room:${room.id}:team:tr-demo:turn:3` });
   teamRuns[room.id] = {
-    id: 'tr-demo', roomId: room.id, prompt: 'Compara', attachments: [],
+    id: 'tr-demo', roomId: room.id, prompt: 'Compara las tres librerías de gráficos y recomienda una', attachments: [],
     currentBotId: 'uma', previousBotId: 'lia', currentInstruction: 'Revisa los números y valida la licencia',
     handoffCount: 2, maxHandoffs: 10, botAttempts: { lia: 1, uma: 1 },
     turns: [
       { turnIndex: 0, botId: 'leader', botName: 'Líder', action: 'dispatch', toBotId: 'lia', content: '', artifacts: [], completedAt: now - 5e5 },
-      { turnIndex: 1, botId: 'lia', botName: 'Lía', action: 'result', toBotId: 'leader', content: '', artifacts: [], completedAt: now - 4e5 },
+      { turnIndex: 1, botId: 'lia', botName: 'Lía', action: 'result', toBotId: 'leader', content: '', artifacts: [{ botId: 'lia', path: 'entregas/comparativa.md', size: 5_300, modifiedAt: now - 4e5 }, { botId: 'lia', path: 'entregas/tamanos.csv', size: 940, modifiedAt: now - 4e5 }], completedAt: now - 4e5 },
       { turnIndex: 2, botId: 'leader', botName: 'Líder', action: 'dispatch', toBotId: 'uma', content: '', artifacts: [], completedAt: now - 3e5 },
     ],
     state: 'running', pauseReason: null, pauseDetail: null, activeTaskId: t.id, createdAt: now - 5e5, finishedAt: null,
@@ -307,8 +329,11 @@ export function mockBots(cmd: string, a: Row, query: URLSearchParams): unknown {
       emitFixture('bot-event', { type: 'settingsChanged', settings: globalSettings });
       return structuredClone(globalSettings);
     case 'bots_storage_info': return { path: 'C:\\Users\\Demo\\AppData\\Roaming\\Duovra\\bots', bytes: 4_300_000, fileCount: 38, botCount: bots.length };
-    case 'bot_team_assistant_get': case 'bot_team_assistant_send':
-      return { messages: structuredClone(leaderSaid[String(a.roomId)] ?? []), live: null, appliedMessageId: null };
+    case 'bot_team_assistant_send':
+      if (new URLSearchParams(location.search).get('bots') === 'equipo') teamProposal(String(a.roomId), String(a.text));
+      return assistantState(String(a.roomId));
+    case 'bot_team_assistant_get':
+      return assistantState(String(a.roomId));
     case 'bots_set_global_pause':
       globalPaused = Boolean(a.paused);
       emitFixture('bot-event', { type: 'globalPauseChanged', paused: globalPaused });
