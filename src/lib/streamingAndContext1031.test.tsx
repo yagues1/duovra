@@ -134,23 +134,25 @@ describe('1.0.31 · contexto multi-paso con cache_read alto y pie de métricas',
     expect(afterFinish?.percent).toBe(18);
   });
 
-  it('1.0.37 · la entrada del pie es la completa y dice cuánta llegó de la caché', () => {
+  it('1.0.37 · la entrada del pie es la completa y dice cuánta es nueva', () => {
     // Turno real de Claude Code 2.1.356 con tres peticiones: solo 6 tokens sin caché.
     const claude = { inputTokens: 137_513, freshInputTokens: 6, cachedInputTokens: 108_472, cacheWriteInputTokens: 29_035 };
-    expect(inputBreakdown(claude)).toEqual({ total: 137_513, fresh: 6, cacheRead: 108_472, cacheWrite: 29_035 });
+    expect(inputBreakdown(claude)).toEqual({ total: 137_513, fresh: 29_041, stored: 29_035, cacheRead: 108_472 });
     // Codex y Google: la entrada que informan ya contiene la caché.
     expect(inputBreakdown({ inputTokens: 320_000, freshInputTokens: 15_000, cachedInputTokens: 305_000 })?.total).toBe(320_000);
     // Registros antiguos: sin `inputTokens`, o con un `inputTokens` que excluía la caché.
     expect(inputBreakdown({ freshInputTokens: 20, cachedInputTokens: 900, cacheWriteInputTokens: 80 })?.total).toBe(1_000);
-    expect(inputBreakdown({ inputTokens: 20, cachedInputTokens: 900, cacheWriteInputTokens: 80 })).toEqual({ total: 1_000, fresh: 20, cacheRead: 900, cacheWrite: 80 });
-    expect(inputBreakdown({ inputTokens: 500 })).toEqual({ total: 500, fresh: 500, cacheRead: 0, cacheWrite: 0 });
+    expect(inputBreakdown({ inputTokens: 20, cachedInputTokens: 900, cacheWriteInputTokens: 80 })).toEqual({ total: 1_000, fresh: 100, stored: 80, cacheRead: 900 });
+    expect(inputBreakdown({ inputTokens: 500 })).toEqual({ total: 500, fresh: 500, stored: 0, cacheRead: 0 });
     expect(inputBreakdown({ inputTokens: null })).toBeNull();
     expect(inputBreakdown(null)).toBeNull();
 
     const line = (usage: Record<string, unknown>) => renderToStaticMarkup(<UsageLine m={makeAssistantMessage({ usage: { source: 'claude', ...usage } })} />);
     const html = line({ ...claude, outputTokens: 322 });
-    expect(html).toContain('138 k entrada (138 k de caché)');
-    expect(html).toContain('aria-label="Entrada del turno: 138 k. Nueva 6, creación de caché 29 k, lectura de caché 108 k"');
+    expect(html).toContain('138 k entrada (29 k nueva)');
+    expect(html).toContain('aria-label="Entrada del turno: 138 k. Nueva 29 k, de la que se guardó en caché 29 k. Leída de caché 108 k"');
+    // Codex y Google no informan escrituras de caché: la nueva es lo que no se leyó de ella.
+    expect(line({ inputTokens: 320_000, freshInputTokens: 15_000, cachedInputTokens: 305_000 })).toContain('aria-label="Entrada del turno: 320 k. Nueva 15 k. Leída de caché 305 k"');
     expect(html).not.toContain('title=');
     // Sin caché no se añade un paréntesis vacío ni una parada de tabulación sin contenido.
     expect(line({ inputTokens: 500, outputTokens: 3 })).toContain('<span>500 entrada</span>');

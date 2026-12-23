@@ -323,10 +323,10 @@ await check('objetivo: editar y marcar completado', async () => {
 });
 
 // ---------- Control durante la ejecución ----------
-// 1.0.37: con un turno en marcha, Detener está siempre visible y, al escribir, una única cápsula lleva la acción
-// elegida y la flecha con las demás. Elegir una acción no envía nada: envía la cápsula o la tecla de envío.
+// 1.0.38: con un turno en marcha hay un solo botón. Sin texto es Detener y, al escribir, pasa a ser la acción elegida,
+// con una flecha para las demás y para detener. Elegir una acción no envía nada: envía la cápsula o la tecla de envío.
 const MODE = { queue: /^(Encolar|Queue)/, redirect: /^(Redirigir|Redirect)/, steer: /^(Enviar ya|Send now)/ };
-const stopButton = () => page.locator('.composer .stop-btn');
+const stopButton = () => page.locator('.composer .send-split[data-mode="stop"] .send-split-main');
 const sendMain = (mode) => page.locator(`.composer .send-split[data-mode="${mode}"] .send-split-main`);
 const modeOption = (mode) => page.locator('.send-menu').getByRole('menuitemradio', { name: MODE[mode] });
 async function openModes() {
@@ -343,21 +343,21 @@ async function chooseMode(mode) {
 /** Espera a que un mensaje entre en el historial: entre dos turnos hay un instante sin ninguno activo. */
 const delivered = (id, text) => until(async () => (await messages(id)).some((m) => m.role === 'user' && m.content.includes(text)), `«${text}» en el historial`, 60_000);
 
-await check('Codex: Detener y cápsula con tres acciones; «Enviar ya» usa turn/steer en el turno activo', async () => {
+await check('Codex: el botón único ofrece tres acciones; «Enviar ya» usa turn/steer en el turno activo', async () => {
   await open(convs.steer);
   await typeComposer('QA-SLOW Trabajo largo de prueba');
   await input().press('Enter');
   await stopButton().waitFor();
-  assert.equal(await page.locator('.composer .send-split, .composer .send-btn').count(), 0, 'sin borrador solo está Detener');
+  assert.equal(await page.locator('.composer .send-btn').count(), 0, 'sin borrador solo está Detener');
   await typeComposer('Instrucción adicional de QA durante el turno');
-  assert(await stopButton().isEnabled(), 'Detener sigue disponible con un borrador');
+  assert.equal(await stopButton().count(), 0, 'con un borrador el mismo botón envía');
   await openModes();
   const options = await page.locator('.send-menu .send-option-title').allTextContents();
   assert.equal(options.length, 3);
   await until(async () => (await modeOption('steer').getAttribute('aria-disabled')) === null, 'turno de Codex intervenible', 10_000);
   await shot('09-menu-envio-codex');
   await page.keyboard.press('Escape');
-  assert(await stopButton().isVisible(), 'Escape cierra el menú y no detiene el turno');
+  assert.equal(await page.locator('.composer .send-split').count(), 1, 'Escape cierra el menú y no detiene el turno');
   await chooseMode('steer');
   await sendMain('steer').click();
   const list = await idle(convs.steer.id);

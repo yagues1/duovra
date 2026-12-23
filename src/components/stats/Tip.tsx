@@ -5,7 +5,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FocusEvent, type HTMLAttributes, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 
-export interface TipRow { label: string; value: string; /** Punto de color: valor de `data-agent`. */ tone?: string; strong?: boolean }
+export interface TipRow { label: string; value: string; /** Punto de color: valor de `data-agent`. */ tone?: string; strong?: boolean; /** Parte de la fila anterior: va sangrada y sin punto. */ sub?: boolean }
 export interface TipData { title?: string; rows?: readonly TipRow[]; /** Segundo bloque, tras un filo. */ more?: readonly TipRow[]; notes?: readonly string[] }
 
 export const tipText = (tip: TipData) =>
@@ -14,7 +14,7 @@ export const tipText = (tip: TipData) =>
 const Rows = ({ rows }: { rows: readonly TipRow[] }) => (
   <dl>
     {rows.map((r) => (
-      <div key={r.label} data-strong={r.strong || undefined}>
+      <div key={r.label} data-strong={r.strong || undefined} data-sub={r.sub || undefined}>
         <dt>{r.tone && <i data-agent={r.tone} />}{r.label}</dt>
         <dd>{r.value}</dd>
       </div>

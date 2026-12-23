@@ -1,10 +1,11 @@
-import { ArrowUp, Check, ChevronLeft, ChevronRight, RotateCcw, Square, X } from 'lucide-react';
+import { ArrowUp, Check, ChevronLeft, ChevronRight, RotateCcw, X } from 'lucide-react';
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { botsApi, type Bot, type TeamMessage, type TeamPlan } from '../../lib/bots/api';
 import { BUDDY_COLORS, DEFAULT_LEADER_AVATAR, type Avatar } from '../../lib/bots/buddy';
 import { assistantDraft, humanReason, levelName } from '../../lib/bots/present';
 import { fmtTime } from '../../lib/format';
 import { useBots } from '../../state/bots';
+import { StopIcon } from '../composer/SendControl';
 import { tr, useTr } from '../../i18n';
 import { trBackend } from '../../i18n/backend';
 import { Markdown } from '../chat/Markdown';
@@ -142,7 +143,7 @@ export function BotRoomAssistant({
 
         <div className="ba-title" style={{ '--bot': BUDDY_COLORS[leaderBuddy.color] } as CSSProperties}>
           <span className="ba-title-avatar" aria-hidden>
-            <Buddy avatar={leaderBuddy} variant="avatar" size={32} mood={assistantMood} />
+            <Buddy avatar={leaderBuddy} variant="avatar" size={30} mood={assistantMood} />
           </span>
           <span className="ba-title-copy">
             <h1>{tr('Nuevo equipo')}</h1>
@@ -298,8 +299,7 @@ export function BotRoomAssistant({
               </div>
               {live ? (
                 <button type="button" className="stop-btn" aria-label={tr('Detener')} disabled={stopping} onClick={() => void stop()}>
-                  <Square size={10} fill="currentColor" strokeWidth={0} aria-hidden />
-                  <span className="stop-btn-label" aria-hidden>{tr('Detener')}</span>
+                  <StopIcon />
                 </button>
               ) : (
                 <button

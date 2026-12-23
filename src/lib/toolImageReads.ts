@@ -1,6 +1,7 @@
 import { invoke } from './tauriTransport';
 
-export interface ImageOwner { id: string; conversationId: string; messageId: string; space: string; itemId?: string }
+/** Imagen de una herramienta o, con `attachment`, la adjunta en esa posición de un mensaje del usuario. */
+export interface ImageOwner { id: string; conversationId: string; messageId: string; space: string; itemId?: string; attachment?: number }
 const MAX_READS = 2, MAX_THUMBNAILS = 16, MAX_CACHE_CHARS = 2 * 1024 * 1024;
 type Subscriber = () => boolean;
 interface Read {
@@ -27,7 +28,7 @@ export function invalidateToolImages(matches: (owner: ImageOwner) => boolean = (
 /** Dos IPC a la vez; originales solo bajo demanda, sin caché de originales. */
 export function readToolImage(owner: ImageOwner, thumbnail: boolean, current: Subscriber): Promise<string> {
   const key = keyOf(owner, thumbnail);
-  const { itemId: _itemId, ...request } = owner;
+  const { id, itemId: _itemId, attachment, ...context } = owner;
   const saved = cache.get(key);
   if (!current()) return Promise.reject(new Error('obsolete'));
   if (saved && Date.now() - saved.at < 30_000) {
@@ -47,7 +48,9 @@ export function readToolImage(owner: ImageOwner, thumbnail: boolean, current: Su
         return;
       }
       active++;
-      void invoke<{ dataUrl: string }>('tool_artifact_read', { ...request, thumbnail }).then((data) => {
+      const reading = attachment === undefined ? invoke<{ dataUrl: string }>('tool_artifact_read', { id, ...context, thumbnail })
+        : invoke<{ dataUrl: string }>('message_attachment_read', { index: attachment, ...context, thumbnail });
+      void reading.then((data) => {
         if (entry.invalidated || ![...subscribers].some((valid) => valid())) throw new Error('obsolete');
         if (thumbnail) {
           cache.delete(key);

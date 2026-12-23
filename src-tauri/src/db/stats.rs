@@ -8,7 +8,7 @@
 
 use super::Db;
 use anyhow::{bail, Result};
-use rusqlite::{params, Connection};
+use rusqlite::{functions::FunctionFlags, params, Connection};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -29,7 +29,7 @@ pub struct StatsFilter {
     pub provider: Option<String>,
     #[serde(default)]
     pub project_id: Option<String>,
-    /// `proveedor/modelo`, tal como se registró en el turno.
+    /// `proveedor/modelo base`: reúne todas sus variantes (ver [`base_model`]).
     #[serde(default)]
     pub model: Option<String>,
     pub now: i64,
@@ -85,6 +85,50 @@ fn provider(filter: &StatsFilter) -> Result<Option<&str>> {
     }
 }
 
+/// Modelo base de un turno: el que agrupa, filtra y nombra Estadísticas (1.0.38).
+///
+/// - Un alias de Claude Code (`opus`, `default`) se cambia por el modelo que atendió el turno, que consta en
+///   `run_insights.details`. `messages.model` solo recibe el real al terminar: un turno en marcha, o cortado al
+///   cerrarse la aplicación, conserva el alias. Si tampoco consta ahí, el alias se queda como está.
+/// - `haiku` siempre ha sido Haiku 5.5 desde que existe Duovra (misma regla que `src/lib/pricing.ts`).
+/// - Se quitan la ventana (`[1m]`), la fecha (`-20260401`) y el esfuerzo (`-high`), que en Antigravity va en el
+///   identificador. En Codex `-max` sí es parte del nombre del modelo.
+fn base_model(agent: &str, model: &str, details: Option<&str>) -> String {
+    let mut name = model.trim().to_ascii_lowercase();
+    if agent == "claude" && !name.starts_with("claude-") {
+        let details: Value = details.and_then(|d| serde_json::from_str(d).ok()).unwrap_or_default();
+        let real = ["lastRequestModel", "sessionModel", "catalogResolved"].iter()
+            .find_map(|key| details[*key].as_str().filter(|m| m.starts_with("claude-")));
+        if let Some(real) = real { name = real.to_ascii_lowercase(); }
+    }
+    let mut base = name.split('[').next().unwrap_or_default();
+    for effort in ["-minimal", "-low", "-medium", "-high", "-xhigh", "-max"] {
+        if let Some(rest) = base.strip_suffix(effort).filter(|_| effort != "-max" || agent != "codex") {
+            base = rest;
+            break;
+        }
+    }
+    if let Some((rest, date)) = base.rsplit_once('-') {
+        if date.len() == 8 && date.starts_with("20") && date.bytes().all(|b| b.is_ascii_digit()) { base = rest; }
+    }
+    if agent == "claude" && base == "haiku" { "claude-haiku-5-5".into() } else { base.to_owned() }
+}
+
+/// Registra `base_model(proveedor, modelo, details)` para las consultas de este módulo. Repetirlo no tiene efecto.
+fn register(conn: &Connection) -> Result<()> {
+    conn.create_scalar_function("base_model", 3, FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC, |ctx| {
+        let text = |i: usize| ctx.get::<Option<String>>(i);
+        Ok(base_model(&text(0)?.unwrap_or_default(), &text(1)?.unwrap_or_default(), text(2)?.as_deref()))
+    })?;
+    Ok(())
+}
+
+/// Filtro de modelo reducido a su base, por si llega con una variante concreta.
+fn model_filter(filter: &StatsFilter) -> Option<String> {
+    let (agent, model) = filter.model.as_deref()?.split_once('/')?;
+    Some(format!("{agent}/{}", base_model(agent, model, None)))
+}
+
 /// Parámetros comunes de las consultas del Chat (`?1`…`?5`).
 #[derive(Clone, Copy)]
 struct Scope<'a> {
@@ -98,7 +142,7 @@ struct Scope<'a> {
 /// Condición común (sin los bots, que no son actividad del Chat): turnos sin duplicar del intervalo, proveedor, proyecto y modelo.
 const WHERE: &str = "r.duplicate=0 AND r.started_at>=?1 AND r.started_at<?2
     AND (?3 IS NULL OR m.agent=?3) AND (?4 IS NULL OR p.id=?4)
-    AND (?5 IS NULL OR m.agent||'/'||coalesce(m.model,'')=?5)
+    AND (?5 IS NULL OR m.agent||'/'||base_model(m.agent,m.model,r.details)=?5)
     AND NOT EXISTS(SELECT 1 FROM hidden_projects b WHERE b.project_id=p.id)";
 const FROM: &str = "FROM run_insights r
     JOIN messages m ON m.id=r.message_id
@@ -136,24 +180,24 @@ fn kpis(conn: &Connection, scope: Scope) -> Result<Value> {
     k["turnsPerSession"] = if sessions > 0 { json!(turns as f64 / sessions as f64) } else { Value::Null };
     k["reliability"] = if finished > 0 { json!(k["completed"].as_i64().unwrap_or(0) as f64 * 100.0 / finished as f64) } else { Value::Null };
     let top = format!(
-        "SELECT json_object('agent',m.agent,'model',m.model,'turns',COUNT(*)) {FROM} WHERE {WHERE}
-         GROUP BY m.agent,m.model ORDER BY COUNT(*) DESC, m.agent, m.model LIMIT 1"
+        "SELECT json_object('agent',m.agent,'model',base_model(m.agent,m.model,r.details),'turns',COUNT(*)) {FROM} WHERE {WHERE}
+         GROUP BY m.agent,base_model(m.agent,m.model,r.details) ORDER BY COUNT(*) DESC, m.agent, base_model(m.agent,m.model,r.details) LIMIT 1"
     );
     k["top"] = rows(conn, &top, scope)?.pop().unwrap_or(Value::Null);
     Ok(k)
 }
 
-/// Por proveedor y modelo: turnos, éxito, duración media y tokens (el valor lo calcula la interfaz).
+/// Por proveedor y modelo base: turnos, éxito, duración media y tokens (el valor lo calcula la interfaz).
 fn models(conn: &Connection, scope: Scope) -> Result<Vec<Value>> {
     let sql = format!(
-        "SELECT json_object('agent',m.agent,'model',coalesce(m.model,''),
+        "SELECT json_object('agent',m.agent,'model',base_model(m.agent,m.model,r.details),
            'turns',COUNT(*),
            'completed',COUNT(*) FILTER(WHERE m.status='done' AND NOT {QUOTA}),
            'finished',COUNT(*) FILTER(WHERE m.status IN ('done','failed','cancelled','interrupted')),
            'durationMs',coalesce(SUM(r.observed_end-r.started_at) FILTER(WHERE r.observed_end>=r.started_at),0),
            'durationCount',COUNT(*) FILTER(WHERE r.observed_end>=r.started_at),
            {TOKENS}) {FROM} WHERE {WHERE}
-         GROUP BY m.agent,m.model ORDER BY COUNT(*) DESC, m.agent, m.model"
+         GROUP BY m.agent,base_model(m.agent,m.model,r.details) ORDER BY COUNT(*) DESC, m.agent, base_model(m.agent,m.model,r.details)"
     );
     let mut out = rows(conn, &sql, scope)?;
     out.iter_mut().for_each(|row| rates(row, "successRate"));
@@ -185,7 +229,7 @@ const BOT_TURNS: &str = "WITH turns AS (
            CASE WHEN k.source LIKE 'room:%' THEN substr(k.source||':',6,instr(substr(k.source||':',6),':')-1) END AS room,
            CASE WHEN k.source LIKE 'room:%:team:%:turn:%'
                 THEN substr(k.source,instr(k.source,':team:')+6,instr(k.source,':turn:')-instr(k.source,':team:')-6) END AS run,
-           br.agent AS agent, coalesce(nullif(m.model,''),br.model,'') AS model, br.outcome AS outcome, br.auto_denied AS denied,
+           br.agent AS agent, base_model(br.agent,coalesce(nullif(m.model,''),br.model),r.details) AS model, br.outcome AS outcome, br.auto_denied AS denied,
            br.started_at AS started_at,
            CASE WHEN br.finished_at>=br.started_at THEN MAX(0,br.finished_at-br.started_at-br.waited_ms) END AS active_ms,
            r.input, r.fresh, r.cache_read, r.cache_write, r.output, r.partial, r.legacy
@@ -194,7 +238,7 @@ const BOT_TURNS: &str = "WITH turns AS (
       LEFT JOIN messages m ON m.id=br.message_id
       LEFT JOIN run_insights r ON r.message_id=br.message_id AND r.duplicate=0
     UNION ALL
-    SELECT 'leader', NULL, m.id, 'leader', d.id, NULL, m.agent, coalesce(m.model,''),
+    SELECT 'leader', NULL, m.id, 'leader', d.id, NULL, m.agent, base_model(m.agent,m.model,r.details),
            CASE WHEN m.status IN ('done','failed','cancelled','interrupted') THEN m.status END, 0, m.created_at,
            CASE WHEN r.observed_end>=r.started_at THEN r.observed_end-r.started_at END,
            r.input, r.fresh, r.cache_read, r.cache_write, r.output, r.partial, r.legacy
@@ -309,24 +353,26 @@ impl Db {
     /// Vista completa de Estadísticas para el filtro dado (solo lectura).
     pub fn stats_overview(&self, filter: &StatsFilter) -> Result<Value> {
         let w = window_of(filter)?;
+        let model = model_filter(filter);
         let scope = Scope {
             since: w.since,
             until: w.until,
             agent: provider(filter)?,
             project: filter.project_id.as_deref().filter(|p| !p.is_empty()),
-            model: filter.model.as_deref().filter(|m| !m.is_empty()),
+            model: model.as_deref(),
         };
         let conn = self.conn.lock();
+        register(&conn)?;
 
         let daily = rows(&conn, &format!(
-            "SELECT json_object('at',(r.started_at/{BUCKET})*{BUCKET},'agent',m.agent,'model',coalesce(m.model,''),
+            "SELECT json_object('at',(r.started_at/{BUCKET})*{BUCKET},'agent',m.agent,'model',base_model(m.agent,m.model,r.details),
                'turns',COUNT(*),'durationMs',coalesce(SUM(r.observed_end-r.started_at) FILTER(WHERE r.observed_end>=r.started_at),0),{TOKENS}) {FROM} WHERE {WHERE}
-             GROUP BY r.started_at/{BUCKET},m.agent,m.model ORDER BY r.started_at/{BUCKET},m.agent,m.model"
+             GROUP BY r.started_at/{BUCKET},m.agent,base_model(m.agent,m.model,r.details) ORDER BY r.started_at/{BUCKET},m.agent,base_model(m.agent,m.model,r.details)"
         ), scope)?;
         // Modelos entre los que se puede elegir: los del periodo, sin aplicar el propio filtro de modelo.
         let available = rows(&conn, &format!(
-            "SELECT json_object('agent',m.agent,'model',coalesce(m.model,'')) {FROM} WHERE {WHERE}
-             GROUP BY m.agent,m.model ORDER BY m.agent,COUNT(*) DESC,m.model"
+            "SELECT json_object('agent',m.agent,'model',base_model(m.agent,m.model,r.details)) {FROM} WHERE {WHERE}
+             GROUP BY m.agent,base_model(m.agent,m.model,r.details) ORDER BY m.agent,COUNT(*) DESC,base_model(m.agent,m.model,r.details)"
         ), Scope { model: None, ..scope })?;
 
         let projects = rows(&conn, &format!(
@@ -334,8 +380,8 @@ impl Db {
              {FROM} WHERE {WHERE} GROUP BY p.id ORDER BY COUNT(*) DESC, p.name"
         ), scope)?;
         let project_models = rows(&conn, &format!(
-            "SELECT json_object('projectId',p.id,'agent',m.agent,'model',coalesce(m.model,''),'turns',COUNT(*),{TOKENS})
-             {FROM} WHERE {WHERE} GROUP BY p.id,m.agent,m.model"
+            "SELECT json_object('projectId',p.id,'agent',m.agent,'model',base_model(m.agent,m.model,r.details),'turns',COUNT(*),{TOKENS})
+             {FROM} WHERE {WHERE} GROUP BY p.id,m.agent,base_model(m.agent,m.model,r.details)"
         ), scope)?;
 
         // Herramientas ejecutadas: elementos reales guardados en cada turno, por categoría.
@@ -391,7 +437,9 @@ impl Db {
         let w = window_of(filter)?;
         let by_project = filter.project_id.as_deref().is_some_and(|p| !p.is_empty());
         let conn = self.conn.lock();
-        let (agent, model) = (provider(filter)?, filter.model.as_deref().filter(|m| !m.is_empty()));
+        register(&conn)?;
+        let base = model_filter(filter);
+        let (agent, model) = (provider(filter)?, base.as_deref());
         let within = |since: i64, until: i64| {
             let (since, until) = if by_project { (0, 0) } else { (since, until) };
             BotStats { conn: &conn, since, until, agent, model }
@@ -578,7 +626,7 @@ mod tests {
     fn modelos_serie_diaria_y_herramientas() {
         let db = fixture();
         let v = db.stats_overview(&filter("7d", None, None)).unwrap();
-        let haiku = v["models"].as_array().unwrap().iter().find(|m| m["model"] == "haiku").unwrap();
+        let haiku = v["models"].as_array().unwrap().iter().find(|m| m["model"] == "claude-haiku-5-5").unwrap();
         assert_eq!(haiku["turns"], 2);
         assert_eq!(haiku["successRate"].as_f64().unwrap(), 50.0);
         assert_eq!(haiku["avgSeconds"].as_f64().unwrap(), 4.0);
@@ -834,6 +882,55 @@ mod tests {
         assert_eq!(find(&v["rooms"], "roomId", "deleted")["turns"], 3);
         assert!(v["models"].as_array().unwrap().iter().all(|m| m["freshCount"] == 0 && m["outputCount"] == 0));
         assert_eq!(v["teamRuns"]["total"], 0);
+    }
+
+    #[test]
+    fn el_modelo_base_no_lleva_esfuerzo_ventana_ni_fecha() {
+        for (agent, model, base) in [
+            ("google", "gemini-4-neon-high", "gemini-4-neon"), ("google", "gemini-4-neon-xhigh", "gemini-4-neon"), ("google", "gemini-4-neon", "gemini-4-neon"),
+            ("google", "claude-opus-5-5-medium", "claude-opus-5-5"), ("google", "gemini-pro-orchestrator-neon", "gemini-pro-orchestrator-neon"),
+            ("claude", "claude-opus-5-6[1m]", "claude-opus-5-6"), ("claude", "claude-haiku-5-5-20261001", "claude-haiku-5-5"), ("claude", "haiku", "claude-haiku-5-5"),
+            ("codex", "gpt-5.1-codex-max", "gpt-5.1-codex-max"), ("codex", "gpt-6.2-sol", "gpt-6.2-sol"), ("claude", "", ""),
+        ] {
+            assert_eq!(base_model(agent, model, None), base, "{model}");
+        }
+        let details = |v: Value| base_model("claude", "opus", Some(&v.to_string()));
+        assert_eq!(details(json!({ "lastRequestModel": "claude-opus-5-5", "catalogResolved": "claude-opus-5-6" })), "claude-opus-5-5");
+        assert_eq!(details(json!({ "lastRequestModel": null, "catalogResolved": "claude-opus-5-6[1m]" })), "claude-opus-5-6");
+        assert_eq!(details(json!({ "requestedModel": "opus" })), "opus", "sin rastro del modelo real no se inventa la versión");
+        assert_eq!(base_model("claude", "default", Some("no es json")), "default");
+    }
+
+    #[test]
+    fn agrupa_por_modelo_base_y_resuelve_los_alias_antes_de_sumar() {
+        let db = fixture();
+        {
+            let conn = db.conn.lock();
+            for (i, (agent, model, details)) in [
+                ("google", "gemini-4-neon-high", "{}"), ("google", "gemini-4-neon-xhigh", "{}"),
+                // Turno cortado al cerrarse la aplicación: el mensaje se quedó con el alias.
+                ("claude", "opus", r#"{"lastRequestModel":"claude-opus-5-5"}"#), ("claude", "claude-opus-5-5", "{}"), ("claude", "opus", "{}"),
+            ].into_iter().enumerate() {
+                let (id, at) = (format!("x{i}"), today() + 50_000 + i as i64);
+                conn.execute("INSERT INTO messages(id,conversation_id,seq,role,agent,model,status,items,created_at) VALUES(?1,'ca',?2,'assistant',?3,?4,'done','[]',?5)",
+                    params![id, 100 + i as i64, agent, model, at]).unwrap();
+                conn.execute("UPDATE run_insights SET metrics=?2,details=?3 WHERE message_id=?1", params![id, USAGE, details]).unwrap();
+            }
+        }
+        let v = db.stats_overview(&filter("today", None, None)).unwrap();
+        let neon = find(&v["models"], "model", "gemini-4-neon");
+        assert_eq!((neon["turns"].as_i64(), neon["fresh"].as_i64(), neon["cacheWrite"].as_i64()), (Some(2), Some(200), Some(100)));
+        assert_eq!(find(&v["models"], "model", "claude-opus-5-5")["turns"], 2);
+        assert_eq!(find(&v["models"], "model", "opus")["turns"], 1);
+        assert_eq!(v["models"].as_array().unwrap().len(), 5);
+        for key in ["models", "daily", "projectModels"] {
+            assert_eq!(v[key].as_array().unwrap().iter().map(|r| r["turns"].as_i64().unwrap()).sum::<i64>(), 8, "{key}");
+        }
+        // El filtro reúne las variantes, venga con la base o con una de ellas.
+        for model in ["google/gemini-4-neon", "google/gemini-4-neon-high"] {
+            let one = db.stats_overview(&StatsFilter { model: Some(model.into()), ..filter("today", None, None) }).unwrap();
+            assert_eq!(one["kpis"]["turns"], 2, "{model}");
+        }
     }
 
     #[test]

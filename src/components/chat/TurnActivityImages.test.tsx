@@ -84,7 +84,12 @@ describe('Actuación 07 · imágenes de herramientas dentro de TurnActivity', ()
     expect(markup).toContain('activity-list');
     expect(markup).toContain('tool-images-grid');
     expect(markup.match(/class="tool-image"/g)).toHaveLength(2);
-    expect(markup).toContain('640 × 360');
-    expect(markup).toContain('800 × 600');
+    // Solo la imagen: ni cabecera, ni formato ni medidas a la vista; el nombre es accesible.
+    expect(markup).not.toMatch(/<figcaption|640 × 360|800 × 600|PNG|JPEG/);
+    expect(markup.replace(/<[^>]+>/g, '')).not.toContain('Imagen abierta');
+    expect(markup).toContain('aria-label="Ampliar imagen: Imagen abierta"');
+    // Cada hueco se reserva con su proporción antes de cargar.
+    expect(markup).toMatch(/--ratio:1\.77/);
+    expect(markup).toMatch(/--ratio:1\.33/);
   });
 });

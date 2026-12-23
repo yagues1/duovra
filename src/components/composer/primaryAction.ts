@@ -7,7 +7,9 @@
  * | No               | No       | Enviar (deshabilitado)                                         |
  * | No               | Sí       | Enviar (o encolar si la cola tiene encargos pendientes)        |
  * | Sí               | No       | Detener                                                        |
- * | Sí               | Sí       | Detener + Encolar / Redirigir / Enviar ya, con flecha integrada |
+ * | Sí               | Sí       | Encolar / Redirigir / Enviar ya, con flecha integrada          |
+ *
+ * Es siempre el mismo botón (1.0.38). Con borrador, el turno se detiene con Escape o desde el menú de la flecha.
  */
 import type { AgentId, QueueView, RunView } from '../../lib/types';
 

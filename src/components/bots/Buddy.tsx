@@ -3,7 +3,7 @@ import { buddyLod, buddyShape, buddyTone, type Avatar, type BuddyLod } from '../
 import { Arms, BehindLayer, FeetLayer, HeadLayer, TorsoLayer } from './buddyBody';
 import { BackDetail, DetailDefs, FrontDetail, NeckDetail, PropLayer, SignLayer } from './buddyDetails';
 import { EyesLayer } from './buddyFace';
-import type { Paint } from './buddyPaint';
+import { fmt, type Paint } from './buddyPaint';
 
 export type BuddyMood = 'idle' | 'working' | 'waiting' | 'paused' | 'error' | 'walking';
 export type BuddyVariant = 'full' | 'avatar';
@@ -31,13 +31,14 @@ const BUST_POSTURE: Partial<Record<BuddyMood, string>> = {
   error: 'translate(0 0.8) rotate(-4 32 28)',
 };
 
-/** Lienzo del busto (recorte circular, centrado en la cabeza) y del cuerpo entero según el tamaño. */
-const BUST: Record<BuddyLod, { box: string; r: number }> = {
-  large: { box: '7 1.5 50 50', r: 25 },
-  small: { box: '7 1.5 50 50', r: 25 },
-  micro: { box: '8 2.5 48 48', r: 24 },
-};
-const BUST_CY = 26.5;
+/**
+ * Lienzo del busto (recorte circular) y del cuerpo entero según el tamaño. El centro queda por encima de la cara
+ * para que quepan orejas, antena, brote y halo: el punto más alejado de cualquier combinación está a 24,1 (medido),
+ * así que siempre queda aire hasta el borde y solo se recorta el torso.
+ */
+const BUST_CY = 25.2;
+const bustBox = (r: number) => ({ box: `${32 - r} ${fmt(BUST_CY - r)} ${2 * r} ${2 * r}`, r });
+const BUST: Record<BuddyLod, { box: string; r: number }> = { large: bustBox(27), small: bustBox(27), micro: bustBox(26) };
 const FULL: Record<BuddyLod, string> = { large: '0 0 64 64', small: '3 1.4 58 58', micro: '4 2.4 56.6 56.6' };
 
 interface BuddyProps {

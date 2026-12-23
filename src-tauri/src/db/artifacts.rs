@@ -34,6 +34,19 @@ const CONVERSATION_MAX: i64 = 64 * 1024 * 1024;
 const INSTALLATION_MAX: i64 = 512 * 1024 * 1024;
 const IMAGES_MAX: usize = 4;
 
+/// Miniatura para el chat: hasta 640 × 480 y ya girada según EXIF. JPEG salvo que haya transparencia.
+pub(super) fn thumbnail(bytes: &[u8]) -> Result<(&'static str, Vec<u8>)> {
+    let image = super::attachments::decode_upright(bytes)?;
+    let image = if image.width() > 640 || image.height() > 480 { image.thumbnail(640, 480) } else { image };
+    let mut out = Cursor::new(Vec::new());
+    if image.color().has_alpha() {
+        image.write_to(&mut out, image::ImageFormat::Png)?;
+        return Ok(("image/png", out.into_inner()));
+    }
+    image.to_rgb8().write_with_encoder(image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 84))?;
+    Ok(("image/jpeg", out.into_inner()))
+}
+
 pub(crate) fn validate(mime: &str, data: &str) -> Result<(Vec<u8>, u32, u32)> {
     ensure!(data.len() <= ENCODED_MAX, "Imagen demasiado grande");
     let bytes = STANDARD.decode(data)?;
@@ -169,12 +182,12 @@ mod tests {
     #[test]
     fn dx05_miniatura_acotada_conserva_original_y_propietario() {
         let db=setup(); let mut bytes=Cursor::new(Vec::new());
-        image::DynamicImage::new_rgb8(640,480).write_to(&mut bytes,image::ImageFormat::Png).unwrap();
+        image::DynamicImage::new_rgb8(1280,960).write_to(&mut bytes,image::ImageFormat::Png).unwrap();
         let original=STANDARD.encode(bytes.into_inner()); let mut event=item("claude",&original);
         db.tool_artifacts("m","claude",&mut event).unwrap(); let id=event["artifacts"][0]["id"].as_str().unwrap();
         let thumb=db.read_tool_artifact_kind(id,"c","m","p",true).unwrap();
         let bytes=STANDARD.decode(thumb["dataUrl"].as_str().unwrap().split_once(',').unwrap().1).unwrap();
-        let thumb=image::load_from_memory(&bytes).unwrap(); assert_eq!((thumb.width(),thumb.height()),(320,240));
+        let thumb=image::load_from_memory(&bytes).unwrap(); assert_eq!((thumb.width(),thumb.height()),(640,480));
         assert!(db.read_tool_artifact(id,"c","m","p").unwrap()["dataUrl"].as_str().unwrap().ends_with(&original));
         assert!(db.read_tool_artifact_kind(id,"other","m","p",true).is_err());
         assert!(db.read_tool_artifact_kind(id,"c","m","other",true).is_err());
@@ -551,9 +564,7 @@ impl Db {
         after_read();
         // Sin mutex SQLite durante decodificación, redimensionado o base64.
         let (mime, bytes) = if thumbnail {
-            let image = image::load_from_memory(&bytes)?.thumbnail(320, 240);
-            let mut out = Cursor::new(Vec::new()); image.write_to(&mut out, image::ImageFormat::Png)?;
-            ("image/png".to_owned(), out.into_inner())
+            let (mime, bytes) = self::thumbnail(&bytes)?; (mime.to_owned(), bytes)
         } else { (mime, bytes) };
         let data_url = format!("data:{mime};base64,{}", STANDARD.encode(bytes));
         // Una decisión de moderación o borrado durante la transformación prevalece.

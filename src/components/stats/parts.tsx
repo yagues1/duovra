@@ -7,6 +7,7 @@ import {
   cacheEfficiency, cacheShare, compared, comparedMeasure, coverageOf, durationOf, fmtMeasure, measureOf, modelKey, modelRows, providerSplit, shareOf, tokensOf, turnsOf, valueOf,
   type Compared, type ModelRow, type StatsMeasure, type TokenKind, type TokenRow,
 } from '../../lib/statsOverview';
+import { modelKeyName } from '../../lib/modelNames';
 import type { AgentId } from '../../lib/types';
 import { Mascot } from '../mascot/Mascot';
 import { Tipped, type TipData, type TipRow } from './Tip';
@@ -37,14 +38,14 @@ export const ProviderIcon = ({ agent, size = 22 }: { agent: AgentId; size?: numb
 
 /* ── Filas de los detalles flotantes ── */
 
-/** Reparto de los tokens: entrada nueva, caché leída y creada, y salida. */
+/** Reparto de los tokens: entrada nueva (y cuánta se guardó en caché, si el proveedor lo dice), caché leída y salida. */
 export function tokenRows(rows: readonly TokenRow[]): TipRow[] {
   const t = tokensOf(rows);
   if (!t.measured) return [{ label: tr('Tokens'), value: '—' }];
   return [
     { label: tr('Entrada nueva'), value: fmtTokensCompact(t.fresh), tone: 'fresh' },
-    { label: tr('Caché leída'), value: fmtTokensCompact(t.cacheRead), tone: 'cache' },
-    ...(t.cacheWrite > 0 ? [{ label: tr('Caché creada'), value: fmtTokensCompact(t.cacheWrite), tone: 'cache' }] : []),
+    ...(t.stored > 0 ? [{ label: tr('Guardada en caché'), value: fmtTokensCompact(t.stored), sub: true }] : []),
+    { label: tr('Caché leída'), value: fmtTokensCompact(t.cache), tone: 'cache' },
     { label: tr('Salida'), value: fmtTokensCompact(t.output), tone: 'output' },
   ];
 }
@@ -260,14 +261,16 @@ export function RankList({ items, empty }: { items: readonly RankItem[]; empty: 
 
 /** Modelos por la medida elegida; al pulsar uno se filtra por él. */
 export function ModelRank({ models, by, active, onModel }: { models: readonly ModelRow[]; by: StatsMeasure; active: string | null; onModel: (model: string | null) => void }) {
+  const keys = models.map(modelKey);
   return <RankList empty={tr('Sin modelos en este periodo.')} items={modelRows(models, by).map((r): RankItem => {
     const key = modelKey(r);
+    const name = modelKeyName(key, (agent) => AGENT_NAME[agent], keys);
     return {
-      id: key, name: r.model || '—', icon: <ProviderIcon agent={r.agent} />, tone: r.agent, size: r.measure,
+      id: key, name, icon: <ProviderIcon agent={r.agent} />, tone: r.agent, size: r.measure,
       value: (r.estimated && by.metric === 'cost' ? '≈ ' : '') + fmtMeasure(r.measure, by),
       active: active === key, onSelect: r.model ? () => onModel(active === key ? null : key) : undefined,
       tip: {
-        title: r.model || AGENT_NAME[r.agent],
+        title: name,
         rows: [{ label: tr('Peso'), value: fmtPct(r.share, 1) }, { label: tr('Turnos'), value: fmtNum(r.turns, 0) }, { label: tr('Éxito'), value: fmtPct(r.successRate, 0) }, { label: tr('Media por turno'), value: fmtAvg(r.avgSeconds) }],
         more: usageRows(models.filter((m) => modelKey(m) === key)),
         notes: r.tokens && r.cost == null ? [tr('Sin tarifa conocida.')] : undefined,

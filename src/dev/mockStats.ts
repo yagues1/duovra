@@ -52,7 +52,7 @@ function turns(now: number, old: boolean): Turn[] {
       const isBot = next() < 0.38;
       const bot = isBot ? pick(Object.keys(BOTS)) : undefined;
       const [agent, model] = bot ? [BOTS[bot].agent, BOTS[bot].model]
-        : pick([['claude', 'claude-haiku-5-5'], ['claude', 'claude-sonnet-5-6'], ['codex', 'gpt-6-luna'], ['codex', 'gpt-6-luna'], ['google', 'gemini-4-neon'], ['google', 'modelo-sin-tarifa']] as const);
+        : pick([['claude', 'claude-haiku-5-5'], ['claude', 'claude-opus-5-6'], ['codex', 'gpt-6-luna'], ['codex', 'gpt-6-luna'], ['google', 'gemini-4-neon'], ['google', 'modelo-sin-tarifa']] as const);
       const roll = next();
       const size = 0.4 + 1.8 * next();
       const room = bot === 'leader' ? pick(['room-producto', 'r2']) : pick(['room-producto', 'room-producto', 'r2', 'direct', 'deleted']);

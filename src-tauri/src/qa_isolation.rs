@@ -405,6 +405,7 @@ fn allowed(command: &str) -> bool {
     matches!(command,
         "qa_attestation" | "qa_ready" | "qa_activate" | "bootstrap" | "distribution_info" | "detect_agents" |
         "agent_models" | "agent_capabilities" | "stats_overview" | "agent_account" | "codex_rate_limits" | "claude_quota_refresh" | "tool_artifact_read" |
+        "message_attachments_info" | "message_attachment_read" |
         "create_conversation" | "rename_conversation" | "delete_conversation" |
         "list_messages" | "search_conversations" | "set_draft" | "set_draft_attachments" |
         "set_conversation_prefs" | "set_conversation_permissions" | "set_conversation_work_mode" |

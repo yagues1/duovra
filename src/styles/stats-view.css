@@ -295,6 +295,8 @@ button.sv-rank-row { cursor: pointer; }
 .sv-tip dl div { display: flex; justify-content: space-between; gap: 20px; }
 .sv-tip dt { display: flex; align-items: center; gap: 7px; }
 .sv-tip dd { margin: 0; color: var(--text-strong); white-space: nowrap; }
+.sv-tip [data-sub] dt { padding-inline-start: 15px; }
+.sv-tip [data-sub] dd { color: inherit; }
 .sv-tip [data-strong] { font-weight: 600; }
 .sv-tip [data-strong] dt { color: var(--text-strong); }
 @keyframes sv-tip-in { from { opacity: 0; } }

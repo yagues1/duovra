@@ -427,7 +427,7 @@ export const Composer = memo(function Composer({ conv, attachments, setAttachmen
     requestAnimationFrame(() => ta.current?.focus({ preventScroll: true }));
   }, [inject?.nonce]);
 
-  // Control de envío: enviar en reposo; con un turno en marcha, detener y (si hay borrador) la acción elegida.
+  // Control de envío: enviar en reposo; con un turno en marcha, detener o, si hay borrador, la acción elegida.
   const canReply = replying && !sending && text.trim().length > 0 && !(busy && !(replyPlan.native && replyPlan.status === 'pending'));
   const primary = replying ? { action: 'send' as const, disabled: !canReply }
     // Durante un turno, un comando preparado no tiene botón: `/stop` ya está en Detener y los demás esperan (Enter lo explica).
@@ -443,6 +443,8 @@ export const Composer = memo(function Composer({ conv, attachments, setAttachmen
     cancelling.current = true;
     void cancel(conv.id).finally(() => { cancelling.current = false; });
   };
+  /** Lo que Escape cierra antes de detener el turno: la búsqueda del chat y el cajón de navegación. */
+  const closesFirst = () => { const { chatFind, navDrawer } = useStore.getState(); return !!chatFind || navDrawer; };
   const chooseMode = (next: DuringRun) => {
     setSendMenu(null);
     // Confirmar lo que ya está activo no cambia la preferencia (p. ej. Encolar mientras Google no admite redirigir).
@@ -754,6 +756,12 @@ export const Composer = memo(function Composer({ conv, attachments, setAttachmen
               setArmed(null);
               return;
             }
+            // Escape detiene el turno desde el campo, con o sin borrador, si no hay antes otra cosa que cerrar.
+            if (e.key === 'Escape' && activeRun && !e.repeat && !e.nativeEvent.isComposing && picker === null && !reviewOpen && !sendMenuOpen && !closesFirst()) {
+              e.preventDefault();
+              onStop();
+              return;
+            }
             // Durante un turno con borrador: la tecla de envío hace la acción elegida, Mod+Enter la contraria y
             // Alt+Enter escribe en el turno de Codex. Lo que no se puede hacer se explica; nunca se encola sin decirlo.
             if (runControls && e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -952,7 +960,7 @@ export const Composer = memo(function Composer({ conv, attachments, setAttachmen
             <SendControl
               primary={primary}
               sendLabel={sendLabel}
-              run={activeRun && modes && { agent: activeRun.agent, stopping: activeRun.stopping, saving: persistencePending, modes }}
+              run={activeRun && modes && { agent: activeRun.agent, stopping: activeRun.stopping, saving: persistencePending, modes, mode }}
               enterSends={enterSends}
               menuOpen={sendMenuOpen}
               onMenu={(open) => setSendMenu(open ? runId ?? null : null)}

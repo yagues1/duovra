@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, ChevronLeft, Clock, Ellipsis, Paperclip, Square, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronLeft, Clock, Ellipsis, Paperclip, X } from 'lucide-react';
 import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import { botsApi, type BotLive, type BotSummary } from '../../lib/bots/api';
 import { BUDDY_COLORS } from '../../lib/bots/buddy';
@@ -8,6 +8,7 @@ import { basename, fmtTime } from '../../lib/format';
 import { api } from '../../lib/ipc';
 import type { Message } from '../../lib/types';
 import { draftAfterSend, draftOf, useBots } from '../../state/bots';
+import { StopIcon } from '../composer/SendControl';
 import { tr, useTr } from '../../i18n';
 import { Markdown } from '../chat/Markdown';
 import { Popover } from '../ui/Popover';
@@ -184,7 +185,7 @@ export function BotThread({
           onClick={onInspector}
         >
           <span className="bt-identity-avatar">
-            <Buddy avatar={bot.avatar} variant="avatar" size={44} mood={mood} ack={ack} />
+            <Buddy avatar={bot.avatar} variant="avatar" size={42} mood={mood} ack={ack} />
           </span>
           <span className="bt-identity-meta">
             <span className="bt-identity-pill">
@@ -607,8 +608,7 @@ function BotComposer({
               <div className="bt-bar-right">
                 {working && (
                   <button type="button" className="stop-btn" aria-label={tr('Detener')} disabled={stopping} onClick={stop}>
-                    <Square size={10} fill="currentColor" strokeWidth={0} aria-hidden />
-                    <span className="stop-btn-label" aria-hidden>{tr('Detener')}</span>
+                    <StopIcon />
                   </button>
                 )}
                 {/* Como en el Chat: sin nada escrito, mientras trabaja solo hace falta Detener. */}

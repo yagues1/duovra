@@ -1,3 +1,4 @@
+import { artifactImage, attachmentImage, attachmentInfo, imageMessages } from './mockImages';
 import dailyImages from '../../scripts/qa/daily-images.json';
 // Arnés de desarrollo para revisar la interfaz en un navegador normal (vite dev, sin Tauri).
 // Solo se carga con `import.meta.env.DEV` y fuera de Tauri (ver main.tsx): nunca forma parte de
@@ -337,7 +338,9 @@ export function install(native = false) {
       if (/^bots?_/.test(cmd)) return mockBots(cmd, a, QS);
       switch (cmd) {
         case 'claude_quota_refresh': return { status: 'validationRequired' };
-        case 'tool_artifact_read': return { dataUrl: 'data:image/png;base64,' + dailyImages.png };
+        case 'message_attachments_info': return a.messageId === 'im1' ? attachmentInfo() : [];
+        case 'message_attachment_read': return attachmentImage(Number(a.index));
+        case 'tool_artifact_read': return /^art\d$/.test(String(a.id)) ? artifactImage(String(a.id)) : { dataUrl: 'data:image/png;base64,' + dailyImages.png };
         case 'live_preview_console': case 'live_preview_network': return [];
         case 'live_preview_server': return null;
         case 'live_preview_state': return { space: a.space, alive: true, instance: 'daily-preview', document: 1 };
@@ -464,7 +467,7 @@ export function install(native = false) {
         case 'save_pasted_image':
           return String.raw`C:\Users\Demo\pasted\captura-demo.png`;
         case 'list_messages':
-          return { messages: [...(a.conversationId === 'c1' ? messages : a.conversationId === 'c2' ? question : []), ...(extra[a.conversationId as string] ?? [])], sessions: [] };
+          return { messages: [...(a.conversationId === 'c1' ? (QS.get('escena') === 'imagenes' ? imageMessages : messages) : a.conversationId === 'c2' ? question : []), ...(extra[a.conversationId as string] ?? [])], sessions: [] };
         case 'create_project': {
           const path = String(a.path);
           const project = { id: `p${++seq}`, name: String(a.name || path.split(/[\\/]/).pop()), path, createdAt: Date.now(), updatedAt: Date.now() };

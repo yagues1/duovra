@@ -66,6 +66,7 @@ async function mount({ agent = 'claude', active, draft = '', settings = {}, entr
 const field = () => byLabel('Mensaje');
 const press = (patch: Record<string, unknown>) => act(async () => fire(field(), 'onKeyDown', { nativeEvent: { isComposing: false, key: patch.key }, key: 'Enter', ...patch }));
 const click = (label: string) => act(async () => fire(byLabel(label), 'onClick'));
+const mode = () => all(document as never).find((el) => el.attributes.class === 'send-split')?.getAttribute('data-mode');
 const menu = () => all(document as never).filter((el) => el.attributes.role === 'menuitemradio' && el.attributes.class?.includes('send-option'));
 const option = (title: string) => menu().find((el) => el.textContent.startsWith(title)) as Mounted;
 const escape = () => act(async () => { for (const listener of [...onWindow.get('keydown') ?? []]) listener({ key: 'Escape', preventDefault: () => undefined, stopPropagation: () => undefined }); });
@@ -89,19 +90,60 @@ describe('control de envío del compositor', () => {
     expect(send).toHaveBeenCalledWith(CID, 'Hola', [], undefined);
   });
 
-  it('ejecutando sin texto: solo Detener, y detiene una vez', async () => {
+  it('ejecutando sin texto: solo Detener, con icono y nombre accesible, y detiene una vez', async () => {
     await mount({ active: run('claude') });
     expect(hasLabel('Enviar mensaje')).toBe(false);
-    expect(hasLabel('Cambiar cómo se envía')).toBe(false);
+    expect(mode()).toBe('stop');
+    expect(byLabel('Cambiar cómo se envía').hasAttribute('disabled')).toBe(true);
+    expect(byLabel('Detener la ejecución').textContent).not.toContain('Detener');
+    expect(all(document as never).find((el) => el.attributes.class === 'send-tip')!.textContent).toBe('Detener la ejecuciónEsc');
     await click('Detener la ejecución');
     expect(cancel).toHaveBeenCalledExactlyOnceWith(CID);
     await act(async () => useStore.setState({ runs: { [CID]: run('claude', { stopping: true }) } }));
     expect(byLabel('Deteniendo…').hasAttribute('disabled')).toBe(true);
   });
 
-  it('ejecutando con texto: Detener sigue visible junto a una sola cápsula; Enter redirige y Ctrl+Enter encola', async () => {
+  it('al escribir, el mismo botón pasa de Detener a la acción elegida y al vaciar el texto vuelve', async () => {
+    await mount({ active: run('claude') });
+    const button = byLabel('Detener la ejecución');
+    await act(async () => type(field(), 'Cambia el plan'));
+    expect(mode()).toBe('redirect');
+    expect(byLabel('Redirigir')).toBe(button);
+    expect(hasLabel('Detener la ejecución')).toBe(false);
+    await act(async () => fire(button, 'onClick'));
+    expect(cancel).not.toHaveBeenCalled();
+    expect(send).toHaveBeenCalledOnce();
+    await act(async () => type(field(), ''));
+    expect(byLabel('Detener la ejecución')).toBe(button);
+    expect(mode()).toBe('stop');
+  });
+
+  it('con texto se detiene con Escape o desde el menú, sin enviar ni perder el borrador', async () => {
+    await mount({ active: run('claude'), draft: 'Texto' });
+    await press({ key: 'Escape' });
+    expect(cancel).toHaveBeenCalledExactlyOnceWith(CID);
+    await click('Cambiar cómo se envía');
+    const stop = all(document as never).find((el) => el.attributes.role === 'menuitem' && el.textContent.startsWith('Detener la ejecución'))!;
+    await act(async () => fire(stop, 'onClick'));
+    expect(cancel).toHaveBeenCalledTimes(2);
+    expect(byLabel('Cambiar cómo se envía').getAttribute('aria-expanded')).toBe('false');
+    expect(send).not.toHaveBeenCalled();
+    expect((field() as unknown as { value: string }).value).toBe('Texto');
+  });
+
+  it('Escape no detiene nada en reposo, mientras se mantiene pulsado ni si antes cierra la búsqueda del chat', async () => {
+    await mount({ draft: 'Texto' });
+    await press({ key: 'Escape' });
+    await act(async () => useStore.setState({ runs: { [CID]: run('claude') } }));
+    await press({ key: 'Escape', repeat: true });
+    await act(async () => useStore.setState({ chatFind: { conversationId: CID, query: '', request: 1 } }));
+    await press({ key: 'Escape' });
+    await act(async () => useStore.setState({ chatFind: null }));
+    expect(cancel).not.toHaveBeenCalled();
+  });
+
+  it('ejecutando con texto: Enter redirige y Ctrl+Enter encola', async () => {
     await mount({ active: run('claude'), draft: 'Cambia el plan' });
-    expect(hasLabel('Detener la ejecución')).toBe(true);
     expect(all(document as never).filter((el) => el.attributes.class === 'send-split')).toHaveLength(1);
     await click('Redirigir');
     await press({});
@@ -189,7 +231,7 @@ describe('control de envío del compositor', () => {
     setLocale('en');
     await mount({ agent: 'codex', active: run('codex'), draft: 'Text' });
     await click('Change how it is sent');
-    expect(hasLabel('Stop the run')).toBe(true);
+    expect(all(document as never).some((el) => el.attributes.role === 'menuitem' && el.textContent.startsWith('Stop the run'))).toBe(true);
     expect(menu().map((el) => el.textContent.match(/^(Redirect|Queue|Send now)/)?.[0])).toEqual(['Redirect', 'Queue', 'Send now']);
     expect(all(document as never).filter((el) => el.hasAttribute('title'))).toEqual([]);
   });

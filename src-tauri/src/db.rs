@@ -14,6 +14,7 @@ use std::path::Path;
 use crate::util::now_ms;
 
 pub(crate) mod artifacts;
+mod attachments;
 mod background_images;
 pub mod bots;
 pub(crate) use background_images::parse_image_id as background_image_id;

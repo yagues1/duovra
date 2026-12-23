@@ -328,68 +328,75 @@
   gap: 3px;
 }
 
-/* Control de envío (1.0.37): Enviar en reposo; con un turno en marcha, Detener y, si hay borrador, una sola
-   cápsula con la acción elegida y su flecha. Todo mide 32 px de alto y no empuja a los selectores. */
-.send-control { display: flex; flex: none; align-items: center; gap: 6px; margin-inline-start: 4px; }
+/* Control de envío (1.0.38): un solo botón de 32 px. Con un turno en marcha es Detener y, al escribir, el mismo
+   elemento crece hasta la acción elegida y su flecha. Sin borrador vuelve a su tamaño y no empuja a los selectores. */
+.send-control { position: relative; display: flex; flex: none; align-items: center; margin-inline-start: 4px; }
 .send-control .send-btn { margin-inline-start: 0; }
-.stop-btn {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
+.stop-btn, .send-split {
   height: 32px;
-  padding: 0 11px;
-  border: 1px solid var(--border-strong);
   border-radius: 9px;
   background: var(--surface-raised);
   color: var(--text-strong);
-  font-size: 12px;
-  font-weight: 560;
-  white-space: nowrap;
-  transition: background-color var(--motion-quick) var(--motion-ease), border-color var(--motion-quick) var(--motion-ease), scale 160ms var(--p-ease-out);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
 }
-.stop-btn:enabled:hover { border-color: color-mix(in srgb, var(--danger) 55%, transparent); background: color-mix(in srgb, var(--danger) 16%, var(--surface-raised)); }
-.stop-btn:enabled:active { scale: .97; }
-.stop-btn:disabled { color: var(--text-secondary); cursor: default; }
-/* Con la cápsula al lado, Detener cede su etiqueta: la acción principal es enviar. */
-.stop-btn:has(+ :is(.send-split, .send-btn)):not([data-stopping]) { width: 32px; padding: 0; }
-.stop-btn:has(+ :is(.send-split, .send-btn)):not([data-stopping]) .stop-btn-label { display: none; }
-.send-split {
-  display: inline-flex;
-  flex: none;
-  height: 32px;
-  overflow: clip;
-  border-radius: 9px;
-  background: var(--accent);
-  color: var(--accent-ink);
-  box-shadow: var(--key-up);
-  animation: send-split-in 180ms var(--p-ease-out);
-}
+.stop-btn { display: inline-grid; flex: none; place-items: center; width: 32px; transition: background-color var(--motion-quick) var(--motion-ease), box-shadow var(--motion-quick) var(--motion-ease), scale 160ms var(--p-ease-out); }
+.send-split { --morph: 200ms var(--p-ease-out); display: inline-flex; flex: none; overflow: clip; transition: background-color var(--morph), color var(--morph), box-shadow var(--morph), scale 160ms var(--p-ease-out); }
+:is(.stop-btn:enabled, .send-split[data-mode='stop']:not([data-ending])):hover { background: color-mix(in srgb, var(--danger) 16%, var(--surface-raised)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 55%, transparent); }
+:is(.stop-btn:enabled, .send-split[data-mode='stop']:not([data-ending])):active { scale: .95; }
+.stop-btn:disabled, .send-split[data-ending] { color: var(--text-secondary); }
+.send-split:not([data-mode='stop'], [data-disabled]) { background: var(--accent); color: var(--accent-ink); box-shadow: var(--key-up); }
 .send-split > button { display: inline-flex; align-items: center; justify-content: center; height: 100%; transition: background-color var(--motion-quick) var(--motion-ease); }
-.send-split-main { gap: 6px; padding: 0 10px 0 11px; font-size: 12px; font-weight: 620; white-space: nowrap; }
-.send-split-more { position: relative; width: 26px; }
+.send-split > button:disabled { cursor: default; }
+.send-split-main { padding: 0 9px; font-size: 12px; font-weight: 620; white-space: nowrap; }
+.send-split-icon { display: grid; flex: none; place-items: center; width: 14px; }
+.send-split-icon > span { display: grid; grid-area: 1 / 1; place-items: center; opacity: 0; scale: .5; transition: opacity 140ms ease, scale var(--morph); }
+.send-split-icon > [data-shown] { opacity: 1; scale: 1; }
+.send-split[data-ending] .send-split-icon { animation: send-ending 1.1s ease-in-out infinite alternate; }
+@keyframes send-ending { to { opacity: .4; } }
+.send-split-label { display: grid; grid-template-columns: 1fr; transition: grid-template-columns var(--morph), opacity 140ms ease; }
+.send-split-label > span { min-width: 0; overflow: hidden; padding-inline: 6px 2px; }
+.send-split-more { position: relative; width: 26px; overflow: hidden; transition: width var(--morph); }
+:is(.send-split[data-mode='stop'], .send-split[data-mode='send']) .send-split-label { grid-template-columns: 0fr; opacity: 0; }
+:is(.send-split[data-mode='stop'], .send-split[data-mode='send']) .send-split-label > span { padding-inline: 0; }
+:is(.send-split[data-mode='stop'], .send-split[data-mode='send']) .send-split-more { width: 0; }
 .send-split-more::before { content: ''; position: absolute; inset-block: 8px; inset-inline-start: 0; width: 1px; background: currentColor; opacity: .24; }
-.send-split-more > svg { transition: rotate var(--motion-base) var(--motion-ease); }
+.send-split-more > svg { flex: none; transition: rotate var(--motion-base) var(--motion-ease); }
 .send-split-more[aria-expanded='true'] > svg { rotate: 180deg; }
-.send-split > button:enabled:is(:hover, [aria-expanded='true']) { background: var(--accent-strong); }
+.send-split:not([data-mode='stop']) > button:enabled:is(:hover, [aria-expanded='true']) { background: var(--accent-strong); }
 .send-split > button:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: -4px; border-radius: 9px; }
-.send-split[data-disabled] { background: var(--surface-raised); color: var(--text-secondary); box-shadow: none; }
+.send-split[data-disabled] { color: var(--text-secondary); }
 .send-split[data-disabled] > button:enabled:is(:hover, [aria-expanded='true']) { background: var(--surface-hover); }
-.send-split[data-disabled] > button:focus-visible { outline-color: var(--accent); }
-@keyframes send-split-in { from { opacity: 0; translate: 4px 0; } }
-[data-intensity='reduced'] .send-split { animation: none; }
-@media (prefers-reduced-motion: reduce) { .send-split { animation: none; } .stop-btn:enabled:active { scale: none; } }
-/* Sin sitio, las etiquetas se retiran antes que cualquier selector; el nombre accesible no cambia. */
-@container (max-width: 460px) {
-  .stop-btn { width: 32px; padding: 0; }
-  .stop-btn-label { display: none; }
+:is(.send-split[data-mode='stop'], .send-split[data-disabled]) > button:focus-visible { outline-color: var(--accent); }
+/* Nombre de Detener, que no lleva texto: aparece encima al pasar el puntero o al llegar con el teclado. */
+.send-tip {
+  position: absolute;
+  inset-inline-end: 0;
+  bottom: calc(100% + 8px);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 9px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-raised);
+  box-shadow: 0 8px 20px -8px rgb(0 0 0 / .7);
+  color: var(--text-primary);
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+  opacity: 0;
+  translate: 0 3px;
+  pointer-events: none;
+  transition: opacity 120ms ease, translate 160ms var(--p-ease-out);
 }
+.send-tip .kbd { padding: 0 6px; font-size: 10.5px; }
+:is(.send-split:hover, .send-split:has(:focus-visible)) + .send-tip { opacity: 1; translate: none; transition-delay: 260ms; }
+[data-intensity='reduced'] :is(.send-split, .send-split *, .send-tip) { transition: none; animation: none; }
+@media (prefers-reduced-motion: reduce) { :is(.send-split, .send-split *, .send-tip) { transition: none; animation: none; } :is(.stop-btn, .send-split):active { scale: none !important; } }
+/* Sin sitio, la etiqueta se retira antes que cualquier selector; el nombre accesible no cambia. */
 @container (max-width: 520px) {
   .send-split-label { display: none; }
-  .send-split-main { width: 32px; padding: 0; }
   .send-split-more { width: 22px; }
-  .send-control { gap: 4px; margin-inline-start: 2px; }
+  .send-control { margin-inline-start: 2px; }
 }
 
 .execution-queue {

@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'motion/react';
-import { BookMarked, Check, ChevronDown, CircleAlert, Copy, FileText, Image as ImageIcon, Layers, Pencil, ShieldAlert, Square, Files } from 'lucide-react';
+import { BookMarked, Check, ChevronDown, CircleAlert, Copy, FileText, Layers, Pencil, ShieldAlert, Square, Files } from 'lucide-react';
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import type { Approval, Message, RunView, TimelineItem } from '../../lib/types';
 import { AGENT_NAME, basename, displayCommand, effortLabel, fmtDuration, fmtTime, fmtTokens, relativeTo } from '../../lib/format';
@@ -10,14 +10,14 @@ import { WindowedList } from '../panel/WindowedList';
 import { restingPose, turnPhase, TURN_LABEL } from '../../lib/activity';
 import { activeRoot, useStore } from '../../state/store';
 import { Mascot } from '../mascot/Mascot';
-import { Markdown, openFileTab } from './Markdown';
+import { Markdown } from './Markdown';
+import { MessageAttachments } from './MessageAttachments';
 import { openDiffTab } from './TimelineItems';
 import { TurnActivity } from './TurnActivity';
 import { layoutTurn } from '../../lib/turnActivity';
 import { findId } from '../../lib/conversationFind';
 import { modPressed } from '../../lib/platform';
 import { SPRING } from '../../lib/motion';
-import { visualFile } from '../../lib/visual/types';
 import { tr, useTr } from '../../i18n';
 import { openMessageMenu } from '../context/MessageMenu';
 import { AsyncQuestionCard, DecisionSegment, OrphanInteractions } from './Interactions';
@@ -54,25 +54,12 @@ export const UserBubble = memo(function UserBubble({ m, root }: { m: Message; ro
   useEffect(() => { if (!editable) setEditing(false); }, [editable]);
   return (
     <motion.div className="msg-user" data-editing={editing || undefined} {...enter} onContextMenu={editing ? undefined : (event) => openMessageMenu(event, m)}>
+      <MessageAttachments message={m} root={root} />
       <div className="bubble selectable">
         <div className="bubble-byline"><strong>{tr('Tú')}</strong> <time dateTime={new Date(m.createdAt).toISOString()}>{fmtTime(m.createdAt)}</time></div>
         {editing
           ? <MessageEditor m={m} initial={safeContent} close={() => setEditing(false)} />
           : <div className="whitespace-pre-wrap" data-find-id={m.id}>{content}</div>}
-        {m.attachments && m.attachments.length > 0 && (
-          <div className="bubble-files">
-            {m.attachments.map((a, i) => a.projectReference || (visualFile(a.path) === 'svg' && relativeTo(a.path, root) !== a.path) ? (
-              <button key={i} className="bubble-file" type="button"
-                aria-label={tr('Abrir {name} en Workbench', { name: a.name })} onClick={() => openFileTab(a.path, undefined, !!visualFile(a.path))}>
-                <FileText size={12} aria-hidden /> <span className="truncate">{a.name}</span>
-              </button>
-            ) : (
-              <span key={i} className="bubble-file">
-                {a.image ? <ImageIcon size={12} /> : <FileText size={12} />} <span className="truncate">{a.name}</span>
-              </span>
-            ))}
-          </div>
-        )}
       </div>
       <div className="msg-user-meta">
         {editable && !editing && (
@@ -370,15 +357,13 @@ export function UsageLine({ m }: { m: Message }) {
   const u = m.usage;
   if (!u) return null;
   const input = inputBreakdown(u);
-  const cache = input ? input.cacheRead + input.cacheWrite : 0;
-  const inputText = input && (cache > 0
-    ? tr('{n} entrada ({cached} de caché)', { n: fmtTokens(input.total), cached: fmtTokens(cache) })
+  const inputText = input && (input.cacheRead > 0
+    ? tr('{n} entrada ({fresh} nueva)', { n: fmtTokens(input.total), fresh: fmtTokens(input.fresh) })
     : tr('{n} entrada', { n: fmtTokens(input.total) }));
-  const inputDetail = input && cache > 0
-    ? tr('Entrada del turno: {total}. Nueva {fresh}, creación de caché {write}, lectura de caché {read}', {
-      total: fmtTokens(input.total), fresh: fmtTokens(input.fresh), write: fmtTokens(input.cacheWrite), read: fmtTokens(input.cacheRead),
-    })
-    : undefined;
+  const amounts = input && { total: fmtTokens(input.total), fresh: fmtTokens(input.fresh), stored: fmtTokens(input.stored), read: fmtTokens(input.cacheRead) };
+  const inputDetail = amounts ? (input.stored > 0
+    ? tr('Entrada del turno: {total}. Nueva {fresh}, de la que se guardó en caché {stored}. Leída de caché {read}', amounts)
+    : input.cacheRead > 0 ? tr('Entrada del turno: {total}. Nueva {fresh}. Leída de caché {read}', amounts) : undefined) : undefined;
   const parts: string[] = [];
   if (u.outputTokens != null) parts.push(tr('{n} salida', { n: fmtTokens(u.outputTokens) }));
   if (u.costUsd != null) parts.push(tr('≈ {cost} USD (estimación de la CLI)', { cost: u.costUsd.toFixed(u.costUsd < 0.1 ? 3 : 2) }));

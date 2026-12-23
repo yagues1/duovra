@@ -2,6 +2,7 @@ import { ChevronRight, CircleAlert, GitFork, ListChecks, MessageSquare, ShieldAl
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AGENT_NAME, effortLabel, fmtDuration } from '../../lib/format';
 import { groupBy, insightCost, insightNumber, type InsightStatus, type PlanSnapshot, type RunInsights } from '../../lib/insights';
+import { inputBreakdown } from '../../lib/context';
 import { api, errorText } from '../../lib/ipc';
 import { listen } from '../../lib/tauriTransport';
 import type { Message, MessageStatus, TimelineItem } from '../../lib/types';
@@ -406,6 +407,7 @@ function ContextDetails({ data, turn, messages, liveUsage }: { data: RunInsights
   const details = data?.details;
   const measured = liveUsage ? { ...data?.metrics, ...liveUsage } : data?.metrics;
   const u = data?.legacy ? turn.usage : measured;
+  const input = inputBreakdown(u);
   const source = details?.userMessageId ? messages.find((m) => m.id === details.userMessageId)
     : messages.find((m) => m.seq === turn.seq - 1 && m.role === 'user');
   const note = source?.contextNote;
@@ -447,8 +449,8 @@ function ContextDetails({ data, turn, messages, liveUsage }: { data: RunInsights
         ]} />
         <TechnicalDetails label={tr('Desglose de consumo')}>
           <Facts rows={[
-            [tr('Entrada fresca'), insightNumber(measured?.freshInputTokens)], [tr('Lectura de caché'), insightNumber(u?.cachedInputTokens)],
-            [tr('Creación de caché'), insightNumber(measured?.cacheWriteInputTokens)],
+            [tr('Entrada nueva'), insightNumber(input?.fresh)], [tr('Nueva guardada en caché'), insightNumber(measured?.cacheWriteInputTokens)],
+            [tr('Caché leída'), insightNumber(u?.cachedInputTokens)],
             [u?.costKind === 'reported' ? tr('Coste reportado') : tr('Coste estimado por la CLI'), insightCost(u?.costUsd)],
             ...(turn.agent === 'codex' ? [[tr('Acumulado del hilo de Codex'), insightNumber(measured?.threadTotal?.totalTokens)] as Fact] : []),
           ]} />

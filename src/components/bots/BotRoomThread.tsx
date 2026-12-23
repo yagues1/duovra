@@ -38,6 +38,9 @@ export interface LeaderBadge {
   mood?: BuddyMood;
 }
 
+/** Ancho del borde de `.room-avatar-item`, que separa un avatar del siguiente: la mascota ocupa solo el hueco interior. */
+const STACK_BORDER = 1.5;
+
 /** Avatares circulares solapados con recorte `<clipPath>` estricto. En modo equipo, el Líder va primero. */
 export function AvatarStack({
   bots,
@@ -73,7 +76,7 @@ export function AvatarStack({
             zIndex: totalShown,
           } as CSSProperties}
         >
-          <Buddy avatar={leader.avatar} variant="avatar" size={size} mood={leader.mood ?? 'idle'} still={size < 32} />
+          <Buddy avatar={leader.avatar} variant="avatar" size={size - 2 * STACK_BORDER} mood={leader.mood ?? 'idle'} still={size < 32} />
         </span>
       )}
       {shown.map((bot, idx) => (
@@ -88,7 +91,7 @@ export function AvatarStack({
             zIndex: shown.length - idx,
           } as CSSProperties}
         >
-          <Buddy avatar={bot.avatar} variant="avatar" size={size} mood="idle" still />
+          <Buddy avatar={bot.avatar} variant="avatar" size={size - 2 * STACK_BORDER} mood="idle" still />
         </span>
       ))}
       {extra > 0 && (

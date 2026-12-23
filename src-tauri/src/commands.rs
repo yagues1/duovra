@@ -1304,6 +1304,22 @@ pub async fn tool_artifact_read(studio: S<'_>, id: String, conversation_id: Stri
     result
 }
 
+/// Tamaño y dimensiones de los adjuntos de un mensaje del usuario, en su orden.
+#[tauri::command]
+pub async fn message_attachments_info(studio: S<'_>, conversation_id: String, message_id: String, space: String) -> Res<Value> {
+    let db = studio.db.clone();
+    tauri::async_runtime::spawn_blocking(move || db.message_attachments_info(&conversation_id, &message_id, &space)).await.map_err(e)?.map_err(e)
+}
+
+/// Imagen adjunta a un mensaje del usuario. Se identifica por su posición: la ruta la pone la base de datos.
+#[tauri::command]
+pub async fn message_attachment_read(studio: S<'_>, conversation_id: String, message_id: String, space: String, index: usize, thumbnail: Option<bool>) -> Res<Value> {
+    static READS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+    let permit = READS.acquire().await.map_err(e)?;
+    let db = studio.db.clone();
+    tauri::async_runtime::spawn_blocking(move || { let _permit = permit; db.message_attachment_read(&conversation_id, &message_id, &space, index, thumbnail.unwrap_or(false)) }).await.map_err(e)?.map_err(e)
+}
+
 /// Cuota de Google (`agy usage --json`): solo lectura, sin turnos ni prompts.
 #[tauri::command]
 pub async fn google_quota_refresh(studio: S<'_>, manual: Option<bool>) -> Res<Value> {

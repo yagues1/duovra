@@ -3,12 +3,17 @@
  * cálculos de presentación. El backend filtra y agrupa (SQLite, solo lectura); aquí se aplica la tarifa
  * API de `pricing.ts` y se mide todo con la métrica elegida (coste, tokens o turnos).
  *
- * Tokens (1.0.37): «Entrada» es toda la entrada (nueva + creación y lectura de caché) y «Total» le suma la
- * salida. Mostrar solo la nueva engañaba con Claude Code: son 2–100 tokens en turnos de millones. Cuánta
- * llegó de la caché se indica siempre junto a la cifra.
+ * Tokens (1.0.38): la entrada se parte en dos, con el mismo sentido en los tres proveedores.
+ * - «Nueva»: lo que el modelo procesó por primera vez. Es `fresh + cacheWrite`.
+ * - «Caché leída»: lo que ya había procesado y volvió a leer (`cacheRead`).
+ * Anthropic reparte la nueva en dos contadores: `cache_creation_input_tokens`, lo que además guarda en caché
+ * (casi todo, con Claude Code), e `input_tokens`, los 2–4 tokens de cada petición que quedan detrás del último
+ * punto de caché. Codex y Google no informan escrituras: su `fresh` ya es toda la nueva. El coste sigue usando
+ * cada contador con su tarifa. «Total» suma la salida.
  */
 import type { Avatar } from './bots/buddy';
 import type { AgentId } from './types';
+import { modelName } from './modelNames';
 import { rateFor } from './pricing';
 import { PROVIDER_IDS, isProviderId } from './providers';
 import { align, bucketLabel, grainFor, localOffset, step, type Grain } from './stats';
@@ -19,7 +24,7 @@ export type StatsRange = 'today' | '7d' | '30d' | 'all';
 export type StatsProvider = 'all' | AgentId;
 export type StatsScope = 'chat' | 'bots' | 'all';
 export type StatsMetric = 'cost' | 'tokens' | 'turns';
-/** `input` = `fresh` + `cache`; `total` le suma `output`. */
+/** `input` = `fresh` (entrada nueva) + `cache` (caché leída); `total` le suma `output`. */
 export type TokenKind = 'total' | 'input' | 'fresh' | 'cache' | 'output';
 
 export interface StatsFilter {
@@ -58,7 +63,7 @@ export function statsQuery(filter: StatsFilter, now: number): StatsQuery {
 export interface ModelRef { agent: AgentId; model: string }
 export const modelKey = (m: ModelRef) => `${m.agent}/${m.model}`;
 
-/** Tokens por tipo y turnos con dato, tal como los devuelve el backend. */
+/** Tokens por tipo y turnos con dato, tal como los devuelve el backend: aquí `fresh` no incluye lo guardado en caché (`cacheWrite`). */
 export interface TokenRow extends ModelRef {
   turns: number;
   fresh: number; freshCount: number;
@@ -212,26 +217,25 @@ export function cacheEfficiency(v: Value): number | null {
   return v.noCache > 0 ? (v.saved / v.noCache) * 100 : null;
 }
 
-/** `input` es toda la entrada; `fresh`, `cacheRead` y `cacheWrite` son sus partes, y `cache` la suma de las dos últimas. */
-export type Tokens = Record<TokenKind, number> & { cacheRead: number; cacheWrite: number; measured: number };
+/** `stored`: parte de la entrada nueva que el proveedor guardó en caché (solo la informa Anthropic). */
+export type Tokens = Record<TokenKind, number> & { stored: number; measured: number };
 
 /** Tokens de un conjunto de filas. `measured` son los turnos con dato: 0 significa «sin registro», no «cero tokens». */
 export function tokensOf(rows: readonly TokenRow[]): Tokens {
-  const out: Tokens = { total: 0, input: 0, output: 0, cache: 0, fresh: 0, cacheRead: 0, cacheWrite: 0, measured: 0 };
+  const out: Tokens = { total: 0, input: 0, output: 0, cache: 0, fresh: 0, stored: 0, measured: 0 };
   for (const row of rows) {
-    out.fresh += row.fresh;
-    out.cacheRead += row.cacheRead;
-    out.cacheWrite += row.cacheWrite;
+    out.fresh += row.fresh + row.cacheWrite;
+    out.stored += row.cacheWrite;
+    out.cache += row.cacheRead;
     out.output += row.output;
     out.measured += measuredTurns(row);
   }
-  out.cache = out.cacheRead + out.cacheWrite;
   out.input = out.fresh + out.cache;
   out.total = out.input + out.output;
   return out;
 }
 
-/** Qué parte de la entrada llegó de la caché, 0–100; `null` sin entrada registrada. */
+/** Qué parte de la entrada se leyó de la caché, 0–100; `null` sin entrada registrada. */
 export const cacheShare = (t: Tokens): number | null => (t.input > 0 ? (t.cache / t.input) * 100 : null);
 
 const sumBy = <T,>(rows: readonly T[], pick: (row: T) => number) => rows.reduce((n, row) => n + pick(row), 0);
@@ -262,7 +266,7 @@ export interface Coverage {
 }
 
 export function coverageOf(rows: readonly TokenRow[]): Coverage {
-  const unpriced = rows.filter((r) => measuredTurns(r) && !(isProviderId(r.agent) && rateFor(r.agent, r.model))).map((r) => r.model || '—');
+  const unpriced = rows.filter((r) => measuredTurns(r) && !(isProviderId(r.agent) && rateFor(r.agent, r.model))).map((r) => modelName(r.agent, r.model));
   return { turns: turnsOf(rows), measured: tokensOf(rows).measured, unpriced: [...new Set(unpriced)] };
 }
 

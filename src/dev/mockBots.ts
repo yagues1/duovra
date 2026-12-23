@@ -49,7 +49,7 @@ const rooms: Row[] = [
     memberIds: ['lia', 'nilo', 'uma'],
     createdAt: now - 3e6,
     updatedAt: now - 4e5,
-    lastMessage: { senderKind: 'bot', botId: 'nilo', content: 'He dejado el borrador del resumen ejecutivo listo para revisión.', createdAt: now - 4e5 },
+    lastMessage: { senderKind: 'bot', botId: 'nilo', content: '## Borrador listo\n\nHe dejado el **resumen ejecutivo** en `docs/resumen.md` para revisión.', createdAt: now - 4e5 },
   },
 ];
 const roomMessages: Record<string, Row[]> = {

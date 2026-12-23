@@ -7,6 +7,7 @@ import { LEADER_ID, botMoment, botMood, isBusy, leaderDisplayName, leaderMood, r
 import { fmtShortRelative } from '../../lib/format';
 import { useLayout } from '../../hooks/useLayout';
 import { useBots } from '../../state/bots';
+import { plainLine } from '../../lib/plainText';
 import { useStore } from '../../state/store';
 import { tr, useTr } from '../../i18n';
 import { trBackend } from '../../i18n/backend';
@@ -569,9 +570,7 @@ export function RoomRow({
           : ''
     : '';
   const preview = last
-    ? (last.senderKind === 'system' || last.content === 'Propuesta de equipo' ? trBackend(last.content) : last.content)
-        .replace(/\s+/g, ' ')
-        .trim()
+    ? plainLine(last.senderKind === 'system' || last.content === 'Propuesta de equipo' ? trBackend(last.content) : last.content)
     : '';
   const subtitle = needs
     ? tr('{name} pide permiso', { name: botById.get(needs)?.name ?? tr('Bot') })

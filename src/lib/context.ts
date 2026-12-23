@@ -387,12 +387,12 @@ export function resolveContextWindow(
   return modelContextWindow(runModel);
 }
 
-export interface InputBreakdown { total: number; fresh: number | null; cacheRead: number; cacheWrite: number }
+/** `total` = `fresh` (nueva) + `cacheRead`; `stored`, la parte de la nueva que además se guardó en caché. */
+export interface InputBreakdown { total: number; fresh: number; stored: number; cacheRead: number }
 
 /**
- * Entrada completa de un turno y de qué se compone (1.0.37): nueva, creación de caché y lectura de caché.
- * Claude Code envía casi todo por la caché: su `input_tokens` vale 2–100 en turnos de millones de tokens,
- * así que la parte nueva nunca se presenta como si fuera la entrada.
+ * Entrada completa de un turno y de qué se compone (1.0.38): nueva y leída de caché. Lo que Anthropic cuenta en
+ * `cache_creation_input_tokens` es entrada nueva que además guarda en caché, no caché leída (ver `statsOverview.ts`).
  */
 export function inputBreakdown(
   usage: { inputTokens?: number | null; freshInputTokens?: number | null; cachedInputTokens?: number | null; cacheWriteInputTokens?: number | null } | null | undefined,
@@ -408,7 +408,7 @@ export function inputBreakdown(
   const cache = cacheRead + cacheWrite;
   // Registros antiguos: `inputTokens` podía excluir la caché. Si no la contiene, se suma.
   const total = input == null ? fresh! + cache : input >= cache ? input : input + cache;
-  return { total, fresh: fresh ?? total - cache, cacheRead, cacheWrite };
+  return { total, fresh: (fresh ?? total - cache) + cacheWrite, stored: cacheWrite, cacheRead };
 }
 
 /**

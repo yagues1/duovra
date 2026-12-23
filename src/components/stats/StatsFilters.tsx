@@ -3,6 +3,7 @@ import { RefreshCw, RotateCcw, SlidersHorizontal, X } from 'lucide-react';
 import { useState, type Ref } from 'react';
 import { tr } from '../../i18n';
 import { AGENT_NAME } from '../../lib/format';
+import { modelKeyName } from '../../lib/modelNames';
 import { PROVIDER_IDS } from '../../lib/providers';
 import { DEFAULT_FILTER, type StatsFilter, type StatsMeasure, type StatsMetric, type StatsRange, type StatsScope, type TokenKind } from '../../lib/statsOverview';
 import type { Project } from '../../lib/types';
@@ -36,7 +37,7 @@ export function activeChips({ scope, filter, by, projects, onFilter, onMeasure }
   const project = scope !== 'bots' && filter.projectId;
   return [
     ...(filter.provider !== 'all' ? [{ id: 'provider', label: AGENT_NAME[filter.provider], clear: () => onFilter({ provider: 'all' }) }] : []),
-    ...(filter.model ? [{ id: 'model', label: filter.model.slice(filter.model.indexOf('/') + 1), clear: () => onFilter({ model: null }) }] : []),
+    ...(filter.model ? [{ id: 'model', label: modelKeyName(filter.model, (agent) => AGENT_NAME[agent]), clear: () => onFilter({ model: null }) }] : []),
     ...(project ? [{ id: 'project', label: projects.find((p) => p.id === project)?.name ?? tr('Proyecto'), clear: () => onFilter({ projectId: null }) }] : []),
     ...(by.metric === 'tokens' && by.tokens !== 'total' ? [{ id: 'tokens', label: TOKEN_LABEL[by.tokens](), clear: () => onMeasure({ metric: 'tokens', tokens: 'total' }) }] : []),
   ];
@@ -85,7 +86,7 @@ export function StatsFilters(props: Props) {
         </Row>
         <Row label={tr('Modelo')}>
           <Select label={tr('Modelo')} value={filter.model ?? ''} onChange={(v) => onFilter({ model: v || null })}
-            options={[{ value: '', label: tr('Todos') }, ...models.map((m) => ({ value: m, label: m.slice(m.indexOf('/') + 1) }))]} />
+            options={[{ value: '', label: tr('Todos') }, ...models.map((m) => ({ value: m, label: modelKeyName(m, (agent) => AGENT_NAME[agent], models) }))]} />
         </Row>
         {scope !== 'bots' && (
           <Row label={tr('Proyecto')}>

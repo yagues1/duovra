@@ -149,7 +149,7 @@ export function BotInspector({
       <header className="bi-head">
         <div className="bi-head-main">
           <span className="bi-avatar-ring">
-            <Buddy avatar={bot.avatar} variant="avatar" size={46} mood={mood} />
+            <Buddy avatar={bot.avatar} variant="avatar" size={44} mood={mood} />
           </span>
           <div className="bi-head-copy">
             <h2 className="bi-name">{bot.name}</h2>

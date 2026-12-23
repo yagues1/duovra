@@ -198,7 +198,7 @@ describe('mascotas SVG de Duovra', () => {
     expect(full).toContain('data-foot="right"');
 
     const smallAvatar = renderToStaticMarkup(<Buddy avatar={avatar} variant="avatar" size={28} mood="working" />);
-    expect(smallAvatar).toContain('viewBox="7 1.5 50 50"');
+    expect(smallAvatar).toContain('viewBox="5 -1.8 54 54"');
     expect(smallAvatar).toContain('data-variant="avatar"');
     expect(smallAvatar).toContain('data-still="true"');
     expect(smallAvatar).toContain('<clipPath');

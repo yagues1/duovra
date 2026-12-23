@@ -304,6 +304,8 @@ pub fn run() {
             commands::google_quota_refresh,
             commands::quota_refresh_all,
             commands::tool_artifact_read,
+            commands::message_attachments_info,
+            commands::message_attachment_read,
             commands::start_login,
             commands::usage_summary,
             commands::stats_overview,

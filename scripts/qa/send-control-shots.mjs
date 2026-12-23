@@ -21,7 +21,7 @@ const audit = () => {
   const found = [];
   const bar = document.querySelector('.composer-bar');
   const box = bar.getBoundingClientRect();
-  const controls = [...bar.querySelectorAll('button')].filter((el) => el.offsetParent).map((el) => ({ el, r: el.getBoundingClientRect() }));
+  const controls = [...bar.querySelectorAll('button')].filter((el) => el.offsetParent && el.offsetWidth).map((el) => ({ el, r: el.getBoundingClientRect() }));
   const name = (el) => el.getAttribute('aria-label') ?? el.textContent;
   const middle = (r) => r.top + r.height / 2;
   controls.forEach(({ el, r }, i) => {
@@ -39,7 +39,7 @@ const audit = () => {
   const over = (top, under) => top.slice(0, 3).map((v, i) => v * top[3] + under[i] * (1 - top[3])).concat(1);
   const backdrop = (el) => { const layers = []; for (let at = el; at; at = at.parentElement) { const c = rgba(getComputedStyle(at).backgroundColor); layers.push(c); if (c[3] === 1) break; } return layers.reverse().reduce((under, c) => over(c, under), [8, 9, 10, 1]); };
   let lowest = 99;
-  for (const el of document.querySelectorAll('.stop-btn:enabled, .send-split-main:enabled, .send-split-more, .send-option-title, .send-option-note, .send-option .kbd')) {
+  for (const el of document.querySelectorAll('.send-split-main:enabled, .send-split-more:enabled, .send-option-title, .send-option-note, .send-option .kbd')) {
     if (!el.offsetParent && !el.closest('.popover')) continue;
     const bg = backdrop(el); const fg = over(rgba(getComputedStyle(el).color), bg);
     const [hi, lo] = [lum(fg), lum(bg)].sort((a, b) => b - a);
@@ -102,15 +102,16 @@ async function scene(width) {
   await input.press('Enter');
   const stop = page.getByRole('button', { name: t.stop, exact: true });
   await stop.waitFor();
-  assert.equal(await page.locator('.send-split, .composer .send-btn').count(), 0, 'sin texto solo está Detener');
+  assert.equal(await page.locator('.composer .send-btn').count(), 0, 'sin texto solo está Detener');
+  assert.equal(await page.locator('.send-split').getAttribute('data-mode'), 'stop');
   await shot('2-turno-sin-texto');
   await input.fill(t.draft);
-  assert(await stop.isVisible(), 'Detener sigue visible con texto');
+  await page.locator('.send-split[data-mode=redirect]').waitFor();
+  assert.equal(await stop.count(), 0, 'con texto, el mismo botón es la acción de envío');
   await shot('3-turno-con-texto');
   // Recorrido real con el teclado: Tab llega a la flecha, Enter abre, flechas recorren y Escape devuelve el foco.
   const more = page.getByRole('button', { name: t.more, exact: true });
-  await stop.focus();
-  await page.keyboard.press('Tab');
+  await page.getByRole('button', { name: t.redirect, exact: true }).focus();
   assert(await page.getByRole('button', { name: t.redirect, exact: true }).evaluate((el) => el === document.activeElement));
   await page.keyboard.press('Tab');
   assert(await more.evaluate((el) => el === document.activeElement));
@@ -121,7 +122,7 @@ async function scene(width) {
   await page.keyboard.press('Escape');
   await page.locator('.send-menu').waitFor({ state: 'detached' });
   assert(await more.evaluate((el) => el === document.activeElement), 'Escape devuelve el foco a la flecha');
-  assert(await stop.isVisible(), 'Escape no detiene el turno');
+  assert.equal(await page.locator('.send-split').count(), 1, 'Escape cierra el menú y no detiene el turno');
   // Elegir Encolar cambia la acción, no envía, y Enter encola de verdad.
   await more.click();
   await page.getByRole('menuitemradio', { name: new RegExp(`^${t.queue}`) }).click();

@@ -37,15 +37,15 @@ describe('Estadísticas', () => {
       const { html } = render(scope, TOKENS);
       expect(html).toMatch(/\d+\s% caché/);
       for (const part of ['cache', 'fresh', 'output']) expect(html).toContain(`data-agent="${part}"`);
-      expect(html).toMatch(/Entrada nueva: [\d,]+ \w\. Caché leída: [\d,]+ \w\. Caché creada: [\d,]+ \w\. Salida: [\d,]+ \w/);
+      expect(html).toMatch(/Entrada nueva: [\d,]+ \w\. Guardada en caché: [\d,]+ \w\. Caché leída: [\d,]+ \w\. Salida: [\d,]+ \w/);
       expect(render(scope, { metric: 'tokens', tokens: 'cache' }).html).toContain('Tokens · Caché');
     }
   });
 
   it('un modelo sin tarifa se muestra como «—» y se nombra en el detalle del coste', () => {
     const { html } = render('chat');
-    expect(html).toContain('Filtrar por modelo-sin-tarifa: —');
-    expect(html).toContain('Sin tarifa conocida: modelo-sin-tarifa.');
+    expect(html).toContain('Filtrar por Modelo Sin Tarifa: —');
+    expect(html).toContain('Sin tarifa conocida: Modelo Sin Tarifa.');
     expect(html).toContain('Equivalente a tarifa API; no es un cargo.');
   });
 
@@ -54,7 +54,7 @@ describe('Estadísticas', () => {
     const claude: TimedRow = { agent: 'claude', model: 'claude-haiku-5-5', turns: 1, fresh: 6, freshCount: 1, cacheRead: 108_472, cacheWrite: 29_035, output: 322, outputCount: 1, partial: 0, legacy: 0, at, durationMs: 65_000 };
     const series = buildSeries<string>({ chat: [claude], bots: [] }, '7d', { since: new Date(2026, 11, 14).getTime(), until: NOW });
     const values = (by: StatsMeasure) => { const tip = pointTip(series, by, 5); return Object.fromEntries([...tip.rows!, ...tip.more!].map((r) => [r.label, r.value.replace(/\u00a0/g, ' ')])); };
-    expect(values(TOKENS)).toEqual({ Tokens: '137,84 k', 'Entrada nueva': '6', 'Caché leída': '108,47 k', 'Caché creada': '29,04 k', Salida: '322', Coste: '< 0,01 $', Turnos: '1', Tiempo: '1 min 5 s' });
+    expect(values(TOKENS)).toEqual({ Tokens: '137,84 k', 'Entrada nueva': '29,04 k', 'Guardada en caché': '29,04 k', 'Caché leída': '108,47 k', Salida: '322', Coste: '< 0,01 $', Turnos: '1', Tiempo: '1 min 5 s' });
     expect(values(DEFAULT_MEASURE)).toMatchObject({ Chat: '< 0,01 $', Turnos: '1', 'Caché leída': '108,47 k' });
     expect(pointTip(series, TOKENS, 6)).toMatchObject({ notes: ['Sin actividad'] });
   });
@@ -63,7 +63,7 @@ describe('Estadísticas', () => {
     const chips = (scope: StatsScope, patch: Partial<StatsFilter>, by = DEFAULT_MEASURE) =>
       activeChips({ scope, filter: { ...DEFAULT_FILTER, ...patch }, by, projects: [{ id: 'p1', name: 'Demo' }], onFilter: () => {}, onMeasure: () => {} }).map((c) => c.label);
     expect(chips('all', { range: '30d' }, TOKENS)).toEqual([]);
-    expect(chips('all', { provider: 'claude', model: 'claude/haiku', projectId: 'p1' }, { metric: 'tokens', tokens: 'cache' })).toEqual(['Claude Code', 'haiku', 'Demo', 'Caché']);
+    expect(chips('all', { provider: 'claude', model: 'claude/haiku', projectId: 'p1' }, { metric: 'tokens', tokens: 'cache' })).toEqual(['Claude Code', 'Haiku 5.5', 'Demo', 'Caché']);
     expect(chips('bots', { projectId: 'p1' })).toEqual([]);
   });
 

@@ -1746,8 +1746,8 @@ button.work-file-chip:hover { border-color: var(--border-strong); background: va
   font-size: 10px;
   font-weight: 600;
 }
-/* En la lista y en la ficha, tres mascotas bien solapadas bastan: el sitio es para el nombre. */
-:is(.room-row, .bi-head) .room-avatar-item:not(:first-child) { margin-left: -13px; }
+/* En la lista y en la ficha bastan tres mascotas: se solapan un tercio, sin tapar la cara de la siguiente. */
+:is(.room-row, .bi-head) .room-avatar-item:not(:first-child) { margin-left: -8px; }
 :is(.room-row, .bi-head) .room-avatar-extra { display: none; }
 .bt-room-identity { gap: 10px; }
 
@@ -2053,7 +2053,7 @@ button.work-file-chip:hover { border-color: var(--border-strong); background: va
   border-radius: 12px;
   background: color-mix(in srgb, var(--surface-sunken) 52%, transparent);
 }
-.room-member > summary { display: flex; align-items: center; gap: 9px; padding: 7px 10px 7px 8px; border-radius: inherit; cursor: pointer; list-style: none; transition: background var(--motion-quick) var(--motion-ease); }
+.room-member > summary { display: flex; align-items: center; gap: 9px; margin: 3px; padding: 4px 7px 4px 5px; border-radius: 8px; cursor: pointer; list-style: none; transition: background var(--motion-quick) var(--motion-ease); }
 .room-member > summary::-webkit-details-marker { display: none; }
 .room-member > summary:hover { background: var(--surface-hover); }
 .room-member > summary > svg { flex: none; color: var(--text-tertiary); transition: transform var(--motion-quick) var(--motion-ease); }

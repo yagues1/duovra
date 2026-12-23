@@ -29,20 +29,23 @@ describe('medidas', () => {
     expect(v.withCache).toBeCloseTo(0.265, 10);
     expect(cacheEfficiency(v)).toBeCloseTo((0.36 / 0.625) * 100, 8);
     expect(v.priced).toBe(6);
-    expect(coverageOf([haiku, luna, unpriced]).unpriced).toEqual(['modelo-sin-tarifa']);
+    expect(coverageOf([haiku, luna, unpriced]).unpriced).toEqual(['Modelo Sin Tarifa']);
     // Un alias sin modelo real no hereda la tarifa de una versión: coste desconocido, nunca 0.
     const alias = row('claude', 'opus', 1, 10, 0, 10);
-    expect(coverageOf([haiku, alias]).unpriced).toEqual(['opus']);
+    expect(coverageOf([haiku, alias]).unpriced).toEqual(['Opus']);
     expect(modelRows([model(alias)], COST)[0]).toMatchObject({ cost: null, estimated: false });
   });
 
   it('la entrada incluye la caché y conserva sus partes', () => {
     expect(tokensOf([haiku, luna])).toEqual({
-      total: 5_650_000, input: 5_500_000, fresh: 1_500_000, cacheRead: 4_000_000, cacheWrite: 0, output: 150_000, cache: 4_000_000, measured: 6,
+      total: 5_650_000, input: 5_500_000, fresh: 1_500_000, stored: 0, output: 150_000, cache: 4_000_000, measured: 6,
     });
     expect(measureOf([haiku], tokens('total'))).toBe(5_100_000);
     expect(measureOf([haiku], tokens('cache'))).toBe(4_000_000);
-    expect(measureOf([{ ...haiku, cacheWrite: 7 }], tokens('cache'))).toBe(4_000_007);
+    // Lo que se guarda en caché se procesa por primera vez: es entrada nueva, no leída, y su coste no cambia de tarifa.
+    const stored = { ...haiku, cacheWrite: 1_000_000 };
+    expect(tokensOf([stored])).toMatchObject({ input: 6_000_000, fresh: 2_000_000, stored: 1_000_000, cache: 4_000_000 });
+    expect(valueOf([stored]).withCache! - valueOf([haiku]).withCache!).toBeCloseTo(0.125, 10);
   });
 
   it('Claude Code con caché alta: la entrada no se reduce a los pocos tokens sin caché', () => {
@@ -50,9 +53,10 @@ describe('medidas', () => {
     const claude: TokenRow = { ...haiku, turns: 1, fresh: 6, freshCount: 1, cacheRead: 108_472, cacheWrite: 29_035, output: 322, outputCount: 1, partial: 0 };
     expect(measureOf([claude], tokens('input'))).toBe(137_513);
     expect(measureOf([claude], tokens('total'))).toBe(137_835);
-    expect(measureOf([claude], tokens('cache'))).toBe(137_507);
-    expect(measureOf([claude], tokens('fresh'))).toBe(6);
-    expect(cacheShare(tokensOf([claude]))).toBeCloseTo(99.9956, 3);
+    expect(measureOf([claude], tokens('cache'))).toBe(108_472);
+    expect(measureOf([claude], tokens('fresh'))).toBe(29_041);
+    expect(tokensOf([claude]).stored).toBe(29_035);
+    expect(cacheShare(tokensOf([claude]))).toBeCloseTo(78.8813, 3);
     expect(cacheShare(tokensOf([old]))).toBeNull();
   });
 
