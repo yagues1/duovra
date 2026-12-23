@@ -1,4 +1,4 @@
-name: Preparar release firmada (Windows, macOS y Linux)
+name: Preparar release firmada (Windows y Linux)
 
 # DUO-SEC-0005: la compilación y la firma son trabajos distintos. Los trabajos `build-*` compilan,
 # prueban y empaquetan SIN acceso a la clave (ni al entorno `release`). Los trabajos `sign-*` no
@@ -6,9 +6,9 @@ name: Preparar release firmada (Windows, macOS y Linux)
 # produjo su `build-*` (plataforma, commit y SHA256SUMS transmitidos entre trabajos) y firman el
 # archivo del actualizador con la CLI de Tauri bloqueada en package-lock.json. Solo los `sign-*`
 # entran en el entorno `release`.
-# `package-release` (sin secretos) verifica las tres firmas con la clave pública integrada y une sus
-# fragmentos en un único latest.json (windows-x86_64, darwin-aarch64, darwin-x86_64, linux-x86_64),
-# SHA256SUMS.txt y notes.md. `verify-*` prueba los paquetes finales en cada sistema.
+# `package-release` (sin secretos) verifica las dos firmas con la clave pública integrada y une sus
+# fragmentos en un único latest.json (windows-x86_64 y linux-x86_64), SHA256SUMS.txt y notes.md.
+# `verify-*` prueba los paquetes finales en cada sistema.
 # DUO-SEC-0009: todas las acciones están fijadas por SHA completo.
 
 on:
@@ -74,46 +74,6 @@ jobs:
         with:
           name: Duovra-${{ inputs.version }}-windows-stage
           path: output/distribution/Duovra-${{ inputs.version }}-stage/*
-          if-no-files-found: error
-          retention-days: 1
-
-  build-macos:
-    name: Compilar macOS universal (sin clave)
-    if: github.ref_name == github.event.repository.default_branch
-    runs-on: macos-15
-    outputs:
-      stage-sums: ${{ steps.stage.outputs.sums }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
-        with:
-          node-version: '22'
-          cache: npm
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with:
-          toolchain: stable
-      - run: rustup target add x86_64-apple-darwin aarch64-apple-darwin
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          workspaces: src-tauri
-      - name: Verificar la versión solicitada
-        env:
-          RELEASE_VERSION: ${{ inputs.version }}
-        run: test "$(node -p "require('./package.json').version")" = "$RELEASE_VERSION" || { echo "La versión solicitada debe coincidir con package.json"; exit 1; }
-      - run: npm ci
-      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml --lib
-      - run: npm run build:macos -- --stage
-      - name: Huella de la distribución preparada
-        id: stage
-        env:
-          RELEASE_VERSION: ${{ inputs.version }}
-        run: echo "sums=$(shasum -a 256 "output/distribution/Duovra-$RELEASE_VERSION-macos-stage/SHA256SUMS.txt" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: Duovra-${{ inputs.version }}-macos-stage
-          path: output/distribution/Duovra-${{ inputs.version }}-macos-stage/*
           if-no-files-found: error
           retention-days: 1
 
@@ -193,39 +153,6 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
-  sign-macos:
-    name: Firmar macOS
-    needs: build-macos
-    runs-on: ubuntu-22.04
-    environment: release
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      # Sin caché: nada compartido con otros trabajos entra en el entorno de firma.
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
-        with:
-          node-version: '22'
-      # Solo se usa la CLI de Tauri (integridad de package-lock.json); ningún script de instalación.
-      - run: npm ci --ignore-scripts --no-audit --no-fund
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: Duovra-${{ inputs.version }}-macos-stage
-          path: stage
-      - name: Firmar la distribución revisada
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          DUOVRA_EXPECTED_COMMIT: ${{ github.sha }}
-          DUOVRA_EXPECTED_STAGE_SUMS: ${{ needs.build-macos.outputs.stage-sums }}
-        run: node scripts/release/sign-stage.mjs macos stage signed
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: Duovra-${{ inputs.version }}-macos-signed
-          path: signed/*
-          if-no-files-found: error
-          retention-days: 3
-
   sign-linux:
     name: Firmar Linux
     needs: build-linux
@@ -261,7 +188,7 @@ jobs:
 
   package-release:
     name: Unir latest.json, SHA256SUMS y notas
-    needs: [sign-windows, sign-macos, sign-linux]
+    needs: [sign-windows, sign-linux]
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -276,17 +203,13 @@ jobs:
           path: signed/windows
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: Duovra-${{ inputs.version }}-macos-signed
-          path: signed/macos
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
           name: Duovra-${{ inputs.version }}-linux-signed
           path: signed/linux
-      - name: Verificar las tres firmas y unir la release
+      - name: Verificar las dos firmas y unir la release
         env:
           DUOVRA_EXPECTED_COMMIT: ${{ github.sha }}
           RELEASE_VERSION: ${{ inputs.version }}
-        run: node scripts/release/package-release.mjs "output/distribution/Duovra-$RELEASE_VERSION" signed/windows signed/macos signed/linux
+        run: node scripts/release/package-release.mjs "output/distribution/Duovra-$RELEASE_VERSION" signed/windows signed/linux
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: Duovra-${{ inputs.version }}
@@ -347,24 +270,6 @@ jobs:
           path: output/qa/official-*
           if-no-files-found: warn
           retention-days: 30
-
-  verify-macos:
-    name: Verificar los paquetes oficiales de macOS
-    needs: package-release
-    runs-on: macos-15
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
-        with:
-          node-version: '22'
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: Duovra-${{ inputs.version }}
-          path: official
-      - run: node scripts/release/verify-package.mjs macos official
 
   verify-linux:
     name: Verificar los paquetes oficiales de Linux

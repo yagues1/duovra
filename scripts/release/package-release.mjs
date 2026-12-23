@@ -1,12 +1,12 @@
-// Release multiplataforma (1.0.25): une las distribuciones firmadas de Windows, macOS y Linux.
+// Release multiplataforma (1.0.25): une las distribuciones firmadas de Windows y Linux.
 //
 // No firma ni usa secretos. Antes de unir comprueba, para cada plataforma, que la distribución firmada
 // procede del commit autorizado, que su SHA256SUMS cubre exactamente lo esperado y que la firma de su
 // fragmento verifica el archivo del actualizador con la clave pública integrada y la versión. Después
-// escribe un único `latest.json` (windows-x86_64, darwin-aarch64, darwin-x86_64 y linux-x86_64),
-// `SHA256SUMS.txt` de todo lo publicado y `notes.md` (las mismas notas en las tres plataformas).
+// escribe un único `latest.json` (windows-x86_64 y linux-x86_64), `SHA256SUMS.txt` de todo lo
+// publicado y `notes.md` (las mismas notas en las dos plataformas).
 //
-// Uso: node scripts/release/package-release.mjs <destino> <firmada-windows> <firmada-macos> <firmada-linux>
+// Uso: node scripts/release/package-release.mjs <destino> <firmada-windows> <firmada-linux>
 // Entorno: DUOVRA_EXPECTED_COMMIT.
 import assert from 'node:assert/strict';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
@@ -46,11 +46,11 @@ export function readSigned(directory, { commit, publicKey }) {
   return { platform, version, files, fragment, notes, directory };
 }
 
-/** Escribe la release completa en `outputDir` (vacía) a partir de las tres distribuciones firmadas. */
+/** Escribe la release completa en `outputDir` (vacía) a partir de las distribuciones firmadas. */
 export function packageRelease(inputs, outputDir, { commit, config, date = new Date() }) {
   const publicKey = publicKeyBytes(config);
   const signed = inputs.map((directory) => readSigned(directory, { commit, publicKey }));
-  assert.deepEqual(signed.map((s) => s.platform).sort(), [...PLATFORM_IDS].sort(), 'Se necesita exactamente una distribución de Windows, macOS y Linux');
+  assert.deepEqual(signed.map((s) => s.platform).sort(), [...PLATFORM_IDS].sort(), 'Se necesita exactamente una distribución de Windows y Linux');
   const ordered = PLATFORM_IDS.map((id) => signed.find((s) => s.platform === id));
   const [{ version, notes }] = ordered;
   for (const s of ordered) {
@@ -76,7 +76,7 @@ export function packageRelease(inputs, outputDir, { commit, config, date = new D
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [outputDir, ...inputs] = process.argv.slice(2);
-  assert(outputDir && inputs.length === PLATFORM_IDS.length, 'Uso: package-release.mjs <destino> <firmada-windows> <firmada-macos> <firmada-linux>');
+  assert(outputDir && inputs.length === PLATFORM_IDS.length, 'Uso: package-release.mjs <destino> <firmada-windows> <firmada-linux>');
   const commit = process.env.DUOVRA_EXPECTED_COMMIT;
   assert.match(commit ?? '', /^[0-9a-f]{40}$/, 'Falta DUOVRA_EXPECTED_COMMIT');
   const config = JSON.parse(readFileSync(join(root, 'src-tauri', 'tauri.conf.json'), 'utf8'));

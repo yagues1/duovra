@@ -7,7 +7,6 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "build:windows": "node scripts/release/build-windows.mjs",
-    "build:macos": "node scripts/release/build-macos.mjs",
     "build:linux": "node scripts/release/build-linux.mjs",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",

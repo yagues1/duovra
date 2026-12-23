@@ -5,11 +5,10 @@
 // (`signer sign`). Antes de firmar comprueba que el artefacto es exactamente el que produjo la
 // compilación revisada: plataforma, commit de origen, árbol limpio y SHA256SUMS esperado.
 //
-// Firma solo el archivo del actualizador de esa plataforma (instalador NSIS, `.app.tar.gz` universal o
-// AppImage) y escribe su fragmento `latest-<plataforma>.json`; package-release.mjs los une después en
+// Firma solo el archivo del actualizador de esa plataforma (instalador NSIS o AppImage) y escribe su fragmento `latest-<plataforma>.json`; package-release.mjs los une después en
 // un único `latest.json`.
 //
-// Uso: node scripts/release/sign-stage.mjs <windows|macos|linux> <carpeta-stage> <carpeta-destino>
+// Uso: node scripts/release/sign-stage.mjs <windows|linux> <carpeta-stage> <carpeta-destino>
 // Entorno: TAURI_SIGNING_PRIVATE_KEY (+ _PASSWORD), DUOVRA_EXPECTED_COMMIT, DUOVRA_EXPECTED_STAGE_SUMS.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -86,7 +85,7 @@ export function tauriSigner(file, version) {
 
 /** Línea de órdenes común a sign-stage.mjs y sign-windows.mjs. */
 export function signFromCommandLine(platform, stageDir, outputDir) {
-  assert(stageDir && outputDir, 'Uso: sign-stage.mjs <windows|macos|linux> <carpeta-stage> <carpeta-destino>');
+  assert(stageDir && outputDir, 'Uso: sign-stage.mjs <windows|linux> <carpeta-stage> <carpeta-destino>');
   assert(process.env.TAURI_SIGNING_PRIVATE_KEY, 'Falta TAURI_SIGNING_PRIVATE_KEY');
   const commit = process.env.DUOVRA_EXPECTED_COMMIT;
   const stageSums = process.env.DUOVRA_EXPECTED_STAGE_SUMS;

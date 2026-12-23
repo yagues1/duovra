@@ -46,17 +46,15 @@ const jobNames = (text) => [...text.slice(text.indexOf('\njobs:\n')).matchAll(/\
 
 const PLATFORMS = {
   windows: { build: /npm run build:windows -- --stage/, sign: /node scripts\/release\/sign-windows\.mjs stage signed/ },
-  macos: { build: /npm run build:macos -- --stage/, sign: /node scripts\/release\/sign-stage\.mjs macos stage signed/ },
   linux: { build: /npm run build:linux -- --stage/, sign: /node scripts\/release\/sign-stage\.mjs linux stage signed/ },
 };
 
 test('DUO-SEC-0005: release multiplataforma con compilación y firma separadas', () => {
   const release = workflows.find((w) => w.name === 'release.yml').text;
   assert.deepEqual(jobNames(release), [
-    'build-windows', 'build-macos', 'build-linux', 'sign-windows', 'sign-macos', 'sign-linux',
-    'package-release', 'verify', 'verify-macos', 'verify-linux',
+    'build-windows', 'build-linux', 'sign-windows', 'sign-linux',
+    'package-release', 'verify', 'verify-linux',
   ]);
-  assert.match(job(release, 'build-macos'), /runs-on: macos-15\n/);
   assert.match(job(release, 'build-linux'), /runs-on: ubuntu-22\.04\n/);
   assert.match(job(release, 'build-windows'), /runs-on: windows-2025\n/);
   for (const [platform, commands] of Object.entries(PLATFORMS)) {
@@ -85,16 +83,23 @@ test('DUO-SEC-0005: release multiplataforma con compilación y firma separadas',
     assert.doesNotMatch(text, /secrets\.|environment:|TAURI_SIGNING/, `${name} no usa secretos`);
   }
   const pack = job(release, 'package-release');
-  assert.match(pack, /needs: \[sign-windows, sign-macos, sign-linux\]/);
-  assert.match(pack, /node scripts\/release\/package-release\.mjs "output\/distribution\/Duovra-\$RELEASE_VERSION" signed\/windows signed\/macos signed\/linux/);
+  assert.match(pack, /needs: \[sign-windows, sign-linux\]/);
+  assert.match(pack, /node scripts\/release\/package-release\.mjs "output\/distribution\/Duovra-\$RELEASE_VERSION" signed\/windows signed\/linux/);
   assert.match(pack, /DUOVRA_EXPECTED_COMMIT: \$\{\{ github\.sha \}\}/);
   for (const platform of Object.keys(PLATFORMS)) assert.match(pack, new RegExp(`name: Duovra-\\$\\{\\{ inputs\\.version \\}\\}-${platform}-signed\\n`));
   assert.match(job(release, 'verify'), /needs: package-release\n[\s\S]*runs-on: windows-2025/);
-  assert.match(job(release, 'verify-macos'), /runs-on: macos-15[\s\S]*verify-package\.mjs macos official/);
   assert.match(job(release, 'verify-linux'), /runs-on: ubuntu-22\.04[\s\S]*verify-package\.mjs linux official/);
   for (const { name, text } of workflows.filter((w) => w.name !== 'release.yml')) {
     assert.doesNotMatch(text, /TAURI_SIGNING|secrets\./, `${name} no usa secretos`);
     assert.doesNotMatch(text, /environment: release/, `${name} no entra en el entorno release`);
+  }
+});
+
+test('1.0.38: la CI y la release son solo de Windows y Linux', () => {
+  const ci = workflows.find((w) => w.name === 'ci.yml').text;
+  assert.deepEqual(jobNames(ci), ['frontend', 'windows', 'linux']);
+  for (const { name, text } of workflows) {
+    assert.doesNotMatch(text, /runs-on: macos|apple-darwin|build:macos|-macos-|signed\/macos|verify-package\.mjs macos/, `${name} no usa macOS`);
   }
 });
 

@@ -1,9 +1,10 @@
 /** Todo: total del periodo, reparto entre Chat y Bots, evolución, modelos y lo más activo de ambos. */
-import { Bot, MessageSquare } from 'lucide-react';
+import { MessageSquare } from 'lucide-react';
 import { useMemo } from 'react';
 import { tr } from '../../i18n';
 import { fmtNum } from '../../lib/statsFormat';
 import { buildSeries, mergeModels, sourceSplit, turnsOf, type BotsStatsOverview, type StatsOverview, type TimedRow } from '../../lib/statsOverview';
+import { BotsIcon } from '../ui/BotsIcon';
 import { ActivityMap } from './ActivityMap';
 import { botItems } from './BotsStats';
 import { projectItems, type ScopeProps } from './ChatStats';
@@ -32,7 +33,7 @@ export function CombinedStats({ chat, bots, filter, by, onChange }: ScopeProps &
         </div>
         {!byProject && <Split by={by} label={tr('Reparto entre Chat y Bots')} parts={[
           { key: 'chat', icon: <MessageSquare size={15} />, value: split.chat, rows: chat.models },
-          { key: 'bots', icon: <Bot size={16} />, value: split.bots, rows: bots.models },
+          { key: 'bots', icon: <BotsIcon size={16} />, value: split.bots, rows: bots.models },
         ]} />}
       </div>
       <div className="sv-main">

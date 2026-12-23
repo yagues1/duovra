@@ -67,11 +67,17 @@ test('cada plataforma firma su archivo del actualizador y escribe su fragmento',
 
 test('la build preparada de una plataforma no se firma como otra', () => {
   const { stageDir, stageSums } = stage('linux');
-  assert.throws(() => verifyStage(stageDir, { platform: 'macos', commit, stageSums }), /no es de macos/);
+  assert.throws(() => verifyStage(stageDir, { platform: 'windows', commit, stageSums }), /no es de windows/);
 });
 
-test('une Windows, macOS y Linux en un único latest.json con las cuatro entradas', () => {
-  const inputs = ['linux', 'windows', 'macos'].map((p) => signed(p));
+test('macOS ya no es una plataforma de la release (1.0.38)', () => {
+  assert.deepEqual([...PLATFORM_IDS], ['windows', 'linux']);
+  assert.deepEqual([...UPDATER_KEYS], ['windows-x86_64', 'linux-x86_64']);
+  assert.throws(() => platformFiles('macos', version), /Plataforma desconocida/);
+});
+
+test('une Windows y Linux en un único latest.json con sus dos entradas', () => {
+  const inputs = ['linux', 'windows'].map((p) => signed(p));
   const out = join(dir, 'release');
   const result = packageRelease(inputs, out, { commit, config, date: new Date('2026-12-11T00:00:00Z') });
   const manifest = JSON.parse(readFileSync(join(out, 'latest.json'), 'utf8'));
@@ -81,8 +87,6 @@ test('une Windows, macOS y Linux en un único latest.json con las cuatro entrada
   assert.deepEqual(Object.keys(manifest.platforms), [...UPDATER_KEYS]);
   const url = (key) => manifest.platforms[key].url;
   assert.match(url('windows-x86_64'), /\/download\/v9\.8\.7\/Duovra-9\.8\.7-windows-x64-setup\.exe$/);
-  assert.match(url('darwin-aarch64'), /\/download\/v9\.8\.7\/Duovra-9\.8\.7-macos-universal\.app\.tar\.gz$/);
-  assert.equal(url('darwin-x86_64'), url('darwin-aarch64'), 'el mismo archivo universal para Apple Silicon e Intel');
   assert.match(url('linux-x86_64'), /\/download\/v9\.8\.7\/Duovra-9\.8\.7-linux-x64\.AppImage$/);
   for (const key of UPDATER_KEYS) {
     const name = url(key).split('/').at(-1);
@@ -92,7 +96,6 @@ test('une Windows, macOS y Linux en un único latest.json con las cuatro entrada
   assert.deepEqual(listed, result.published);
   assert.deepEqual(listed, [
     'Duovra-9.8.7-windows-x64-setup.exe', 'Duovra-9.8.7-windows-x64-portable.zip', 'Duovra-9.8.7-windows-x64-setup.exe.sig',
-    'Duovra-9.8.7-macos-universal.dmg', 'Duovra-9.8.7-macos-universal.app.tar.gz', 'Duovra-9.8.7-macos-universal.app.tar.gz.sig',
     'Duovra-9.8.7-linux-x64.deb', 'Duovra-9.8.7-linux-x64.AppImage', 'Duovra-9.8.7-linux-x64.AppImage.sig',
     'latest.json',
   ]);
@@ -105,30 +108,29 @@ test('une Windows, macOS y Linux en un único latest.json con las cuatro entrada
 
 test('una release incompleta, de otro commit, alterada o con notas distintas no se empaqueta', () => {
   const windows = signed('windows');
-  const macos = signed('macos');
   const linux = signed('linux');
   const target = (name) => join(dir, `rechazo-${name}`);
-  assert.throws(() => packageRelease([windows, macos], target('incompleta'), { commit, config }), /Windows, macOS y Linux/);
-  assert.throws(() => packageRelease([windows, macos, macos], target('repetida'), { commit, config }), /Windows, macOS y Linux/);
-  assert.throws(() => packageRelease([windows, macos, linux], target('commit'), { commit: 'b'.repeat(40), config }), /commit autorizado/);
+  assert.throws(() => packageRelease([windows], target('incompleta'), { commit, config }), /Windows y Linux/);
+  assert.throws(() => packageRelease([windows, windows], target('repetida'), { commit, config }), /Windows y Linux/);
+  assert.throws(() => packageRelease([windows, linux], target('commit'), { commit: 'b'.repeat(40), config }), /commit autorizado/);
   const otherNotes = signed('linux', { notes: 'Otras notas' });
-  assert.throws(() => packageRelease([windows, macos, otherNotes], target('notas'), { commit, config }), /otras notas/);
+  assert.throws(() => packageRelease([windows, otherNotes], target('notas'), { commit, config }), /otras notas/);
   const otherVersion = signed('linux', { v: '9.8.8' });
-  assert.throws(() => packageRelease([windows, macos, otherVersion], target('version'), { commit, config }), /otra versión/);
+  assert.throws(() => packageRelease([windows, otherVersion], target('version'), { commit, config }), /otra versión/);
   // Un AppImage sustituido tras firmar (y con SHA256SUMS recalculado) no pasa la firma.
   const tampered = signed('linux');
   const files = platformFiles('linux', version);
   writeFileSync(join(tampered, files.updater), 'AppImage alterada');
   writeFileSync(join(tampered, 'SHA256SUMS.txt'), checksums(tampered, [...files.assets, files.updater + '.sig', files.fragment]));
-  assert.throws(() => packageRelease([windows, macos, tampered], target('alterada'), { commit, config }), /firma/);
+  assert.throws(() => packageRelease([windows, tampered], target('alterada'), { commit, config }), /firma/);
 });
 
-test('combineManifests exige exactamente las cuatro claves', () => {
+test('combineManifests exige exactamente las claves de Windows y Linux', () => {
   const entry = (key) => ({ signature: 'x', url: `https://github.com/yagues1/duovra/releases/download/v${version}/${key}` });
   const fragment = (platform, keys) => ({ platform, version, platforms: Object.fromEntries(keys.map((k) => [k, entry(k)])) });
-  const all = [fragment('windows', ['windows-x86_64']), fragment('macos', ['darwin-aarch64', 'darwin-x86_64']), fragment('linux', ['linux-x86_64'])];
+  const all = [fragment('windows', ['windows-x86_64']), fragment('linux', ['linux-x86_64'])];
   assert.doesNotThrow(() => combineManifests({ version, notes: 'n', fragments: all }));
-  assert.throws(() => combineManifests({ version, notes: 'n', fragments: all.slice(0, 2) }), /Windows, macOS/);
+  assert.throws(() => combineManifests({ version, notes: 'n', fragments: all.slice(0, 1) }), /Windows y Linux/);
   assert.throws(() => combineManifests({ version, notes: 'n', fragments: [...all, fragment('linux', ['linux-x86_64'])] }), /repetida/);
-  assert.throws(() => combineManifests({ version, notes: 'n', fragments: [fragment('windows', ['windows-x86_64']), fragment('macos', ['darwin-aarch64'])] }), /Windows, macOS/);
+  assert.throws(() => combineManifests({ version, notes: 'n', fragments: [...all, fragment('macos', ['darwin-aarch64'])] }), /Windows y Linux/);
 });

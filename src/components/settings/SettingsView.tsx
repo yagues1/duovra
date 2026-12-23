@@ -40,6 +40,7 @@ import type { AgentId, Intensity } from '../../lib/types';
 import { DEFAULT_BACKGROUND } from '../../lib/background';
 import { saveBackgroundPreferences } from '../../state/backgroundPreferences';
 import { AGENT_NAME, effortLabel, fmtRelative } from '../../lib/format';
+import { BotsIcon } from '../ui/BotsIcon';
 import { Badge, Card, Field, Segmented, Select, Switch } from '../ui/Controls';
 import { Mascot } from '../mascot/Mascot';
 import { perfState } from '../../hooks/useAppearance';
@@ -84,7 +85,7 @@ const SECTIONS: { id: SettingsSection; label: string; hint: string; group: strin
   { id: 'providers', get label() { return tr('Proveedores y conexiones'); }, get hint() { return tr('CLIs instaladas y cuentas de cada proveedor. Duovra no guarda ni reutiliza credenciales.'); }, get group() { return tr('Agentes'); }, icon: (n) => <Plug size={n} /> },
   { id: 'models', get label() { return tr('Modelos y contexto'); }, get hint() { return tr('Modelo y razonamiento predeterminados, contexto compartido y catálogo de modelos.'); }, get group() { return tr('Agentes'); }, icon: (n) => <BrainCircuit size={n} /> },
   { id: 'agents', get label() { return tr('Agentes y sesiones'); }, get hint() { return tr('Agente de las conversaciones nuevas, escritura, avisos y worktrees.'); }, get group() { return tr('Agentes'); }, icon: (n) => <Bot size={n} /> },
-  { id: 'bots', get label() { return tr('Bots'); }, get hint() { return tr('Cómo empiezan los bots nuevos, cuota, rutinas y avisos.'); }, get group() { return tr('Agentes'); }, icon: (n) => <Bot size={n} /> },
+  { id: 'bots', get label() { return tr('Bots'); }, get hint() { return tr('Cómo empiezan los bots nuevos, cuota, rutinas y avisos.'); }, get group() { return tr('Agentes'); }, icon: (n) => <BotsIcon size={n} /> },
   { id: 'permissions', get label() { return tr('Herramientas y permisos'); }, get hint() { return tr('Qué puede ejecutar cada agente y qué funciones admite.'); }, get group() { return tr('Agentes'); }, icon: (n) => <ShieldCheck size={n} /> },
   { id: 'preview', get label() { return tr('Live Preview y navegador'); }, get hint() { return tr('Dónde se abren los enlaces web y qué hacer con los servidores de desarrollo.'); }, get group() { return tr('Espacio de trabajo'); }, icon: (n) => <AppWindow size={n} /> },
   { id: 'usage', get label() { return tr('Costes y cuotas'); }, get hint() { return tr('Cuota restante de cada proveedor, actualizada automáticamente.'); }, get group() { return tr('Espacio de trabajo'); }, icon: (n) => <Gauge size={n} /> },

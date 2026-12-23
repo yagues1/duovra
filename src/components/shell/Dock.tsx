@@ -7,6 +7,7 @@ import { useLayout } from '../../hooks/useLayout';
 import { besideDock } from '../activity/ActivityCenter';
 import { UpdateDockButton, useDistribution } from '../distribution/Distribution';
 import { SupportLink } from '../sidebar/SupportLink';
+import { BotsIcon } from '../ui/BotsIcon';
 import { Popover, MenuItem } from '../ui/Popover';
 import { PALETTE_ID, shortcutLabel } from '../../lib/actions';
 import { tr, useTr } from '../../i18n';
@@ -50,7 +51,7 @@ export function Dock({ openPalette }: { openPalette: () => void }) {
           <MessageCircle size={20} strokeWidth={1.6} aria-hidden />
         </DockLink>
         <DockLink label={tr('Bots')} current={view === 'bots' && !settingsOpen} onClick={() => setView('bots')}>
-          <BuddyDockIcon />
+          <BotsIcon size={20} strokeWidth={1.6} />
           {botsWaiting > 0 && <span className="dock-wait" aria-hidden />}
         </DockLink>
         {botsWaiting > 0 && <span className="sr-only" role="status">{botsWaiting === 1 ? tr('1 bot te necesita') : tr('{n} bots te necesitan', { n: botsWaiting })}</span>}
@@ -79,19 +80,6 @@ function DockLink({ label, current, onClick, children }: { label: string; curren
       aria-current={current ? 'page' : undefined} data-active={current || undefined} onClick={onClick}>
       {children}
     </button>
-  );
-}
-
-/** Icono geométrico minimalista de Bots coherente con el trazo 1.6 del resto del Dock. */
-function BuddyDockIcon() {
-  return (
-    <svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <rect x="4.6" y="5.8" width="14.8" height="12.4" rx="5.5" />
-      <path d="M2.2 11v2" />
-      <path d="M21.8 11v2" />
-      <path d="M9.6 11.1v1.8" />
-      <path d="M14.4 11.1v1.8" />
-    </svg>
   );
 }
 

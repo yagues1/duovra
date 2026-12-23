@@ -1,5 +1,5 @@
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { Bell, BellOff, Bot as BotIcon, Ellipsis, Pause, Play, Plus, Square, Users } from 'lucide-react';
+import { Bell, BellOff, Ellipsis, Pause, Play, Plus, Square, Users } from 'lucide-react';
 import { memo, useCallback, useEffect, useId, useMemo, useState, type CSSProperties } from 'react';
 import { botsApi, type Bot, type BotRoom, type BotSummary } from '../../lib/bots/api';
 import { BUDDY_COLORS, leaderAvatar } from '../../lib/bots/buddy';
@@ -10,6 +10,7 @@ import { useBots } from '../../state/bots';
 import { useStore } from '../../state/store';
 import { tr, useTr } from '../../i18n';
 import { trBackend } from '../../i18n/backend';
+import { BotsIcon } from '../ui/BotsIcon';
 import { MenuItem, MenuSeparator, Popover } from '../ui/Popover';
 import { ArtifactViewer } from './ArtifactViewer';
 import { BotCreator, type BotConfigTab } from './BotCreator';
@@ -405,7 +406,7 @@ function TeamColumn({
   return (
     <nav className="team surface-panel" aria-label={tr('Bots')}>
       <header className="team-head">
-        <h2>{tr('Bots')}</h2>
+        <h2><BotsIcon size={16} strokeWidth={1.8} /> {tr('Bots')}</h2>
         <div className="team-head-actions">
           <button type="button" className="btn-icon team-head-btn" aria-label={tr('Opciones de todos los bots')} {...headMenu('all')}>
             <Ellipsis size={15} aria-hidden />
@@ -481,7 +482,7 @@ function TeamColumn({
       >
         {menu?.kind === 'create' && (
           <>
-            <MenuItem icon={<BotIcon size={14} />} label={tr('Nuevo bot')} onSelect={pick(onCreateBot)} />
+            <MenuItem icon={<BotsIcon size={14} />} label={tr('Nuevo bot')} onSelect={pick(onCreateBot)} />
             <MenuItem icon={<Users size={14} />} label={tr('Nuevo equipo')} onSelect={pick(onCreateRoom)} />
           </>
         )}

@@ -69,8 +69,8 @@ export function checksums(directory, names) {
 }
 
 /**
- * Fragmento firmado de una plataforma (`latest-<plataforma>.json`): la misma firma y URL para cada clave
- * (macOS universal publica un único `.app.tar.gz` para `darwin-aarch64` y `darwin-x86_64`).
+ * Fragmento firmado de una plataforma (`latest-<plataforma>.json`): la misma firma y URL para cada
+ * clave de `latest.json` de esa plataforma.
  */
 export function updaterFragment({ platform, version, keys, signature, assetName }) {
   assert(keys.length > 0 && keys.every((key) => UPDATER_KEYS.includes(key)), `Claves de actualizador no válidas: ${keys}`);
@@ -93,7 +93,7 @@ export function combineManifests({ version, notes, fragments, date = new Date() 
       platforms[key] = { signature: entry.signature, url: entry.url };
     }
   }
-  assert.deepEqual(Object.keys(platforms).sort(), [...UPDATER_KEYS].sort(), 'latest.json debe incluir Windows, macOS (Apple Silicon e Intel) y Linux');
+  assert.deepEqual(Object.keys(platforms).sort(), [...UPDATER_KEYS].sort(), 'latest.json debe incluir exactamente Windows y Linux');
   const ordered = Object.fromEntries(UPDATER_KEYS.map((key) => [key, platforms[key]]));
   return JSON.stringify({ version, notes, pub_date: date.toISOString(), platforms: ordered }, null, 2) + '\n';
 }

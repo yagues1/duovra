@@ -78,9 +78,9 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # 1.0.25: Linux y macOS. Compilan, pasan las pruebas de Rust y empaquetan con los scripts de release
-  # (--unsigned: sin endpoints ni actualizador; no hay secretos en CI) y verify-package.mjs comprueba los
-  # paquetes. Se suben solo para revisarlos.
+  # Linux (1.0.25). Compila, pasa las pruebas de Rust y empaqueta con los scripts de release (--unsigned:
+  # sin endpoints ni actualizador; no hay secretos en CI) y verify-package.mjs comprueba los paquetes. Se
+  # suben solo para revisarlos. Desde la 1.0.38 Duovra se distribuye solo para Windows y Linux.
   linux:
     name: Linux · Rust tests and unsigned build
     runs-on: ubuntu-22.04
@@ -116,42 +116,6 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: Duovra-linux-x64-unsigned
-          path: ${{ steps.packages.outputs.directory }}/*
-          if-no-files-found: error
-          retention-days: 7
-
-  macos:
-    name: macOS · Rust tests and unsigned universal build
-    # macos-14 ya no se admite en GitHub Actions («configuration not supported»).
-    runs-on: macos-15
-    needs: frontend
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
-        with:
-          node-version: '22'
-          cache: npm
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with:
-          toolchain: stable
-      - run: rustup target add x86_64-apple-darwin aarch64-apple-darwin
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          workspaces: src-tauri
-      - run: npm ci
-      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml --lib
-      # El mismo script que release.yml (`--stage` allí), sin endpoints ni actualizador. Firma ad hoc.
-      - name: App, DMG y .app.tar.gz universales
-        id: packages
-        run: |
-          npm run build:macos -- --unsigned
-          echo "directory=output/distribution/Duovra-$(node -p "require('./package.json').version")-macos-unsigned" >> "$GITHUB_OUTPUT"
-      - run: node scripts/release/verify-package.mjs macos "${{ steps.packages.outputs.directory }}"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: Duovra-macos-universal-unsigned
           path: ${{ steps.packages.outputs.directory }}/*
           if-no-files-found: error
           retention-days: 7

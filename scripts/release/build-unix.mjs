@@ -1,4 +1,4 @@
-// Base común de build-macos.mjs y build-linux.mjs (1.0.25). Solo escribe artefactos locales.
+// Base de build-linux.mjs (1.0.25). Solo escribe artefactos locales.
 //
 // Modos (sin firma local en un paso: la firma del actualizador es siempre un trabajo aparte):
 // - --stage: build de producción SIN clave de firma (endpoints, régimen de Analytics y actualizador con
@@ -65,7 +65,7 @@ export function buildPlatform({ platform, system, argv, tauriArgs, collect }) {
   writeFileSync(notices, dependencyNotices(root, hostCargoPackages(root), system));
   const overlay = join(work, 'tauri.release.json');
   // Sin artefactos del actualizador en la build: no hay clave aquí. La firma aislada firma después el
-  // archivo del actualizador (`.app.tar.gz` o AppImage) con `tauri signer sign`.
+  // archivo del actualizador (AppImage) con `tauri signer sign`.
   writeFileSync(overlay, JSON.stringify({
     bundle: { resources: { ...config.bundle.resources, [relative(join(root, 'src-tauri'), notices)]: 'DEPENDENCY-NOTICES.txt' }, createUpdaterArtifacts: false },
     ...(!stage && { plugins: { updater: { pubkey: '', endpoints: [] } } }),
