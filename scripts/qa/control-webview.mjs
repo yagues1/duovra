@@ -115,6 +115,8 @@ for (const conv of Object.values(convs)) {
   await submit(request(conv, agent, 'Hola, conversación de prueba de QA.'));
   await idle(conv.id);
 }
+// La acción durante el turno se recuerda: se parte siempre de la predeterminada.
+await invoke('set_setting', { key: 'composer.duringRun', value: 'redirect' });
 await page.reload();
 await page.waitForFunction(() => !!document.querySelector('.tree-project'));
 await invoke('set_setting', { key: 'ui.sidebarCollapsed', value: false });
@@ -321,50 +323,98 @@ await check('objetivo: editar y marcar completado', async () => {
 });
 
 // ---------- Control durante la ejecución ----------
-await check('Codex: menú del botón principal; «Enviar ahora» usa turn/steer en el turno activo', async () => {
+// 1.0.37: con un turno en marcha, Detener está siempre visible y, al escribir, una única cápsula lleva la acción
+// elegida y la flecha con las demás. Elegir una acción no envía nada: envía la cápsula o la tecla de envío.
+const MODE = { queue: /^(Encolar|Queue)/, redirect: /^(Redirigir|Redirect)/, steer: /^(Enviar ya|Send now)/ };
+const stopButton = () => page.locator('.composer .stop-btn');
+const sendMain = (mode) => page.locator(`.composer .send-split[data-mode="${mode}"] .send-split-main`);
+const modeOption = (mode) => page.locator('.send-menu').getByRole('menuitemradio', { name: MODE[mode] });
+async function openModes() {
+  await page.locator('.composer .send-split-more').click();
+  await modeOption('queue').waitFor();
+}
+async function chooseMode(mode) {
+  const draft = await input().inputValue();
+  await openModes();
+  await modeOption(mode).click();
+  await sendMain(mode).waitFor();
+  assert.equal(await input().inputValue(), draft, 'elegir una acción no envía ni borra el borrador');
+}
+/** Espera a que un mensaje entre en el historial: entre dos turnos hay un instante sin ninguno activo. */
+const delivered = (id, text) => until(async () => (await messages(id)).some((m) => m.role === 'user' && m.content.includes(text)), `«${text}» en el historial`, 60_000);
+
+await check('Codex: Detener y cápsula con tres acciones; «Enviar ya» usa turn/steer en el turno activo', async () => {
   await open(convs.steer);
   await typeComposer('QA-SLOW Trabajo largo de prueba');
   await input().press('Enter');
-  await page.locator('.composer[data-busy]').waitFor();
-  await until(async () => (await page.locator('.send-btn').getAttribute('aria-keyshortcuts')) === 'Alt+Enter', 'turno de Codex intervenible', 20_000);
+  await stopButton().waitFor();
+  assert.equal(await page.locator('.composer .send-split, .composer .send-btn').count(), 0, 'sin borrador solo está Detener');
   await typeComposer('Instrucción adicional de QA durante el turno');
-  await page.locator('.send-more').click();
-  const items = await page.locator('.popover .menu-item').allTextContents();
-  const disabled = await page.locator('.popover .menu-item:disabled').count();
+  assert(await stopButton().isEnabled(), 'Detener sigue disponible con un borrador');
+  await openModes();
+  const options = await page.locator('.send-menu .send-option-title').allTextContents();
+  assert.equal(options.length, 3);
+  await until(async () => (await modeOption('steer').getAttribute('aria-disabled')) === null, 'turno de Codex intervenible', 10_000);
   await shot('09-menu-envio-codex');
-  await page.locator('.popover .menu-item', { hasText: /Enviar ahora|Send now/ }).click();
+  await page.keyboard.press('Escape');
+  assert(await stopButton().isVisible(), 'Escape cierra el menú y no detiene el turno');
+  await chooseMode('steer');
+  await sendMain('steer').click();
   const list = await idle(convs.steer.id);
   const steered = list.find((m) => m.role === 'user' && m.content.includes('Instrucción adicional'));
   assert(steered, 'la intervención queda en el historial');
-  return { opciones: items.map((t) => t.split(/(?<=[a-z])(?=[A-Z])/)[0]).slice(0, 3), deshabilitadas: disabled, estado: steered.contextNote?.steer ?? steered.status };
+  assert.equal(list.filter((m) => m.role === 'assistant' && m.status === 'cancelled').length, 0, 'no corta el turno');
+  return { opciones: options, estado: steered.contextNote?.steer ?? steered.status };
 });
 
-await check('Claude Code: sin steering real; encolar e «Interrumpir y continuar» sin duplicar ejecuciones', async () => {
+await check('Claude Code: sin «Enviar ya»; Encolar y Redirigir sin duplicar, y la cola continúa', async () => {
+  const cid = convs.claudeRun.id;
   await open(convs.claudeRun);
   await typeComposer('QA-SLOW Primera tarea larga');
   await input().press('Enter');
-  await page.locator('.composer[data-busy]').waitFor();
+  await stopButton().waitFor();
   await typeComposer('Mensaje encolado de QA');
-  await page.locator('.send-more').click();
-  const steerDisabled = await page.locator('.popover .menu-item', { hasText: /Enviar ahora|Send now/ }).isDisabled();
-  await page.locator('.popover .menu-item', { hasText: /Añadir a la cola|Add to queue/ }).click();
-  await until(async () => (await invoke('message_queue', { conversationId: convs.claudeRun.id })).entries.length === 1, 'encolado');
-  await typeComposer('Nueva instrucción tras interrumpir');
-  await page.locator('.send-more').click();
-  await page.locator('.popover .menu-item', { hasText: /Interrumpir y continuar|Interrupt and continue/ }).click();
-  const list = await until(async () => {
-    const l = await messages(convs.claudeRun.id);
-    return l.some((m) => m.role === 'user' && m.content.includes('Nueva instrucción')) ? l : null;
-  }, 'mensaje tras la interrupción', 30_000);
-  const done = await idle(convs.claudeRun.id);
+  await openModes();
+  assert.equal(await modeOption('steer').count(), 0, 'Claude Code no admite mensajes dentro del turno');
+  await page.keyboard.press('Escape');
+  await chooseMode('queue');
+  await sendMain('queue').click();
+  await until(async () => (await invoke('message_queue', { conversationId: cid })).entries.length === 1, 'encolado');
+  await typeComposer('Nueva instrucción tras redirigir');
+  await chooseMode('redirect');
+  await sendMain('redirect').click();
+  await delivered(cid, 'Nueva instrucción');
+  // Lo redirigido va antes que la cola, que después continúa sola en su orden.
+  await delivered(cid, 'Mensaje encolado');
+  const done = await idle(cid);
+  const sent = done.filter((m) => m.role === 'user').map((m) => m.content).slice(-3);
+  assert.deepEqual(sent, ['QA-SLOW Primera tarea larga', 'Nueva instrucción tras redirigir', 'Mensaje encolado de QA']);
   const statuses = done.filter((m) => m.role === 'assistant').map((m) => m.status);
-  const queue = await invoke('message_queue', { conversationId: convs.claudeRun.id });
-  const boot = await invoke('bootstrap');
-  assert.equal(boot.activeRuns.filter((r) => r.conversationId === convs.claudeRun.id).length, 0);
-  assert.deepEqual(statuses.slice(-2), ['cancelled', 'done']);
+  assert.deepEqual(statuses.slice(-3), ['cancelled', 'done', 'done']);
+  assert.equal((await invoke('message_queue', { conversationId: cid })).pauseReason, null, 'redirigir no pausa la cola');
+  await shot('10-redirigir');
+  return { enviados: sent, estados: statuses };
+});
+
+await check('Detener: corta el turno, pausa la cola y conserva el encargo', async () => {
+  const cid = convs.claudeRun.id;
+  await typeComposer('QA-SLOW Segunda tarea larga');
+  await input().press('Enter');
+  await stopButton().waitFor();
+  await typeComposer('Encargo pendiente de QA');
+  await chooseMode('queue');
+  await sendMain('queue').click();
+  await until(async () => (await invoke('message_queue', { conversationId: cid })).entries.length === 1, 'encolado');
+  await sleep(600); // Justo tras enviar o encolar, Detener ignora 450 ms (guarda contra el doble clic).
+  await stopButton().click();
+  const done = await idle(cid);
+  await stopButton().waitFor({ state: 'detached' });
+  const queue = await invoke('message_queue', { conversationId: cid });
+  assert.equal(done.at(-1).status, 'cancelled');
+  assert.equal(queue.pauseReason, 'cancelled', 'detener pausa la cola');
   assert.equal(queue.entries.length, 1, 'la cola conserva su encargo');
-  await shot('10-interrumpir-y-continuar');
-  return { steerDeshabilitado: steerDisabled, estados: statuses, cola: { encargos: queue.entries.length, pausa: queue.pauseReason, agente: queue.entries[0].input.request.agent, modelo: queue.entries[0].input.request.model }, mensajes: list.length };
+  await shot('10b-detener');
+  return { estado: done.at(-1).status, cola: { encargos: queue.entries.length, pausa: queue.pauseReason, agente: queue.entries[0].input.request.agent, modelo: queue.entries[0].input.request.model } };
 });
 
 await check('cola: editar, reordenar, eliminar, pausar y reanudar conservan la configuración', async () => {
@@ -379,7 +429,7 @@ await check('cola: editar, reordenar, eliminar, pausar y reanudar conservan la c
   q = await invoke('message_queue', { conversationId: cid });
   const edited = q.entries.find((e) => e.id === a.id);
   await invoke('update_message_queue', { conversationId: cid, action: { type: 'remove', id: b.id } });
-  // La cola quedó en pausa por la interrupción: no se reanuda sola (riesgo de repetir acciones).
+  // La cola quedó en pausa al detener el turno: no se reanuda sola (riesgo de repetir acciones).
   q = await invoke('message_queue', { conversationId: cid });
   await assert.rejects(invoke('edit_queued_message', { id: a.id, request: { ...request(convs.claudeRun, 'claude', 'x'), effort: 'high' }, replaceTarget: false, accountId: accounts.claude }));
   return { reordenado: reordered, editado: edited.input.request.text, esfuerzoConservado: edited.input.request.effort, encargosTrasEliminar: q.entries.length, pausa: q.pauseReason };
