@@ -76,3 +76,13 @@ export function Halo({ x, y, z = 0, r, flat = true, tone = 'warm', opacity = 1 }
   const p = project(x, y, z);
   return <ellipse cx={p.x} cy={p.y} rx={r * RX} ry={r * (flat ? RY : HZ)} fill={`url(#of-${tone})`} opacity={opacity} />;
 }
+
+/**
+ * Plano inclinado con coordenadas propias de 0 a 100, con el origen arriba a la izquierda: lo que se dibuja y se
+ * mueve dentro queda en perspectiva sin calcular nada más. `u` es la esquina de su derecha y `v`, la de abajo.
+ */
+export function Plane({ o, u, v, className, children }: { o: Vec3; u: Vec3; v: Vec3; className?: string; children: ReactNode }) {
+  const a = project(...o), b = project(...u), c = project(...v);
+  const n = (value: number) => Math.round(value * 1e4) / 1e4;
+  return <g className={className} transform={`matrix(${n((b.x - a.x) / 100)} ${n((b.y - a.y) / 100)} ${n((c.x - a.x) / 100)} ${n((c.y - a.y) / 100)} ${n(a.x)} ${n(a.y)})`}>{children}</g>;
+}

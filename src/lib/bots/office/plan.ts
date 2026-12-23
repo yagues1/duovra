@@ -11,6 +11,7 @@
  * mismo plano.
  */
 import type { BuddyColor } from '../buddy';
+import type { Facing } from './facing';
 import type { Box, Point } from './iso';
 
 export type RoomKind = 'briefing' | 'strategy' | 'atelier';
@@ -20,7 +21,7 @@ export const ROOM_ACCENTS = ['clay', 'sage', 'dusk', 'ochre', 'plum', 'teal'] as
 export type RoomAccent = (typeof ROOM_ACCENTS)[number];
 
 export type ItemKind =
-  | 'desk' | 'chair' | 'table' | 'stool' | 'pouf' | 'sofa' | 'armchair' | 'coffee' | 'bar' | 'barback'
+  | 'desk' | 'chair' | 'backrest' | 'laptop' | 'table' | 'stool' | 'pouf' | 'sofa' | 'armchair' | 'coffee' | 'bar' | 'barback'
   | 'plant' | 'planter' | 'lamp' | 'pendant' | 'shelf' | 'screen' | 'board' | 'credenza'
   | 'arcade' | 'pingpong' | 'console' | 'boardgame'
   | 'glass' | 'rail' | 'wall' | 'door';
@@ -40,14 +41,18 @@ export interface Item extends Box {
   variant?: number;
   /** Hacia dónde mira: `y` hacia abajo a la izquierda (por defecto), `x` hacia abajo a la derecha. */
   face?: 'x' | 'y';
+  /** Portátil: hacia dónde mira quien lo usa. */
+  look?: Facing;
 }
 
 export interface Spot extends Point {
   z: number;
   /** Camino desde el sitio hasta el pasillo principal. */
   exit: Point[];
-  /** Mira hacia la izquierda de la pantalla. */
-  left?: boolean;
+  /** Hacia dónde mira quien lo ocupa: siempre a lo que usa o a quien tiene enfrente. */
+  face: Facing;
+  /** Portátil que abre sobre la mesa al sentarse aquí. */
+  laptop?: string;
 }
 
 export type Activity = 'pingpong' | 'arcade' | 'console' | 'board' | 'coffee' | 'read' | 'chat';
@@ -110,6 +115,8 @@ const SPINE = 1.3;
 const DESK_W = 2.35;
 const DESK_D = 2.3;
 const AISLE = 0.95;
+/** Dónde se sienta cada uno, desde la esquina del fondo de su escritorio. */
+export const DESK_SEAT: Point = { x: 0.72, y: 1.25 };
 const SEAT = 1.42;
 const PER_ROW = 6;
 const LANE = 1.4;
@@ -181,26 +188,40 @@ function layRoom(room: PlanRoom, x: number, y: number, w: number, kind: RoomKind
     const around = sy < ty + td ? [{ x: side, y: sy }, { x: side, y: edge }, { x: door, y: edge }] : [{ x: sx, y: sill }];
     return [...around, { x: door, y: sill }, { x: door, y: corridor }, ...via];
   };
-  const spot = (sx: number, sy: number, z = 0): Spot => ({ x: sx, y: sy, z, exit: leave(sx, sy) });
+  const spot = (sx: number, sy: number, face: Facing, z = 0): Spot => ({ x: sx, y: sy, z, face, exit: leave(sx, sy) });
 
   const seats: Spot[] = [];
   const low = kind === 'strategy';
   for (let i = 0; i < back; i++) {
     const sx = tx + 0.1 + SEAT * (i + 0.5);
-    seats.push(spot(sx, ty - 0.3, 0.2));
+    seats.push(spot(sx, ty - 0.3, 'sw', 0.2));
     if (low) add('stool', `seat${i}`, { x: sx - 0.28, y: ty - 0.66, w: 0.56, d: 0.2, h: 0.3 }, { variant: 1 });
     else add('chair', `seat${i}`, { x: sx - 0.3, y: ty - 0.8, w: 0.6, d: 0.32, h: 0.95 }, { variant: 1 });
   }
   // Cabecera derecha: la segunda en ocuparse, para que tres personas no queden en fila.
-  const end = spot(tx + table + 0.62, ty + td / 2 - 0.12, 0.16);
+  const end = spot(tx + table + 0.62, ty + td / 2 - 0.12, 'nw', 0.16);
   add('stool', 'end', { x: end.x - 0.28, y: end.y - 0.36, w: 0.56, d: 0.2, h: 0.3 }, { variant: 1 });
   seats.splice(Math.min(2, seats.length), 0, end);
   for (let row = 0; row < front; row++) {
-    for (let i = 0; i < PER_ROW; i++) seats.push(spot(tx + 0.1 + SEAT * (i + 0.5), ty + td + 0.66 + row * 1.05));
+    for (let i = 0; i < PER_ROW; i++) seats.push(spot(tx + 0.1 + SEAT * (i + 0.5), ty + td + 0.66 + row * 1.05, 'ne'));
   }
-  const lead = spot(tx - 0.52, ty + td / 2, 0.16);
+  const lead = spot(tx - 0.52, ty + td / 2, 'se', 0.16);
   add('stool', 'lead', { x: lead.x - 0.28, y: lead.y - 0.36, w: 0.56, d: 0.2, h: 0.3 }, { variant: 2 });
   add('table', 'table', { x: tx, y: ty, w: table, d: td, h: 0.58 }, { variant: ROOM_KINDS.indexOf(kind) });
+  // Un portátil por sitio con mesa delante, junto al canto y mirando a su dueño.
+  const across = 0.42, deep = 0.34, edge = 0.06;
+  [...seats, lead].forEach((seat, i) => {
+    if (seat.y > ty + td + 1) return;
+    const box = {
+      sw: { x: seat.x - across / 2, y: ty + edge, w: across, d: deep },
+      ne: { x: seat.x - across / 2, y: ty + td - edge - deep, w: across, d: deep },
+      se: { x: tx + edge, y: seat.y - across / 2, w: deep, d: across },
+      nw: { x: tx + table - edge - deep, y: seat.y - across / 2, w: deep, d: across },
+    }[seat.face];
+    const name = seat === lead ? 'laptop:lead' : `laptop:${i}`;
+    seat.laptop = id(name);
+    add('laptop', name, { ...box, z: 0.58, h: 0.3 }, { look: seat.face });
+  });
 
   // Pared del fondo: lo que da carácter a cada sala. El sitio de quien lleva el turno queda a su derecha.
   const wide = Math.min(2.7, table);
@@ -214,14 +235,17 @@ function layRoom(room: PlanRoom, x: number, y: number, w: number, kind: RoomKind
     add('pouf', 'pouf', { x: x + 0.4, y: y + d - 0.95, w: 0.66, d: 0.66, h: 0.34 });
     add('plant', 'plant', { x: x + 0.35, y: y + 0.35, w: 0.6, d: 0.6, h: 1.25 }, { variant: 1 });
   } else {
-    add('shelf', 'shelf', { x: bx - 0.3, y: y + 0.08, w: wide + 0.4, d: 0.4, h: 1.75 }, { variant: 1 });
+    // Estantería y, junto a quien lleva el turno, una pantalla.
+    add('shelf', 'shelf', { x: bx - 0.3, y: y + 0.08, w: wide * 0.44, d: 0.4, h: 1.75 }, { variant: 1 });
+    add('screen', 'screen', { x: bx + wide * 0.44 - 0.1, y: y + 0.06, w: wide * 0.56 + 0.1, d: 0.1, z: 0.92, h: 1.05 });
     add('plant', 'plant', { x: x + 0.35, y: y + d - 0.85, w: 0.6, d: 0.6, h: 1.25 }, { variant: 2 });
     for (let i = 0, n = table > 3.4 ? 3 : 2; i < n; i++) {
       add('pendant', `pendant${i}`, { x: tx + (table * (i + 0.5)) / n - 0.2, y: ty + td / 2 - 0.2, w: 0.4, d: 0.4, z: 2.05, h: 0.8 });
     }
   }
   if (kind !== 'atelier') add('pendant', 'pendant', { x: tx + table / 2 - 0.05, y: ty + td / 2 - 0.3, w: 0.6, d: 0.6, z: 2.7, h: 0.6 }, { variant: 1 });
-  const focus = spot(x + w - 1.35, y + 1);
+  // A la derecha de la pantalla o la pizarra y vuelto hacia ella, con la mesa al otro lado: no le da la espalda a nadie.
+  const focus = spot(x + w - 1.85, y + 0.86, 'nw');
 
   // Cristalera con machón de obra junto a la pared; delante baja a murete para no tapar a nadie.
   if (outer) add('glass', 'back', { x, y: y - 0.05, w, d: 0.05, h: GLASS }, { face: 'y' });
@@ -247,7 +271,7 @@ type Way = { lane: number; out: Point[] };
 function layCafe(x: number, y: number, w: number, d: number, extras: number, walled: boolean, { lane, out }: Way): Common {
   const items: Item[] = [], rugs: Rug[] = [], glows: Glow[] = [], rest: RestSpot[] = [];
   const add = (kind: ItemKind, name: string, box: Box, extra: Partial<Item> = {}) => items.push({ ...box, id: `cafe:${name}`, kind, ...extra });
-  const seat = (name: string, activity: Activity, station: string, p: Point & { z: number; left?: boolean }, way: Point[]) =>
+  const seat = (name: string, activity: Activity, station: string, p: Point & { z: number; face: Facing }, way: Point[]) =>
     rest.push({ ...p, id: `cafe:${name}`, zone: 'cafe', activity, station, exit: [...way, ...out] });
   const gap = x + 0.8;
 
@@ -258,7 +282,7 @@ function layCafe(x: number, y: number, w: number, d: number, extras: number, wal
     const sx = bx + (bw * (i + 0.5)) / 3;
     add('stool', `bar:stool${i}`, { x: sx - 0.28, y: y + 1.2, w: 0.56, d: 0.2, h: 0.42 }, { variant: 3 });
     add('pendant', `bar:pendant${i}`, { x: sx - 0.16, y: y + 0.62, w: 0.32, d: 0.32, z: 1.72, h: 0.8 });
-    seat(`bar${i}`, 'coffee', 'bar', { x: sx, y: y + 1.6, z: 0.28 }, [{ x: sx, y: lane }]);
+    seat(`bar${i}`, 'coffee', 'bar', { x: sx, y: y + 1.6, z: 0.28, face: 'ne' }, [{ x: sx, y: lane }]);
   }
   glows.push({ x: bx + bw / 2, y: y + 1.2, r: 2.6, k: 0.9 });
   // Rincón de lectura junto a la barra.
@@ -275,8 +299,9 @@ function layCafe(x: number, y: number, w: number, d: number, extras: number, wal
     add('armchair', `armchair${n}`, { x: ax, y: top + 0.12, w: 1.12, d: 0.4, h: 0.82 }, { variant: n + 1 });
     add('lamp', `lamp${n}`, { x: ax + 1.18, y: top - 0.08, w: 0.4, d: 0.4, h: 1.75 });
     // Se sientan en el borde: el cuerpo descansa en el asiento y los pies cuelgan por delante.
-    for (const [i, u] of [0.78, 2.22, 1.5].entries()) seat(`sofa${n}:${i}`, i === 2 ? 'chat' : 'coffee', `sofa${n}`, { x: sx + u, y: top + 0.9, z: 0.12 }, [{ x: sx + u, y: front }, ...back]);
-    seat(`armchair${n}`, 'read', `armchair${n}`, { x: ax + 0.56, y: top + 1.02, z: 0.12, left: true }, [{ x: ax + 0.56, y: front }, ...back]);
+    // El primero se vuelve hacia quien tiene al lado; los demás miran a la mesita.
+    for (const [i, u] of [0.78, 2.22, 1.5].entries()) seat(`sofa${n}:${i}`, i === 2 ? 'chat' : 'coffee', `sofa${n}`, { x: sx + u, y: top + 0.9, z: 0.12, face: i ? 'sw' : 'se' }, [{ x: sx + u, y: front }, ...back]);
+    seat(`armchair${n}`, 'read', `armchair${n}`, { x: ax + 0.56, y: top + 1.02, z: 0.12, face: 'sw' }, [{ x: ax + 0.56, y: front }, ...back]);
     rugs.push({ x: sx - 0.25, y: top + 0.4, w: ax + 1.25 - sx + 0.25, d: 2, r: 0.3, tone: 'wool' });
     glows.push({ x: sx + 2.6, y: top + 1.2, r: 2.9, k: 0.95 });
   }
@@ -288,7 +313,7 @@ function layCafe(x: number, y: number, w: number, d: number, extras: number, wal
 function layGames(x: number, y: number, w: number, d: number, strips: number, { lane, out }: Way): Common {
   const items: Item[] = [], rugs: Rug[] = [], glows: Glow[] = [], rest: RestSpot[] = [];
   const add = (kind: ItemKind, name: string, box: Box, extra: Partial<Item> = {}) => items.push({ ...box, id: `games:${name}`, kind, ...extra });
-  const seat = (name: string, activity: Activity, station: string, p: { x: number; y: number; z?: number; left?: boolean; duo?: boolean }, way: Point[]) =>
+  const seat = (name: string, activity: Activity, station: string, p: { x: number; y: number; z?: number; face: Facing; duo?: boolean }, way: Point[]) =>
     rest.push({ z: 0, ...p, id: `games:${name}`, zone: 'games', activity, station: `games:${station}`, exit: [...way, ...out] });
   const aisle = x + 2.35;
   const arcades = (n: number, top: number) => {
@@ -296,16 +321,16 @@ function layGames(x: number, y: number, w: number, d: number, strips: number, { 
       const ay = top + i * 1.12, name = `arcade${n * 2 + i}`;
       add('arcade', name, { x: x + 0.1, y: ay, w: 0.78, d: 0.8, h: 1.5 }, { variant: n * 2 + i, station: `games:${name}`, face: 'x' });
       const p = { x: x + 1.42, y: ay + 0.42 };
-      seat(name, 'arcade', name, { ...p, left: true }, [{ x: aisle, y: p.y }, { x: aisle, y: lane }]);
+      seat(name, 'arcade', name, { ...p, face: 'nw' }, [{ x: aisle, y: p.y }, { x: aisle, y: lane }]);
     }
     glows.push({ x: x + 1.2, y: top + 1, r: 1.7, k: 0.55 });
   };
   const board = (n: number, cx: number, cy: number) => {
     add('boardgame', `board${n}`, { x: cx - 0.5, y: cy - 0.5, w: 1, d: 1, h: 0.5 }, { variant: n, station: `games:board${n}` });
     for (const side of [-1, 1]) {
-      const sx = cx + side * 1.08;
+      const sx = cx + side * 0.96;
       add('stool', `board${n}:stool${side}`, { x: sx - 0.28, y: cy - 0.36, w: 0.56, d: 0.2, h: 0.3 }, { variant: 4 });
-      seat(`board${n}:${side < 0 ? 'a' : 'b'}`, 'board', `board${n}`, { x: sx, y: cy, z: 0.16, left: side > 0, duo: true }, [{ x: sx, y: cy + 0.85 }, { x: aisle, y: cy + 0.85 }, { x: aisle, y: lane }]);
+      seat(`board${n}:${side < 0 ? 'a' : 'b'}`, 'board', `board${n}`, { x: sx, y: cy, z: 0.16, face: side < 0 ? 'se' : 'nw', duo: true }, [{ x: sx, y: cy + 0.85 }, { x: aisle, y: cy + 0.85 }, { x: aisle, y: lane }]);
     }
     rugs.push({ x: cx - 1.55, y: cy - 0.95, w: 3.1, d: 1.95, r: 0.95, tone: n ? 'dusk' : 'plum' });
     glows.push({ x: cx, y: cy, r: 1.9, k: 0.75 });
@@ -314,8 +339,8 @@ function layGames(x: number, y: number, w: number, d: number, strips: number, { 
   arcades(0, y + 0.22);
   const px = x + w - 3.25 - Math.min(0.8, (w - COMMON_W) / 2), py = y + 0.72;
   add('pingpong', 'pingpong', { x: px, y: py, w: 2.3, d: 1.25, h: 0.56 }, { station: 'games:pingpong' });
-  seat('pingpong:a', 'pingpong', 'pingpong', { x: px - 0.42, y: py + 0.62, duo: true }, [{ x: px - 0.42, y: lane }]);
-  seat('pingpong:b', 'pingpong', 'pingpong', { x: px + 2.72, y: py + 0.62, left: true, duo: true }, [{ x: px + 2.72, y: lane }]);
+  seat('pingpong:a', 'pingpong', 'pingpong', { x: px - 0.42, y: py + 0.62, face: 'se', duo: true }, [{ x: px - 0.42, y: lane }]);
+  seat('pingpong:b', 'pingpong', 'pingpong', { x: px + 2.72, y: py + 0.62, face: 'nw', duo: true }, [{ x: px + 2.72, y: lane }]);
   glows.push({ x: px + 1.15, y: py + 0.62, r: 2.3, k: 0.85 });
 
   const slack = Math.max(0, d - GAMES_D[strips - 1]);
@@ -325,7 +350,7 @@ function layGames(x: number, y: number, w: number, d: number, strips: number, { 
     for (const i of [0, 1]) {
       const p = { x: x + 1.62, y: top + 0.3 + i * 1.18 };
       add('pouf', `console:pouf${i}`, { x: p.x - 0.36, y: p.y - 0.42, w: 0.72, d: 0.3, h: 0.3 }, { variant: 1 + i });
-      seat(`console${i}`, 'console', 'console', { ...p, z: 0.17, left: true }, [{ x: aisle, y: p.y }, { x: aisle, y: lane }]);
+      seat(`console${i}`, 'console', 'console', { ...p, z: 0.17, face: 'nw' }, [{ x: aisle, y: p.y }, { x: aisle, y: lane }]);
     }
     rugs.push({ x: x + 0.75, y: top - 0.25, w: 1.75, d: 2.25, r: 0.25, tone: 'teal' });
     glows.push({ x: x + 1.3, y: top + 0.85, r: 1.7, k: 0.5 });
@@ -452,22 +477,25 @@ export function planOffice(bots: readonly PlanBot[], rooms: readonly PlanRoom[])
   }
   bots.forEach((bot, i) => {
     const c = i % cols, r = Math.floor(i / cols);
-    const dx = colX(c) + 0.12, top = studioTop + r * DESK_D, dy = top + 1.22;
+    const dx = colX(c) + 0.12, top = studioTop + r * DESK_D, dy = top + 0.22;
     items.push({ id: `desk:${bot.id}`, kind: 'desk', x: dx, y: dy, w: 2.05, d: 0.92, h: 0.6, tone: bot.color, botId: bot.id, variant: spreadVariant(i, bot.id) });
-    items.push({ id: `chair:${bot.id}`, kind: 'chair', x: dx + 1, y: dy - 0.86, w: 0.6, d: 0.32, h: 0.98, tone: bot.color, variant: 0 });
-    const lane_ = top + 0.1;
-    desks[bot.id] = { x: dx + 1.3, y: dy - 0.36, z: 0.22, exit: [{ x: dx + 1.3, y: lane_ }, { x: aisleX(c), y: lane_ }, { x: aisleX(c), y: main }] };
+    // De cara al monitor, que da la pantalla a la escena. El respaldo va aparte: queda por delante de quien se sienta.
+    const seat = { x: dx + DESK_SEAT.x, y: dy + DESK_SEAT.y };
+    items.push({ id: `chair:${bot.id}`, kind: 'chair', x: seat.x - 0.3, y: seat.y - 0.3, w: 0.6, d: 0.1, h: 0.3, tone: bot.color, variant: 0 });
+    items.push({ id: `backrest:${bot.id}`, kind: 'backrest', x: seat.x - 0.24, y: seat.y + 0.22, w: 0.48, d: 0.07, z: 0.34, h: 0.36, tone: bot.color });
+    const lane_ = top + 1.98;
+    desks[bot.id] = { ...seat, z: 0.22, face: 'ne', exit: [{ x: seat.x, y: lane_ }, { x: aisleX(c), y: lane_ }, { x: aisleX(c), y: main }] };
   });
   // Huecos de la última fila: verde y almacenaje en vez de escritorios vacíos.
   for (let i = n; n > 0 && i < cols * deskRows; i++) {
     const x = colX(i % cols), top = studioTop + Math.floor(i / cols) * DESK_D;
-    if ((i - n) % 2) items.push({ id: `fill${i}:credenza`, kind: 'credenza', x: x + 0.35, y: top + 1.4, w: 1.7, d: 0.5, h: 0.5, variant: 1 });
-    else items.push({ id: `fill${i}:planter`, kind: 'planter', x: x + 0.35, y: top + 1.4, w: 1.6, d: 0.5, h: 1.1, variant: i % 3 });
+    if ((i - n) % 2) items.push({ id: `fill${i}:credenza`, kind: 'credenza', x: x + 0.35, y: top + 0.6, w: 1.7, d: 0.5, h: 0.5, variant: 1 });
+    else items.push({ id: `fill${i}:planter`, kind: 'planter', x: x + 0.35, y: top + 0.6, w: 1.6, d: 0.5, h: 1.1, variant: i % 3 });
   }
   for (let i = 0; i < islands && n; i++) {
     const wide = pairOf(i) * DESK_W;
     rugs.push({ x: colX(i * 2) - 0.08, y: studioTop + 0.22, w: wide + 0.02, d: deskRows * DESK_D - 0.1, r: 0.18, tone: i % 2 ? 'dusk' : 'stone' });
-    for (let r = 0; r < deskRows; r++) glows.push({ x: colX(i * 2) + wide / 2, y: studioTop + r * DESK_D + 1.3, r: wide * 0.42 + 0.9, k: 0.6 });
+    for (let r = 0; r < deskRows; r++) glows.push({ x: colX(i * 2) + wide / 2, y: studioTop + r * DESK_D + 1, r: wide * 0.42 + 0.9, k: 0.6 });
   }
 
   // Cafetería: en la fila del fondo, contra la pared, o a la derecha del estudio.

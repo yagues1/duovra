@@ -1,5 +1,5 @@
 import { memo, useId } from 'react';
-import { buddyLod, buddyShape, buddyTone, type Avatar, type BuddyLod } from '../../lib/bots/buddy';
+import { buddyLod, buddyShape, buddyTone, type Avatar, type BuddyDetail, type BuddyLod } from '../../lib/bots/buddy';
 import { Arms, BehindLayer, FeetLayer, HeadLayer, TorsoLayer } from './buddyBody';
 import { BackDetail, DetailDefs, FrontDetail, NeckDetail, PropLayer, SignLayer } from './buddyDetails';
 import { EyesLayer } from './buddyFace';
@@ -41,6 +41,58 @@ const bustBox = (r: number) => ({ box: `${32 - r} ${fmt(BUST_CY - r)} ${2 * r} $
 const BUST: Record<BuddyLod, { box: string; r: number }> = { large: bustBox(27), small: bustBox(27), micro: bustBox(26) };
 const FULL: Record<BuddyLod, string> = { large: '0 0 64 64', small: '3 1.4 58 58', micro: '4 2.4 56.6 56.6' };
 
+/** Pintura de una instancia: tono y `url(#…)` de sus degradados. */
+export function buddyPaint(avatar: Avatar, lod: BuddyLod, pid: string): Paint {
+  const url = (name: string) => `url(#${pid}-${name})`;
+  return { tone: buddyTone(avatar.color), lod, body: url('body'), edge: url('edge'), shade: url('shade'), face: url('face'), metal: url('metal'), extra: url('extra') };
+}
+
+/** Degradados de una instancia. `metal` y `grounded` solo se definen si se usan. */
+export function BuddyDefs({ pid, paint, detail, color, metal, grounded }: { pid: string; paint: Paint; detail: BuddyDetail; color: Avatar['color']; metal: boolean; grounded: boolean }) {
+  const { tone, lod } = paint;
+  return (
+    <>
+      <radialGradient id={`${pid}-body`} cx="34%" cy="22%" r="84%">
+        <stop offset="0%" stopColor={tone.light} />
+        <stop offset="52%" stopColor={tone.base} />
+        <stop offset="100%" stopColor={tone.shadow} />
+      </radialGradient>
+      <linearGradient id={`${pid}-edge`} x1="30%" y1="0%" x2="62%" y2="100%">
+        <stop offset="0%" stopColor="#ffffff" stopOpacity="0.62" />
+        <stop offset="38%" stopColor={tone.light} stopOpacity="0.3" />
+        <stop offset="70%" stopColor={tone.deep} stopOpacity="0.45" />
+        <stop offset="100%" stopColor={tone.deep} stopOpacity="0.8" />
+      </linearGradient>
+      <linearGradient id={`${pid}-face`} x1="0%" y1="0%" x2="0%" y2="100%">
+        <stop offset="0%" stopColor="#EAD8C6" />
+        <stop offset="24%" stopColor="#FDF8F1" />
+        <stop offset="74%" stopColor="#F8EFE2" />
+        <stop offset="100%" stopColor="#EADBC8" />
+      </linearGradient>
+      {lod !== 'micro' && (
+        <linearGradient id={`${pid}-shade`} x1="42%" y1="0%" x2="56%" y2="100%">
+          <stop offset="58%" stopColor={tone.deep} stopOpacity="0" />
+          <stop offset="100%" stopColor={tone.deep} stopOpacity="0.46" />
+        </linearGradient>
+      )}
+      {metal && (
+        <linearGradient id={`${pid}-metal`} x1="0%" y1="0%" x2="30%" y2="100%">
+          <stop offset="0%" stopColor="#7C8898" />
+          <stop offset="100%" stopColor="#333A45" />
+        </linearGradient>
+      )}
+      <DetailDefs detail={detail} paint={paint} color={color} id={pid} />
+      {grounded && (
+        <radialGradient id={`${pid}-shadow`} cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stopColor="#000000" stopOpacity="0.42" />
+          <stop offset="60%" stopColor="#000000" stopOpacity="0.2" />
+          <stop offset="100%" stopColor="#000000" stopOpacity="0" />
+        </radialGradient>
+      )}
+    </>
+  );
+}
+
 interface BuddyProps {
   avatar: Avatar;
   size?: number;
@@ -74,14 +126,13 @@ export const Buddy = memo(function Buddy({ avatar, size = 40, variant = 'full', 
   const shape = avatar.shape ?? 'circle';
   const detail = avatar.detail ?? 'none';
   const geo = buddyShape(shape);
-  const tone = buddyTone(avatar.color);
   const current = normalizeMood(state ?? mood);
   const isAvatar = variant === 'avatar';
   const lod = buddyLod(size);
   const grounded = !isAvatar && lod === 'large';
   const bust = BUST[lod];
   const url = (name: string) => `url(#${pid}-${name})`;
-  const paint: Paint = { tone, lod, body: url('body'), edge: url('edge'), shade: url('shade'), face: url('face'), metal: url('metal'), extra: url('extra') };
+  const paint = buddyPaint(avatar, lod, pid);
   const part = { shape, detail, geo, paint, mood: current, bust: isAvatar };
   const accessory = { detail, geo, paint, color: avatar.color, id: pid };
 
@@ -123,43 +174,7 @@ export const Buddy = memo(function Buddy({ avatar, size = 40, variant = 'full', 
       data-still={still || size < 32 || undefined}
     >
       <defs>
-        <radialGradient id={`${pid}-body`} cx="34%" cy="22%" r="84%">
-          <stop offset="0%" stopColor={tone.light} />
-          <stop offset="52%" stopColor={tone.base} />
-          <stop offset="100%" stopColor={tone.shadow} />
-        </radialGradient>
-        <linearGradient id={`${pid}-edge`} x1="30%" y1="0%" x2="62%" y2="100%">
-          <stop offset="0%" stopColor="#ffffff" stopOpacity="0.62" />
-          <stop offset="38%" stopColor={tone.light} stopOpacity="0.3" />
-          <stop offset="70%" stopColor={tone.deep} stopOpacity="0.45" />
-          <stop offset="100%" stopColor={tone.deep} stopOpacity="0.8" />
-        </linearGradient>
-        <linearGradient id={`${pid}-face`} x1="0%" y1="0%" x2="0%" y2="100%">
-          <stop offset="0%" stopColor="#EAD8C6" />
-          <stop offset="24%" stopColor="#FDF8F1" />
-          <stop offset="74%" stopColor="#F8EFE2" />
-          <stop offset="100%" stopColor="#EADBC8" />
-        </linearGradient>
-        {lod !== 'micro' && (
-          <linearGradient id={`${pid}-shade`} x1="42%" y1="0%" x2="56%" y2="100%">
-            <stop offset="58%" stopColor={tone.deep} stopOpacity="0" />
-            <stop offset="100%" stopColor={tone.deep} stopOpacity="0.46" />
-          </linearGradient>
-        )}
-        {(detail === 'antenna' || current === 'working') && (
-          <linearGradient id={`${pid}-metal`} x1="0%" y1="0%" x2="30%" y2="100%">
-            <stop offset="0%" stopColor="#7C8898" />
-            <stop offset="100%" stopColor="#333A45" />
-          </linearGradient>
-        )}
-        <DetailDefs {...accessory} />
-        {grounded && (
-          <radialGradient id={`${pid}-shadow`} cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stopColor="#000000" stopOpacity="0.42" />
-            <stop offset="60%" stopColor="#000000" stopOpacity="0.2" />
-            <stop offset="100%" stopColor="#000000" stopOpacity="0" />
-          </radialGradient>
-        )}
+        <BuddyDefs pid={pid} paint={paint} detail={detail} color={avatar.color} metal={detail === 'antenna' || current === 'working'} grounded={grounded} />
         {isAvatar && <clipPath id={`${pid}-clip`}><circle cx="32" cy={BUST_CY} r={bust.r} /></clipPath>}
       </defs>
 

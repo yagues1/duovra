@@ -4,6 +4,7 @@ import type { BotLive, BotRoom, BotRoomTeamRun, BotSummary, BotTask } from '../a
 import { LEADER_ID, botMoment, botMood, isRoomTask, roomNeeds } from '../present';
 import type { Point } from './iso';
 import type { OfficePlan, RestSpot, Spot } from './plan';
+import { effortOf, type Effort } from './pose';
 
 /** Lo que se sabe del encargo de una sala sin tenerla abierta. */
 export interface RoomRun {
@@ -26,6 +27,8 @@ export interface Place {
   focus: boolean;
   /** Tiene trabajo entre manos: su monitor está encendido. */
   active: boolean;
+  /** Con un turno en marcha, si escribe o si razona. */
+  effort: Effort | null;
   mood: BuddyMood;
   signal: Signal | null;
 }
@@ -74,7 +77,7 @@ export function officeState({ bots, rooms, live, runs = {}, globalPaused = false
   const gathered = status.filter((s) => s.tone === 'working' || s.tone === 'waiting').map((s) => rooms.find((r) => r.id === s.id)!);
 
   const places = own.map((o): Place => {
-    const base = { botId: o.botId, mood: o.mood, signal: o.signal, active: o.moment === 'working' || o.signal === 'permission' };
+    const base = { botId: o.botId, mood: o.mood, signal: o.signal, active: o.moment === 'working' || o.signal === 'permission', effort: o.moment === 'working' ? effortOf(live[o.botId]) : null };
     if (o.busy) return { ...base, zone: o.roomId ? 'room' : 'desk', roomId: o.roomId, focus: false };
     const team = gathered.find((room) => room.memberIds.includes(o.botId));
     if (team) return { ...base, zone: 'room', roomId: team.id, focus: false };
@@ -181,5 +184,5 @@ export function route(from: Spot, to: Spot): Point[] {
 export function midway(from: Spot, to: Spot, points: readonly Point[], leg: number, here: Point): Spot {
   const via = (p: Point | undefined, exit: readonly Point[]) => { const i = p ? exit.findIndex((e) => near(e, p)) : -1; return i < 0 ? null : exit.slice(i); };
   const [last, next] = [points[leg], points[leg + 1]];
-  return { ...here, z: 0, exit: via(next, from.exit) ?? via(last, to.exit) ?? via(next, to.exit) ?? (near(last, from) ? from.exit : to.exit) };
+  return { ...here, z: 0, face: from.face, exit: via(next, from.exit) ?? via(last, to.exit) ?? via(next, to.exit) ?? (near(last, from) ? from.exit : to.exit) };
 }

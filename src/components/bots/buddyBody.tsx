@@ -4,10 +4,13 @@ import type { BuddyDetail, BuddyGeometry, BuddyShape } from '../../lib/bots/budd
 import type { BuddyMood } from './Buddy';
 import { Form, INK, Limb, Mirror, fmt, type Paint } from './buddyPaint';
 
-interface PartProps { shape: BuddyShape; detail: BuddyDetail; geo: BuddyGeometry; paint: Paint; mood: BuddyMood; bust: boolean }
+interface PartProps { shape: BuddyShape; detail: BuddyDetail; geo: BuddyGeometry; paint: Paint; mood: BuddyMood; bust: boolean; /** Giro de la cara y de lo que va en el pecho, en la vista de tres cuartos. */ turn?: string }
+
+/** Lo que va en la cara delantera del personaje: en tres cuartos se corre hacia donde mira. */
+const Turned = ({ by, children }: { by?: string; children: ReactNode }) => (by ? <g transform={by}>{children}</g> : children);
 
 const PLUSH = '#F9D3C6';
-const BEAK = '#F5AE3D';
+export const BEAK = '#F5AE3D';
 
 /** Lámina clara del rostro, algo hundida respecto a la capucha. */
 const Plate = ({ paint, cy, rx, ry, d }: { paint: Paint; cy?: number; rx?: number; ry?: number; d?: string }) => {
@@ -114,7 +117,7 @@ const Belly = ({ geo, paint }: { geo: BuddyGeometry; paint: Paint }) => geo.bell
   : null;
 
 /** Torso y lo que lleva puesto. */
-export function TorsoLayer({ shape, detail, geo, paint, mood }: PartProps) {
+export function TorsoLayer({ shape, detail, geo, paint, mood, turn }: PartProps) {
   const { tone, lod } = paint;
   const fine = lod !== 'micro';
   const stroke = { fill: 'none', stroke: tone.deep, strokeLinecap: 'round' as const };
@@ -128,35 +131,37 @@ export function TorsoLayer({ shape, detail, geo, paint, mood }: PartProps) {
       )}
       <Form d={geo.body} paint={paint} />
       {(shape === 'pebble' || shape === 'egg' || shape === 'wave') && <Shine geo={geo} paint={paint} />}
-      <Belly geo={geo} paint={paint} />
-      {shape === 'circle' && fine && (
-        <>
-          <path d="M26.8 47 H37.2 C38.4 48.6 39.4 50.4 39.8 52 C37.6 52.9 34.8 53.2 32 53.2 C29.2 53.2 26.4 52.9 24.2 52 C24.6 50.4 25.6 48.6 26.8 47 Z" fill={tone.shadow} fillOpacity="0.55" stroke={tone.light} strokeOpacity="0.4" strokeWidth="0.7" strokeLinejoin="round" />
-          {detail !== 'cheeks' && <path d="M29 41 L28.6 45 M35 41 L35.4 46" fill="none" stroke="#FBF1E1" strokeWidth="1.1" strokeLinecap="round" />}
-        </>
-      )}
-      {shape === 'egg' && fine && (
-        <path d="M27 45.6 Q28.7 47.4 30.4 45.6 M33.6 45.6 Q35.3 47.4 37 45.6 M30.3 49 Q32 50.8 33.7 49" fill="none" stroke={tone.base} strokeWidth="1.1" strokeLinecap="round" opacity="0.7" />
-      )}
-      {shape === 'clover' && detail !== 'cheeks' && (
-        <>
-          <Form paint={paint} flat fill={tone.light} d="M32 40.4 C28.6 45.4 23.4 45.8 20.4 43.2 C22.4 40.4 26 38.6 32 38.8 Z" />
-          <Form paint={paint} flat fill={tone.light} d="M32 40.4 C35.4 45.4 40.6 45.8 43.6 43.2 C41.6 40.4 38 38.6 32 38.8 Z" />
-        </>
-      )}
-      {shape === 'triangle' && (
-        <>
-          <path d="M20.2 46.6 C24 48.4 40 48.4 43.8 46.6 L44.6 49 C40 51 24 51 19.4 49 Z" fill={tone.deep} fillOpacity="0.8" />
-          <rect x="29.8" y="46.9" width="4.4" height="4" rx="1.1" fill="#FFD36B" stroke="#8A5A0E" strokeWidth="0.6" />
-        </>
-      )}
+      <Turned by={turn}>
+        <Belly geo={geo} paint={paint} />
+        {shape === 'circle' && fine && (
+          <>
+            <path d="M26.8 47 H37.2 C38.4 48.6 39.4 50.4 39.8 52 C37.6 52.9 34.8 53.2 32 53.2 C29.2 53.2 26.4 52.9 24.2 52 C24.6 50.4 25.6 48.6 26.8 47 Z" fill={tone.shadow} fillOpacity="0.55" stroke={tone.light} strokeOpacity="0.4" strokeWidth="0.7" strokeLinejoin="round" />
+            {detail !== 'cheeks' && <path d="M29 41 L28.6 45 M35 41 L35.4 46" fill="none" stroke="#FBF1E1" strokeWidth="1.1" strokeLinecap="round" />}
+          </>
+        )}
+        {shape === 'egg' && fine && (
+          <path d="M27 45.6 Q28.7 47.4 30.4 45.6 M33.6 45.6 Q35.3 47.4 37 45.6 M30.3 49 Q32 50.8 33.7 49" fill="none" stroke={tone.base} strokeWidth="1.1" strokeLinecap="round" opacity="0.7" />
+        )}
+        {shape === 'clover' && detail !== 'cheeks' && (
+          <>
+            <Form paint={paint} flat fill={tone.light} d="M32 40.4 C28.6 45.4 23.4 45.8 20.4 43.2 C22.4 40.4 26 38.6 32 38.8 Z" />
+            <Form paint={paint} flat fill={tone.light} d="M32 40.4 C35.4 45.4 40.6 45.8 43.6 43.2 C41.6 40.4 38 38.6 32 38.8 Z" />
+          </>
+        )}
+        {shape === 'triangle' && (
+          <>
+            <path d="M20.2 46.6 C24 48.4 40 48.4 43.8 46.6 L44.6 49 C40 51 24 51 19.4 49 Z" fill={tone.deep} fillOpacity="0.8" />
+            <rect x="29.8" y="46.9" width="4.4" height="4" rx="1.1" fill="#FFD36B" stroke="#8A5A0E" strokeWidth="0.6" />
+          </>
+        )}
+      </Turned>
       {fine && geo.shoulder.x > 20 && mood !== 'working' && detail !== 'cheeks' && <ellipse cx="32" cy="41" rx="9" ry="2" fill={tone.deep} opacity="0.22" />}
     </g>
   );
 }
 
 /** Cabeza y rostro. Mochi, Búho y Espíritu solo aportan aquí la lámina de la cara. */
-export function HeadLayer({ shape, geo, paint }: PartProps) {
+export function HeadLayer({ shape, geo, paint, turn }: PartProps) {
   const { tone, lod } = paint;
   const fine = lod !== 'micro';
   const single = shape === 'pebble' || shape === 'egg' || shape === 'wave';
@@ -196,7 +201,7 @@ export function HeadLayer({ shape, geo, paint }: PartProps) {
       case 'triangle':
         return (
           <>
-            <Plate paint={paint} cy={32} rx={11.8} ry={7.6} />
+            <Turned by={turn}><Plate paint={paint} cy={32} rx={11.8} ry={7.6} /></Turned>
             {/* Vuelta de lana del gorro, por delante de la frente, y borla en la punta. */}
             <Form paint={paint} fill="#FBF1E1" flat d="M14.6 27.4 C14.2 25.4 14.8 23.8 16.4 22.8 C21 20 26.4 18.8 32 18.8 C37.6 18.8 43 20 47.6 22.8 C49.2 23.8 49.8 25.4 49.4 27.4 C49 28.8 47.4 28.8 46 27.8 C41.8 25.2 37 24.2 32 24.2 C27 24.2 22.2 25.2 18 27.8 C16.6 28.8 15 28.8 14.6 27.4 Z" />
             <circle cx="46" cy="17.2" r="3.1" fill="#FBF1E1" stroke={tone.deep} strokeOpacity="0.4" strokeWidth="0.8" />
@@ -217,13 +222,13 @@ export function HeadLayer({ shape, geo, paint }: PartProps) {
     <g data-part="head">
       {!single && <Form d={geo.head} paint={paint} />}
       {!single && <Shine geo={geo} paint={paint} />}
-      {face()}
+      {shape === 'triangle' ? face() : <Turned by={turn}>{face()}</Turned>}
     </g>
   );
 }
 
-const BOOT = 'M-4.2 1.4 C-4.2 -1.6 -2.4 -3.4 0 -3.4 C2.4 -3.4 4.2 -1.6 4.2 1.4 C4.2 2.9 3.2 3.3 0 3.3 C-3.2 3.3 -4.2 2.9 -4.2 1.4 Z';
-const CLAW = 'M-3.6 2.6 C-4.6 0.4 -2.2 -2.6 0 -2.6 C2.2 -2.6 4.6 0.4 3.6 2.6 C2.8 3.8 1.8 3.2 1.5 2.2 C1.2 3.8 -1.2 3.8 -1.5 2.2 C-1.8 3.2 -2.8 3.8 -3.6 2.6 Z';
+export const BOOT = 'M-4.2 1.4 C-4.2 -1.6 -2.4 -3.4 0 -3.4 C2.4 -3.4 4.2 -1.6 4.2 1.4 C4.2 2.9 3.2 3.3 0 3.3 C-3.2 3.3 -4.2 2.9 -4.2 1.4 Z';
+export const CLAW = 'M-3.6 2.6 C-4.6 0.4 -2.2 -2.6 0 -2.6 C2.2 -2.6 4.6 0.4 3.6 2.6 C2.8 3.8 1.8 3.2 1.5 2.2 C1.2 3.8 -1.2 3.8 -1.5 2.2 C-1.8 3.2 -2.8 3.8 -3.6 2.6 Z';
 /** Zancada: el pie de atrás se levanta y el de delante se adelanta. En el busto no se mueven. */
 export function FeetLayer({ shape, geo, paint, stride }: { shape: BuddyShape; geo: BuddyGeometry; paint: Paint; stride: boolean }) {
   if (!geo.feet) return null;

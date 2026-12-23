@@ -8,11 +8,13 @@ import { SLAB, coreBounds, planBounds, spotsOf, type Area } from '../../../lib/b
 import { botBox, depthSort, itemLayer, path, project, type Vec3 } from '../../../lib/bots/office/iso';
 import { liveStations, officeState, seatResting, spotFor, type RoomStatus } from '../../../lib/bots/office/placement';
 import { planOffice, type RestSpot, type RoomPlan } from '../../../lib/bots/office/plan';
+import { faceAt, poseOf, powerOf, type Pose, type Power } from '../../../lib/bots/office/pose';
 import { placeCard, type Rect } from '../../../lib/bots/office/popover';
 import { headerStatusLine, leaderDisplayName } from '../../../lib/bots/present';
 import { useBots } from '../../../state/bots';
 import { tr, useTr } from '../../../i18n';
 import { Popover } from '../../ui/Popover';
+import type { BuddyMood } from '../Buddy';
 import { Furniture } from './Furniture';
 import { ACCENT } from './materials';
 import { OfficeBot } from './OfficeBot';
@@ -25,6 +27,9 @@ import { useRoomRuns } from './useRoomRuns';
 const ACK_MS = 1600;
 const FOCUS_ZOOM = 1.35;
 const CARD_WIDTH = 272;
+
+/** Lo que hace el Líder en la cabecera según su turno. En reposo depende de si su equipo está reunido. */
+const LEADER_AT: Partial<Record<BuddyMood, { pose: Pose; power: Power }>> = { working: { pose: 'type', power: 'on' }, waiting: { pose: 'ask', power: 'ask' }, error: { pose: 'fail', power: 'fail' } };
 
 type Card = { kind: 'bot' | 'room'; id: string; anchor: HTMLElement; point?: { x: number; y: number } };
 
@@ -78,11 +83,38 @@ export function Office({ onPickBot, onPickRoom, onBack }: { onPickBot: (id: stri
   const seated = useRef<Record<string, RestSpot>>({});
   const resting = state.places.filter((p) => p.zone === 'lounge').map((p) => p.botId).join('\n');
   const rest = useMemo(() => (seated.current = seatResting(plan, resting ? resting.split('\n') : [], seated.current)), [plan, resting]);
+  /** Quien va de camino aún no juega ni ha abierto el portátil. */
+  const [walkers, setWalkers] = useState<ReadonlySet<string>>(new Set());
+  const onWalk = useCallback((id: string, walking: boolean) => setWalkers((prev) => {
+    if (prev.has(id) === walking) return prev;
+    const next = new Set(prev);
+    if (walking) next.add(id); else next.delete(id);
+    return next;
+  }), []);
   // Con todo en pausa duermen donde estén: nadie juega.
-  const stations = useMemo(() => (globalPaused ? new Set<string>() : liveStations(rest)), [rest, globalPaused]);
+  const stations = useMemo(() => (globalPaused ? new Set<string>() : liveStations(Object.fromEntries(Object.entries(rest).filter(([id]) => !walkers.has(id))))), [rest, globalPaused, walkers]);
   const pastimeOf = (id: string) => (rest[id] && stations.has(rest[id].station) ? rest[id].activity : null);
   const placeOf = new Map(state.places.map((p) => [p.botId, p]));
   const summaryOf = new Map(bots.map((b) => [b.bot.id, b]));
+
+  // Qué muebles se están usando, con quién y para qué: su monitor, su portátil o el juego que comparten.
+  const inUse = new Map<string, { power: Power; crew: string }>();
+  const leaders = new Map(plan.rooms.flatMap((room) => {
+    const data = rooms.find((r) => r.id === room.id), status = state.rooms.find((r) => r.id === room.id);
+    if (!data || data.mode !== 'team' || !status) return [];
+    const avatar = leaderAvatar(data), at = LEADER_AT[status.leaderMood], met = status.tone === 'working' || status.tone === 'waiting';
+    const { pose, power } = at ?? (met ? { pose: 'type', power: 'watch' } as const : { pose: 'rest', power: 'off' } as const);
+    inUse.set(room.lead.laptop!, { power, crew: avatar.color });
+    return [[room.id, { data, status, avatar, pose }] as const];
+  }));
+  for (const place of state.places) {
+    if (walkers.has(place.botId)) continue;
+    const spot = spotFor(plan, place, rooms, rest);
+    const item = spot.laptop ?? (spot === plan.desks[place.botId] ? `desk:${place.botId}` : null);
+    if (item) inUse.set(item, { power: powerOf(place), crew: summaryOf.get(place.botId)!.bot.avatar.color });
+  }
+  const seatedAt = new Map(Object.entries(rest).map(([id, spot]) => [spot.id, id]));
+  const crewOf = (station: string) => plan.rest.filter((s) => s.station === station && seatedAt.has(s.id) && !walkers.has(seatedAt.get(s.id)!)).map((s) => summaryOf.get(seatedAt.get(s.id)!)!.bot.avatar.color).join(',');
 
   // El gesto de «hecho» se apaga solo.
   const [, tick] = useState(0);
@@ -157,18 +189,18 @@ export function Office({ onPickBot, onPickRoom, onBack }: { onPickBot: (id: stri
           <RoomFloors plans={plan.rooms} status={state.rooms} open={card?.kind === 'room' ? card.id : null} onPick={pickRoom} />
           {sorted.map((item, i) => (
             <Furniture key={item.id} item={item} layer={itemLayer(i)}
-              lit={item.kind === 'desk' ? placeOf.get(item.botId!)?.zone === 'desk' && !!placeOf.get(item.botId!)?.active
-                : item.station ? stations.has(item.station)
-                  : (item.kind === 'screen' || item.kind === 'table') && state.rooms.some((r) => r.id === item.roomId && r.tone === 'working')} />
+              power={item.station ? (stations.has(item.station) ? 'on' : 'off')
+                : item.kind === 'screen' || item.kind === 'table' ? (state.rooms.some((r) => r.id === item.roomId && r.tone === 'working') ? 'on' : 'off')
+                  : inUse.get(item.id)?.power ?? 'off'}
+              crew={item.station ? (stations.has(item.station) ? crewOf(item.station) : '') : inUse.get(item.id)?.crew} />
           ))}
           {plan.rooms.map((room) => {
-            const data = rooms.find((r) => r.id === room.id);
-            const status = state.rooms.find((r) => r.id === room.id);
-            if (!data || data.mode !== 'team' || !status) return null;
-            const name = leaderDisplayName(data);
+            const leader = leaders.get(room.id);
+            if (!leader) return null;
+            const { data, status, avatar, pose } = leader, name = leaderDisplayName(data);
             return (
-              <OfficeBot key={`lead:${room.id}`} id={`lead:${room.id}`} name={name} label={tr('{name}, al frente de {room}', { name, room: data.name })} avatar={leaderAvatar(data)}
-                mood={globalPaused && status.tone === 'idle' ? 'paused' : status.leaderMood} signal={null} ack={false} spot={room.lead} sorted={sorted} still={still}
+              <OfficeBot key={`lead:${room.id}`} id={`lead:${room.id}`} name={name} label={tr('{name}, al frente de {room}', { name, room: data.name })} avatar={avatar}
+                mood={globalPaused && status.tone === 'idle' ? 'paused' : status.leaderMood} signal={null} ack={false} spot={room.lead} pose={pose} facing={room.lead.face} sorted={sorted} still={still}
                 open={card?.kind === 'room' && card.id === room.id} onPick={(_, anchor) => pickRoom(room.id, anchor)} />
             );
           })}
@@ -176,9 +208,10 @@ export function Office({ onPickBot, onPickRoom, onBack }: { onPickBot: (id: stri
             const found = summaryOf.get(place.botId)!;
             const activity = pastimeOf(place.botId);
             const line = headerStatusLine(found, live[place.botId]) ?? (globalPaused ? tr('En pausa') : activity ? activityLine(activity) : tr('Libre'));
+            const spot = spotFor(plan, place, rooms, rest);
             return (
               <OfficeBot key={place.botId} id={place.botId} name={found.bot.name} label={`${found.bot.name}. ${line}`} avatar={found.bot.avatar} mood={place.mood} signal={place.signal}
-                ack={Date.now() - (lastAckAt[place.botId] ?? 0) < ACK_MS} spot={spotFor(plan, place, rooms, rest)} activity={activity} sorted={sorted} still={still}
+                ack={Date.now() - (lastAckAt[place.botId] ?? 0) < ACK_MS} spot={spot} pose={poseOf(place, activity)} facing={faceAt(spot, place)} sorted={sorted} still={still} onWalk={onWalk}
                 open={card?.kind === 'bot' && card.id === place.botId} onPick={pickBot} />
             );
           })}

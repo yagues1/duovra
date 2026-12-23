@@ -2638,6 +2638,7 @@ export const EN: Record<string, string> = {
   "Editando archivos…": "Editing files…",
   "Consultando la web…": "Checking the web…",
   "Requiere atención": "Needs attention",
+  "Te necesita": "Needs you",
   "Esperando": "Waiting",
   "Online": "Online",
   "Abrir ficha de {name}": "Open {name}’s profile",

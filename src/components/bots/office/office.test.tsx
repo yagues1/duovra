@@ -146,9 +146,54 @@ describe('escena', () => {
 
 it('el paseo avanza por el camino y mira hacia donde va', () => {
   const way = [{ x: 0, y: 0 }, { x: 2, y: 0 }, { x: 2, y: 3 }];
-  expect(along(way, 1)).toEqual({ x: 1, y: 0, left: false, leg: 0 });
-  expect(along(way, 3)).toEqual({ x: 2, y: 1, left: true, leg: 1 });
-  expect(along(way, 99)).toEqual({ x: 2, y: 3, left: true, leg: 1 });
+  expect(along(way, 1)).toEqual({ x: 1, y: 0, face: 'se', leg: 0 });
+  expect(along(way, 3)).toEqual({ x: 2, y: 1, face: 'sw', leg: 1 });
+  expect(along(way, 99)).toEqual({ x: 2, y: 3, face: 'sw', leg: 1 });
+  const back = way.toReversed();
+  expect([along(back, 1).face, along(back, 4).face]).toEqual(['ne', 'nw']);
+});
+
+describe('gestos y pantallas', () => {
+  /** La Oficina dibujada con ese estado; `figures` y `lit`, lo que hace cada bot y qué está encendido. */
+  const stage = (state: Partial<ReturnType<typeof useBots.getState>>) => {
+    Object.assign(useBots.getInitialState(), { bots: [], rooms: [], live: {}, globalPaused: false, ...state });
+    try {
+      const html = renderToStaticMarkup(<Office onPickBot={() => undefined} onPickRoom={() => undefined} onBack={() => undefined} />);
+      const figures = [...html.matchAll(/data-bot="([^"]+)".*?data-facing="(\w+)" data-pose="(\w+)"/gs)].map(([, id, face, pose]) => `${id} ${face} ${pose}`);
+      const lit = [...html.matchAll(/data-kind="(\w+)" data-power="(\w+)"/g)].map(([, kind, power]) => `${kind} ${power}`);
+      return { html, figures, lit, laptops: html.match(/class="of-laptop" data-open/g)?.length ?? 0 };
+    } finally { Object.assign(useBots.getInitialState(), { bots: [], rooms: [], live: {}, globalPaused: false }); }
+  };
+  const writing = { items: [{ id: 'i', kind: 'text', status: 'running' }] } as unknown as Partial<BotLive>;
+
+  it('en su escritorio, de cara al monitor encendido; pidiendo permiso, vuelto hacia el usuario', () => {
+    const work = stage({ bots: [summary(LIA, {})], live: { lia: live(writing) } });
+    expect(work.figures).toEqual(['lia ne type']);
+    expect(work.lit).toEqual(['desk on']);
+    const wait = stage({ bots: [summary(LIA, { state: 'waiting', waitReason: 'permission' })], live: { lia: live({ approvals: { p1: ask } }) } });
+    expect(wait.figures).toEqual(['lia se ask']);
+    expect(wait.lit).toEqual(['desk ask']);
+    expect(wait.html).toContain('<b>Pide permiso</b>');
+  });
+
+  it('el portátil solo está abierto para quien se sienta a trabajar en la sala', () => {
+    expect(stage({ bots: [summary(LIA), summary(NOA)], rooms: [ROOM] }).laptops).toBe(0);
+    const met = stage({ bots: [summary(LIA, { source: 'room:sala:team:r:turn:1' }), summary(NOA)], rooms: [ROOM], live: { lia: live({ ...writing, roomId: 'sala' }) } });
+    // Lía presenta de pie; siguen la sesión Noa y el Líder, cada uno en el suyo.
+    expect(met.figures).toContain('lia nw present');
+    expect(met.figures.filter((f) => f.endsWith(' type'))).toHaveLength(2);
+    expect(met.laptops).toBe(2);
+  });
+
+  it('un juego se anima solo con quien juega presente', () => {
+    const two = stage({ bots: [summary(LIA), summary(NOA)] });
+    expect(two.figures).toEqual(['lia se paddle', 'noa nw paddle']);
+    expect(two.lit).toEqual(['pingpong on']);
+    expect(two.html).toContain('of-ball');
+    const one = stage({ bots: [summary(LIA)] });
+    expect(one.lit.filter((l) => l.startsWith('pingpong'))).toEqual([]);
+    expect(one.html).not.toContain('of-ball');
+  });
 });
 
 it('con todo en pausa nadie juega ni tiene nada entre manos', () => {
@@ -156,6 +201,7 @@ it('con todo en pausa nadie juega ni tiene nada entre manos', () => {
   try {
     const html = renderToStaticMarkup(<Office onPickBot={() => undefined} onPickRoom={() => undefined} onBack={() => undefined} />);
     expect(html).toContain('aria-label="Noa. En pausa"');
-    expect(html).not.toMatch(/data-activity|data-pastime/);
+    expect(html).toContain('data-pose="rest"');
+    expect(html).not.toMatch(/data-power|data-prop|data-pose="(?!rest)|of-ball/);
   } finally { Object.assign(useBots.getInitialState(), { bots: [], globalPaused: false }); }
 });

@@ -60,8 +60,6 @@
 .of-bot-btn:focus-visible { outline: none; }
 .of-figure { position: absolute; inset: 0; display: block; transform-origin: 50% 90%; transition: transform 180ms var(--p-ease-out); }
 .of-bot-btn:hover > .of-figure { transform: translateY(-2px) scale(1.03); }
-.of-bot[data-left] .of-bot-btn { transform: scaleX(-1); }
-.of-pastime { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
 /* Sentado no hay suelo bajo los pies: su sombra flotaría sobre el cojín. */
 .of-bot[data-seated] [data-part='shadow'] { display: none; }
 
@@ -108,55 +106,183 @@
 .office-world[data-near] .of-tag, .of-over[data-signal] .of-tag, .of-bot:is(:hover, :focus-within, [data-open]) + .of-over .of-tag { opacity: 1; }
 
 .of-sign { top: -64px; }
+/* Aviso de cristal grafito: icono solo de lejos; de cerca, también dice qué espera. */
 .of-sign > span {
   position: absolute;
   bottom: 0;
-  left: -10px;
-  display: grid;
-  width: 21px;
-  height: 21px;
-  place-items: center;
-  border: 1px solid color-mix(in srgb, var(--warning) 62%, transparent);
-  border-radius: 50% 50% 50% 4px;
-  background: color-mix(in srgb, var(--warning) 14%, rgb(22 23 26 / .88));
-  color: var(--warning);
-  transform: scale(calc(1 / var(--k, 1))) rotate(-45deg);
-  transform-origin: 10px 100%;
+  left: 0;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 4px;
+  border: 1px solid rgb(238 240 236 / .14);
+  border-radius: 999px;
+  background: linear-gradient(rgb(255 255 255 / .07), transparent 55%), rgb(24 26 30 / .88);
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 540;
+  line-height: 1;
+  white-space: nowrap;
+  transform: scale(calc(1 / var(--k, 1))) translateX(-50%);
+  transform-origin: 0 100%;
 }
-.of-sign svg { transform: rotate(45deg); }
-.of-over[data-signal='error'] .of-sign > span { border-color: color-mix(in srgb, var(--danger) 62%, transparent); background: color-mix(in srgb, var(--danger) 14%, rgb(22 23 26 / .88)); color: var(--danger); }
+.of-sign svg { color: var(--warning); }
+.of-over[data-signal='error'] .of-sign svg { color: var(--danger); }
+.of-sign b { display: none; font-weight: inherit; }
+.office-world[data-near] .of-sign > span { padding: 0 9px 0 6px; }
+.office-world[data-near] .of-sign b { display: inline; }
 
-/* ---------- Gestos del descanso ---------- */
-.of-play-hero { transform-box: fill-box; }
+/* ---------- Portátil ---------- */
+/* Sale a la mesa y se abre; al terminar se cierra y se guarda. La tapa solo se inclina y se aplasta sobre su bisagra. */
+.of-laptop { visibility: hidden; opacity: 0; transform: translateY(-5px); transition: opacity 160ms var(--p-ease-out) 200ms, transform 200ms var(--p-ease-out) 200ms, visibility 0s 380ms; }
+.of-lid { transform: var(--fold); transition: transform 240ms cubic-bezier(.77, 0, .175, 1); }
+.of-laptop[data-open] { visibility: visible; opacity: 1; transform: none; transition-delay: 0s; }
+.of-laptop[data-open] .of-lid { transform: skewX(0deg) scaleY(1); transition: transform 380ms var(--p-ease-out) 140ms; }
+
+/* ---------- Gestos y juegos ---------- */
+/* Todo sale de transform y opacity, así que lo mueve el compositor. Aun así, cada vuelta de una animación despierta al
+   hilo principal: por eso comparten compás (3,2 s, sus múltiplos y desfases de 0,8 s) y los gestos rápidos se repiten
+   dentro del ciclo. Con periodos cortos y sueltos, la Oficina en reposo gastaba cinco veces más. */
+.of-bot [data-rig] { transform-origin: 32px 57px; }
+.of-bot [data-head] { transform-origin: 32px 40px; }
+.of-item :is(.of-code rect, .of-hero, .of-dots rect) { transform-box: fill-box; transform-origin: 0 100%; }
 @media (prefers-reduced-motion: no-preference) {
-  :root:not([data-intensity='reduced'], [data-animations='off']) {
-    .of-figure[data-activity='pingpong'] > * { animation: of-rally 1.5s ease-in-out infinite; }
-    .of-bot[data-left] .of-figure[data-activity='pingpong'] > * { animation-delay: -.75s; }
-    .of-figure[data-activity='pingpong'] [data-pastime='paddle'] { transform-origin: 47px 50px; animation: of-swing 1.5s ease-in-out infinite; }
-    .of-bot[data-left] [data-pastime='paddle'] { animation-delay: -.75s; }
-    .of-figure[data-activity='arcade'] > * { animation: of-mash .9s ease-in-out infinite; }
-    .of-figure[data-activity='console'] > * { animation: of-steer 2.6s ease-in-out infinite; }
-    .of-figure[data-activity='board'] > * { animation: of-think 5s ease-in-out infinite; }
-    [data-pastime='cup'] { transform-origin: 47px 50px; animation: of-sip 6s ease-in-out infinite; }
-    [data-pastime='steam'] { animation: of-steam 3s ease-in-out infinite; }
-    .of-ball { animation: of-ball-x 1.5s linear infinite; }
-    .of-ball > circle { animation: of-ball-z .75s infinite; }
-    .of-item[data-lit] .of-play-screen { animation: of-screen 1.6s steps(1) infinite; }
-    .of-item[data-lit] .of-play-hero { animation: of-hop 1.3s ease-in-out infinite; }
+  :root:not([data-intensity='reduced'], [data-animations='off']) .of-bot .buddy {
+    [data-rig] { animation: dv-breathe 3.2s ease-in-out infinite; }
+    &[data-mood='paused'] [data-rig] { animation: dv-sleep 6.4s ease-in-out infinite; }
+    &[data-mood][data-facing] [data-part='lids'] { animation-duration: 6.4s; }
+    &[data-mood][data-facing] [data-part='shadow'] { animation: none; }
+    &[data-ack] [data-rig] { animation: dv-ack 520ms var(--p-ease-out) 1; }
+
+    /* Andar: rebote por pisada, pies alternos y brazos en contra */
+    &[data-pose='walk'] {
+      [data-rig] { animation: of-stride .52s linear infinite; }
+      [data-foot='left'] { animation: of-foot .52s linear infinite; }
+      [data-foot='right'] { animation: of-foot .52s linear -.26s infinite; }
+      [data-arm='near'] { animation: of-arm .52s ease-in-out infinite; }
+      [data-arm='far'] { animation: of-arm .52s ease-in-out -.26s infinite; }
+    }
+    /* Con un turno propio, teclea; quien sigue la sesión del equipo levanta la vista hacia los demás */
+    &[data-pose='type'] {
+      [data-rig] { animation: of-lean 3.2s ease-in-out infinite; }
+      /* El gesto es del cuerpo entero: animar la cabeza dentro de él encarece ordenar las capas de toda la escena. */
+      &:not([data-mood='working']) [data-rig] { animation: of-glance 6.4s ease-in-out infinite; }
+      /* De frente, las manos que se ven son las del portátil, por encima de la mesa. */
+      &[data-mood='working']:is([data-facing='ne'], [data-facing='nw']) [data-arm] { animation: of-type 3.2s ease-in-out infinite; }
+      &[data-mood='working'] [data-arm='far'] { animation-delay: -1.6s; }
+    }
+    &[data-pose='think'] [data-rig] { animation: of-ponder 6.4s ease-in-out infinite; }
+    &[data-pose='ask'] :is([data-arm='far'], [data-facing='ne'] [data-arm='near']) { animation: of-hail 3.2s ease-in-out infinite; }
+    &[data-pose='fail'] [data-rig] { animation: dv-worry 3.2s ease-in-out infinite; }
+    &[data-pose='present'] {
+      [data-arm='near'] { animation: of-point 3.2s ease-in-out infinite; }
+      [data-rig] { animation: of-glance 6.4s ease-in-out infinite; }
+    }
+
+    &[data-pose='joystick'] {
+      [data-rig] { animation: of-mash 3.2s ease-in-out infinite; }
+      [data-arm='far'] { animation: of-steer 3.2s ease-in-out infinite; }
+      [data-arm='near'] { animation: of-type 3.2s ease-in-out infinite; }
+    }
+    &[data-pose='pad'] {
+      [data-rig] { animation: of-sway 3.2s ease-in-out infinite; }
+      [data-arm='near'] { animation: of-type 3.2s ease-in-out infinite; }
+    }
+    /* Un golpe cada 1,6 s; el rival, justo a la mitad */
+    &[data-pose='paddle'] {
+      [data-rig] { animation: of-rally 1.6s ease-in-out infinite; }
+      [data-arm]:has([data-prop='paddle']) { animation: of-swing 1.6s ease-in-out infinite; }
+      &[data-facing='nw'] :is([data-rig], [data-arm]:has([data-prop='paddle'])) { animation-delay: -.8s; }
+    }
+    &[data-pose='board'] {
+      [data-head] { animation: of-study 12.8s ease-in-out infinite; }
+      &[data-facing='nw'] [data-head] { animation-delay: -9.6s; }
+      &[data-facing='nw'] [data-arm='near'] { animation: of-hand-b 12.8s ease-in-out infinite; }
+      &[data-facing='se'] [data-arm='far'] { animation: of-hide-a 12.8s linear infinite; }
+    }
+    &[data-pose='cup'] [data-arm='near'] { animation: of-sip 6.4s ease-in-out infinite; }
+    &[data-pose='cup'][data-facing='ne'] [data-arm='near'] { animation-delay: -3.2s; }
+    [data-prop='steam'] { animation: of-steam 3.2s ease-in-out infinite; }
+    &[data-pose='book'] {
+      [data-head] { animation: of-read 6.4s ease-in-out infinite; }
+      [data-prop='page'] { animation: of-page 6.4s ease-in-out infinite; }
+    }
+    &[data-pose='chat'] [data-arm='far'] { animation: of-hail 3.2s ease-in-out infinite; }
+  }
+
+  :root:not([data-intensity='reduced'], [data-animations='off']) .of-item[data-power] {
+    /* Cada pieza animada es una capa: solo se mueven las pantallas de quien trabaja, y en ellas las últimas líneas. */
+    &:not([data-power='watch']) .of-code rect:nth-child(n+5) { animation: of-line 6.4s linear calc((var(--i) - 3) * .8s) infinite backwards; }
+    &:not([data-power='watch']) .of-cursor { animation: of-blink 3.2s steps(1) infinite; }
+    .of-dots rect { animation: of-dot 3.2s ease-in-out calc(var(--i) * .2s) infinite; }
+    &[data-power='on'] .of-key { animation: of-type 3.2s ease-in-out calc(var(--i) * -1.6s) infinite; }
+
+    .of-glow { animation: of-glow 3.2s ease-in-out infinite; }
+    .of-invaders { animation: of-invade 3.2s steps(1) infinite; }
+    .of-ship { animation: of-ship 3.2s ease-in-out infinite; }
+    .of-shot { animation: of-shot 3.2s linear infinite; }
+    .of-fall { animation: of-fall 3.2s steps(8) calc(var(--i, 0) * -1.6s) infinite; }
+    .of-stick { transform-box: fill-box; transform-origin: 50% 100%; animation: of-steer 3.2s ease-in-out infinite; }
+    .of-track { animation: of-track 3.2s linear infinite; }
+    .of-obstacle { animation: of-obstacle 3.2s linear calc(var(--i) * -1.6s) infinite; }
+    .of-hero { animation: of-hop 3.2s linear calc(2.18s - var(--i) * .58s) infinite; }
+
+    .of-ball { animation: of-ball 3.2s linear infinite; }
+    .of-ball-up { animation: of-bounce 3.2s infinite; }
+    .of-ball-shade { animation: of-shade 3.2s ease-in-out infinite; }
+    .of-move-a { animation: of-move-a 12.8s ease-in-out infinite; > g { animation: of-lift-a 12.8s ease-in-out infinite; } }
+    .of-move-b { animation: of-move-b 12.8s ease-in-out infinite; > g { animation: of-lift-b 12.8s ease-in-out infinite; } }
+    .of-reach { animation: of-reach 12.8s ease-in-out infinite; }
   }
 }
-:root[data-away] .office :is(.of-figure > *, [data-pastime], .of-ball, .of-ball > circle, .of-play-screen, .of-play-hero) { animation-play-state: paused !important; }
-@keyframes of-rally { 0%, 100% { transform: translate(1.5px, 0) rotate(2deg); } 50% { transform: translate(-1.5px, .5px) rotate(-1.5deg); } }
-@keyframes of-swing { 0%, 100% { transform: rotate(16deg); } 45%, 60% { transform: rotate(-24deg); } }
-@keyframes of-mash { 0%, 100% { transform: none; } 30% { transform: translate(.8px, .9px); } 65% { transform: translate(-.8px, .3px) rotate(-1deg); } }
-@keyframes of-steer { 0%, 100% { transform: rotate(-3deg); } 50% { transform: rotate(3.5deg); } }
-@keyframes of-think { 0%, 55%, 100% { transform: none; } 70%, 85% { transform: translate(1px, 1px) rotate(4deg); } }
-@keyframes of-sip { 0%, 58%, 86%, 100% { transform: none; } 66%, 78% { transform: translate(-7px, -7px) rotate(-22deg); } }
+/* Quieta, la escena se entiende igual: la mano descansa y la pelota espera en el aire. */
+.of-reach { opacity: 0; }
+:root[data-away] .office :is(.of-item *, .of-bot *) { animation-play-state: paused !important; }
+
+@keyframes of-stride { 0%, 50%, 100% { transform: none; } 25% { transform: translateY(-2.6px) rotate(-2deg); } 75% { transform: translateY(-2.6px) rotate(2deg); } }
+@keyframes of-foot { 0%, 50%, 100% { transform: none; } 12% { transform: translate(-1.6px, -1.2px); } 28% { transform: translate(1px, -3.6px); } 42% { transform: translate(2px, -.6px); } }
+@keyframes of-arm { 0%, 100% { transform: rotate(20deg); } 50% { transform: rotate(-20deg); } }
+@keyframes of-lean { 0%, 100% { transform: none; } 50% { transform: translateY(-.6px) rotate(.7deg); } }
+@keyframes of-glance { 0%, 38%, 100% { transform: none; } 46%, 62% { transform: translate(.9px, -.7px) rotate(1.9deg); } 70%, 84% { transform: translate(-.3px, .5px) rotate(-1deg); } }
+/* Rachas de teclas, con una pausa entre medias. */
+@keyframes of-type { 0%, 10%, 20%, 30%, 40%, 58%, 68%, 78%, 88%, 100% { transform: none; } 5%, 15%, 25%, 35%, 63%, 73%, 83% { transform: translateY(-1.7px); } }
+@keyframes of-ponder { 0%, 20%, 100% { transform: none; } 40%, 78% { transform: translate(.6px, -.6px) rotate(3.4deg); } }
+@keyframes of-hail { 0%, 24%, 100% { transform: none; } 38%, 66% { transform: rotate(9deg); } 52%, 80% { transform: rotate(-7deg); } }
+@keyframes of-point { 0%, 100% { transform: none; } 22%, 34% { transform: rotate(-9deg); } 56%, 70% { transform: rotate(6deg) translate(1px, 0); } }
+@keyframes of-mash { 0%, 33.33%, 66.67%, 100% { transform: none; } 9.33%, 42.67%, 76% { transform: translate(1px, .7px) rotate(1.6deg); } 20.67%, 54%, 87.33% { transform: translate(-.8px, 0) rotate(-1.4deg); } }
+@keyframes of-steer { 0%, 25%, 50%, 75%, 100% { transform: rotate(-5deg); } 11.25%, 36.25%, 61.25%, 86.25% { transform: rotate(6deg); } 17.5%, 42.5%, 67.5%, 92.5% { transform: rotate(1deg); } }
+@keyframes of-sway { 0%, 100% { transform: rotate(-2.6deg); } 50% { transform: translateY(-.6px) rotate(3.2deg); } }
+@keyframes of-rally { 0%, 100% { transform: translate(1.4px, 0) rotate(2.6deg); } 50% { transform: translate(-1.2px, 0) rotate(-1.6deg); } }
+@keyframes of-swing { 0% { transform: rotate(12deg); } 14% { transform: rotate(-14deg); } 40%, 70% { transform: rotate(8deg); } 88% { transform: rotate(30deg); } 100% { transform: rotate(12deg); } }
+@keyframes of-study { 0%, 4%, 24%, 46%, 56%, 74%, 100% { transform: none; } 10%, 18%, 60%, 68% { transform: translate(1px, .8px) rotate(4deg); } 80%, 94% { transform: rotate(-4deg); } }
+@keyframes of-sip { 0%, 46%, 80%, 100% { transform: none; } 56%, 70% { transform: rotate(-19deg); } }
 @keyframes of-steam { 0%, 100% { opacity: .15; } 50% { opacity: .65; } }
-@keyframes of-ball-x { 0%, 100% { transform: none; } 50% { transform: translate(var(--dx), var(--dy)); } }
-@keyframes of-ball-z { 0%, 100% { transform: none; animation-timing-function: ease-out; } 32% { transform: translateY(-9px); animation-timing-function: ease-in; } 68% { transform: translateY(5px); animation-timing-function: ease-out; } }
-@keyframes of-screen { 0%, 100% { transform: none; } 25% { transform: translate(1.5px, -.8px); } 50% { transform: translate(0, 1px); } 75% { transform: translate(-1.5px, .8px); } }
-@keyframes of-hop { 0%, 55%, 100% { transform: none; } 28% { transform: translateY(-8px); } }
+@keyframes of-read { 0%, 100% { transform: translate(.4px, .6px) rotate(2deg); } 50% { transform: translate(1.4px, .9px) rotate(3.6deg); } }
+@keyframes of-page { 0%, 78% { transform: none; } 96%, 99.9% { transform: scaleX(-1); } 100% { transform: none; } }
+
+@keyframes of-line { 0% { transform: scaleX(0); animation-timing-function: steps(9); } 10%, 86% { transform: none; opacity: .95; } 94%, 100% { transform: none; opacity: 0; } }
+@keyframes of-blink { 0%, 33.33%, 66.67%, 100% { opacity: 1; } 16.67%, 50%, 83.33% { opacity: .15; } }
+@keyframes of-dot { 0%, 30%, 50%, 80%, 100% { opacity: .35; } 15%, 65% { opacity: 1; } }
+@keyframes of-glow { 0%, 50%, 100% { opacity: .72; } 20%, 70% { opacity: 1; } 32.5%, 82.5% { opacity: .84; } }
+@keyframes of-invade { 0%, 100% { transform: none; } 17% { transform: translateX(6px); } 33% { transform: translateX(12px); } 50% { transform: translate(12px, 5px); } 67% { transform: translate(6px, 5px); } 83% { transform: translate(0, 5px); } }
+@keyframes of-ship { 0%, 100% { transform: translateX(-26px); } 50% { transform: translateX(28px); } }
+@keyframes of-shot { 0%, 25%, 50%, 75% { transform: none; opacity: 1; } 22.5%, 47.5%, 72.5%, 97.5% { transform: translateY(-46px); opacity: 1; } 24.75%, 49.75%, 74.75%, 99.75% { transform: translateY(-50px); opacity: 0; } 100% { transform: none; opacity: 0; } }
+@keyframes of-fall { from { transform: none; } to { transform: translateY(64px); } }
+@keyframes of-track { 0%, 16.67%, 33.33%, 50%, 66.67%, 83.33%, 100% { transform: none; } 16.65%, 33.32%, 49.98%, 66.65%, 83.32%, 99.98% { transform: translateX(-20px); } }
+@keyframes of-obstacle { 0% { transform: none; opacity: 0; } 5%, 90% { opacity: 1; } 100% { transform: translateX(-92px); opacity: 0; } }
+@keyframes of-hop { 0%, 40%, 66%, 100% { transform: none; } 47%, 59% { transform: translateY(-17px); } 53% { transform: translateY(-21px); } }
+
+@keyframes of-ball { 0%, 100% { transform: translate(0, 0); } 25% { transform: var(--b); } 50% { transform: var(--c); } 75% { transform: var(--d); } }
+@keyframes of-bounce { 0%, 25%, 50%, 75% { transform: translateY(-10px); animation-timing-function: cubic-bezier(.2, .6, .5, 1); } 8.5%, 33.5%, 58.5%, 83.5% { transform: translateY(-19px); animation-timing-function: cubic-bezier(.5, 0, .9, .6); } 18.5%, 43.5%, 68.5%, 93.5% { transform: translateY(0); animation-timing-function: cubic-bezier(.1, .5, .5, 1); } 100% { transform: translateY(-10px); } }
+@keyframes of-shade { 0%, 2.5%, 23.5%, 25%, 27.5%, 48.5%, 50%, 52.5%, 73.5%, 75%, 77.5%, 98.5%, 100% { opacity: 0; } 6%, 31%, 56%, 81% { opacity: .16; } 18.5%, 43.5%, 68.5%, 93.5% { opacity: .45; } }
+@keyframes of-move-a { 0%, 12% { transform: none; } 18%, 62% { transform: var(--to); } 68%, 100% { transform: none; } }
+@keyframes of-lift-a { 0%, 12%, 18%, 62%, 68%, 100% { transform: none; } 15%, 65% { transform: translateY(-6px); } }
+@keyframes of-reach { 0%, 6% { transform: scale(.55); opacity: 0; } 8% { opacity: 1; } 12% { transform: none; } 18% { transform: var(--to); } 22% { opacity: 1; } 24%, 56% { transform: scale(.55); opacity: 0; } 58% { opacity: 1; } 62% { transform: var(--to); } 68% { transform: none; } 72% { opacity: 1; } 74%, 100% { transform: scale(.55); opacity: 0; } }
+@keyframes of-hide-a { 0%, 7% { opacity: 1; } 8%, 22% { opacity: 0; } 24%, 57% { opacity: 1; } 58%, 72% { opacity: 0; } 74%, 100% { opacity: 1; } }
+@keyframes of-move-b { 0%, 37% { transform: none; } 43%, 87% { transform: var(--to); } 93%, 100% { transform: none; } }
+@keyframes of-lift-b { 0%, 37%, 43%, 87%, 93%, 100% { transform: none; } 40%, 90% { transform: translateY(-6px); } }
+@keyframes of-hand-b { 0%, 30%, 49%, 80%, 99%, 100% { transform: none; } 37%, 93% { transform: translate(5px, -6px); } 43%, 87% { transform: translate(6.5px, -8.5px); } }
 
 /* ---------- Rótulos de sala ---------- */
 .of-room { position: absolute; z-index: 800000; width: 0; height: 0; }
@@ -284,6 +410,6 @@
 }
 /* Lo que se anima solo (personajes y juegos) se detiene sin foco: arriba y en bots.css. */
 @media (prefers-reduced-motion: reduce) {
-  :is(.of-floor, .of-figure, .of-halo, .of-tag, .of-room-btn, [data-stick]) { transition: none; }
+  :is(.of-floor, .of-figure, .of-halo, .of-tag, .of-room-btn, .of-laptop, .of-laptop[data-open], .of-lid, .of-laptop[data-open] .of-lid, [data-stick]) { transition: none; }
 }
-:root:is([data-intensity='reduced'], [data-animations='off']) :is(.of-floor, .of-figure, .of-halo, .of-tag, .of-room-btn, [data-stick]) { transition: none; }
+:root:is([data-intensity='reduced'], [data-animations='off']) :is(.of-floor, .of-figure, .of-halo, .of-tag, .of-room-btn, .of-laptop, .of-laptop[data-open], .of-lid, .of-laptop[data-open] .of-lid, [data-stick]) { transition: none; }

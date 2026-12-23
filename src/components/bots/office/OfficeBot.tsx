@@ -1,35 +1,41 @@
 import { CircleHelp, ShieldAlert, TriangleAlert } from 'lucide-react';
 import { memo, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { tr } from '../../../i18n';
 import { BUDDY_COLORS, type Avatar } from '../../../lib/bots/buddy';
+import { facingTo, type Facing } from '../../../lib/bots/office/facing';
 import { botLayer, project, type Box, type Point } from '../../../lib/bots/office/iso';
 import { midway, route, type Signal } from '../../../lib/bots/office/placement';
-import type { Activity, Spot } from '../../../lib/bots/office/plan';
-import { Buddy, type BuddyMood } from '../Buddy';
-import { Pastime } from './Pastime';
+import type { Spot } from '../../../lib/bots/office/plan';
+import type { Pose } from '../../../lib/bots/office/pose';
+import type { BuddyMood } from '../Buddy';
+import { OfficeBuddy } from './OfficeBuddy';
 
 /** Lado del `<Buddy>` a escala 1. Sentado asoma por encima de la mesa sin tapar su monitor. */
 export const BUDDY_SIZE = 70;
 /** Dónde apoya los pies dentro de su lienzo de 64. */
 const FEET = 57 / 64;
 /** Baldosas por segundo, y lo máximo que dura un paseo por larga que sea la oficina. */
-const SPEED = 4.2;
-const LONGEST_MS = 2600;
+const SPEED = 3.6;
+const LONGEST_MS = 3200;
+const TURN_MS = 200;
 
 const SIGN: Record<Signal, typeof ShieldAlert> = { permission: ShieldAlert, attention: CircleHelp, error: TriangleAlert };
 
+const signText = (signal: Signal) => (signal === 'permission' ? tr('Pide permiso') : signal === 'error' ? tr('Requiere atención') : tr('Te necesita'));
+
 const length = (a: Point, b: Point) => Math.hypot(b.x - a.x, b.y - a.y);
 
-/** Punto del recorrido al cabo de `distance`, en qué tramo cae y hacia qué lado de la pantalla va. */
-export function along(points: readonly Point[], distance: number): Point & { left: boolean; leg: number } {
+/** Punto del recorrido al cabo de `distance`, en qué tramo cae y hacia dónde se mira al andarlo. */
+export function along(points: readonly Point[], distance: number): Point & { face: Facing; leg: number } {
   for (let i = 1, rest = distance; i < points.length; i++) {
     const a = points[i - 1], b = points[i], step = length(a, b);
     if (rest <= step || i === points.length - 1) {
       const k = step ? Math.min(1, rest / step) : 1;
-      return { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k, left: b.x - b.y < a.x - a.y, leg: i - 1 };
+      return { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k, face: facingTo(a, b), leg: i - 1 };
     }
     rest -= step;
   }
-  return { ...points[0], left: false, leg: 0 };
+  return { ...points[0], face: 'sw', leg: 0 };
 }
 
 export interface OfficeBotProps {
@@ -41,20 +47,26 @@ export interface OfficeBotProps {
   signal: Signal | null;
   ack: boolean;
   spot: Spot;
-  /** A qué se dedica mientras descansa. */
-  activity?: Activity | null;
+  /** Qué hace y hacia dónde mira al llegar a su sitio. */
+  pose: Pose;
+  facing: Facing;
   /** Muebles en orden de pintado, para saber delante de cuál queda. */
   sorted: readonly Box[];
   /** Sin paseos: cambia de sitio en el acto. */
   still: boolean;
   open: boolean;
   onPick: (id: string, anchor: HTMLButtonElement) => void;
+  /** Avisa al echar a andar y al llegar: hasta entonces no hay partida ni portátil. */
+  onWalk?: (id: string, walking: boolean) => void;
 }
 
-export const OfficeBot = memo(function OfficeBot({ id, name, label, avatar, mood, signal, ack, spot, activity = null, sorted, still, open, onPick }: OfficeBotProps) {
+export const OfficeBot = memo(function OfficeBot({ id, name, label, avatar, mood, signal, ack, spot, pose, facing, sorted, still, open, onPick, onWalk }: OfficeBotProps) {
   const ref = useRef<HTMLDivElement>(null);
   const over = useRef<HTMLDivElement>(null);
-  const [walking, setWalking] = useState(false);
+  const figure = useRef<HTMLSpanElement>(null);
+  /** Dirección de la marcha; `null`, en su sitio. */
+  const [course, setCourse] = useState<Facing | null>(null);
+  const walking = course !== null, face = course ?? facing;
   /** Dónde está y, si va de camino, lo que necesita para cambiar de rumbo sin atravesar nada. */
   const last = useRef<{ spot: Spot; sorted: readonly Box[]; walk?: { to: Spot; points: Point[]; leg: number; here: Point } } | null>(null);
 
@@ -69,13 +81,14 @@ export const OfficeBot = memo(function OfficeBot({ id, name, label, avatar, mood
       el.style.zIndex = String(botLayer(sorted, x, y, z));
     };
     const arrive = () => {
+      const came = last.current?.walk;
       last.current = { spot, sorted };
       put(spot.x, spot.y, spot.z);
-      el.toggleAttribute('data-left', !!spot.left);
       el.toggleAttribute('data-seated', spot.z > 0);
-      setWalking(false);
+      setCourse(null);
+      if (came) onWalk?.(id, false);
     };
-    const prev = last.current;
+    const prev = last.current, wasWalking = !!prev?.walk;
     const moved = prev && (prev.walk || prev.spot.x !== spot.x || prev.spot.y !== spot.y);
     // Con la ventana en segundo plano nadie ve el paseo: al volver, ya está en su sitio. Si cambia el plano entero, también.
     if (!prev || !moved || prev.sorted !== sorted || still || document.documentElement.hasAttribute('data-away')) { arrive(); return; }
@@ -84,7 +97,9 @@ export const OfficeBot = memo(function OfficeBot({ id, name, label, avatar, mood
     const total = points.reduce((sum, p, i) => (i ? sum + length(points[i - 1], p) : 0), 0);
     const duration = Math.min(LONGEST_MS, Math.max(380, (total / SPEED) * 1000));
     const from = origin.z;
-    setWalking(true);
+    setCourse(along(points, 0).face);
+    if (!wasWalking) onWalk?.(id, true);
+    last.current = { spot: origin, sorted, walk: { to: spot, points, leg: 0, here: { x: origin.x, y: origin.y } } };
     el.removeAttribute('data-seated');
     let frame = 0, start = 0;
     const step = (time: number) => {
@@ -96,31 +111,37 @@ export const OfficeBot = memo(function OfficeBot({ id, name, label, avatar, mood
       // Baja del asiento al salir y se sube al llegar.
       const z = t < 0.12 ? from * (1 - t / 0.12) : t > 0.88 ? spot.z * ((t - 0.88) / 0.12) : 0;
       last.current = { spot: origin, sorted, walk: { to: spot, points, leg: here.leg, here: { x: here.x, y: here.y } } };
-      el.toggleAttribute('data-left', here.left);
+      setCourse(here.face);
       put(here.x, here.y, z);
       frame = requestAnimationFrame(step);
     };
     frame = requestAnimationFrame(step);
     return () => cancelAnimationFrame(frame);
-  }, [spot, sorted, still]);
+  }, [id, spot, sorted, still, onWalk]);
+
+  // Al cambiar de dirección, la figura se estrecha un instante: es un giro, no un salto de dibujo.
+  const facedAt = useRef(face);
+  useLayoutEffect(() => {
+    if (facedAt.current === face) return;
+    facedAt.current = face;
+    if (!still && !document.documentElement.hasAttribute('data-away')) figure.current?.animate?.([{ transform: 'scaleX(.62)' }, { transform: 'none' }], { duration: TURN_MS, easing: 'cubic-bezier(.23, 1, .32, 1)' });
+  }, [face, still]);
 
   const Sign = signal && SIGN[signal];
-  const pastime = walking ? null : activity;
   return <>
     <div ref={ref} className="of-bot" data-signal={signal ?? undefined} data-open={open || undefined} style={{ '--bot': BUDDY_COLORS[avatar.color] } as CSSProperties}>
       <span className="of-halo" aria-hidden />
       <button type="button" className="of-bot-btn" data-spot data-bot={id} aria-label={label} aria-haspopup="dialog" aria-expanded={open}
         style={{ width: BUDDY_SIZE, height: BUDDY_SIZE, left: -BUDDY_SIZE / 2, top: -BUDDY_SIZE * FEET }}
         onClick={(event) => onPick(id, event.currentTarget)}>
-        <span className="of-figure" data-activity={pastime ?? undefined}>
-          <Buddy avatar={avatar} size={BUDDY_SIZE} mood={walking ? 'walking' : mood} ack={ack && !walking} />
-          {pastime && <Pastime activity={pastime} />}
+        <span ref={figure} className="of-figure">
+          <OfficeBuddy avatar={avatar} size={BUDDY_SIZE} mood={walking ? 'walking' : mood} facing={face} pose={walking ? 'walk' : pose} ack={ack && !walking} />
         </span>
       </button>
     </div>
     {/* Nombre y señal, por encima de los muebles: se leen aunque una mesa tape al bot. */}
     <div ref={over} className="of-over" data-label data-signal={signal ?? undefined} style={{ '--bot': BUDDY_COLORS[avatar.color] } as CSSProperties} aria-hidden>
-      {Sign && <span className="of-sign"><span><Sign size={12} strokeWidth={2.2} /></span></span>}
+      {Sign && <span className="of-sign"><span><Sign size={12} strokeWidth={2.2} /><b>{signText(signal)}</b></span></span>}
       <span className="of-tag"><span>{name}</span></span>
     </div>
   </>;

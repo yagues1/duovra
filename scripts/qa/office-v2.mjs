@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // Oficina de Bots dentro de la aplicación real con el IPC simulado (?mock): estudio de 5 bots y 1 sala, estudio de 14 y 3
 // salas, Sala de Juegos en marcha, permiso con su ficha y puntero sobre un bot y una sala, a 1440, 980 y 760 px en ES y EN.
+// Planos cercanos a escala 3 de juegos, escritorios, sala activa y un paseo, con la orientación de cada bot comprobada.
 // Comprueba cámara, que las fichas no pisen los controles, permisos, teclado, contraste, recortes, `title` y animaciones.
 // Datos sintéticos: no invoca proveedores.
-// node scripts/qa/office-v2.mjs [carpeta] [--ancho=1440] [--idioma=es] [--solo=grande,juegos] [--sin-build] [--headed]
+// node scripts/qa/office-v2.mjs [carpeta] [--ancho=1440] [--idioma=es] [--solo=grande,juegos] [--puerto=14746] [--sin-build] [--headed]
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -12,9 +13,9 @@ import { launchBrowser, own, workers } from './_browser.mjs';
 
 const args = process.argv.slice(2);
 const opt = (name) => args.find((a) => a.startsWith(`--${name}=`))?.split('=')[1];
-const out = resolve(args.find((a) => !a.startsWith('--')) ?? 'output/qa/1038-bloque-b');
+const out = resolve(args.find((a) => !a.startsWith('--')) ?? 'output/qa/1038-bloque-b2');
 mkdirSync(out, { recursive: true });
-const port = 14746, origin = `http://127.0.0.1:${port}`;
+const port = Number(opt('puerto') ?? 14746), origin = `http://127.0.0.1:${port}`;
 process.env.NODE_ENV = 'development';
 const dist = resolve('output/vite-office-qa');
 if (!args.includes('--sin-build')) await build({ root: process.cwd(), mode: 'development', envDir: false, logLevel: 'error', build: { outDir: dist, emptyOutDir: true, minify: false } });
@@ -61,8 +62,8 @@ async function tours(lang, width, failures) {
   const t = T[lang];
   const context = await browser.newContext({ viewport: { width, height: 900 }, reducedMotion: 'reduce' });
   context.setDefaultTimeout(8000);
-  const open = async (scene, before, motion = 'reduce') => {
-    const page = await context.newPage();
+  const open = async (scene, before, motion = 'reduce', from = context) => {
+    const page = await from.newPage();
     if (motion !== 'reduce') await page.emulateMedia({ reducedMotion: motion });
     page.on('pageerror', (e) => failures.push(new Error(`${lang} ${width}: ${e.message}`)));
     page.on('console', (m) => { if (m.type() === 'error') failures.push(new Error(`${lang} ${width} consola: ${m.text().slice(0, 300)}`)); });
@@ -134,7 +135,7 @@ async function tours(lang, width, failures) {
   // Todos libres: la Sala de Juegos llena, con quien juega diciendo a qué.
   const juegos = async () => {
     const page = await open('oficina-descanso', undefined, 'no-preference');
-    assert.equal(await page.locator('.of-figure[data-activity=pingpong]').count(), 2);
+    assert.equal(await page.locator('.of-figure [data-pose=paddle]').count(), 2);
     assert.ok(await page.locator(`[data-bot][aria-label$="${t.playing}"]`).count() === 2);
     await page.evaluate(() => document.querySelector('.office-view').focus({ preventScroll: true }));
     await page.screenshot({ path: resolve(out, `descanso-${width}-${lang}.png`) });
@@ -243,6 +244,97 @@ async function tours(lang, width, failures) {
     await page.getByRole('button', { name: t.office, exact: true }).click();
     await page.locator('.office').waitFor();
   };
+  /** Lo que hace y hacia dónde mira cada bot: `{ hugo: 'ne type' }`. */
+  const gestures = (page) => page.evaluate(() => Object.fromEntries([...document.querySelectorAll('[data-bot]')].map((el) => { const b = el.querySelector('.buddy').dataset; return [el.dataset.bot, `${b.facing} ${b.pose}`]; })));
+  /** Recorte que abarca lo que se le pida, con algo de aire. */
+  const closeUp = async (page, name, selector, pad = 44) => {
+    const clip = await page.evaluate(([selector, pad]) => {
+      const v = document.querySelector('.office').getBoundingClientRect();
+      // Los muebles se dibujan fuera de su propio `<svg>`: cuentan sus trazos.
+      const b = [...document.querySelectorAll(selector)].flatMap((el) => (el.matches('svg') ? [...el.children] : [el])).map((el) => el.getBoundingClientRect()).filter((r) => r.width);
+      const x = Math.max(v.left, Math.min(...b.map((r) => r.left)) - pad), y = Math.max(v.top, Math.min(...b.map((r) => r.top)) - pad);
+      return { x, y, width: Math.min(v.right, Math.max(...b.map((r) => r.right)) + pad) - x, height: Math.min(v.bottom, Math.max(...b.map((r) => r.bottom)) + pad) - y };
+    }, [selector, pad]);
+    await page.screenshot({ path: resolve(out, `${name}.png`), clip });
+  };
+  const near = () => browser.newContext({ viewport: { width, height: 900 }, deviceScaleFactor: 3, reducedMotion: 'no-preference' });
+  // Planos cercanos: cada cual de cara a lo que usa.
+  const cercaJuegos = async () => {
+    const ctx = await near();
+    try {
+      const page = await open('oficina-descanso', undefined, 'no-preference', ctx);
+      const who = await gestures(page);
+      const by = (pose) => Object.values(who).filter((v) => v.endsWith(` ${pose}`)).map((v) => v.split(' ')[0]).sort();
+      assert.deepEqual({ paddle: by('paddle'), board: by('board'), joystick: by('joystick'), pad: by('pad') }, { paddle: ['nw', 'se'], board: ['nw', 'se'], joystick: ['nw', 'nw'], pad: ['nw', 'nw'] });
+      await closeUp(page, 'cerca-1-sala-juegos', ':is(.of-item[data-kind=pingpong], .of-item[data-kind=arcade], .of-item[data-kind=console], .of-item[data-kind=boardgame])');
+      await closeUp(page, 'cerca-1-ping-pong', '.of-item[data-kind=pingpong], .of-bot-btn:has([data-pose=paddle])', 24);
+      await closeUp(page, 'cerca-1-recreativas-y-tele', '.of-item[data-kind=arcade], .of-item[data-kind=console], .of-bot-btn:has(:is([data-pose=joystick], [data-pose=pad]))', 24);
+      await closeUp(page, 'cerca-1-ajedrez', '.of-item[data-kind=boardgame], .of-bot-btn:has([data-pose=board])', 24);
+      await closeUp(page, 'cerca-1-cafeteria', '.of-item[data-kind=bar], .of-item[data-kind=sofa], .of-item[data-kind=armchair]');
+    } finally { await ctx.close(); }
+  };
+  const cercaTrabajo = async () => {
+    const ctx = await near();
+    try {
+      const page = await open('oficina-grande', undefined, 'no-preference', ctx);
+      const who = await gestures(page);
+      for (const id of ['hugo', 'alba', 'mara']) assert.equal(who[id], 'ne type', `${id} teclea de cara a su monitor`);
+      assert.equal(who.noa, 'se ask', 'quien pide permiso levanta la mano hacia el usuario');
+      assert.equal(who.uma, 'nw present', 'quien lleva el turno se vuelve a la pizarra');
+      assert.equal(who.bruno, 'nw present');
+      // Producto: Lía, Nilo, Sara y el Líder. Lanzamiento: Vera, Leo y el Líder. Uma y Bruno están de pie.
+      assert.equal(await page.locator('.of-laptop[data-open]').count(), 7, 'un portátil abierto por persona sentada a la mesa');
+      await page.waitForTimeout(700);
+      await closeUp(page, 'cerca-2-escritorios', ['hugo', 'alba', 'mara'].map((id) => `[data-bot=${id}]`).join(), 70);
+      await closeUp(page, 'cerca-2-permiso', '[data-bot=noa]', 80);
+      await closeUp(page, 'cerca-3-sala-pizarra', ['lead:room-producto', 'uma', 'nilo'].map((id) => `[data-bot="${id}"]`).join(), 80);
+      await closeUp(page, 'cerca-3-sala-pantalla', ['lead:room-lanzamiento', 'bruno', 'leo'].map((id) => `[data-bot="${id}"]`).join(), 80);
+    } finally { await ctx.close(); }
+  };
+  // Un paseo entero, cuadro a cuadro: la figura mira siempre hacia donde se desplaza.
+  const cercaPaseo = async () => {
+    const ctx = await near();
+    try {
+      const page = await open('oficina-grande', undefined, 'no-preference', ctx);
+      const figure = (id) => page.locator('.of-bot').filter({ has: page.locator(`[data-bot=${id}]`) });
+      const release = async (id) => {
+        await figure(id).locator('.of-bot-btn').click();
+        await card(page).getByRole('button', { name: t.stop, exact: true }).click();
+        await page.keyboard.press('Escape');
+        await figure(id).locator('.buddy[data-pose=walk]').waitFor();
+      };
+      const mara = figure('mara');
+      await mara.evaluate((el) => {
+        const seen = window.__walk = [];
+        const at = () => { const m = new DOMMatrix(el.style.transform), b = el.querySelector('.buddy').dataset; seen.push({ x: m.e, y: m.f, face: b.facing, pose: b.pose }); window.__track = requestAnimationFrame(at); };
+        at();
+      });
+      await release('mara');
+      await mara.locator('.buddy:not([data-pose=walk])').waitFor();
+      const seen = await page.evaluate(() => { cancelAnimationFrame(window.__track); return window.__walk; });
+      // En el suelo, cada tramo va en línea recta: `+x` baja a la derecha e `+y`, a la izquierda.
+      const steps = seen.slice(1).map((b, i) => ({ dx: b.x - seen[i].x, dy: b.y - seen[i].y, b, a: seen[i] })).filter(({ dx, dy, a, b }) => a.pose === 'walk' && b.pose === 'walk' && a.face === b.face && Math.hypot(dx, dy) > 0.5 && Math.abs(Math.abs(dx) - 2 * Math.abs(dy)) < 0.4);
+      const wrong = steps.filter(({ dx, dy, b }) => b.face !== (dy > 0 ? 's' : 'n') + (dx > 0 ? 'e' : 'w'));
+      assert.ok(steps.length > 20, `cuadros de marcha medidos: ${steps.length}`);
+      assert.deepEqual(wrong.map(({ dx, dy, b }) => `${b.face} con ${dx.toFixed(1)},${dy.toFixed(1)}`), []);
+      console.log(`     paseo: ${steps.length} cuadros, mirando a ${[...new Set(steps.map((s) => s.b.face))].join(', ')}; ninguno de espaldas a la marcha`);
+      // Las capturas van con otro paseo: hacerlas mientras se mide se comería cuadros.
+      await release('hugo');
+      for (const i of [1, 2, 3]) {
+        await page.waitForTimeout(200);
+        if (await figure('hugo').locator('.buddy[data-pose=walk]').count()) await closeUp(page, `cerca-4-paseo-${i}`, '[data-bot=hugo]', 90);
+      }
+    } finally { await ctx.close(); }
+  };
+  // Sin movimiento, las posturas quedan bien puestas y los portátiles, abiertos.
+  const quieto = async () => {
+    const page = await open('oficina-grande');
+    assert.equal(await page.evaluate(() => document.getAnimations().filter((a) => a.playState === 'running' && a.effect?.target?.closest?.('.office')).length), 0, 'con movimiento reducido no se anima nada');
+    const lids = await page.locator('.of-laptop[data-open] .of-lid').evaluateAll((all) => all.map((el) => { const m = new DOMMatrix(getComputedStyle(el).transform); return [m.a, m.b, m.c, m.d].join(); }));
+    assert.deepEqual([...new Set(lids)], ['1,0,0,1'], 'las tapas están levantadas');
+    assert.equal((await gestures(page)).hugo, 'ne type');
+    await page.close();
+  };
   // Con movimiento: quien termina se levanta y camina a la zona común; sin foco, la escena se detiene.
   const vida = async () => {
     const page = await open('oficina-grande', undefined, 'no-preference');
@@ -274,7 +366,7 @@ async function tours(lang, width, failures) {
     assert.equal(await moving(), 0, 'sin foco no queda ninguna animación en marcha');
     await page.close();
   };
-  return [...(width === 1440 && lang === 'es' ? [vida] : []), grande, pequeno, juegos, puntero].filter((view) => !opt('solo') || opt('solo').split(',').includes(view.name)).map((view) => ({ name: view.name, run: async () => {
+  return [...(width === 1440 && lang === 'es' ? [vida, cercaJuegos, cercaTrabajo, cercaPaseo, quieto] : []), grande, pequeno, juegos, puntero].filter((view) => !opt('solo') || opt('solo').split(',').includes(view.name)).map((view) => ({ name: view.name, run: async () => {
     // Las vistas corren a la vez: cada una cuenta solo los fallos de su idioma y su ancho.
     const mine = () => failures.filter((f) => f.message.startsWith(`${lang} ${width}`)).length, before = mine();
     await view().catch((e) => failures.push(new Error(`${lang} ${width} ${view.name}: ${e.message.split('\n').slice(0, 6).join('\n')}`)));
@@ -285,8 +377,8 @@ async function tours(lang, width, failures) {
 try {
   const failures = [];
   const langs = opt('idioma') ? [opt('idioma')] : ['es', 'en'], widths = opt('ancho') ? [Number(opt('ancho'))] : [1440, 980, 760];
-  // La fluidez se mide sin nada más en marcha.
-  const alone = (job) => job.name === 'vida';
+  // La fluidez y el paseo se miden sin nada más en marcha.
+  const alone = (job) => job.name === 'vida' || job.name === 'cercaPaseo';
   const jobs = (await Promise.all(langs.flatMap((lang) => widths.map((w) => tours(lang, w, failures))))).flat();
   for (const job of jobs.filter(alone)) { jobs.splice(jobs.indexOf(job), 1); await job.run(); }
   await Promise.all(workers(8).map(async () => { while (jobs.length) await jobs.shift().run(); }));

@@ -1,8 +1,10 @@
 /** Muebles de la Oficina. Cada uno se dibuja en coordenadas propias, con el origen en su esquina del fondo. */
-import { memo, type CSSProperties, type ReactNode } from 'react';
-import { BUDDY_COLORS } from '../../../lib/bots/buddy';
+import { memo, type ReactNode } from 'react';
+import { BUDDY_COLORS, type BuddyColor } from '../../../lib/bots/buddy';
 import { at, path, project, type Vec3 } from '../../../lib/bots/office/iso';
 import type { Item, ItemKind } from '../../../lib/bots/office/plan';
+import type { Power } from '../../../lib/bots/office/pose';
+import { Arcade, BoardGame, GameConsole, Laptop, Monitor, PingPong } from './Gear';
 import { ACCENT, CLAY_POT, GRAPHITE, LEAVES, LINEN, METAL, OAK, PALE_OAK, STONE_POT, WALNUT, mix, tint, type Material } from './materials';
 import { Block, Disc, Drum, Halo, Line, Pane, Sheet, Slab, type Solid } from './solids';
 
@@ -60,9 +62,10 @@ function DeskLamp({ x, y, z, lit }: { x: number; y: number; z: number; lit: bool
   );
 }
 
-function Desk({ item, lit }: { item: Item; lit: boolean }) {
+/** Escritorio contra el fondo: el monitor da la pantalla a la escena y a quien se sienta delante. */
+function Desk({ item, power }: { item: Item; power: Power }) {
   const { w, d } = item;
-  const tone = BUDDY_COLORS[item.tone ?? 'bone'];
+  const tone = BUDDY_COLORS[item.tone ?? 'bone'], lit = power !== 'off';
   const top = 0.6;
   const { wood, drawers, twin, lamp } = DESKS[(item.variant ?? 0) % DESKS.length];
   return (
@@ -75,30 +78,57 @@ function Desk({ item, lit }: { item: Item; lit: boolean }) {
       <Block z={0.54} w={w} d={d} h={0.06} m={wood} />
       <Line from={[0.1, 0.32, top]} to={[w - 0.2, 0.32, top]} stroke={wood.l} width={0.6} opacity={0.5} />
       <Line from={[0.4, 0.66, top]} to={[w - 0.05, 0.66, top]} stroke={wood.l} width={0.6} opacity={0.4} />
-      {lit && <Halo x={0.62} y={0.46} z={top} r={0.62} tone="cool" opacity={0.85} />}
-      <Sheet x={0.72} y={0.2} z={top + 0.005} w={0.98} d={0.52} r={0.05} fill={mix(tone, '#26211f', 0.62)} />
-      <Block x={0.9} y={0.44} z={top + 0.01} w={0.56} d={0.19} h={0.025} m={GRAPHITE} />
-      <Disc x={1.58} y={0.54} z={top + 0.02} r={0.045} fill="#8b8d90" />
-      <Drum x={0.24} y={0.44} z={top} r={0.12} h={0.02} m={METAL} />
-      <Block x={0.2} y={0.41} z={top} w={0.05} d={0.07} h={0.22} m={METAL} />
-      <Block x={0.19} y={0.06} z={top + 0.16} w={0.055} d={0.78} h={0.54} m={METAL} />
-      <Display axis="x" pos={0.247} from={0.1} z={top + 0.2} len={0.7} h={0.46} lit={lit} />
-      {twin && <><Block x={0.5} y={0.07} z={top + 0.02} w={0.62} d={0.05} h={0.36} m={METAL} /><Display axis="y" pos={0.125} from={0.53} z={top + 0.05} len={0.56} h={0.3} lit={lit} chart /></>}
+      {/* Encendido, la mesa recibe luz cálida del puesto y el reflejo frío de la pantalla. */}
+      {lit && <><Halo x={0.98} y={0.52} z={top} r={0.62} opacity={0.75} /><Halo x={0.92} y={0.34} z={top} r={0.46} tone="cool" opacity={0.7} /></>}
+      <Monitor x={0.84} y={0.13} z={top} w={0.94} h={0.54} power={power} />
+      {twin && <Monitor x={1.62} y={0.16} z={top} w={0.56} h={0.36} power={power === 'ask' || power === 'fail' ? 'think' : power} chart />}
+      <Sheet x={0.5} y={0.42} z={top + 0.005} w={0.98} d={0.46} r={0.05} fill={mix(tone, '#26211f', 0.62)} />
+      <Block x={0.66} y={0.56} z={top + 0.01} w={0.58} d={0.2} h={0.025} m={GRAPHITE} />
+      <Line from={[0.7, 0.63, top + 0.037]} to={[1.2, 0.63, top + 0.037]} stroke="#6b6f77" width={0.9} opacity={0.8} />
+      <Line from={[0.7, 0.7, top + 0.037]} to={[1.2, 0.7, top + 0.037]} stroke="#6b6f77" width={0.9} opacity={0.8} />
+      <Disc x={1.36} y={0.66} z={top + 0.02} r={0.045} fill="#8b8d90" />
       {lamp && <DeskLamp x={w - 0.24} y={0.2} z={top} lit={lit} />}
       {item.variant === 0 && <Mug x={1.84} y={0.7} z={top} color={mix(tone, '#d6cdbd', 0.4)} />}
-      {item.variant === 1 && <Sprig x={1.3} y={0.81} z={top} />}
-      {item.variant === 2 && <Books x={1.68} y={0.1} z={top} colors={['#7a4f3d', '#4f6470', mix(tone, '#4b4541', 0.45)]} />}
-      {item.variant === 4 && <><Mug x={1.86} y={0.7} z={top} color="#7d9474" /><Books x={1.66} y={0.12} z={top} colors={['#b0894a', '#5b6d78']} /></>}
-      {item.variant === 5 && <><Sprig x={1.84} y={0.24} z={top} /><Sheet x={1.72} y={0.56} z={top + 0.004} w={0.22} d={0.28} fill={mix(tone, '#d9d1c2', 0.55)} /></>}
-      {item.variant === 3 && <><Sheet x={1.74} y={0.24} z={top + 0.004} w={0.22} d={0.3} fill="#d9d1c2" /><Mug x={1.86} y={0.72} z={top} /></>}
+      {item.variant === 1 && <Sprig x={1.8} y={0.3} z={top} />}
+      {item.variant === 2 && <Books x={1.62} y={0.56} z={top} colors={['#7a4f3d', '#4f6470', mix(tone, '#4b4541', 0.45)]} />}
+      {item.variant === 4 && <><Mug x={1.86} y={0.74} z={top} color="#7d9474" /><Books x={0.05} y={0.1} z={top} colors={['#b0894a', '#5b6d78']} /></>}
+      {item.variant === 5 && <><Sprig x={1.84} y={0.24} z={top} /><Sheet x={1.66} y={0.56} z={top + 0.004} w={0.22} d={0.28} fill={mix(tone, '#d9d1c2', 0.55)} /></>}
+      {item.variant === 3 && <><Sheet x={1.6} y={0.44} z={top + 0.004} w={0.22} d={0.3} fill="#d9d1c2" /><Mug x={1.88} y={0.76} z={top} /></>}
+    </>
+  );
+}
+
+/** Tapicería de la silla de un puesto: clara, con un punto del color de su dueño. */
+const upholstery = (item: Item) => tint(mix(BUDDY_COLORS[item.tone ?? 'bone'], '#978d80', 0.64), 0.34);
+const shellOf = (m: Material) => tint(mix(m.t, '#2b2d31', 0.45), 0.24);
+
+/** Asiento y pie de la silla de un puesto. El respaldo es otra pieza: queda entre quien se sienta y la cámara. */
+function DeskChair({ item }: { item: Item }) {
+  const m = upholstery(item);
+  return (
+    <>
+      <Drum x={0.3} y={0.3} r={0.2} r2={0.05} h={0.05} m={METAL} />
+      <Block x={0.27} y={0.27} z={0.04} w={0.06} d={0.06} h={0.16} m={METAL} />
+      <Block x={0.03} y={0.04} z={0.18} w={0.54} d={0.5} h={0.08} m={m} soft={2.4} />
+      {[0.01, 0.55].map((x) => <Block key={x} x={x} y={0.12} z={0.36} w={0.05} d={0.34} h={0.04} m={METAL} />)}
+    </>
+  );
+}
+
+function Backrest({ item }: { item: Item }) {
+  const { w, d, h } = item, z = item.z ?? 0.34, m = upholstery(item);
+  return (
+    <>
+      <Block x={w / 2 - 0.03} y={0} z={z - 0.12} w={0.06} d={0.05} h={0.16} m={METAL} />
+      <Block x={0} y={0} z={z} w={w} d={d} h={h} m={shellOf(m)} soft={3} />
+      <Pane axis="y" at={d + 0.004} from={0.06} z={z + 0.06} len={w - 0.12} h={h - 0.12} fill={m.l} opacity={0.6} />
     </>
   );
 }
 
 function Chair({ item }: { item: Item }) {
-  // Tapicería clara con un punto del color de su dueño: destaca sobre la tarima.
-  const m = item.variant ? fabric(item) : tint(mix(BUDDY_COLORS[item.tone ?? 'bone'], '#978d80', 0.64), 0.34);
-  const shell = tint(mix(m.t, '#2b2d31', 0.45), 0.24);
+  if (!item.variant) return <DeskChair item={item} />;
+  const m = fabric(item), shell = shellOf(m);
   return (
     <>
       <Drum x={0.3} y={0.42} r={0.2} r2={0.05} h={0.05} m={METAL} />
@@ -107,7 +137,6 @@ function Chair({ item }: { item: Item }) {
       <Block x={0.27} y={0.06} z={0.24} w={0.06} d={0.05} h={0.2} m={METAL} />
       <Block x={0.05} y={0} z={0.4} w={0.5} d={0.05} h={0.52} m={shell} soft={2.4} />
       <Block x={0.07} y={0.06} z={0.42} w={0.46} d={0.06} h={0.46} m={m} soft={3} />
-      {!item.variant && [0.02, 0.54].map((x) => <Block key={x} x={x} y={0.2} z={0.38} w={0.05} d={0.34} h={0.04} m={METAL} />)}
     </>
   );
 }
@@ -485,112 +514,13 @@ function Door({ item }: { item: Item }) {
   );
 }
 
-/* ── Juegos ── */
-
-const CABINETS = ['#3f6f78', '#a45f45', '#6d5484', '#8c7336'];
-
-/** Recreativa mirando a `+x`: mueble lacado, pantalla inclinada y marquesina encendida. */
-function Arcade({ item, lit }: { item: Item; lit: boolean }) {
-  const { d, h, variant = 0 } = item;
-  const color = CABINETS[variant % CABINETS.length];
-  const body = tint(mix(color, '#23252a', 0.42), 0.3), side = tint(mix(color, '#16171a', 0.25), 0.36);
-  const screen = (u: number, v: number): Vec3 => [0.56 - v * 0.14, 0.1 + (1 - u) * (d - 0.2), 0.78 + v * 0.42];
-  const px = (u: number, v: number, w: number, k: number, fill: string) => <path key={`${u}${v}`} d={path([screen(u, v), screen(u + w, v), screen(u + w, v + k), screen(u, v + k)])} fill={fill} />;
-  return (
-    <>
-      {lit && <Halo x={1} y={d / 2} r={0.7} tone="cool" opacity={0.7} />}
-      <Block x={0} y={0} w={0.64} d={d} h={0.66} m={body} />
-      <Block x={0} y={0} z={0.66} w={0.4} d={d} h={h - 0.66} m={body} />
-      <Pane axis="x" at={0.645} from={0.12} z={0.1} len={d - 0.24} h={0.4} fill="#0f1012" opacity={0.55} />
-      <Disc x={0.66} y={d / 2} z={0.3} r={0.03} fill="#d9a75c" />
-      <path d={path([[0.64, 0.06, 0.66], [0.64, d - 0.06, 0.66], [0.42, d - 0.06, 1.24], [0.42, 0.06, 1.24]])} fill="#0d0e10" />
-      <path d={path([screen(0, 0), screen(1, 0), screen(1, 1), screen(0, 1)])} fill={lit ? '#173c48' : '#15252c'} />
-      <g className="of-play-screen">
-        {px(0.12, 0.72, 0.12, 0.1, '#ffd092')}{px(0.4, 0.74, 0.12, 0.1, '#e98f6f')}{px(0.68, 0.72, 0.12, 0.1, '#ffd092')}
-        {px(0.26, 0.5, 0.12, 0.1, '#9fd0d6')}{px(0.56, 0.5, 0.12, 0.1, '#9fd0d6')}{px(0.42, 0.12, 0.18, 0.08, '#e9f6f3')}
-      </g>
-      {/* Mandos y marquesina */}
-      <Block x={0.5} y={0.02} z={0.62} w={0.28} d={d - 0.04} h={0.08} m={side} />
-      <Line from={[0.64, d * 0.68, 0.7]} to={[0.64, d * 0.68, 0.84]} stroke="#c9cdd2" width={1.4} />
-      <Disc x={0.64} y={d * 0.68} z={0.86} r={0.035} fill="#d0614a" />
-      {[0.22, 0.34].map((y, i) => <Disc key={y} x={0.66} y={d * y} z={0.705} r={0.035} fill={i ? '#8fae9c' : '#e0b663'} />)}
-      <Block x={0} y={0} z={h - 0.26} w={0.56} d={d} h={0.26} m={side} />
-      <Pane axis="x" at={0.565} from={0.06} z={h - 0.22} len={d - 0.12} h={0.18} fill={lit ? '#ffd9a0' : '#c99a62'} opacity={lit ? 1 : 0.75} />
-      <Line from={[0.57, d * 0.72, h - 0.13]} to={[0.57, d * 0.28, h - 0.13]} stroke={mix(color, '#1a1b1e', 0.3)} width={2.6} />
-    </>
-  );
-}
-
-function PingPong({ item, lit }: { item: Item; lit: boolean }) {
-  const { w, d, h } = item;
-  const top = tint('#35686a', 0.3);
-  const from = project(0.1, d / 2, h + 0.18), to = project(w - 0.1, d / 2, h + 0.18);
-  return (
-    <>
-      {[[0.16, 0.12], [w - 0.22, 0.12], [0.16, d - 0.18], [w - 0.22, d - 0.18]].map(([x, y]) => <Block key={`${x}${y}`} x={x} y={y} w={0.06} d={0.06} h={h - 0.06} m={METAL} />)}
-      <Block z={h - 0.06} w={w} d={d} h={0.06} m={top} />
-      <Sheet x={0.04} y={0.04} z={h + 0.002} w={w - 0.08} d={d - 0.08} fill="none" stroke="#dfe8e4" opacity={0.75} />
-      <Line from={[0.04, d / 2, h + 0.002]} to={[w - 0.04, d / 2, h + 0.002]} stroke="#dfe8e4" width={0.7} opacity={0.55} />
-      <Pane axis="x" at={w / 2} from={-0.06} z={h} len={d + 0.12} h={0.17} fill="#e6ece8" opacity={0.3} />
-      <Line from={[w / 2, -0.06, h + 0.17]} to={[w / 2, d + 0.06, h + 0.17]} stroke="#f0f3ef" width={1.3} opacity={0.9} />
-      {[-0.06, d + 0.06].map((y) => <Line key={y} from={[w / 2, y, h - 0.02]} to={[w / 2, y, h + 0.19]} stroke="#0d0e10" width={1.6} />)}
-      {/* Mientras juegan, la pelota va y viene; si no, espera sobre la mesa con una pala. */}
-      {lit
-        ? <g className="of-ball" style={{ '--dx': `${(to.x - from.x).toFixed(1)}px`, '--dy': `${(to.y - from.y).toFixed(1)}px` } as CSSProperties}><circle cx={from.x} cy={from.y} r="2.3" fill="#fdf6e6" /></g>
-        : <><Sheet x={0.34} y={0.72} z={h + 0.01} w={0.24} d={0.24} r={0.12} fill="#a5493a" /><Line from={[0.58, 0.84, h + 0.02]} to={[0.72, 0.84, h + 0.02]} stroke="#c09a6c" width={2.2} /><Disc x={0.96} y={0.62} z={h + 0.03} r={0.035} fill="#fdf6e6" /></>}
-    </>
-  );
-}
-
-/** Televisor sobre un mueble bajo, mirando a `+x`, con la consola debajo. */
-function GameConsole({ item, lit }: { item: Item; lit: boolean }) {
-  const { w, d, h } = item;
-  const p = (u: number, v: number): Vec3 => [0.225, 0.12 + (1 - u) * (d - 0.24), 0.52 + v * (h - 0.56)];
-  return (
-    <>
-      <Block z={0.06} w={w} d={d} h={0.34} m={WALNUT} />
-      <Pane axis="x" at={w + 0.002} from={0.5} z={0.12} len={0.7} h={0.2} fill="#17120e" />
-      <Block x={w - 0.1} y={0.68} z={0.13} w={0.1} d={0.34} h={0.07} m={tint('#cfc6b6', 0.4)} />
-      {lit && <Halo x={w + 0.4} y={d / 2} r={0.9} tone="cool" opacity={0.75} />}
-      <Block x={0.12} y={d / 2 - 0.12} z={0.4} w={0.08} d={0.24} h={0.1} m={METAL} />
-      <Block x={0.12} y={0.06} z={0.48} w={0.08} d={d - 0.12} h={h - 0.48} m={METAL} />
-      <Pane axis="x" at={0.215} from={0.1} z={0.51} len={d - 0.2} h={h - 0.54} fill={lit ? 'url(#of-display)' : '#17191d'} />
-      {lit
-        // Un paisaje de plataformas, legible aun en pequeño.
-        ? <g>
-          <path d={path([p(0, 0), p(1, 0), p(1, 0.2), p(0.62, 0.2), p(0.62, 0.34), p(0.4, 0.34), p(0.4, 0.2), p(0, 0.2)])} fill="#7d9474" />
-          <path d={path([p(0.7, 0.52), p(0.92, 0.52), p(0.92, 0.6), p(0.7, 0.6)])} fill="#d9a75c" />
-          <path className="of-play-hero" d={path([p(0.16, 0.2), p(0.23, 0.2), p(0.23, 0.42), p(0.16, 0.42)])} fill="#ffe2b4" />
-          <path d={path([p(0.78, 0.68), p(0.83, 0.68), p(0.83, 0.8), p(0.78, 0.8)])} fill="#e98f6f" />
-        </g>
-        : <path d={path([p(0.05, 0.95), p(0.4, 0.95), p(0.2, 0.05), p(0.05, 0.05)])} fill="#fff" opacity=".035" />}
-      <Sprig x={0.2} y={d - 0.02} z={0.4} />
-    </>
-  );
-}
-
-/** Mesa redonda con la partida empezada. */
-function BoardGame({ item }: { item: Item }) {
-  const { w, d, h, variant = 0 } = item;
-  const cx = w / 2, cy = d / 2, z = h + 0.03, cell = 0.09;
-  const cells = Array.from({ length: 36 }, (_, i) => [i % 6, Math.floor(i / 6)]).filter(([a, b]) => (a + b) % 2);
-  const pawn = (a: number, b: number, c: string) => <Drum key={`${a}${b}`} x={cx + (a - 2.5) * cell} y={cy + (b - 2.5) * cell} z={z} r={0.032} r2={0.018} h={0.1} m={tint(c, 0.4)} />;
-  return (
-    <>
-      <Drum x={cx} y={cy} r={0.28} r2={0.09} h={0.06} m={METAL} />
-      <Drum x={cx} y={cy} z={0.05} r={0.07} h={h - 0.1} m={METAL} />
-      <Drum x={cx} y={cy} z={h - 0.06} r={0.5} h={0.06} m={variant ? WALNUT : PALE_OAK} />
-      <Block x={cx - 0.3} y={cy - 0.3} z={h} w={0.6} d={0.6} h={0.03} m={tint(variant ? '#4d5b52' : '#d8c6a4', 0.3)} />
-      <path d={cells.map(([a, b]) => path([[cx - 0.27 + a * cell, cy - 0.27 + b * cell, z], [cx - 0.27 + (a + 1) * cell, cy - 0.27 + b * cell, z], [cx - 0.27 + (a + 1) * cell, cy - 0.27 + (b + 1) * cell, z], [cx - 0.27 + a * cell, cy - 0.27 + (b + 1) * cell, z]])).join('')} fill={variant ? '#2c352f' : '#6b4a35'} />
-      {pawn(0, 1, '#f0e6d2')}{pawn(2, 0, '#b0694c')}{pawn(4, 1, '#b0694c')}{pawn(1, 3, '#f0e6d2')}{pawn(3, 4, '#f0e6d2')}{pawn(5, 3, '#b0694c')}
-    </>
-  );
-}
-
-const DRAW: Record<ItemKind, (item: Item, lit: boolean) => ReactNode> = {
-  desk: (item, lit) => <Desk item={item} lit={lit} />,
+type Draw = (item: Item, power: Power, crew: readonly BuddyColor[]) => ReactNode;
+const DRAW: Record<ItemKind, Draw> = {
+  desk: (item, power) => <Desk item={item} power={power} />,
+  backrest: (item) => <Backrest item={item} />,
+  laptop: (item, power, crew) => <Laptop item={item} power={power} crew={crew} />,
   chair: (item) => <Chair item={item} />,
-  table: (item, lit) => <Table item={item} lit={lit} />,
+  table: (item, power) => <Table item={item} lit={power !== 'off'} />,
   stool: (item) => <Stool item={item} />,
   pouf: (item) => <Pouf item={item} />,
   sofa: (item) => <Sofa item={item} long={item.w} />,
@@ -605,19 +535,19 @@ const DRAW: Record<ItemKind, (item: Item, lit: boolean) => ReactNode> = {
   shelf: (item) => <Shelf item={item} />,
   glass: (item) => <Glass item={item} />,
   rail: (item) => <Glass item={item} />,
-  screen: (item, lit) => <Screen item={item} lit={lit} />,
+  screen: (item, power) => <Screen item={item} lit={power !== 'off'} />,
   board: (item) => <Board item={item} />,
   credenza: (item) => <Credenza item={item} />,
-  arcade: (item, lit) => <Arcade item={item} lit={lit} />,
-  pingpong: (item, lit) => <PingPong item={item} lit={lit} />,
-  console: (item, lit) => <GameConsole item={item} lit={lit} />,
-  boardgame: (item) => <BoardGame item={item} />,
+  arcade: (item, power, crew) => <Arcade item={item} power={power} crew={crew} />,
+  pingpong: (item, power, crew) => <PingPong item={item} power={power} crew={crew} />,
+  console: (item, power, crew) => <GameConsole item={item} power={power} crew={crew} />,
+  boardgame: (item, power, crew) => <BoardGame item={item} power={power} crew={crew} />,
   wall: (item) => <Wall item={item} />,
   door: (item) => <Door item={item} />,
 };
 
-/** Un mueble en su sitio. Solo se vuelve a dibujar si cambia el plano o si se enciende o apaga. */
-export const Furniture = memo(function Furniture({ item, layer, lit }: { item: Item; layer: number; lit: boolean }) {
+/** Un mueble en su sitio. Solo se vuelve a dibujar si cambia el plano, si se enciende o apaga o si cambia quien lo usa. */
+export const Furniture = memo(function Furniture({ item, layer, power, crew = '' }: { item: Item; layer: number; power: Power; /** Colores de quienes lo usan, separados por comas. */ crew?: string }) {
   const p = project(item.x, item.y);
-  return <svg className="of-item" data-kind={item.kind} data-lit={lit || undefined} style={{ left: p.x, top: p.y, zIndex: layer }} aria-hidden="true">{DRAW[item.kind](item, lit)}</svg>;
+  return <svg className="of-item" data-kind={item.kind} data-power={power === 'off' ? undefined : power} style={{ left: p.x, top: p.y, zIndex: layer }} aria-hidden="true">{DRAW[item.kind](item, power, crew ? crew.split(',') as BuddyColor[] : [])}</svg>;
 });

@@ -40,6 +40,9 @@ export function DetailDefs({ detail, color, paint, id }: { detail: BuddyDetail; 
   return null;
 }
 
+/** Vuelta de la bufanda alrededor del cuello, de semiancho `h`. */
+export const scarfWrap = (h: number) => `M${fmt(-h)} -2.2 C${fmt(-h - 1.9)} 0 ${fmt(-h - 1.5)} 3 ${fmt(-h + 1.6)} 4 C${fmt(-h * 0.45)} 6.5 ${fmt(h * 0.45)} 6.5 ${fmt(h - 1.6)} 4 C${fmt(h + 1.5)} 3 ${fmt(h + 1.9)} 0 ${fmt(h)} -2.2 C${fmt(h * 0.5)} 1 ${fmt(-h * 0.5)} 1 ${fmt(-h)} -2.2 Z`;
+
 /** Bufanda: punta que asoma detrás, vuelta que abraza el cuello, nudo y punta delantera. */
 function Scarf({ geo, color, id, lod, back }: { geo: BuddyGeometry; color: BuddyColor; id: string; lod: BuddyLod; back?: boolean }) {
   const wool = buddyScarfPalette(color);
@@ -55,7 +58,6 @@ function Scarf({ geo, color, id, lod, back }: { geo: BuddyGeometry; color: Buddy
       </g>
     );
   }
-  const wrap = `M${fmt(-h)} -2.2 C${fmt(-h - 1.9)} 0 ${fmt(-h - 1.5)} 3 ${fmt(-h + 1.6)} 4 C${fmt(-h * 0.45)} 6.5 ${fmt(h * 0.45)} 6.5 ${fmt(h - 1.6)} 4 C${fmt(h + 1.5)} 3 ${fmt(h + 1.9)} 0 ${fmt(h)} -2.2 C${fmt(h * 0.5)} 1 ${fmt(-h * 0.5)} 1 ${fmt(-h)} -2.2 Z`;
   return (
     <g data-part="detail" data-layer="front" transform={at}>
       {/* Sombra que proyecta sobre el cuerpo. */}
@@ -67,7 +69,7 @@ function Scarf({ geo, color, id, lod, back }: { geo: BuddyGeometry; color: Buddy
           <path d="M3.4 13.9 V15.2 M5.5 13.6 V14.9 M7.6 13.3 V14.6" stroke={wool.top} strokeWidth="1" strokeLinecap="round" />
         </>
       )}
-      <path d={wrap} {...cloth} />
+      <path d={scarfWrap(h)} {...cloth} />
       {fine && (
         <>
           <path d={`M${fmt(-h + 1)} 0.4 C${fmt(-h * 0.4)} 3 ${fmt(h * 0.4)} 3 ${fmt(h - 1)} 0.4`} fill="none" stroke={wool.light} strokeWidth="0.9" strokeOpacity="0.75" strokeLinecap="round" />

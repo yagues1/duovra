@@ -4,10 +4,12 @@ import { describe, expect, it } from 'vitest';
 import type { BotLive, BotRoom, BotSummary, BotTask } from '../api';
 import type { BuddyColor } from '../buddy';
 import { MAX_ZOOM, centerOn, clampCamera, coreBounds, fitCamera, planBounds, spotsOf, stick, stickAll, zoomAt } from './camera';
+import { facingOf, isBack, regard, type Facing } from './facing';
 import { behind, botBox, botLayer, depthSort, itemLayer, overlaps, project, type Box, type Point } from './iso';
 import { liveStations, midway, officeState, route, seatResting, spotFor, type RoomRun } from './placement';
 import { ROOM_KINDS, planOffice, type Item, type OfficePlan, type RestSpot, type Spot } from './plan';
 import { placeCard, type Rect } from './popover';
+import { effortOf, faceAt, poseOf, powerOf } from './pose';
 
 const people = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `b${i}`, color: 'lagoon' as BuddyColor }));
 const teams = (...sizes: number[]) => sizes.map((members, i) => ({ id: `sala-${i}`, members }));
@@ -115,13 +117,14 @@ describe('profundidad', () => {
     expect(wrong).toEqual([]);
   });
 
-  it('un bot en su silla queda delante del respaldo y detrás de la mesa', () => {
+  it('un bot en su silla queda delante de la mesa y del asiento, y detrás de su respaldo', () => {
     const plan = LARGE, sorted = layered(plan);
     for (const [id, spot] of Object.entries(plan.desks)) {
       const layer = botLayer(sorted, spot.x, spot.y, spot.z);
       const of = (item: string) => itemLayer(sorted.findIndex((i) => i.id === item));
       expect(layer, id).toBeGreaterThan(of(`chair:${id}`));
-      expect(layer, id).toBeLessThan(of(`desk:${id}`));
+      expect(layer, id).toBeGreaterThan(of(`desk:${id}`));
+      expect(layer, id).toBeLessThan(of(`backrest:${id}`));
     }
   });
 
@@ -136,6 +139,86 @@ describe('profundidad', () => {
 
   it('de dos bots en el mismo hueco, el más cercano tapa al otro', () => {
     expect(botLayer([], 3, 3.4)).toBeGreaterThan(botLayer([], 3, 3));
+  });
+});
+
+const middle = (i: Item): Point => ({ x: i.x + i.w / 2, y: i.y + i.d / 2 });
+const nearest = (plan: OfficePlan, spot: Spot, ...kinds: Item['kind'][]) =>
+  plan.items.filter((i) => kinds.includes(i.kind)).sort((a, b) => Math.hypot(middle(a).x - spot.x, middle(a).y - spot.y) - Math.hypot(middle(b).x - spot.x, middle(b).y - spot.y))[0];
+
+describe('orientación', () => {
+  it('cada paso mira hacia donde avanza, y quieto conserva la mirada', () => {
+    for (const [dx, dy, face] of [[1, 0, 'se'], [-1, 0, 'nw'], [0, 1, 'sw'], [0, -1, 'ne'], [2, 1, 'se'], [-1, -3, 'ne']] as [number, number, Facing][]) expect(facingOf(dx, dy)).toBe(face);
+    expect(facingOf(0, 0, 'ne')).toBe('ne');
+  });
+
+  it.each(OFFICES)('%s: en el escritorio se mira de frente al monitor propio', (_, plan) => {
+    for (const [id, spot] of Object.entries(plan.desks)) {
+      const desk = plan.items.find((i) => i.id === `desk:${id}`)!;
+      expect(regard(spot, spot.face, { x: spot.x, y: desk.y }), id).toBeGreaterThan(0.99);
+      expect(isBack(spot.face), id).toBe(true);
+    }
+  });
+
+  it.each(OFFICES)('%s: en una sala todos miran a la mesa y a su portátil, y quien lleva el turno a la pantalla', (_, plan) => {
+    for (const room of plan.rooms) {
+      const inside = plan.items.filter((i) => i.roomId === room.id), table = inside.find((i) => i.kind === 'table')!;
+      for (const seat of [...room.seats, room.lead]) {
+        // Lo que tiene justo delante es la mesa: ni un lateral ni la pared.
+        const edge = { x: Math.min(Math.max(seat.x, table.x), table.x + table.w), y: Math.min(Math.max(seat.y, table.y), table.y + table.d) };
+        expect(regard(seat, seat.face, edge), room.id).toBeGreaterThan(0.9);
+        if (!seat.laptop) continue;
+        const laptop = plan.items.find((i) => i.id === seat.laptop)!;
+        expect(laptop).toMatchObject({ kind: 'laptop', look: seat.face });
+        expect(regard(seat, seat.face, middle(laptop)), laptop.id).toBeGreaterThan(0.99);
+        expect(collide(laptop, table), laptop.id).toBe(true);
+      }
+      for (const wall of inside.filter((i) => i.kind === 'screen' || i.kind === 'board')) expect(regard(room.focus, room.focus.face, middle(wall)), wall.id).toBeGreaterThan(0.5);
+      expect(regard(room.focus, room.focus.face, middle(table)), 'tampoco da la espalda a la mesa').toBeGreaterThan(0);
+    }
+  });
+
+  it.each(OFFICES)('%s: cada asiento de la mesa tiene su propio portátil', (_, plan) => {
+    const laptops = plan.rooms.flatMap((r) => [...r.seats, r.lead].flatMap((s) => s.laptop ?? []));
+    expect(new Set(laptops).size).toBe(laptops.length);
+    expect(laptops).toHaveLength(plan.items.filter((i) => i.kind === 'laptop').length);
+    for (const room of plan.rooms) expect(room.lead.laptop, room.id).toBeDefined();
+  });
+
+  it.each(OFFICES)('%s: recreativas, tele y barra se usan de frente; la charla, hacia la mesa baja', (_, plan) => {
+    for (const spot of plan.rest) {
+      const game = spot.zone === 'games' ? plan.items.find((i) => i.station === spot.station)! : null;
+      if (spot.activity === 'arcade' || spot.activity === 'console') expect(spot.face, spot.id).toBe('nw');
+      if (game) expect(regard(spot, spot.face, middle(game)), spot.id).toBeGreaterThan(0.7);
+      if (spot.id.startsWith('cafe:bar')) expect(regard(spot, spot.face, { x: spot.x, y: nearest(plan, spot, 'bar').y }), spot.id).toBeGreaterThan(0.99);
+      if (spot.id.startsWith('cafe:sofa')) expect(regard(spot, spot.face, middle(nearest(plan, spot, 'coffee'))), spot.id).toBeGreaterThan(0.2);
+    }
+  });
+
+  it.each(OFFICES)('%s: en el ping-pong y el ajedrez los rivales se miran a la cara', (_, plan) => {
+    const duos = plan.rest.filter((s) => s.duo), tables = [...new Set(duos.map((s) => s.station))];
+    expect(tables.length).toBeGreaterThan(0);
+    for (const station of tables) {
+      const [a, b] = duos.filter((s) => s.station === station);
+      expect(regard(a, a.face, b), station).toBeGreaterThan(0.99);
+      expect(regard(b, b.face, a), station).toBeGreaterThan(0.99);
+    }
+  });
+
+  it('en la zona común no están todos en fila mirando al mismo lado', () => {
+    for (const zone of ['games', 'cafe'] as const) expect(new Set(LARGE.rest.filter((s) => s.zone === zone).map((s) => s.face)).size, zone).toBeGreaterThan(1);
+  });
+
+  it('quien necesita al usuario le enseña la cara sin dar la espalda a su pantalla', () => {
+    const wants = { signal: 'permission' } as const;
+    for (const [id, spot] of Object.entries(LARGE.desks)) {
+      expect(isBack(faceAt(spot, wants)), id).toBe(false);
+      expect(regard(spot, faceAt(spot, wants), middle(LARGE.items.find((i) => i.id === `desk:${id}`)!)), id).toBeGreaterThan(0);
+    }
+    for (const seat of LARGE.rooms.flatMap((r) => r.seats.filter((s) => s.laptop))) {
+      expect(regard(seat, faceAt(seat, wants), middle(LARGE.items.find((i) => i.id === seat.laptop)!))).toBeGreaterThanOrEqual(-1e-9);
+    }
+    expect(faceAt(LARGE.desks.b0, { signal: null })).toBe('ne');
   });
 });
 
@@ -191,6 +274,35 @@ describe('del estado al sitio', () => {
   it('una sala borrada no deja a nadie sin sitio', () => {
     const { places } = officeState({ bots: [summary('a', { source: 'room:otra' })], rooms: [], live: {} });
     expect(places[0].zone).toBe('desk');
+  });
+});
+
+describe('del estado al gesto', () => {
+  const step = (kind: string, status = 'running') => ({ id: kind, kind, status }) as unknown as BotLive['items'][number];
+  const at = (task: Partial<BotTask> | null, turn?: Partial<BotLive>) => officeState({ bots: [summary('a', task)], rooms: [], live: turn ? { a: live(turn) } : {} }).places[0];
+
+  it('teclea al escribir o usar herramientas y se para a pensar cuando razona', () => {
+    expect([effortOf(undefined), effortOf(live()), effortOf(live({ items: [step('reasoning')] }))]).toEqual(['thinking', 'thinking', 'thinking']);
+    expect([effortOf(live({ items: [step('reasoning', 'done'), step('text')] })), effortOf(live({ items: [step('command'), step('reasoning', 'done')] }))]).toEqual(['typing', 'typing']);
+    const typing = at({}, { items: [step('command')] }), thinking = at({}, { items: [step('reasoning')] });
+    expect([poseOf(typing), powerOf(typing)]).toEqual(['type', 'on']);
+    expect([poseOf(thinking), powerOf(thinking)]).toEqual(['think', 'think']);
+  });
+
+  it('con un permiso pendiente levanta la mano, y con un fallo se le nota', () => {
+    const asks = at({ state: 'waiting', waitReason: 'permission' }, { approvals: { p: {} as never } }), fails = at({ state: 'review', error: 'x' });
+    expect([poseOf(asks), powerOf(asks)]).toEqual(['ask', 'ask']);
+    expect([poseOf(fails), powerOf(fails)]).toEqual(['fail', 'fail']);
+  });
+
+  it('en la sala, quien lleva el turno presenta y los demás siguen desde el portátil; libres, juegan', () => {
+    const rooms = [room('s', ['a', 'b'])];
+    const { places } = officeState({ bots: [summary('a', { source: 'room:s:team:r:turn:1' }), summary('b')], rooms, live: { a: live({ roomId: 's', items: [step('text')] }) }, runs: { s: running('a') } });
+    expect(places.map((p) => poseOf(p))).toEqual(['present', 'type']);
+    expect(powerOf(places[1])).toBe('watch');
+    const free = at(null);
+    expect(powerOf(free)).toBe('off');
+    expect([null, 'pingpong', 'arcade', 'console', 'board', 'coffee', 'read', 'chat'].map((a) => poseOf(free, a as RestSpot['activity'] | null))).toEqual(['rest', 'paddle', 'joystick', 'pad', 'board', 'cup', 'book', 'chat']);
   });
 });
 
