@@ -27,6 +27,7 @@
 @import './dock.css';
 @import './stats-view.css';
 @import './bots.css';
+@import './office.css';
 
 @theme {
   --font-sans: 'Geist Variable', 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;

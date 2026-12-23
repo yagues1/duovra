@@ -1,5 +1,5 @@
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { Bell, BellOff, Ellipsis, Pause, Play, Plus, Square, Users } from 'lucide-react';
+import { Bell, BellOff, Ellipsis, LampDesk, Pause, Play, Plus, Square, Users } from 'lucide-react';
 import { memo, useCallback, useEffect, useId, useMemo, useState, type CSSProperties } from 'react';
 import { botsApi, type Bot, type BotRoom, type BotSummary } from '../../lib/bots/api';
 import { BUDDY_COLORS, leaderAvatar } from '../../lib/bots/buddy';
@@ -23,6 +23,7 @@ import { BotRoomInspector } from './BotRoomInspector';
 import { AvatarStack, BotRoomThread } from './BotRoomThread';
 import { BotThread } from './BotThread';
 import { Buddy, type BuddyMood } from './Buddy';
+import { Office } from './office/Office';
 
 /** Por debajo de este ancho la ficha se abre como cajón sobre la conversación. */
 const INSPECTOR_INLINE = 1180;
@@ -64,7 +65,7 @@ export function BotsView() {
   const [creatingRoom, setCreatingRoom] = useState(false);
   const [editing, setEditing] = useState<{ bot: Bot; tab: BotConfigTab } | null>(null);
   const [deleting, setDeleting] = useState<Bot | null>(null);
-  const [pane, setPane] = useState<'team' | 'thread'>('team');
+  const [pane, setPane] = useState<'team' | 'thread'>(selected || selectedRoom ? 'team' : 'thread');
   const current = bots.find((b) => b.bot.id === selected);
   const currentRoom = rooms.find((r) => r.id === selectedRoom);
   const allBots = useMemo(() => bots.map((b) => b.bot), [bots]);
@@ -79,13 +80,6 @@ export function BotsView() {
   useEffect(() => {
     setArtifact(null);
   }, [selected, selectedRoom]);
-
-  // Siempre hay una conversación abierta: quien te necesita, quien trabaja o el primero de la lista.
-  useEffect(() => {
-    if (selected || selectedRoom || !bots.length) return;
-    const ordered = bots.slice().sort((a, b) => MOMENT_ORDER[botMoment(a, live[a.bot.id])] - MOMENT_ORDER[botMoment(b, live[b.bot.id])]);
-    select(ordered[0].bot.id);
-  }, [selected, selectedRoom, bots, live, select]);
 
   const openEdit = (bot: Bot, tab: BotConfigTab = 'identity') => setEditing({ bot, tab });
   const openSoul = () => {
@@ -103,6 +97,14 @@ export function BotsView() {
     setPane('thread');
   }, [select]);
   const openRoom = (id: string) => { setCreating(false); selectRoom(id); setPane('thread'); };
+  /** Sin hilo abierto se ve la Oficina. */
+  const openOffice = () => {
+    setCreating(false);
+    closeAssistant();
+    setInspector(false);
+    select(null);
+    setPane('thread');
+  };
   const roomDeleted = (id: string) => {
     if (id !== selectedRoom) return;
     setInspector(false);
@@ -192,6 +194,7 @@ export function BotsView() {
         creating={creating || Boolean(assistant)}
         onCreateBot={startCreatingBot}
         onCreateRoom={() => startNewTeam()}
+        onOffice={openOffice}
         onPickBot={jumpToBot}
         onPickRoom={openRoom}
         onEditBot={(bot) => openEdit(bot)}
@@ -245,6 +248,7 @@ export function BotsView() {
               onBack={() => setPane('team')}
             />
           )}
+          {!current && !currentRoom && <Office onPickBot={jumpToBot} onPickRoom={openRoom} onBack={() => setPane('team')} />}
         </>
       )}
       <AnimatePresence initial={false}>
@@ -344,6 +348,7 @@ function TeamColumn({
   creating,
   onCreateBot,
   onCreateRoom,
+  onOffice,
   onPickBot,
   onPickRoom,
   onEditBot,
@@ -354,6 +359,7 @@ function TeamColumn({
   creating: boolean;
   onCreateBot: () => void;
   onCreateRoom: () => void;
+  onOffice: () => void;
   onPickBot: (id: string) => void;
   onPickRoom: (id: string) => void;
   onEditBot: (bot: Bot) => void;
@@ -373,6 +379,7 @@ function TeamColumn({
   const setGlobalPaused = useBots((s) => s.setGlobalPaused);
   const setNotificationsEnabled = useBots((s) => s.setNotificationsEnabled);
   const act = useBots((s) => s.act);
+  const inOffice = !creating && !selected && !selectedRoom;
   const menuId = useId();
   // Un solo menú para la columna: crear, lo que afecta a todos y el de cada fila.
   const [menu, setMenu] = useState<TeamMenu | null>(null);
@@ -424,6 +431,9 @@ function TeamColumn({
           </button>
         </div>
       )}
+      <button type="button" className="team-office" aria-current={inOffice || undefined} onClick={onOffice}>
+        <LampDesk size={17} strokeWidth={1.7} aria-hidden /> {tr('Oficina')}
+      </button>
       <div className="team-list">
         <ul>
           {ordered.map((b) => (

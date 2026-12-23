@@ -529,6 +529,19 @@ Límites de los datos guardados:
 - El tiempo de los bots descuenta la espera de permisos; el del Chat no la registra aparte y la incluye.
 - Los modelos sin tarifa en `pricing.ts` quedan fuera del coste: «—» en su fila, y el detalle del coste los nombra.
 
+### 12.6 Oficina (1.0.38)
+
+Vista inicial de la sección cuando no hay ningún hilo abierto, y entrada fija sobre la lista. Solo frontend: no guarda nada propio ni añade comandos.
+
+- **Plano** (`src/lib/bots/office/plan.ts`): función pura de los bots y las salas que hay. Prueba varias distribuciones y se queda la más recogida; los mismos datos dan siempre el mismo plano. Cada sala recibe uno de tres caracteres (pantalla, pizarra o mesa de estudio) y un color, sin repetir mientras queden libres.
+- **Sitio de cada bot** (`placement.ts`): encargo propio → su escritorio; encargo de equipo en marcha o a la espera → la sala, y quien lleva el turno, junto a la pantalla; sin encargo o en pausa → zona común. El Líder no sale de su sala.
+- **Encargos de sala** (`useRoomRuns.ts`): el store solo sigue la sala abierta, así que la Oficina lee cada una con `bot_room_thread` al entrar y tras los eventos que la afectan.
+- **Profundidad** (`iso.ts`): los muebles se ordenan por oclusión real (no por distancia) y cada bot calcula su capa entre ellos en cada paso.
+- **Cámara** (`camera.ts`, `useCamera.ts`): escribe en el DOM sin renderizar React. `--k` (la escala de los rótulos) se pone en cada rótulo y no en el plano: heredada, cada paso de zoom recalculaba los estilos de miles de nodos.
+- **Dibujo** (`src/components/bots/office/`): SVG por mueble con caras, aristas y degradados, sin filtros.
+
+QA visual: `node scripts/qa/office-v1.mjs`, con los escenarios `?bots=oficina` y `?bots=oficina-grande`.
+
 ## 13. Decisiones pendientes
 
 1. **Términos de los proveedores.** Verificar de forma periódica las condiciones vigentes de cada proveedor para ejecuciones programadas con suscripción antes de ampliar automatizaciones desatendidas.

@@ -324,11 +324,14 @@ const DECISION: Record<ApprovalDecision, () => string> = {
   accept: () => tr('Aprobar'), acceptForSession: () => tr('Aprobar en esta sesión'), decline: () => tr('Rechazar'), cancel: () => tr('Cancelar'),
 };
 
-/** Solicitud de permiso. El contenido completo queda a la vista: nunca se aprueba algo plegado. En una sala la firma el bot. */
-export function Approval({ id, info, botName }: { id: string; info: ApprovalInfo; botName?: string }) {
+/** Solicitud de permiso. El contenido completo queda a la vista: nunca se aprueba algo plegado. En una sala la firma el bot.
+ * Con `brief` (Oficina) solo se ofrecen Aprobar y Denegar; aprobar para toda la sesión se decide en el hilo. */
+export function Approval({ id, info, botName, brief }: { id: string; info: ApprovalInfo; botName?: string; brief?: boolean }) {
   const act = useBots((s) => s.act);
   const [busy, setBusy] = useState(false);
   const who = botName ?? AGENT_NAME[info.agent];
+  const quick = brief ? info.options.filter((option) => option === 'accept' || option === 'decline') : [];
+  const options = quick.length ? quick : info.options;
   const title = info.kind === 'command' ? tr('quiere ejecutar un comando')
     : info.kind === 'file_change' ? tr('quiere modificar archivos')
       : info.kind === 'permissions' ? tr('pide permisos adicionales')
@@ -347,7 +350,7 @@ export function Approval({ id, info, botName }: { id: string; info: ApprovalInfo
       {info.permissions != null && <pre className="approval-cmd selectable">{JSON.stringify(info.permissions, null, 2)}</pre>}
       {typeof info.reason === 'string' && <p className="approval-why">{trBackend(info.reason)}</p>}
       {info.cwd && <p className="approval-cwd">{info.cwd}</p>}
-      <div className="approval-btns">{info.options.map((option) => (
+      <div className="approval-btns">{options.map((option) => (
         <button
           key={option}
           type="button"
@@ -355,7 +358,7 @@ export function Approval({ id, info, botName }: { id: string; info: ApprovalInfo
           className={option === 'accept' ? 'btn approval-primary' : option === 'decline' ? 'btn btn-danger' : 'btn'}
           onClick={() => { setBusy(true); void act(() => api.respondApproval(id, option)).finally(() => setBusy(false)); }}
         >
-          {DECISION[option]?.() ?? option}
+          {brief && option === 'decline' ? tr('Denegar') : DECISION[option]?.() ?? option}
         </button>
       ))}</div>
     </div>

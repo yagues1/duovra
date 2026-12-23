@@ -92,6 +92,8 @@ async function tour(lang, width) {
     (async () => {
       const page = await load('bots=sala');
       await dock(page, T[lang].bots);
+      await page.locator('.office').waitFor();
+      if (width < 860) await page.locator('.office-back').click();
       await page.locator('.team-item').first().waitFor({ state: 'attached' });
       await shot(page, 'bots');
       const room = page.locator('.room-item button').first();
@@ -103,6 +105,8 @@ async function tour(lang, width) {
     (async () => {
       const page = await load('bots=sala');
       await dock(page, T[lang].bots);
+      await page.locator('.office').waitFor();
+      if (width < 860) await page.locator('.office-back').click();
       await page.locator('.team-item').first().waitFor({ state: 'attached' });
       const add = page.locator('.team-new');
       if (!await add.isVisible()) await page.locator('#conversation-nav-toggle').click();

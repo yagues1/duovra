@@ -1,8 +1,10 @@
 // Equipo simulado para revisar la sección Bots en un navegador. No es una prueba de los proveedores.
 // `?bots=vacio` empieza sin ninguno; `?bots=sala` deja a Uma pidiendo permiso en una sala;
 // `?bots=equipo` hace que el asistente responda con una propuesta de equipo;
-// `?bots=flujo` enseña un flujo por su segundo paso y `?bots=fallo`, el mismo flujo parado por un error.
+// `?bots=flujo` enseña un flujo por su segundo paso y `?bots=fallo`, el mismo flujo parado por un error;
+// `?bots=oficina` y `?bots=oficina-grande`, dos plantillas para la Oficina (ver officeScene.ts).
 import { emitFixture } from '../lib/tauriTransport';
+import { officeScene } from './officeScene';
 import { DEFAULT_BOT_GLOBAL_SETTINGS, type BotGlobalSettings } from '../lib/bots/api';
 
 type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -305,19 +307,41 @@ function flowScene(failed: boolean) {
   delegations.push({ ...delegations.find((d) => d.id === 'del-demo-room')!, id: 'del-flujo', fromBotId: 'uma', toBotId: 'tobi', parentTaskId: t.id, childTaskId: null, brief: 'Comprueba si la gráfica aguanta 100.000 puntos.', status: 'running', resultSummary: null, resultArtifacts: [], finishedAt: null });
 }
 
-/** Decisión sobre el permiso de la sala simulada. */
+/** Decisión sobre un permiso simulado: el turno sigue si se aprueba y también si se deniega, como en la app. */
 export function resolveBotApproval(approvalId: string) {
-  if (approvalId !== 'ap-sala' || !lives.uma?.approvals[approvalId]) return;
-  lives.uma.approvals = {};
-  Object.assign(active('uma')!, { state: 'running', waitReason: null });
-  emitFixture('bot-event', { type: 'approvalResolved', conversationId: 'conv-uma-sala', runId: 'run-uma', approvalId });
-  changed('uma');
+  const found = Object.entries(lives).find(([, live]) => live.approvals[approvalId]);
+  if (!found) return;
+  const [botId, live] = found;
+  delete live.approvals[approvalId];
+  Object.assign(active(botId)!, { state: 'running', waitReason: null });
+  emitFixture('bot-event', { type: 'approvalResolved', conversationId: live.roomId ? `conv-${botId}-sala` : `conv-${botId}`, runId: live.runId, approvalId });
+  changed(botId);
+}
+
+/** Turno en marcha para los escenarios de la Oficina. */
+function busy(botId: string, prompt: string, items: Row[], extra: Row = {}, live: Row = {}) {
+  const t = task(botId, prompt, { state: 'running', startedAt: now - 90_000, ...extra });
+  turn(t, 1, 'start', '', []);
+  Object.assign(messages.at(-1)!, { status: 'running', items: [], content: '' });
+  Object.assign(runs.at(-1)!, { outcome: null, finishedAt: null });
+  const run = lives[botId] = { runId: `run-${botId}`, messageId: messages.at(-1)!.id, items, approvals: {}, ...live } as Row;
+  // La app conoce estos turnos por sus eventos; aquí se repiten cuando ya hay quien los escuche.
+  const [userMessage, assistantMessage] = messages.slice(-2);
+  const base = { conversationId: `conv-${botId}`, runId: run.runId };
+  setTimeout(() => {
+    if (lives[botId] !== run) return;
+    emitFixture('bot-event', { ...base, type: 'started', botId, taskId: t.id, roomId: run.roomId ?? null, userMessage, assistantMessage, renamedTitle: null });
+    for (const item of items) emitFixture('bot-event', { ...base, type: 'item', item });
+    for (const [approvalId, approval] of Object.entries(run.approvals)) emitFixture('bot-event', { ...base, type: 'approval', approvalId, approval });
+  }, 300);
+  return t;
 }
 
 export function mockBots(cmd: string, a: Row, query: URLSearchParams): unknown {
   if (query.get('bots') === 'vacio' && bots.length === 6 && bots[0].id === 'lia') { bots.length = 0; tasks.length = 0; }
   if (query.get('bots') === 'sala') roomScene();
   if (query.get('bots') === 'flujo' || query.get('bots') === 'fallo') flowScene(query.get('bots') === 'fallo');
+  if (query.get('bots')?.startsWith('oficina')) officeScene(query.get('bots') === 'oficina-grande', { bots, tasks, rooms, lives, teamRuns, bot, busy, read, edit });
   const b = bots.find((x) => x.id === a.botId);
   const t = b && active(b.id);
   switch (cmd) {

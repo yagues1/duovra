@@ -1,0 +1,187 @@
+/* Oficina 2.5D de la sección Bots. La escena trae sus propios materiales (materials.ts);
+   aquí van la cámara, los personajes, los rótulos y los controles que flotan encima. */
+.office {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: clip;
+  background:
+    radial-gradient(90% 75% at 50% 46%, rgb(74 60 48 / .34), transparent 72%),
+    #101113;
+}
+.office::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 1px solid var(--hairline);
+  border-radius: inherit;
+  pointer-events: none;
+}
+.of-defs { position: absolute; }
+.office-view {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  border-radius: inherit;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.office-view[data-dragging] { cursor: grabbing; }
+.office-view:focus-visible { outline: 2px solid var(--focus-ring, var(--accent)); outline-offset: -3px; }
+.office-world { position: absolute; top: 0; left: 0; width: 0; height: 0; transform-origin: 0 0; }
+/* Fuera del gesto no hay capa propia: el navegador rasteriza a la escala final y los bordes quedan nítidos. */
+.office-world[data-moving] { will-change: transform; }
+
+.of-shell, .of-floors, .of-item { position: absolute; width: 1px; height: 1px; overflow: visible; }
+.of-shell, .of-floors { top: 0; left: 0; }
+.of-shell, .of-item { pointer-events: none; }
+.of-floor { fill: var(--accent-room); fill-opacity: 0; cursor: pointer; transition: fill-opacity var(--motion-quick) var(--motion-ease); }
+.of-floor[data-tone='working'] { fill-opacity: .05; }
+.of-floor:hover { fill-opacity: .13; }
+
+/* ---------- Personajes ---------- */
+.of-bot, .of-over { position: absolute; top: 0; left: 0; width: 0; height: 0; }
+.of-over { z-index: 700000; pointer-events: none; }
+.of-bot-btn { position: absolute; display: block; border-radius: 40% 40% 34% 34%; cursor: pointer; }
+.of-bot-btn > .buddy { transition: transform 180ms var(--p-ease-out); transform-origin: 50% 90%; }
+.of-bot-btn:hover > .buddy { transform: scale(1.06); }
+.of-bot[data-left] .of-bot-btn { transform: scaleX(-1); }
+.of-bot-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
+/* La señal ya va en el marcador, que no se tapa ni encoge. */
+.of-bot [data-sign] { display: none; }
+
+.of-tag, .of-sign { position: absolute; left: 0; width: 0; height: 0; pointer-events: none; }
+.of-tag { top: 9px; opacity: 0; transition: opacity 140ms var(--motion-ease); }
+.of-tag > span {
+  position: absolute;
+  top: 0;
+  left: 0;
+  padding: 2px 8px 3px;
+  border-radius: 999px;
+  background: rgb(17 18 20 / .86);
+  color: var(--text-strong);
+  font-size: 11.5px;
+  font-weight: 560;
+  line-height: 1.3;
+  white-space: nowrap;
+  transform: scale(calc(1 / var(--k, 1))) translateX(-50%);
+  transform-origin: 0 0;
+}
+.of-tag > span::before { content: ''; display: inline-block; width: 6px; height: 6px; margin: 0 5px 1px 0; border-radius: 50%; background: var(--bot); }
+.office-world[data-near] .of-tag, .of-over[data-signal] .of-tag, .of-bot:is(:hover, :focus-within, [data-open]) + .of-over .of-tag { opacity: 1; }
+
+.of-sign { top: -66px; }
+.of-sign > span {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  display: grid;
+  width: 26px;
+  height: 26px;
+  place-items: center;
+  border-radius: 50% 50% 50% 4px;
+  background: var(--warning);
+  color: #241a0b;
+  box-shadow: 0 3px 10px rgb(0 0 0 / .45);
+  transform: scale(calc(1 / var(--k, 1))) rotate(-45deg);
+  transform-origin: 0 100%;
+}
+.of-sign svg { transform: rotate(45deg); }
+.of-over[data-signal='error'] .of-sign > span { background: var(--danger); color: #2b0d12; }
+.of-ring {
+  position: absolute;
+  top: -17px;
+  left: -34px;
+  width: 68px;
+  height: 34px;
+  border: 2px solid var(--warning);
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--warning) 22%, transparent);
+  pointer-events: none;
+}
+.of-bot[data-signal='error'] .of-ring { border-color: var(--danger); background: color-mix(in srgb, var(--danger) 20%, transparent); }
+
+/* ---------- Rótulos de sala ---------- */
+.of-room { position: absolute; z-index: 800000; width: 0; height: 0; }
+.of-room-btn {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 200px;
+  height: 26px;
+  padding: 0 11px 0 9px;
+  border-radius: 999px;
+  background: rgb(27 28 32 / .94);
+  box-shadow: 0 0 0 1px rgb(238 240 236 / .1);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 560;
+  cursor: pointer;
+  transform: scale(calc(1 / var(--k, 1))) translateX(-50%);
+  transform-origin: 0 100%;
+  transition: background var(--motion-quick) var(--motion-ease);
+}
+.of-room-btn:is(:hover, [aria-expanded='true']) { background: #2a2c30; color: var(--text-strong); }
+.of-room-btn i { flex: none; width: 8px; height: 8px; border-radius: 3px; background: var(--accent-room); }
+.of-room[data-tone='waiting'] .of-room-btn i { border-radius: 50%; background: var(--warning); }
+.of-room[data-tone='error'] .of-room-btn i { border-radius: 50%; background: var(--danger); }
+.of-room-btn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---------- Controles ---------- */
+.office-top { position: absolute; top: 12px; left: 12px; right: 12px; display: flex; align-items: center; gap: 8px; pointer-events: none; }
+.office-top > * { pointer-events: auto; }
+.office .office-back { display: none; width: 34px; height: 34px; border-radius: 50%; background: rgb(23 24 27 / .9); }
+.office-pill, .office-zoom {
+  display: flex;
+  align-items: center;
+  border: 1px solid rgb(238 240 236 / .08);
+  border-radius: 999px;
+  background: rgb(23 24 27 / .9);
+  box-shadow: 0 8px 22px -10px rgb(0 0 0 / .7);
+}
+.office-pill { gap: 14px; min-height: 34px; padding: 0 14px; color: var(--text-secondary); font-size: var(--fs-sm); white-space: nowrap; }
+.office-pill [data-on]::before { content: ''; display: inline-block; width: 7px; height: 7px; margin: 0 7px 1px 0; border-radius: 50%; background: var(--accent); }
+.office-pill button { height: 24px; margin-right: -9px; padding: 0 10px; border-radius: 999px; background: var(--warning); color: #241a0b; font-size: 12px; font-weight: 620; }
+.office-pill button:hover { background: color-mix(in srgb, var(--warning) 82%, white); }
+.office-zoom { position: absolute; right: 12px; bottom: 12px; gap: 2px; padding: 3px; }
+.office-zoom button { height: 30px; border-radius: 999px; }
+.office-zoom .btn-icon { width: 30px; }
+.office-center { display: flex; align-items: center; gap: 6px; padding: 0 12px 0 10px; color: var(--text-primary); font-size: var(--fs-sm); }
+.office-center:hover { background: var(--surface-hover); }
+
+/* ---------- Fichas ---------- */
+.popover.of-pop { max-height: min(560px, calc(100vh - 24px)); padding: 14px; overflow: hidden auto; }
+.of-card { display: grid; gap: 9px; min-width: 0; }
+.of-card p { margin: 0; }
+.of-card-head { display: flex; align-items: center; gap: 11px; }
+.of-card-head > div { display: grid; min-width: 0; }
+.of-card-head strong { overflow: hidden; color: var(--text-strong); font-size: var(--fs-body); font-weight: 620; text-overflow: ellipsis; white-space: nowrap; }
+.of-card-head small { overflow: hidden; color: var(--text-secondary); font-size: var(--fs-sm); text-overflow: ellipsis; white-space: nowrap; }
+.of-card-avatar { flex: none; border-radius: 50%; background: color-mix(in srgb, var(--bot) 18%, transparent); }
+.of-card-status { display: flex; align-items: baseline; gap: 8px; color: var(--text-primary); font-size: var(--fs-sm); line-height: 1.45; }
+.of-card-status > span { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--success); }
+.of-card-status[data-tone='working'] > span { background: var(--accent); }
+.of-card-status:is([data-tone='waiting'], [data-tone='paused']) > span { background: var(--warning); }
+.of-card-status:is([data-tone='error'], [data-tone='failed']) > span { background: var(--danger); }
+.of-card-task { display: -webkit-box; overflow: hidden; color: var(--text-primary); font-size: var(--fs-sm); line-height: 1.5; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.of-card-task span { margin-right: 6px; color: var(--text-secondary); }
+.of-card-note { color: var(--text-secondary); font-size: var(--fs-sm); line-height: 1.45; overflow-wrap: anywhere; }
+.of-card-error { color: var(--danger); font-size: var(--fs-sm); line-height: 1.45; }
+.of-card .approval { margin: 0; }
+.of-card .approval-cmd { max-height: 220px; }
+.of-card-members { display: flex; align-items: center; gap: 10px; min-width: 0; color: var(--text-secondary); font-size: var(--fs-sm); line-height: 1.4; }
+.of-card-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 3px; }
+
+@media (max-width: 859px) {
+  .office .office-back { display: grid; }
+}
+/* Lo único que se anima solo son los personajes, y bots.css ya los detiene sin foco. */
+@media (prefers-reduced-motion: reduce) {
+  :is(.of-floor, .of-bot-btn > .buddy, .of-tag, .of-room-btn) { transition: none; }
+}
+:root:is([data-intensity='reduced'], [data-animations='off']) :is(.of-floor, .of-bot-btn > .buddy, .of-tag, .of-room-btn) { transition: none; }

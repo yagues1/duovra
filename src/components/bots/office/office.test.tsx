@@ -1,0 +1,140 @@
+// 1.0.38 · Fichas de la Oficina: qué enseñan y que cada botón hace solo lo suyo. También la escena entera, ya montada.
+import { act, type ReactElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { all, fire, installMiniDom, mountPoint } from '../../../test/miniDom';
+
+const transport = vi.hoisted(() => ({ invoke: vi.fn(async (_command: string, _args?: unknown): Promise<unknown> => null) }));
+vi.mock('../../../lib/tauriTransport', () => ({ invoke: transport.invoke, listen: vi.fn(async () => () => undefined) }));
+
+installMiniDom();
+const { createRoot } = await import('react-dom/client');
+const { setLocale } = await import('../../../i18n');
+const { useBots } = await import('../../../state/bots');
+const { botsApi, DEFAULT_CAPABILITIES } = await import('../../../lib/bots/api');
+const { officeState } = await import('../../../lib/bots/office/placement');
+const { BotCard, RoomCard } = await import('./OfficePopover');
+const { Office } = await import('./Office');
+const { along } = await import('./OfficeBot');
+
+type Bot = import('../../../lib/bots/api').Bot;
+type BotLive = import('../../../lib/bots/api').BotLive;
+type BotRoom = import('../../../lib/bots/api').BotRoom;
+type BotSummary = import('../../../lib/bots/api').BotSummary;
+type BotTask = import('../../../lib/bots/api').BotTask;
+
+const LIA: Bot = {
+  id: 'lia', conversationId: 'conv-lia', name: 'Lía', role: 'Investigación', instructions: '', avatar: { v: 1, shape: 'arch', color: 'jade', detail: 'antenna' },
+  permissionLevel: 'workspace', models: [], folders: [], limits: { maxTurnsPerTask: 0, maxTurnsPerDay: 0, maxTaskMinutes: 0, quotaStopPercent: 85 },
+  fallbackMode: 'ask', capabilities: { ...DEFAULT_CAPABILITIES }, createdAt: 1,
+};
+const NOA: Bot = { ...LIA, id: 'noa', name: 'Noa', conversationId: 'conv-noa', createdAt: 2 };
+const summary = (bot: Bot, task: Partial<BotTask> | null = null): BotSummary =>
+  ({ bot, task: task && ({ id: 't', botId: bot.id, state: 'running', source: 'user', prompt: 'Compara las tres librerías', createdAt: 1, startedAt: 1, finishedAt: null, ...task } as BotTask), last: null, queued: 0, turnsToday: 0, workDir: '' });
+const ask = { agent: 'claude', kind: 'command', tool: 'Bash', command: 'npm audit', cwd: 'C:\\demo', options: ['accept', 'acceptForSession', 'decline'] } as never;
+const live = (extra: Partial<BotLive> = {}): BotLive => ({ runId: 'r', messageId: 'm', items: [], approvals: {}, ...extra }) as BotLive;
+const ROOM: BotRoom = { id: 'sala', name: 'Producto', memberIds: ['lia', 'noa'], blindIds: [], mode: 'team', maxHandoffs: 6, createdAt: 1, updatedAt: 1, lastMessage: null };
+
+const initial = useBots.getState();
+let unmount: (() => void) | null = null;
+const mount = async (ui: ReactElement) => {
+  const root = createRoot(mountPoint() as unknown as Element);
+  unmount = () => root.unmount();
+  await act(async () => root.render(ui));
+};
+const elements = () => all(document.body as never);
+const text = () => document.body.textContent ?? '';
+const buttons = () => elements().filter((el) => el.tagName === 'BUTTON').map((el) => el.textContent.trim());
+const press = (label: string) => act(async () => fire(elements().find((el) => el.tagName === 'BUTTON' && el.textContent.trim() === label)!, 'onClick'));
+
+beforeEach(() => { transport.invoke.mockReset().mockResolvedValue(null); });
+afterEach(async () => {
+  await act(async () => unmount?.());
+  unmount = null;
+  setLocale('es');
+  useBots.setState(initial, true);
+  vi.restoreAllMocks();
+});
+
+describe('ficha de un bot', () => {
+  const noop = () => undefined;
+  const show = async (s: BotSummary, turn?: BotLive, over: { onChat?: () => void; onClose?: () => void } = {}) => {
+    const lives = turn ? { [s.bot.id]: turn } : {};
+    useBots.setState({ bots: [s], live: lives });
+    await mount(<BotCard summary={s} place={officeState({ bots: [s], rooms: [], live: lives }).places[0]} onChat={over.onChat ?? noop} onClose={over.onClose ?? noop} />);
+  };
+
+  it('en reposo solo abre su chat, y cierra la ficha al hacerlo', async () => {
+    const onChat = vi.fn(), onClose = vi.fn();
+    await show(summary(LIA), undefined, { onChat, onClose });
+    expect(buttons()).toEqual(['Abrir chat']);
+    await press('Abrir chat');
+    expect([onChat.mock.calls.length, onClose.mock.calls.length]).toEqual([1, 1]);
+  });
+
+  it('trabajando enseña su encargo y se puede detener', async () => {
+    const stop = vi.spyOn(botsApi, 'stop').mockResolvedValue(undefined);
+    await show(summary(LIA, {}), live());
+    expect(text()).toContain('Compara las tres librerías');
+    expect(buttons()).toEqual(['Abrir chat', 'Detener']);
+    await press('Detener');
+    expect(stop).toHaveBeenCalledExactlyOnceWith('lia');
+  });
+
+  it.each([['Aprobar', 'accept'], ['Denegar', 'decline']])('esperando permiso enseña el comando entero y «%s» responde %s', async (label, decision) => {
+    await show(summary(LIA, { state: 'waiting', waitReason: 'permission' }), live({ approvals: { p1: ask } }));
+    expect(text()).toContain('npm audit');
+    expect(buttons()).toEqual(['Aprobar', 'Denegar', 'Abrir chat', 'Detener']);
+    await press(label);
+    expect(transport.invoke).toHaveBeenCalledWith('respond_approval', expect.objectContaining({ approvalId: 'p1', decision }));
+  });
+
+  it('en inglés dice lo mismo', async () => {
+    setLocale('en');
+    await show(summary(LIA, { state: 'waiting', waitReason: 'permission' }), live({ approvals: { p1: ask } }));
+    expect(buttons()).toEqual(['Approve', 'Deny', 'Open chat', 'Stop']);
+  });
+});
+
+describe('ficha de una sala', () => {
+  it('enseña miembros y progreso del encargo, y abre la sala', async () => {
+    const teamRun = { id: 'tr', roomId: 'sala', prompt: 'Prepara el anuncio', state: 'running', currentBotId: 'noa', turns: [{ turnIndex: 0, botId: 'lia', action: 'result', artifacts: [] }], botAttempts: {}, handoffCount: 1, maxHandoffs: 6 } as never;
+    vi.spyOn(botsApi, 'roomThread').mockResolvedValue({ room: ROOM, messages: [], delegations: [], teamRun, leader: { messages: [], live: null } } as never);
+    const onOpen = vi.fn(), onClose = vi.fn();
+    await mount(<RoomCard room={ROOM} bots={[summary(LIA), summary(NOA)]} run={{ teamRun, leaderBusy: false, leaderMood: 'working' }} onOpen={onOpen} onClose={onClose} />);
+    for (const part of ['Producto', '2 bots', 'Prepara el anuncio', '1 entrega hecha', 'Lía, Noa']) expect(text()).toContain(part);
+    await press('Abrir sala');
+    expect([onOpen.mock.calls.length, onClose.mock.calls.length]).toEqual([1, 1]);
+  });
+});
+
+describe('escena', () => {
+  const stage = () => {
+    const bots = [summary(LIA, { state: 'waiting', waitReason: 'permission' }), summary(NOA)];
+    // En el servidor zustand sirve el estado inicial: se pone ahí para dibujar sin navegador.
+    Object.assign(useBots.getInitialState(), { bots, rooms: [ROOM], live: { lia: live({ approvals: { p1: ask } }) } });
+    return renderToStaticMarkup(<Office onPickBot={() => undefined} onPickRoom={() => undefined} onBack={() => undefined} />);
+  };
+  afterEach(() => { Object.assign(useBots.getInitialState(), { bots: [], rooms: [], live: {} }); });
+
+  it('todo lo que se pulsa tiene nombre accesible, sin globos nativos', () => {
+    const html = stage();
+    expect(html).not.toMatch(/\stitle=/);
+    expect(html).toContain('aria-label="Lía. Pide permiso"');
+    expect(html).toContain('aria-label="Sala Producto"');
+    for (const name of ['Alejar', 'Acercar']) expect(html).toContain(`aria-label="${name}"`);
+    expect(html).toContain('1 te necesita');
+    expect(html.match(/class="of-bot"/g)).toHaveLength(3);
+  });
+
+  it('las sombras y la luz son relleno normal: ni un filtro SVG', () => {
+    expect(stage()).not.toMatch(/<filter|feDropShadow|feGaussianBlur/);
+  });
+});
+
+it('el paseo avanza por el camino y mira hacia donde va', () => {
+  const way = [{ x: 0, y: 0 }, { x: 2, y: 0 }, { x: 2, y: 3 }];
+  expect(along(way, 1)).toEqual({ x: 1, y: 0, left: false });
+  expect(along(way, 3)).toEqual({ x: 2, y: 1, left: true });
+  expect(along(way, 99)).toEqual({ x: 2, y: 3, left: true });
+});

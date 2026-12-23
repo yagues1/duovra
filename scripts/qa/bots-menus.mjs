@@ -66,6 +66,9 @@ async function tours(lang, width, failures) {
     page.on('pageerror', (e) => failures.push(new Error(`${lang} ${width}: ${e.message}`)));
     await page.goto(`${origin}/?mock&intensity=reduced&lang=${lang}${query}`, { waitUntil: 'domcontentloaded', timeout: 30000 });
     await page.locator('.dock').getByRole('button', { name: 'Bots', exact: true }).click({ timeout: 20000 });
+    // Se entra por la Oficina; en ventanas estrechas la lista está un paso atrás.
+    await page.locator('.office').waitFor();
+    if (width < 860) await page.locator('.office-back').click();
     await page.locator('.team-row').first().waitFor();
     return page;
   };
@@ -134,7 +137,7 @@ async function tours(lang, width, failures) {
   };
   const bot = async () => {
     const page = await open();
-    if (width < 860) await page.locator('.team-row').first().click();
+    await page.locator('.team-row').first().click();
     await page.locator('.bt-identity').waitFor();
     await shot(page, 'conversacion');
     await page.locator('.bt-identity').click();
