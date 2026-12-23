@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'vite';
-import { chromium } from 'playwright-core';
+import { launchBrowser, own } from './_browser.mjs';
 import { mkdirSync, writeFileSync, realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -8,11 +8,11 @@ import { execFileSync } from 'node:child_process';
 const phase6b=process.argv.includes('--phase6b');
 const root=process.cwd(),out=resolve(root,phase6b?'output/qa/phase6b':'output/qa/phase5');mkdirSync(out,{recursive:true});
 writeFileSync(resolve(out,'fixture.html'),'<!doctype html><html lang="es"><head><meta charset="utf-8"><link rel="icon" href="data:,"><title>Duovra · QA Fase 5</title></head><body><script type="module" src="/scripts/qa/phase5-fixtures.tsx"></script></body></html>');
-const server=await createServer({root,envDir:false,server:{host:'127.0.0.1',port:14738,strictPort:true,hmr:false,open:false,fs:{allow:[root,realpathSync(resolve(root,'node_modules'))]}}});
+const server=own(await createServer({root,envDir:false,server:{host:'127.0.0.1',port:14738,strictPort:true,hmr:false,open:false,fs:{allow:[root,realpathSync(resolve(root,'node_modules'))]}}}));
 const results=[],errors=[];let browser;
 const report={sha:execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),dirty:execFileSync('git',['status','--porcelain'],{encoding:'utf8'}).trim()!=='',runtime:'Chromium frontend fixtures; no Windows native claim',browserPlugin:'Browser plugin not available',results,errors};
 try{
- await server.listen();browser=await chromium.launch({executablePath:'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true,args:['--disable-background-networking','--disable-sync','--no-first-run']});
+ await server.listen();browser=await launchBrowser({ args:['--disable-background-networking','--disable-sync','--no-first-run'] });
  const page=await browser.newPage({viewport:{width:1000,height:720},reducedMotion:'reduce'});
  page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error')errors.push(m.text());});
  await page.goto('http://127.0.0.1:14738/output/qa/'+(phase6b?'phase6b':'phase5')+'/fixture.html');await page.waitForFunction(()=>!!document.querySelector('style'));

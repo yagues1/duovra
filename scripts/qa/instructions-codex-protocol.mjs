@@ -12,6 +12,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import readline from 'node:readline';
+import { killTree, ownProcess } from './_browser.mjs';
 
 const out = process.argv[2] ?? join(tmpdir(), 'duovra-qa-1.0.11-instructions-codex');
 mkdirSync(out, { recursive: true });
@@ -38,7 +39,7 @@ writeFileSync(join(project, 'pkg', 'AGENTS.override.md'), 'QA_MARK_PKG_OVERRIDE\
 
 const env = { ...process.env, CODEX_HOME: home, DUOVRA_QA_FAKE_KEY: 'qa-not-a-real-key' };
 delete env.OPENAI_API_KEY;
-const child = spawn('codex', ['app-server'], { env, shell: true });
+const child = ownProcess(spawn('codex', ['app-server'], { env, shell: true }));
 const pending = new Map();
 let next = 1;
 readline.createInterface({ input: child.stdout }).on('line', (line) => {
@@ -67,5 +68,5 @@ try {
 }
 console.log(JSON.stringify(report, null, 2));
 writeFileSync(join(out, 'instructions-codex-protocol.json'), JSON.stringify(report, null, 2));
-child.kill();
+killTree(child);
 process.exit(0);

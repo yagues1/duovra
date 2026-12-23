@@ -16,6 +16,7 @@ import { checkInteractiveViews } from './interactive-views-webview.mjs';
 import { checkChatJump, checkSelectorCold } from './visual-previews-selector.mjs';
 import { checkAgentInsights, checkInsightsRestart } from './agent-insights-webview.mjs';
 import { beta } from '../personal-beta-config.mjs';
+import { ownProcess } from './_browser.mjs';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const insights = process.argv.includes('--agent-insights');
@@ -109,9 +110,9 @@ async function boot() {
   await new Promise((resolve) => listener.listen(0, '127.0.0.1', resolve));
   const port = listener.address().port;
   await new Promise((resolve) => listener.close(resolve));
-  processHandle = spawn(exe, [], { cwd: dirname(exe), env: {
+  processHandle = ownProcess(spawn(exe, [], { cwd: dirname(exe), env: {
     ...env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-address=127.0.0.1 --remote-debugging-port=' + port,
-  }, stdio: 'ignore', windowsHide: true });
+  }, stdio: 'ignore', windowsHide: true }));
   const endpoint = 'http://127.0.0.1:' + port;
   await poll(async () => (await fetch(endpoint + '/json/version')).ok, 'WebView2 no abrió su puerto local', 30_000);
   browser = await chromium.connectOverCDP(endpoint);

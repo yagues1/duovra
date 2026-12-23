@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'vite';
-import { chromium } from 'playwright-core';
+import { launchBrowser, own } from './_browser.mjs';
 import { copyFileSync, existsSync, mkdirSync, writeFileSync, realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -30,13 +30,13 @@ if (base) {
 }
 const html = '<!doctype html><meta charset="utf-8"><link rel="icon" href="data:,"><div id="root"></div><script type="module" src="/scripts/qa/phase6c-fixtures.tsx"></script>';
 writeFileSync(base ? resolve(archived,'fixture.html') : resolve(out,'fixture.html'), html);
-const server = await createServer({ root: sourceRoot, cacheDir: resolve(root, 'output/qa/phase6c', base ? 'vite-baseline' : 'vite-cache'), envDir: false,
-  server: { host: '127.0.0.1', port: 14739, strictPort: true, hmr: false, fs: { allow: [root,realpathSync(resolve(root,'node_modules'))] } } });
+const server = own(await createServer({ root: sourceRoot, cacheDir: resolve(root, 'output/qa/phase6c', base ? 'vite-baseline' : 'vite-cache'), envDir: false,
+  server: { host: '127.0.0.1', port: 14739, strictPort: true, hmr: false, fs: { allow: [root,realpathSync(resolve(root,'node_modules'))] } } }));
 const sha = base ?? execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
 let browser;
 try {
   await server.listen();
-  browser = await chromium.launch({ executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true, args: ['--disable-background-networking', '--disable-sync', '--no-first-run'] });
+  browser = await launchBrowser({ args: ['--disable-background-networking', '--disable-sync', '--no-first-run'] });
   const page = await browser.newPage({ viewport: { width: 1366, height: 768 }, reducedMotion: 'no-preference', deviceScaleFactor: 1 });
   await page.goto('http://127.0.0.1:14739/' + (base ? 'fixture.html' : 'output/qa/phase6c/' + label + '/fixture.html'), { waitUntil: 'domcontentloaded', timeout: 90000 });
   page.setDefaultTimeout(7000);

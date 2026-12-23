@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { chromium } from 'playwright-core';
+import { launchBrowser } from './_browser.mjs';
 
 const [outDir = 'output/qa/send-control', lang = 'es'] = process.argv.slice(2);
 const base = process.env.QA_URL ?? 'http://localhost:1437';
@@ -13,7 +13,7 @@ const t = lang === 'en'
   ? { field: 'Message', stop: 'Stop the run', more: 'Change how it is sent', redirect: 'Redirect', queue: 'Queue', send: 'Send message', draft: 'First check the edge cases with negative numbers' }
   : { field: 'Mensaje', stop: 'Detener la ejecución', more: 'Cambiar cómo se envía', redirect: 'Redirigir', queue: 'Encolar', send: 'Enviar mensaje', draft: 'Comprueba antes los casos límite con números negativos' };
 mkdirSync(outDir, { recursive: true });
-const browser = await chromium.launch({ channel: 'msedge', args: ['--force-color-profile=srgb'] });
+const browser = await launchBrowser({ args: ['--force-color-profile=srgb'] });
 const problems = [];
 
 /** Nada se sale de la barra, se solapa ni queda sin contraste; ningún `title`. */

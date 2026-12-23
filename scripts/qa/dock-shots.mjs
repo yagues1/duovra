@@ -2,13 +2,13 @@
 // QA visual del Dock global y los orbes Halo (1.0.15). Usa el IPC simulado de desarrollo
 // (`?quota=` elige el escenario de cuota): no invoca a Claude Code ni a Codex ni consume cuota.
 // Uso: QA_URL=http://localhost:5215 node scripts/qa/dock-shots.mjs <carpeta>
-import { chromium } from 'playwright-core';
+import { launchBrowser } from './_browser.mjs';
 import { mkdirSync } from 'node:fs';
 
 const [outDir = 'output/qa/dock-1.0.15'] = process.argv.slice(2);
 const base = process.env.QA_URL ?? 'http://localhost:5215';
 mkdirSync(outDir, { recursive: true });
-const browser = await chromium.launch({ channel: 'msedge', args: ['--force-color-profile=srgb'] });
+const browser = await launchBrowser({ args: ['--force-color-profile=srgb'] });
 const problems = [];
 const passed = [];
 const check = (ok, name) => (ok ? passed : problems).push(name);

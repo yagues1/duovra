@@ -3,12 +3,12 @@ import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, realpathSync, existsSync, unlinkSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createServer } from 'vite';
-import { chromium } from 'playwright-core';
+import { launchBrowser, own } from './_browser.mjs';
 const root = process.cwd();
 const out = resolve(root, 'output/qa/clarity-refinement');
 mkdirSync(out, { recursive: true });
 const origin = 'http://127.0.0.1:14736';
-const server = await createServer({ root, envDir: false, cacheDir: resolve(out, 'vite-cache'), server: { host: '127.0.0.1', port: 14736, strictPort: true, hmr: false, open: false, fs: { allow: [root, realpathSync(resolve(root, 'node_modules'))] } }, plugins: [{ name: 'phase3-fixture', configureServer(server) { server.middlewares.use('/__phase3.html', async (_req, res) => { res.setHeader('Content-Type', 'text/html'); res.end(await server.transformIndexHtml('/__phase3.html', '<!doctype html><html lang="es"><body><div id="root"></div><script type="module" src="/scripts/qa/clarity-refinement.fixture.tsx"></script></body></html>')); }); } }] });
+const server = own(await createServer({ root, envDir: false, cacheDir: resolve(out, 'vite-cache'), server: { host: '127.0.0.1', port: 14736, strictPort: true, hmr: false, open: false, fs: { allow: [root, realpathSync(resolve(root, 'node_modules'))] } }, plugins: [{ name: 'phase3-fixture', configureServer(server) { server.middlewares.use('/__phase3.html', async (_req, res) => { res.setHeader('Content-Type', 'text/html'); res.end(await server.transformIndexHtml('/__phase3.html', '<!doctype html><html lang="es"><body><div id="root"></div><script type="module" src="/scripts/qa/clarity-refinement.fixture.tsx"></script></body></html>')); }); } }] }));
 const results = [];
 const startedAt = new Date().toISOString();
 const persist = (status) => writeFileSync(resolve(out, 'results.json'), JSON.stringify({ mode: 'frontend-mock-only', status, startedAt, results }, null, 2));
@@ -23,7 +23,7 @@ const check = async (name, fn) => {
 };
 try {
   await server.listen();
-  browser = await chromium.launch({ executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true, args: ['--disable-background-networking', '--disable-sync', '--disable-component-update', '--no-first-run'] });
+  browser = await launchBrowser({ args: ['--disable-background-networking', '--disable-sync', '--disable-component-update', '--no-first-run'] });
   const context = await browser.newContext({ viewport: { width: 760, height: 520 }, reducedMotion: 'reduce', serviceWorkers: 'block' });
   await context.route('**/*', route => {
     const url = new URL(route.request().url());

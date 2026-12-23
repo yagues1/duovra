@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 // Lámina de las mascotas: 16 estados × 3 personajes y todas las formas, detalles y estados de `<Buddy>`.
 // node scripts/qa/mascots-sheet.mjs [carpeta] [--solo=claude,small,buddy-moods…] [--escala=2]
-// Levanta Vite en un puerto propio y usa Edge (mismo motor que WebView2). No invoca proveedores ni toca datos.
+// Levanta Vite en un puerto propio y usa Chrome headless (mismo motor que WebView2). No invoca proveedores ni toca datos.
 import assert from 'node:assert/strict';
 import { mkdirSync, realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { chromium } from 'playwright-core';
+import { launchBrowser, own, workers } from './_browser.mjs';
 import { createServer } from 'vite';
 
 const root = process.cwd();
@@ -16,7 +16,7 @@ const zoom = Number(args.find((a) => a.startsWith('--escala='))?.slice(9) ?? 1);
 const wanted = (name) => !only || only.includes(name);
 mkdirSync(out, { recursive: true });
 const port = 14741, origin = `http://127.0.0.1:${port}`;
-const server = await createServer({
+const server = own(await createServer({
   root, envDir: false, cacheDir: resolve(root, 'output/vite-cache-sheet'),
   // Preempaqueta React antes de servir: en frío, una reoptimización a media carga duplicaría la copia.
   optimizeDeps: { entries: ['scripts/qa/mascots-sheet.fixture.tsx'], include: ['react', 'react-dom/client', 'react/jsx-dev-runtime', 'react/jsx-runtime', 'lucide-react', 'zustand', '@tauri-apps/api/core', '@tauri-apps/api/event'] },
@@ -27,8 +27,8 @@ const server = await createServer({
       res.end(await s.transformIndexHtml('/__sheet.html', '<!doctype html><html lang="es"><body style="overflow:auto"><div id="root"></div><script type="module" src="/scripts/qa/mascots-sheet.fixture.tsx"></script></body></html>'));
     });
   } }],
-});
-const browser = await chromium.launch({ channel: 'msedge' });
+}));
+const browser = await launchBrowser();
 try {
   const errors = [];
   await server.listen();
@@ -77,7 +77,7 @@ try {
   ];
   // La primera página calienta Vite; el resto va en tandas de cuatro para no saturar el equipo.
   await jobs.shift()();
-  await Promise.all([0, 1, 2, 3].map(async () => { while (jobs.length) await jobs.shift()(); }));
+  await Promise.all(workers(4).map(async () => { while (jobs.length) await jobs.shift()(); }));
   assert.deepEqual(errors, []);
   console.log('PASS láminas en', out);
 } finally {

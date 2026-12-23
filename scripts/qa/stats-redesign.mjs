@@ -2,24 +2,24 @@
 // Estadísticas dentro de la aplicación real con el IPC simulado (?mock): ámbitos Todo, Chat y Bots en coste y tokens,
 // detalle de la gráfica, filtros, chips, carga, vacío y error, a 1440, 980 y 760 px en ES y EN. Datos sintéticos.
 // Comprueba desbordes, textos recortados, contraste y `title`. No invoca proveedores.
-// node scripts/qa/stats-redesign.mjs [carpeta] [--ancho=760] [--idioma=es]   (los dos idiomas pueden ejecutarse a la vez)
+// node scripts/qa/stats-redesign.mjs [carpeta] [--ancho=760] [--idioma=es] [--headed]
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { chromium } from 'playwright-core';
+import { launchBrowser, own, workers } from './_browser.mjs';
 import { build, preview } from 'vite';
 
 const args = process.argv.slice(2);
 const opt = (name) => args.find((a) => a.startsWith(`--${name}=`))?.split('=')[1];
 const out = resolve(args.find((a) => !a.startsWith('--')) ?? 'output/qa/stats-redesign');
 mkdirSync(out, { recursive: true });
-const port = opt('idioma') === 'en' ? 14744 : 14743, origin = `http://127.0.0.1:${port}`;
+const port = 14743, origin = `http://127.0.0.1:${port}`;
 // Un paquete de desarrollo (conserva `?mock`) servido en estático: cada página carga al instante, sin cientos de módulos sueltos.
 process.env.NODE_ENV = 'development';
-const dist = resolve(`output/vite-stats-qa-${port}`);
+const dist = resolve('output/vite-stats-qa');
 await build({ root: process.cwd(), mode: 'development', envDir: false, logLevel: 'error', build: { outDir: dist, emptyOutDir: true, minify: false } });
-const server = await preview({ root: process.cwd(), envDir: false, logLevel: 'error', build: { outDir: dist }, preview: { host: '127.0.0.1', port, strictPort: true, open: false } });
-const browser = await chromium.launch({ channel: 'msedge' });
+const server = own(await preview({ root: process.cwd(), envDir: false, logLevel: 'error', build: { outDir: dist }, preview: { host: '127.0.0.1', port, strictPort: true, open: false } }));
+const browser = await launchBrowser();
 const T = {
   es: { stats: 'Estadísticas', scope: { all: 'Todo', chat: 'Chat', bots: 'Bots' }, cost: 'Coste', tokens: 'Tokens', turns: 'Turnos', month: '30d', filters: 'Filtros', cache: 'Caché', provider: 'Proveedor' },
   en: { stats: 'Statistics', scope: { all: 'All', chat: 'Chat', bots: 'Bots' }, cost: 'Cost', tokens: 'Tokens', turns: 'Turns', month: '30d', filters: 'Filters', cache: 'Cache', provider: 'Provider' },
@@ -140,7 +140,7 @@ async function tour(lang, width) {
 try {
   const jobs = (opt('idioma') ? [opt('idioma')] : ['es', 'en']).flatMap((lang) => (opt('ancho') ? [Number(opt('ancho'))] : [1440, 980, 760]).map((w) => () => tour(lang, w)));
   const failures = [];
-  await Promise.all([0, 1, 2, 3].map(async () => { while (jobs.length) await jobs.shift()().catch((e) => failures.push(e)); }));
+  await Promise.all(workers(2).map(async () => { while (jobs.length) await jobs.shift()().catch((e) => failures.push(e)); }));
   for (const f of failures) console.error('FAIL', f.message);
   if (failures.length) process.exitCode = 1;
   console.log('Capturas en', out);

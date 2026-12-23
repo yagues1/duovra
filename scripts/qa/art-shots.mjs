@@ -2,14 +2,14 @@
 // Capturas comparables antes/después del refinamiento artístico, con el IPC simulado (?mock).
 // Mismos escenarios y resolución en cada ejecución; no invoca proveedores ni usa la base de datos real.
 // node scripts/qa/art-shots.mjs <carpeta> [ancho] [alto]
-import { chromium } from 'playwright-core';
+import { launchBrowser } from './_browser.mjs';
 import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const [outDir = 'output/qa/art', w = '1440', h = '900'] = process.argv.slice(2);
 const base = process.env.QA_URL ?? 'http://localhost:1431';
 mkdirSync(outDir, { recursive: true });
-const browser = await chromium.launch({ channel: 'msedge', args: ['--force-color-profile=srgb', '--use-angle=d3d11', '--enable-gpu'] });
+const browser = await launchBrowser({ args: ['--force-color-profile=srgb', '--use-angle=d3d11', '--enable-gpu'] });
 const errors = [];
 const page = await browser.newPage({ viewport: { width: +w, height: +h }, deviceScaleFactor: 1 });
 page.on('pageerror', (e) => errors.push(String(e)));

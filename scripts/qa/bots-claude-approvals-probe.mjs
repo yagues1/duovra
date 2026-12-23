@@ -12,6 +12,7 @@ import { createServer } from 'node:http';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import readline from 'node:readline';
+import { ownProcess } from './_browser.mjs';
 
 const win = process.platform === 'win32';
 const verbose = process.argv.includes('--verbose');
@@ -108,7 +109,7 @@ async function variant({ name, mode, hook, allow, wait }) {
   writeFileSync(join(dir, 'mcp.json'), JSON.stringify({ mcpServers: { sonda: { command: 'node', args: [join(dir, 'mcp.cjs')] } } }));
   const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--permission-prompts', 'host', '--permission-prompt-tool', 'stdio',
     '--permission-mode', mode, '--model', 'claude-haiku-5-5', '--mcp-config', slash(join(dir, 'mcp.json'))];
-  const child = spawn('claude', args, { cwd: join(dir, 'work'), env, windowsHide: true });
+  const child = ownProcess(spawn('claude', args, { cwd: join(dir, 'work'), env, windowsHide: true }));
   const asked = new Map(); let stderr = ''; let end = 'sin resultado'; let results = 0; const started = Date.now();
   const note = (id, kind) => asked.set(id, [...(asked.get(id) ?? []), kind]);
   const send = (v) => child.stdin.write(`${JSON.stringify(v)}\n`);

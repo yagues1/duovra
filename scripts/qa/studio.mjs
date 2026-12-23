@@ -7,11 +7,12 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { chromium } from 'playwright-core';
+import { launchBrowser } from './_browser.mjs';
 
 const out = resolve(process.argv[2] ?? 'output/qa/studio/capturas');
 const endpoint = process.env.STUDIO_QA_CDP;
 mkdirSync(out, { recursive: true });
-const browser = endpoint ? await chromium.connectOverCDP(endpoint) : await chromium.launch({ channel: 'msedge' });
+const browser = endpoint ? await chromium.connectOverCDP(endpoint) : await launchBrowser();
 const page = endpoint
   ? browser.contexts()[0].pages().find((tab) => new URL(tab.url()).hostname === 'tauri.localhost')
   : await browser.newPage({ viewport: { width: 1360, height: 860 } });

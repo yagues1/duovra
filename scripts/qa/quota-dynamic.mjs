@@ -2,7 +2,7 @@
 // QA visual de las cuotas dinámicas con datos SIMULADOS (no verifica a ningún proveedor): Codex gratuito
 // (30 días), Codex con `rateLimitsByLimitId`, Claude con ventanas por modelo y servicio, y Google.
 // Uso: QA_URL=http://localhost:5215 node scripts/qa/quota-dynamic.mjs [carpeta]
-import { chromium } from 'playwright-core';
+import { launchBrowser, workers } from './_browser.mjs';
 import { mkdirSync } from 'node:fs';
 
 const [outDir = 'output/qa/quota-dynamic'] = process.argv.slice(2);
@@ -52,7 +52,7 @@ const inspect = (root) => {
     inside: box.left >= 0 && box.top >= 0 && box.right <= innerWidth + 1 && box.bottom <= innerHeight + 1 };
 };
 
-const browser = await chromium.launch({ channel: 'msedge', args: ['--force-color-profile=srgb'] });
+const browser = await launchBrowser({ args: ['--force-color-profile=srgb'] });
 async function run(name, lang, width) {
   const scene = scenes[name];
   const id = `${name}-${lang}-${width}`;
@@ -87,7 +87,7 @@ async function run(name, lang, width) {
   await p.close();
 }
 const jobs = Object.keys(scenes).flatMap((name) => ['es', 'en'].flatMap((lang) => [1440, 980, 760].map((width) => [name, lang, width])));
-await Promise.all(Array.from({ length: 4 }, async () => { for (let job; (job = jobs.shift());) await run(...job).catch((e) => problems.push(`${job.join('-')}: ${e.message}`)); }));
+await Promise.all(workers(4).map(async () => { for (let job; (job = jobs.shift());) await run(...job).catch((e) => problems.push(`${job.join('-')}: ${e.message}`)); }));
 await browser.close();
 console.log(`${passed} comprobaciones correctas, ${problems.length} problemas`);
 for (const problem of problems) console.log(`- ${problem}`);

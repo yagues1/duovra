@@ -2,19 +2,19 @@
 import assert from 'node:assert/strict';
 import { prepareBaseline } from './daily-baseline.mjs';
 import { createServer } from 'vite';
-import { chromium } from 'playwright-core';
+import { launchBrowser, own } from './_browser.mjs';
 import { mkdirSync, writeFileSync, realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 const root=process.cwd(), out=resolve(root,'output/qa/daily'); mkdirSync(out,{recursive:true});
 prepareBaseline(root,out);
-const server=await createServer({root,envDir:false,cacheDir:resolve(out,'vite-cache'),server:{host:'127.0.0.1',port:14737,strictPort:true,hmr:false,open:false,fs:{allow:[root,realpathSync(resolve(root,'node_modules'))]}}});
+const server=own(await createServer({root,envDir:false,cacheDir:resolve(out,'vite-cache'),server:{host:'127.0.0.1',port:14737,strictPort:true,hmr:false,open:false,fs:{allow:[root,realpathSync(resolve(root,'node_modules'))]}}}));
 const results=[]; let browser;
 const filter=process.argv.find(a=>a.startsWith('--filter='))?.slice(9);
 assert(!filter||/^[a-z]+$/i.test(filter));
 const report=resolve(out,filter?'frontend-'+filter.toLowerCase()+'-results.json':'frontend-results.json');
 const check=async(name,fn)=>{if(filter&&!name.toLowerCase().includes(filter.toLowerCase()))return;const data=await fn();results.push({name,data});console.log('PASS '+name);};
 try {
-  await server.listen(); browser=await chromium.launch({executablePath:'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true,args:['--disable-background-networking','--disable-sync','--disable-component-update','--no-first-run']});
+  await server.listen(); browser=await launchBrowser({ args:['--disable-background-networking','--disable-sync','--disable-component-update','--no-first-run'] });
   const context=await browser.newContext({viewport:{width:760,height:520},reducedMotion:'reduce',serviceWorkers:'block'});
   await context.route('**/*',route=>{const u=new URL(route.request().url());return u.origin==='http://127.0.0.1:14737'||['data:','blob:','about:'].includes(u.protocol)?route.continue():route.abort();});
   const page=await context.newPage(); const errors=[];page.on('pageerror',e=>errors.push(e.message));

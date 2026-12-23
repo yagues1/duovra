@@ -6,6 +6,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
+import { ownProcess } from './_browser.mjs';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const out = join(root, 'output', 'qa', 'execution-queue', 'evidencia');
@@ -19,7 +20,7 @@ if (!allowed) {
   process.exit(2);
 }
 
-const codex = spawn('codex.exe', ['app-server'], { cwd: project, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
+const codex = ownProcess(spawn('codex.exe', ['app-server'], { cwd: project, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true }));
 const lines = createInterface({ input: codex.stdout });
 const marker = 'DUOVRA_STEER_CONTROLADO_834';
 const transcript = [];

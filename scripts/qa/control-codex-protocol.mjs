@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import readline from 'node:readline';
 import { RpcRejection, assertSteerContract, assertReviewContract, assertInterruptContract } from './protocol-oracles.mjs';
+import { killTree, ownProcess } from './_browser.mjs';
 
 const out = process.argv[2] ?? join(tmpdir(), 'duovra-qa-1.0.11-control-codex');
 mkdirSync(out, { recursive: true });
@@ -91,7 +92,7 @@ const project = mkdtempSync(join(tmpdir(), 'duovra-control-codex-project-'));
 writeFileSync(join(project, 'README.md'), '# Proyecto QA\n');
 const env = { ...process.env, CODEX_HOME: home, DUOVRA_QA_FAKE_KEY: 'qa-not-a-real-key' };
 delete env.OPENAI_API_KEY;
-const child = spawn('codex', ['app-server'], { env, shell: true });
+const child = ownProcess(spawn('codex', ['app-server'], { env, shell: true }));
 let stderr = '';
 child.stderr.on('data', (d) => { stderr += d; });
 const pending = new Map();
@@ -216,7 +217,7 @@ await observe('thread/read: agentMessage con moderation/display', async () => {
   return { agentMessages: msgs.length, keys: Object.keys(msgs[0] ?? {}), moderation: msgs.map((m) => m.moderation ?? null).slice(0, 3) };
 });
 
-child.kill();
+killTree(child);
 server.close();
 writeFileSync(join(out, 'control-codex-protocol.json'), JSON.stringify({ codex: init.userAgent, api: 'simulada en 127.0.0.1', results, requests }, null, 2));
 const normative=results.filter(r=>!r.observation);

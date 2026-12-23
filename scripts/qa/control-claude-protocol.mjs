@@ -13,6 +13,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import readline from 'node:readline';
+import { killTree, ownProcess } from './_browser.mjs';
 
 const out = process.argv[2] ?? join(tmpdir(), 'duovra-qa-1.0.11-control-claude');
 mkdirSync(out, { recursive: true });
@@ -75,7 +76,7 @@ function session(messages, { gapMs = 0, resume } = {}) {
     const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
       '--permission-prompts', 'host', '--permission-prompt-tool', 'stdio', '--permission-mode', 'default', '--model', 'claude-haiku-5-5'];
     if (resume) args.push('--resume', resume);
-    const child = spawn('claude', args, { cwd: project, env, shell: true });
+    const child = ownProcess(spawn('claude', args, { cwd: project, env, shell: true }));
     const events = [];
     const results = [];
     const write = (m) => child.stdin.write(JSON.stringify(m) + '\n');
@@ -88,7 +89,7 @@ function session(messages, { gapMs = 0, resume } = {}) {
         if (results.length >= messages.length) child.stdin.end();
       }
     });
-    const timer = setTimeout(() => child.kill(), 60_000);
+    const timer = setTimeout(() => killTree(child), 60_000);
     child.on('exit', () => { clearTimeout(timer); resolve({ events, results, session: events.find((e) => e.session_id)?.session_id }); });
     (async () => {
       for (const text of messages) {

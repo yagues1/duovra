@@ -12,6 +12,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 import { beta } from '../personal-beta-config.mjs';
+import { ownProcess } from './_browser.mjs';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const rc1 = process.argv.includes('--rc1');
@@ -68,7 +69,7 @@ Object.assign(env, {
 });
 if (rc1) env.DUOVRA_RC1_TEST_PROFILE = profileId;
 if (personalBeta) env[beta.profileVariable] = profileId;
-const app = spawn(exe, [], { cwd: dirname(exe), env, stdio: 'ignore' });
+const app = ownProcess(spawn(exe, [], { cwd: dirname(exe), env, stdio: 'ignore' }));
 const checks = [];
 const errors = [];
 const measurements = {};

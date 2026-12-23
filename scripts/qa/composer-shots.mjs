@@ -3,14 +3,14 @@
 // modelo, menú de esfuerzo, modo rápido y Enviar durante una ejecución.
 // Requiere un servidor con la build de QA simulada (VITE_DUOVRA_QA=1) en QA_URL.
 import assert from 'node:assert/strict';
-import { chromium } from 'playwright-core';
+import { launchBrowser } from './_browser.mjs';
 import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const [outDir = 'output/qa/composer'] = process.argv.slice(2);
 const base = process.env.QA_URL ?? 'http://localhost:1431';
 mkdirSync(outDir, { recursive: true });
-const browser = await chromium.launch({ channel: 'msedge', args: ['--force-color-profile=srgb', '--use-angle=d3d11', '--enable-gpu'] });
+const browser = await launchBrowser({ args: ['--force-color-profile=srgb', '--use-angle=d3d11', '--enable-gpu'] });
 const page = await browser.newPage({ viewport: { width: 1360, height: 820 } });
 page.setDefaultTimeout(12_000);
 const errors = [];

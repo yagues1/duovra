@@ -14,6 +14,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { chromium } from 'playwright-core';
 import { beta as personalBeta, config, root } from '../personal-beta-config.mjs';
 import { systemTar } from '../release/system-tar.mjs';
+import { ownProcess } from './_browser.mjs';
 
 const stable = process.argv.includes('--stable');
 const fromBeta = process.argv.includes('--from-beta');
@@ -91,9 +92,9 @@ async function open(executable, label, expectedVersion = beta.version, expectedT
   const args = '--remote-debugging-address=127.0.0.1 --remote-debugging-port=' + listener.address().port;
   await new Promise((done) => listener.close(done));
   const start = performance.now();
-  const child = spawn(executable, [], { cwd: dirname(executable), env: {
+  const child = ownProcess(spawn(executable, [], { cwd: dirname(executable), env: {
     ...env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: args,
-  }, stdio: 'ignore', windowsHide: true });
+  }, stdio: 'ignore', windowsHide: true }));
   let browser;
   const errors = [];
   try {

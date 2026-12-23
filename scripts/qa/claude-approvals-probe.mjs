@@ -13,6 +13,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import readline from 'node:readline';
+import { killTree, ownProcess } from './_browser.mjs';
 
 const tool = (name, input) => ({ type: 'tool_use', id: `toolu_${Math.random().toString(16).slice(2, 14)}`, name, input });
 const bash = (command) => tool('Bash', { command, description: 'Prueba' });
@@ -90,7 +91,7 @@ function run(scenario) {
   return new Promise((resolve) => {
     const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
       '--permission-prompts', 'host', '--permission-prompt-tool', 'stdio', '--permission-mode', 'manual', '--model', 'claude-haiku-5-5'];
-    const child = spawn('claude', args, { cwd: project, env, shell: true });
+    const child = ownProcess(spawn('claude', args, { cwd: project, env, shell: true }));
     const asked = [];
     readline.createInterface({ input: child.stdout }).on('line', (line) => {
       let m; try { m = JSON.parse(line); } catch { return; }
@@ -104,7 +105,7 @@ function run(scenario) {
       }
       if (m.type === 'result') child.stdin.end();
     });
-    const timer = setTimeout(() => child.kill(), 60_000);
+    const timer = setTimeout(() => killTree(child), 60_000);
     child.on('exit', () => { clearTimeout(timer); resolve(asked); });
     child.stdin.write(JSON.stringify({ type: 'user', session_id: '', message: { role: 'user', content: [{ type: 'text', text: `SCENARIO:${scenario}` }] }, parent_tool_use_id: null }) + '\n');
   });

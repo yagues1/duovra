@@ -13,6 +13,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import readline from 'node:readline';
+import { killTree, ownProcess } from './_browser.mjs';
 
 const out = process.argv[2] ?? join(tmpdir(), 'duovra-qa-1.0.11-instructions-claude');
 mkdirSync(out, { recursive: true });
@@ -79,14 +80,14 @@ const env = {
 const events = await new Promise((resolve) => {
   const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
     '--permission-prompts', 'host', '--permission-prompt-tool', 'stdio', '--permission-mode', 'default', '--model', 'claude-haiku-5-5'];
-  const child = spawn('claude', args, { cwd: project, env, shell: true });
+  const child = ownProcess(spawn('claude', args, { cwd: project, env, shell: true }));
   const list = [];
   readline.createInterface({ input: child.stdout }).on('line', (line) => {
     let m; try { m = JSON.parse(line); } catch { return; }
     list.push(m);
     if (m.type === 'result') child.stdin.end();
   });
-  const timer = setTimeout(() => child.kill(), 60_000);
+  const timer = setTimeout(() => killTree(child), 60_000);
   child.on('exit', () => { clearTimeout(timer); resolve(list); });
   child.stdin.write(JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: 'Hola' }] }, parent_tool_use_id: null, session_id: '' }) + '\n');
 });

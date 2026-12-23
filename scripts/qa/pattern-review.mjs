@@ -20,6 +20,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as wait } from 'node:timers/promises';
 import { chromium } from 'playwright-core';
+import { ownProcess } from './_browser.mjs';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const arg = (flag, fallback) => {
@@ -106,9 +107,9 @@ async function boot() {
   await new Promise((done) => listener.listen(0, '127.0.0.1', done));
   const port = listener.address().port;
   await new Promise((done) => listener.close(done));
-  processHandle = spawn(exe, [], { cwd: dirname(exe), env: {
+  processHandle = ownProcess(spawn(exe, [], { cwd: dirname(exe), env: {
     ...env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-address=127.0.0.1 --remote-debugging-port=${port}`,
-  }, stdio: 'ignore', windowsHide: false });
+  }, stdio: 'ignore', windowsHide: false }));
   processHandle.on('error', (error) => pageErrors.push(error.message));
   const endpoint = `http://127.0.0.1:${port}`;
   await poll(async () => (await fetch(endpoint + '/json/version')).ok, 'WebView2 no abrió su puerto local', 30_000);

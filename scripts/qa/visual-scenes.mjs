@@ -5,13 +5,13 @@
 //
 // 1. npx vite --port 1420 --strictPort
 // 2. node scripts/qa/visual-scenes.mjs <carpeta-de-capturas> [url]
-import { chromium } from 'playwright-core';
+import { launchBrowser } from './_browser.mjs';
 import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const [outDir = 'output/qa/visual', url = 'http://localhost:1420/?intensity=full'] = process.argv.slice(2);
 mkdirSync(outDir, { recursive: true });
-const browser = await chromium.launch({ channel: 'msedge', args: ['--force-color-profile=srgb', '--use-angle=d3d11', '--enable-gpu'] });
+const browser = await launchBrowser({ args: ['--force-color-profile=srgb', '--use-angle=d3d11', '--enable-gpu'] });
 const errors = [];
 
 async function open(width, height) {

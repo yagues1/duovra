@@ -7,6 +7,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import readline from 'node:readline';
+import { killTree, ownProcess } from './_browser.mjs';
 
 export async function startCodexMock({ respond, extraConfig = '' }) {
   const bodies = [];
@@ -68,7 +69,7 @@ stream_max_retries = 0
   writeFileSync(join(project, 'README.md'), '# Proyecto QA\n');
   const env = { ...process.env, CODEX_HOME: home, DUOVRA_QA_FAKE_KEY: 'qa-not-a-real-key' };
   delete env.OPENAI_API_KEY;
-  const child = spawn('codex', ['app-server'], { env, shell: true });
+  const child = ownProcess(spawn('codex', ['app-server'], { env, shell: true }));
   let stderr = '';
   child.stderr.on('data', (d) => { stderr += d; });
   const pending = new Map();
@@ -106,7 +107,7 @@ stream_max_retries = 0
     set onServerRequest(fn) { onServerRequest = fn; },
     respondTo: (id, result) => write({ id, result }),
     stderr: () => stderr,
-    close: () => { child.kill(); http.close(); },
+    close: () => { killTree(child); http.close(); },
   };
 }
 

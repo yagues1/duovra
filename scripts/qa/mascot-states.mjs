@@ -5,9 +5,10 @@ import './native-qa-blocked.mjs';
 // QA_URL apunta a Vite. QA_CDP permite ejecutar la misma prueba en un WebView2 de QA.
 // QA_VIDEO=1 conserva también el recorrido grabado en Edge.
 import assert from 'node:assert/strict';
-import { mkdirSync, renameSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { chromium } from 'playwright-core';
+import { launchBrowser } from './_browser.mjs';
 
 const [out = 'output/qa/mascots', agent = 'claude', text = 'Arregla el botón de enviar y añade un test'] = process.argv.slice(2);
 const failed = /falla|error/i.test(text);
@@ -15,7 +16,7 @@ const video = process.env.QA_VIDEO === '1';
 const cdp = process.env.QA_CDP;
 const viewport = { width: 1360, height: 820 };
 mkdirSync(out, { recursive: true });
-const browser = cdp ? await chromium.connectOverCDP(cdp) : await chromium.launch({ channel: 'msedge' });
+const browser = cdp ? await chromium.connectOverCDP(cdp) : await launchBrowser();
 const context = cdp ? browser.contexts()[0] : await browser.newContext({
   viewport, deviceScaleFactor: 2, ...(video && { recordVideo: { dir: out, size: viewport } }),
 });
@@ -159,7 +160,7 @@ try {
   if (!cdp) {
     const recording = page.video();
     await context.close();
-    if (recording) renameSync(await recording.path(), resolve(out, `${agent}-recorrido.webm`));
+    if (recording) await recording.saveAs(resolve(out, `${agent}-recorrido.webm`));
   }
   await browser.close();
 }

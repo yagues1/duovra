@@ -11,6 +11,7 @@ import { createServer } from 'node:http';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import readline from 'node:readline';
+import { ownProcess } from './_browser.mjs';
 
 const MODEL = 'gpt-6-luna';
 const win = process.platform === 'win32';
@@ -49,7 +50,7 @@ const shell = (command) => js(`const r = await tools.exec_command(${JSON.stringi
 
 async function probe(dir, api, approval, sandbox, decision) {
   const at = (...p) => join(dir, ...p);
-  const child = spawn('codex', ['app-server'], { windowsHide: true, shell: win, env: { ...process.env, CODEX_HOME: at('codex-home') } });
+  const child = ownProcess(spawn('codex', ['app-server'], { windowsHide: true, shell: win, env: { ...process.env, CODEX_HOME: at('codex-home') } }));
   const pending = new Map(); let seq = 0; let turn; let stderr = '';
   child.stderr.on('data', (c) => { stderr += c; });
   const send = (o) => child.stdin.write(`${JSON.stringify(o)}\n`);

@@ -8,6 +8,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { chromium } from 'playwright-core';
 import verifyReport from './distribution-webview.mjs';
 import verifyUpdate from './update-flow-webview.mjs';
+import { ownProcess } from './_browser.mjs';
 
 const directory = resolve('output/qa/distribution');
 const { current, next, productName, mainBinaryName, identifier } = JSON.parse(readFileSync(join(directory, 'build.json'), 'utf8'));
@@ -65,8 +66,8 @@ async function poll(read, label, timeout = 30_000) {
 
 let server;
 function startServer() {
-  server = spawn(process.execPath, ['scripts/qa/distribution-server.mjs', directory,
-    join(directory, `qa-${next}-setup.exe`), next], { stdio: 'inherit', windowsHide: true });
+  server = ownProcess(spawn(process.execPath, ['scripts/qa/distribution-server.mjs', directory,
+    join(directory, `qa-${next}-setup.exe`), next], { stdio: 'inherit', windowsHide: true }));
   return poll(async () => {
     if (server.exitCode !== null) return false;
     await mode('current');
@@ -82,7 +83,7 @@ try {
   await startServer();
   execFileSync(installer, ['/S', '/D=' + installDir], { timeout: 90_000, windowsHide: true });
   assert(existsSync(exe), 'NSIS no instaló el ejecutable de QA');
-  app = spawn(exe, [], { cwd: installDir, env, stdio: 'ignore' });
+  app = ownProcess(spawn(exe, [], { cwd: installDir, env, stdio: 'ignore' }));
   await poll(async () => (await fetch(endpoint + '/json/version')).ok, 'No se abrió WebView2');
   browser = await chromium.connectOverCDP(endpoint);
   const page = await poll(async () => browser.contexts()[0]?.pages()[0], 'No apareció la ventana de QA');

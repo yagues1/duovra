@@ -5,6 +5,7 @@
 // Uso: node scripts/qa/check-test-models.mjs
 import { spawn } from 'node:child_process';
 import os from 'node:os';
+import { killTree, ownProcess } from './_browser.mjs';
 
 const POLICY = {
   codex: { match: (m) => /^gpt-6-luna$/i.test(m.model), effort: 'high', label: 'Luna 6.0 / Alto' },
@@ -13,10 +14,10 @@ const POLICY = {
 
 function rpc(cmd, args, onLine, setup, timeoutMs = 40000) {
   return new Promise((resolve, reject) => {
-    const p = spawn(cmd, args, { shell: process.platform === 'win32', cwd: os.homedir() });
+    const p = ownProcess(spawn(cmd, args, { shell: process.platform === 'win32', cwd: os.homedir() }));
     const done = (v, e) => {
       clearTimeout(t);
-      p.kill();
+      killTree(p);
       e ? reject(e) : resolve(v);
     };
     const t = setTimeout(() => done(null, new Error(`${cmd} no respondió en ${timeoutMs / 1000} s`)), timeoutMs);

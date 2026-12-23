@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { setTimeout as wait } from 'node:timers/promises';
 import { chromium } from 'playwright-core';
 import { beta } from '../personal-beta-config.mjs';
+import { ownProcess } from './_browser.mjs';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const personalBeta = process.argv.includes('--personal-beta');
@@ -82,9 +83,9 @@ async function boot() {
   await new Promise((r) => listener.listen(0, '127.0.0.1', r));
   const port = listener.address().port;
   await new Promise((r) => listener.close(r));
-  processHandle = spawn(exe, [], { cwd: dirname(exe), env: {
+  processHandle = ownProcess(spawn(exe, [], { cwd: dirname(exe), env: {
     ...env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-address=127.0.0.1 --remote-debugging-port=' + port,
-  }, stdio: 'ignore', windowsHide: false });
+  }, stdio: 'ignore', windowsHide: false }));
   const endpoint = 'http://127.0.0.1:' + port;
   await poll(async () => (await fetch(endpoint + '/json/version')).ok, 'WebView2 no abrió su puerto local', 30_000);
   browser = await chromium.connectOverCDP(endpoint);

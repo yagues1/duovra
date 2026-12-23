@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { chromium } from 'playwright-core';
+import { launchBrowser, own, workers } from './_browser.mjs';
 import { createServer } from 'vite';
 
 const args = process.argv.slice(2);
@@ -13,8 +13,8 @@ const opt = (name) => args.find((a) => a.startsWith(`--${name}=`))?.split('=')[1
 const out = resolve(args.find((a) => !a.startsWith('--')) ?? 'output/qa/mascots-views');
 mkdirSync(out, { recursive: true });
 const port = 14742, origin = `http://127.0.0.1:${port}`;
-const server = await createServer({ root: process.cwd(), envDir: false, cacheDir: resolve('output/vite-cache-views'), logLevel: 'error', server: { host: '127.0.0.1', port, strictPort: true, hmr: false, open: false } });
-const browser = await chromium.launch({ channel: 'msedge' });
+const server = own(await createServer({ root: process.cwd(), envDir: false, cacheDir: resolve('output/vite-cache-views'), logLevel: 'error', server: { host: '127.0.0.1', port, strictPort: true, hmr: false, open: false } }));
+const browser = await launchBrowser();
 const T = { es: { stats: 'Estadísticas', bots: 'Bots', nav: 'Mostrar conversaciones', bot: 'Nuevo bot' }, en: { stats: 'Statistics', bots: 'Bots', nav: 'Show conversations', bot: 'New bot' } };
 
 /** Mascotas visibles: con dibujo, sin recortar por la ventana, sin IDs repetidos ni referencias rotas. */
@@ -127,7 +127,7 @@ try {
     await warm.locator('.composer').waitFor({ timeout: 12000 }).catch(() => {});
   }
   await warm.close();
-  await Promise.all([0, 1].map(async () => { while (jobs.length) await jobs.shift()(); }));
+  await Promise.all(workers(2).map(async () => { while (jobs.length) await jobs.shift()(); }));
   console.log('PASS vistas en', out);
 } finally {
   await browser.close();

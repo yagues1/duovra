@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import readline from 'node:readline';
 import {assertClaudeManual,assertClaudeCancellation} from './protocol-oracles.mjs';
+import { killTree, ownProcess } from './_browser.mjs';
 
 const out = process.argv[2] ?? join(tmpdir(), 'duovra-qa-1.0.11-planning-claude');
 mkdirSync(out, { recursive: true });
@@ -139,7 +140,7 @@ function runClaude({ scenario, model, mode = 'plan', onControl, mcp = false, tim
     const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
       '--permission-prompts', 'host', '--permission-prompt-tool', 'stdio', '--permission-mode', mode, '--model', model];
     if (mcp) args.push('--mcp-config', mcpConfig, '--strict-mcp-config');
-    const child = spawn('claude', args, { cwd: project, env, shell: true });
+    const child = ownProcess(spawn('claude', args, { cwd: project, env, shell: true }));
     const log = { scenario, model, mode, init: null, controls: [], toolUses: [], result: null, stderr: '' };
     const write = (m) => {
       if(m.type==='control_request'&&m.request?.subtype==='interrupt'&&m.request_id==='qa-interrupt')log.interruptSent=true;
@@ -161,7 +162,7 @@ function runClaude({ scenario, model, mode = 'plan', onControl, mcp = false, tim
       }
       if (m.type === 'result') { log.result = { subtype: m.subtype, isError: m.is_error, text: m.result }; child.stdin.end(); }
     });
-    const timer = setTimeout(() => { log.timeout = true; child.kill(); }, timeout);
+    const timer = setTimeout(() => { log.timeout = true; killTree(child); }, timeout);
     child.on('exit', (code) => { clearTimeout(timer); log.exit = code; resolve(log); });
     write({ type: 'user', session_id: '', message: { role: 'user', content: [{ type: 'text', text: `SCENARIO:${scenario}` }] }, parent_tool_use_id: null });
   });

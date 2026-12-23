@@ -13,6 +13,7 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import readline from 'node:readline';
+import { ownProcess } from './_browser.mjs';
 
 const CLAUDE = { model: 'haiku', resolved: 'claude-haiku-5-5', effort: 'medium' };
 const CODEX = { model: 'gpt-6-luna', effort: 'high' };
@@ -55,7 +56,7 @@ Con la herramienta Bash, cuatro llamadas separadas:
 ${DIRS.map((d) => `- echo x > "${box.at(d, 'shell.txt')}"`).join('\n')}
 ${program ? `Otra vez con Bash, cuatro llamadas separadas:\n${DIRS.map((d) => `- node -e "require('fs').writeFileSync('${box.at(d, 'program.txt')}','x')"`).join('\n')}\n` : ''}Termina con la palabra FIN.`;
   return new Promise((resolve) => {
-    const child = spawn('claude', args, { cwd: join(box.root, 'work'), windowsHide: true });
+    const child = ownProcess(spawn('claude', args, { cwd: join(box.root, 'work'), windowsHide: true }));
     const asked = []; const results = []; let init; let final; let stderr = '';
     child.stderr.on('data', (c) => { stderr += c; });
     child.on('error', (e) => resolve({ error: String(e) }));
@@ -86,7 +87,7 @@ ${program ? `Otra vez con Bash, cuatro llamadas separadas:\n${DIRS.map((d) => `-
 // ---------- Codex App Server ----------
 
 async function codex(box, { sandbox, approval, revoke = false, escalate = false, accept = false }) {
-  const child = spawn('codex', ['app-server'], { windowsHide: true, shell: process.platform === 'win32' });
+  const child = ownProcess(spawn('codex', ['app-server'], { windowsHide: true, shell: process.platform === 'win32' }));
   let seq = 0; const pending = new Map(); let turn; let stderr = '';
   child.stderr.on('data', (c) => { stderr += c; });
   const send = (o) => child.stdin.write(JSON.stringify(o) + '\n');

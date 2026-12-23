@@ -14,6 +14,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import readline from 'node:readline';
+import { killTree, ownProcess } from './_browser.mjs';
 
 const out = process.argv[2] ?? join(tmpdir(), 'duovra-qa-1.0.11-planning-codex');
 mkdirSync(out, { recursive: true });
@@ -100,7 +101,7 @@ const project = mkdtempSync(join(tmpdir(), 'duovra-plan-codex-project-'));
 writeFileSync(join(project, 'README.md'), '# Proyecto QA\n');
 const env = { ...process.env, CODEX_HOME: home, DUOVRA_QA_FAKE_KEY: 'qa-not-a-real-key' };
 delete env.OPENAI_API_KEY;
-const child = spawn('codex', ['app-server'], { env, shell: true });
+const child = ownProcess(spawn('codex', ['app-server'], { env, shell: true }));
 let stderr = '';
 child.stderr.on('data', (d) => { stderr += d; });
 const pending = new Map();
@@ -203,7 +204,7 @@ await check('turno en modo default tras el plan: las instrucciones vigentes deja
   return { planInstructions: last?.planMode, modeMessages: last?.modeMessages };
 });
 
-child.kill();
+killTree(child);
 server.close();
 writeFileSync(join(out, 'planning-codex-protocol.json'), JSON.stringify({ codex: init.userAgent, api: 'simulada en 127.0.0.1', results, requests }, null, 2));
 const failed = results.filter((r) => !r.ok).length;

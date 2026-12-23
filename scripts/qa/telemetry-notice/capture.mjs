@@ -3,23 +3,22 @@
 // abre en Chrome con perfil efímero y sin red externa. No hay backend, Tauri, SQLite ni telemetría.
 // Uso: node scripts/qa/telemetry-notice/capture.mjs  → output/qa/telemetry-notice/<fecha>/
 import { createServer } from 'vite';
-import { chromium } from 'playwright-core';
+import { launchBrowser, own } from '../_browser.mjs';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { realpathSync } from 'node:fs';
 
-const exe = 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const port = 14734;
 const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
 const out = join('output/qa/telemetry-notice', stamp);
 mkdirSync(out, { recursive: true });
 
-const server = await createServer({ configFile: 'vite.config.ts', logLevel: 'error', server: { host: '127.0.0.1', port, strictPort: true, hmr: false,
+const server = own(await createServer({ configFile: 'vite.config.ts', logLevel: 'error', server: { host: '127.0.0.1', port, strictPort: true, hmr: false,
   // node_modules puede ser una junction: solo se añaden las carpetas reales de las tipografías.
-  fs: { allow: [resolve('.'), ...['geist', 'geist-mono', 'funnel-display'].map((f) => realpathSync(`node_modules/@fontsource-variable/${f}/files`))] } } });
+  fs: { allow: [resolve('.'), ...['geist', 'geist-mono', 'funnel-display'].map((f) => realpathSync(`node_modules/@fontsource-variable/${f}/files`))] } } }));
 await server.listen();
 const base = `http://127.0.0.1:${port}/scripts/qa/telemetry-notice/index.html`;
-const browser = await chromium.launch({ executablePath: exe, headless: true, args: ['--no-first-run', '--disable-extensions', '--disable-background-networking'] });
+const browser = await launchBrowser({ args: ['--no-first-run', '--disable-extensions', '--disable-background-networking'] });
 const results = [];
 const check = (name, ok, detail) => { results.push({ name, ok: !!ok, detail }); console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${detail ? ` · ${JSON.stringify(detail)}` : ''}`); };
 

@@ -1,7 +1,7 @@
 // Fixtures locales, sin proveedores. Chromium no acredita WebView2 nativo.
 import assert from 'node:assert/strict';
 import { createServer } from 'vite';
-import { chromium } from 'playwright-core';
+import { launchBrowser, own } from './_browser.mjs';
 import { readFileSync, writeFileSync, mkdirSync, realpathSync } from 'node:fs';
 import { resolve, relative, dirname, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -52,14 +52,14 @@ export function mount(kind,props){
 }
 `);
 
-const server = await createServer({ root, envDir: false, cacheDir: resolve(out, 'vite-cache'), server: { host: '127.0.0.1', port: 14738, strictPort: true, hmr: false, open: false, fs: { allow: [root, realpathSync(resolve(root, 'node_modules'))] } } });
+const server = own(await createServer({ root, envDir: false, cacheDir: resolve(out, 'vite-cache'), server: { host: '127.0.0.1', port: 14738, strictPort: true, hmr: false, open: false, fs: { allow: [root, realpathSync(resolve(root, 'node_modules'))] } } }));
 const results = [], measurements = {};
 const only = process.argv.find((arg) => arg.startsWith('--only='))?.slice(7);
 let browser;
 const check = async (name, fn) => { if (only && !only.split(',').some((part) => name.toLowerCase().includes(part.toLowerCase()))) return; const data = await fn(); results.push({ name, data }); console.log('PASS ' + name); };
 try {
   await server.listen();
-  browser = await chromium.launch({ executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true, args: ['--disable-background-networking', '--disable-sync', '--disable-component-update', '--no-first-run'] });
+  browser = await launchBrowser({ args: ['--disable-background-networking', '--disable-sync', '--disable-component-update', '--no-first-run'] });
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce', serviceWorkers: 'block' });
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   const external = [];

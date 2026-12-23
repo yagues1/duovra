@@ -5,7 +5,7 @@
 //  - Codex: una respuesta real de `account/rateLimits/read` (consulta de cuenta de Codex App Server).
 // Ambas se inyectan en la interfaz de desarrollo (IPC simulado) y se comprueba lo que muestra el Dock.
 // Uso: QA_URL=http://localhost:5215 node scripts/qa/quota-real.mjs <claude-snapshot.json> <codex.json> [carpeta]
-import { chromium } from 'playwright-core';
+import { launchBrowser } from './_browser.mjs';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -33,7 +33,7 @@ for (const a of Object.values(expect)) a.tone = tone(a.remaining);
 const problems = [];
 const passed = [];
 const check = (ok, name) => (ok ? passed : problems).push(name);
-const browser = await chromium.launch({ channel: 'msedge', args: ['--force-color-profile=srgb'] });
+const browser = await launchBrowser({ args: ['--force-color-profile=srgb'] });
 const result = { expect, observed: {} };
 try {
   for (const lang of ['es', 'en']) {

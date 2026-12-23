@@ -4,7 +4,7 @@
 // No acredita WebView2 nativo, IPC real ni proveedores. Red exterior bloqueada.
 import assert from 'node:assert/strict';
 import { build, preview } from 'vite';
-import { chromium } from 'playwright-core';
+import { launchBrowser, own } from './_browser.mjs';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { anchorOffset, measureTab, measureTransition, readAnchor, TAB_OPERATIONAL, TAB_READY } from './experience-1018-page.mjs';
@@ -41,7 +41,7 @@ if (!process.argv.includes('--reuse-build')) {
   await build({ root, configFile: resolve(root, 'vite.config.ts'), envDir: false, cacheDir: resolve(out, 'vite-cache'), plugins: [transport], logLevel: 'warn', mode: 'production',
     define: { 'import.meta.env.VITE_DUOVRA_QA': JSON.stringify('1') }, build: { outDir: dist, emptyOutDir: true, sourcemap: false, reportCompressedSize: false } });
 }
-const server = await preview({ root, configFile: false, build: { outDir: dist }, preview: { host: '127.0.0.1', port, strictPort: true, open: false }, logLevel: 'warn' });
+const server = own(await preview({ root, configFile: false, build: { outDir: dist }, preview: { host: '127.0.0.1', port, strictPort: true, open: false }, logLevel: 'warn' }));
 
 // Reparto equivalente al checkout real observado: 2 seguidos modificados, 1.001 sin seguimiento
 // (incluidas nueve entradas de repositorios anidados, que Git devuelve como «carpeta/»).
@@ -123,8 +123,7 @@ async function scenario(name, fn) {
 }
 
 try {
-  browser = await chromium.launch({ executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true,
-    args: ['--disable-background-networking', '--disable-sync', '--disable-component-update', '--no-first-run', '--enable-precise-memory-info', ...(process.argv.includes('--gpu') ? ['--enable-gpu', '--use-angle=d3d11', '--ignore-gpu-blocklist'] : [])] });
+  browser = await launchBrowser({ args: ['--disable-background-networking', '--disable-sync', '--disable-component-update', '--no-first-run', '--enable-precise-memory-info', ...(process.argv.includes('--gpu') ? ['--enable-gpu', '--use-angle=d3d11', '--ignore-gpu-blocklist'] : [])] });
   results.gpu = await (async () => { const p = await browser.newPage(); const r = await p.evaluate(() => { const g = document.createElement('canvas').getContext('webgl'); const d = g?.getExtension('WEBGL_debug_renderer_info'); return d ? g.getParameter(d.UNMASKED_RENDERER_WEBGL) : null; }); await p.close(); return r; })();
   console.log('GPU: ' + results.gpu);
 
