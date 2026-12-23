@@ -1,8 +1,9 @@
 #!/usr/bin/env node
-// Oficina de Bots dentro de la aplicación real con el IPC simulado (?mock): estudio pequeño, estudio grande y detalle con
-// zoom y ficha abierta, a 1440, 980 y 760 px en ES y EN, más el icono de Bots en la barra lateral y el Dock.
-// Comprueba cámara, fichas, permisos, teclado, contraste, recortes y `title`. Datos sintéticos: no invoca proveedores.
-// node scripts/qa/office-v1.mjs [carpeta] [--ancho=1440] [--idioma=es] [--solo=grande] [--sin-build] [--headed]
+// Oficina de Bots dentro de la aplicación real con el IPC simulado (?mock): estudio de 5 bots y 1 sala, estudio de 14 y 3
+// salas, Sala de Juegos en marcha, permiso con su ficha y puntero sobre un bot y una sala, a 1440, 980 y 760 px en ES y EN.
+// Comprueba cámara, que las fichas no pisen los controles, permisos, teclado, contraste, recortes, `title` y animaciones.
+// Datos sintéticos: no invoca proveedores.
+// node scripts/qa/office-v2.mjs [carpeta] [--ancho=1440] [--idioma=es] [--solo=grande,juegos] [--sin-build] [--headed]
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -11,7 +12,7 @@ import { launchBrowser, own, workers } from './_browser.mjs';
 
 const args = process.argv.slice(2);
 const opt = (name) => args.find((a) => a.startsWith(`--${name}=`))?.split('=')[1];
-const out = resolve(args.find((a) => !a.startsWith('--')) ?? 'output/qa/office-v1');
+const out = resolve(args.find((a) => !a.startsWith('--')) ?? 'output/qa/1038-bloque-b');
 mkdirSync(out, { recursive: true });
 const port = 14746, origin = `http://127.0.0.1:${port}`;
 process.env.NODE_ENV = 'development';
@@ -20,8 +21,8 @@ if (!args.includes('--sin-build')) await build({ root: process.cwd(), mode: 'dev
 const server = own(await preview({ root: process.cwd(), envDir: false, logLevel: 'error', build: { outDir: dist }, preview: { host: '127.0.0.1', port, strictPort: true, open: false } }));
 const browser = await launchBrowser();
 const T = {
-  es: { office: 'Oficina', approve: 'Aprobar', deny: 'Denegar', chat: 'Abrir chat', stop: 'Detener', room: 'Abrir sala', center: 'Centrar', zoomIn: 'Acercar', needs: '1 te necesita' },
-  en: { office: 'Office', approve: 'Approve', deny: 'Deny', chat: 'Open chat', stop: 'Stop', room: 'Open room', center: 'Center', zoomIn: 'Zoom in', needs: '1 needs you' },
+  es: { office: 'Oficina', approve: 'Aprobar', deny: 'Denegar', chat: 'Abrir chat', stop: 'Detener', room: 'Abrir sala', center: 'Centrar', zoomIn: 'Acercar', needs: '1 te necesita', games: 'Sala de juegos', cafe: 'Cafetería', playing: 'Jugando al ping-pong' },
+  en: { office: 'Office', approve: 'Approve', deny: 'Deny', chat: 'Open chat', stop: 'Stop', room: 'Open room', center: 'Center', zoomIn: 'Zoom in', needs: '1 needs you', games: 'Game room', cafe: 'Café', playing: 'Playing ping-pong' },
 };
 
 /** Globos nativos, textos recortados, contraste por debajo de 4,5:1 y controles de la Oficina fuera de su panel. */
@@ -75,26 +76,107 @@ async function tours(lang, width, failures) {
     await page.waitForTimeout(700);
     return page;
   };
+  /** Rótulos de sala y de zona: enteros dentro del plano y sin montarse unos sobre otros. */
+  const labels = async (page) => {
+    const bad = await page.evaluate(() => {
+      const v = document.querySelector('.office').getBoundingClientRect();
+      const tags = [...document.querySelectorAll('[data-stick]:not([data-off]) > *')].map((el) => ({ name: el.textContent.trim(), b: el.getBoundingClientRect() }));
+      return tags.flatMap(({ name, b }, i) => [
+        ...(b.left < v.left || b.right > v.right || b.top < v.top || b.bottom > v.bottom ? [`${name} se corta`] : []),
+        ...['.office-zoom', '.office-pill'].filter((q) => { const c = document.querySelector(q).getBoundingClientRect(); return b.left < c.right && c.left < b.right && b.top < c.bottom && c.top < b.bottom; }).map((q) => `${name} pisa ${q}`),
+        ...tags.slice(i + 1).filter(({ b: c }) => b.left < c.right && c.left < b.right && b.top < c.bottom && c.top < b.bottom).map((o) => `${name} pisa a ${o.name}`),
+      ]);
+    });
+    assert.deepEqual(bad, []);
+  };
   const shot = async (page, name) => {
     await page.waitForTimeout(150);
     await page.screenshot({ path: resolve(out, `${name}-${width}-${lang}.png`) });
     await audit(page, `${lang} ${width} ${name}`).catch((e) => failures.push(e));
+    if (await page.locator('.office').count()) await labels(page).catch((e) => failures.push(new Error(`${lang} ${width} ${name}: ${e.message.slice(0, 300)}`)));
   };
   const card = (page) => page.locator('.popover.of-pop');
 
-  const pequeno = async () => {
-    // El icono en el Dock, con la barra de conversaciones a la vista y sin ella.
-    const page = await open('oficina', async (p) => {
-      const nav = p.locator('#conversation-nav-toggle');
-      for (let i = 0; i < 2; i++) {
-        await p.waitForTimeout(400);
-        const shown = await nav.getAttribute('aria-pressed') === 'true';
-        await p.screenshot({ path: resolve(out, `icono-barra-${shown ? 'expandida' : 'colapsada'}-${width}-${lang}.png`), clip: { x: 0, y: 0, width: Math.min(width, 440), height: 440 } });
-        await nav.dispatchEvent('click');
-      }
+  /** La ficha queda entera dentro del plano y ni ella ni su borde pisan la barra de estado o el zoom. */
+  const clear = async (page, label) => {
+    const bad = await page.evaluate(() => {
+      const box = (q) => document.querySelector(q)?.getBoundingClientRect();
+      const hit = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+      const card = box('.popover.of-pop[data-state=open]'), area = box('.office');
+      if (!card) return ['no hay ficha'];
+      return [
+        ...['.office-zoom', '.office-pill', '.office-back'].filter((q) => box(q)?.width && hit(card, box(q))).map((q) => `la ficha pisa ${q}`),
+        ...(card.left < area.left || card.right > area.right || card.top < area.top || card.bottom > area.bottom ? ['la ficha se sale del plano'] : []),
+      ];
     });
-    assert.equal(await page.locator('.of-bot').count(), 4, '3 bots y el Líder de la sala');
+    assert.deepEqual(bad, [], label);
+  };
+  /** Parte de la ventana que ocupa la planta. */
+  const filled = (page) => page.evaluate(() => {
+    const v = document.querySelector('.office').getBoundingClientRect(), m = new DOMMatrix(getComputedStyle(document.querySelector('.office-world')).transform);
+    // Un punto cuenta como escena si cae sobre el rombo del suelo o sobre sus paredes.
+    const floor = [...document.querySelectorAll('.of-shell path')].filter((p) => p.getAttribute('fill') !== '#000' && p.getAttribute('fill') !== 'none');
+    let on = 0, all = 0;
+    for (let x = v.left + 10; x < v.right; x += 24) for (let y = v.top + 10; y < v.bottom; y += 24, all++) {
+      const at = new DOMPoint((x - v.left - m.e) / m.a, (y - v.top - m.f) / m.a);
+      if (floor.some((p) => p.isPointInFill(at))) on++;
+    }
+    return on / all;
+  });
+  const pequeno = async () => {
+    const page = await open('oficina');
+    assert.equal(await page.locator('.of-bot').count(), 6, '5 bots y el Líder de la sala');
+    assert.deepEqual(await page.locator('.of-zone').allInnerTexts().then((a) => a.map((v) => v.trim()).sort()), [t.cafe, t.games].sort());
     await shot(page, 'estudio-pequeno');
+    console.log(`     ${lang} ${width} 5 bots: la planta ocupa el ${(await filled(page) * 100).toFixed(0)} % del panel`);
+    await page.close();
+  };
+  // Todos libres: la Sala de Juegos llena, con quien juega diciendo a qué.
+  const juegos = async () => {
+    const page = await open('oficina-descanso', undefined, 'no-preference');
+    assert.equal(await page.locator('.of-figure[data-activity=pingpong]').count(), 2);
+    assert.ok(await page.locator(`[data-bot][aria-label$="${t.playing}"]`).count() === 2);
+    await page.evaluate(() => document.querySelector('.office-view').focus({ preventScroll: true }));
+    await page.screenshot({ path: resolve(out, `descanso-${width}-${lang}.png`) });
+    const area = await page.locator('.office').boundingBox();
+    // Se acerca a cada estancia por el mueble que tiene en medio.
+    for (const [name, kind] of [['sala-juegos', 'pingpong'], ['cafeteria', 'sofa']]) {
+      const middle = async () => { const b = await page.locator(`.of-item[data-kind=${kind}] > path`).first().boundingBox(); return { x: b.x, y: b.y }; };
+      await page.keyboard.press('0');
+      await page.waitForTimeout(500);
+      for (let i = 0; i < (width < 860 ? 3 : 2); i++) await page.getByRole('button', { name: t.zoomIn, exact: true }).click();
+      await page.waitForTimeout(600);
+      const at = await middle(), to = { x: area.x + area.width / 2, y: area.y + area.height / 2 };
+      await page.locator('.office-view').focus();
+      for (let i = 0; i < Math.round(Math.abs(at.x - to.x) / 90); i++) await page.keyboard.press(at.x > to.x ? 'ArrowRight' : 'ArrowLeft');
+      for (let i = 0; i < Math.round(Math.abs(at.y - to.y) / 90); i++) await page.keyboard.press(at.y > to.y ? 'ArrowDown' : 'ArrowUp');
+      await page.waitForTimeout(600);
+      await page.screenshot({ path: resolve(out, `${name}-${width}-${lang}.png`) });
+      await labels(page);
+    }
+    await audit(page, `${lang} ${width} juegos`).catch((e) => failures.push(e));
+    await page.close();
+  };
+  const puntero = async () => {
+    const page = await open('oficina');
+    await page.locator('[data-bot=otto]').hover();
+    await page.waitForTimeout(250);
+    const at = await page.locator('[data-bot=otto]').boundingBox();
+    const look = await page.locator('[data-bot=otto]').evaluate((el) => { const c = getComputedStyle(el), h = getComputedStyle(el.parentElement.querySelector('.of-halo')); return { box: [c.backgroundColor, c.borderTopWidth, c.outlineStyle, c.boxShadow], halo: h.opacity }; });
+    assert.deepEqual(look, { box: ['rgba(0, 0, 0, 0)', '0px', 'none', 'none'], halo: '1' }, 'halo en el suelo y ningún recuadro');
+    const clip = (b, w, h) => ({ x: Math.max(0, Math.min(width - w, b.x + b.width / 2 - w / 2)), y: Math.max(0, Math.min(900 - h, b.y + b.height / 2 - h / 2)), width: w, height: h });
+    await page.screenshot({ path: resolve(out, `puntero-bot-${width}-${lang}.png`), clip: clip(at, 460, 340) });
+    // Un trozo de suelo libre de la sala, buscado entre los puntos que la reciben.
+    const floor = await page.evaluate(() => {
+      const el = document.querySelector('.of-floor'), b = el.getBoundingClientRect();
+      for (let y = b.top + b.height * 0.55; y < b.bottom; y += 6) for (let x = b.left + b.width * 0.3; x < b.right; x += 8) if (document.elementFromPoint(x, y) === el) return { x, y };
+      return null;
+    });
+    assert.ok(floor, 'queda suelo de la sala donde pulsar');
+    await page.mouse.move(floor.x, floor.y);
+    await page.waitForTimeout(250);
+    assert.ok(await page.locator('.of-floor').evaluate((el) => Number(getComputedStyle(el).strokeOpacity)) > 0.5, 'la sala se perfila');
+    await page.screenshot({ path: resolve(out, `puntero-sala-${width}-${lang}.png`), clip: clip({ ...floor, width: 0, height: 0 }, Math.min(width, 620), 440) });
     await page.close();
   };
   const grande = async () => {
@@ -103,19 +185,11 @@ async function tours(lang, width, failures) {
     assert.equal(await page.locator('.of-room').count(), 3);
     assert.equal(await page.locator('.of-bot[data-signal=permission]').count(), 1);
     await shot(page, 'estudio-grande');
-    // Encuadre: toda la planta cabe al abrir.
-    const fits = await page.evaluate(() => {
-      const v = document.querySelector('.office').getBoundingClientRect(), s = document.querySelector('.of-shell').getBBox(), m = document.querySelector('.of-shell').getScreenCTM();
-      return s.x * m.a + m.e >= v.left - 24 && (s.x + s.width) * m.a + m.e <= v.right + 24;
-    });
-    assert.ok(fits, 'la planta cabe a lo ancho al abrir');
-    for (let i = 0; i < 4; i++) await page.getByRole('button', { name: t.zoomIn, exact: true }).click();
+    const people = await page.evaluate(() => { const v = document.querySelector('.office').getBoundingClientRect(); return [...document.querySelectorAll('[data-bot]')].filter((el) => { const b = el.getBoundingClientRect(); return b.left < v.left || b.right > v.right || b.top < v.top || b.bottom > v.bottom; }).length; });
+    assert.equal(people, 0, 'al abrir se ve a todo el equipo');
+    console.log(`     ${lang} ${width} 14 bots: la planta ocupa el ${(await filled(page) * 100).toFixed(0)} % del panel`);
+    for (let i = 0; i < 3; i++) await page.getByRole('button', { name: t.zoomIn, exact: true }).click();
     await shot(page, 'detalle-zoom');
-    // El icono de Bots en la cabecera de la sección, en la barra desplegada y en el Dock.
-    if (width < 860) { await page.locator('.office-back').click(); await page.locator('.team-office').waitFor(); await shot(page, 'icono-seccion'); }
-    else await page.locator('.team-head').screenshot({ path: resolve(out, `icono-seccion-${width}-${lang}.png`) });
-    await page.locator('.dock').screenshot({ path: resolve(out, `icono-dock-${width}-${lang}.png`) });
-    if (width < 860) await page.getByRole('button', { name: t.office, exact: true }).click();
     await page.getByRole('button', { name: t.center, exact: true }).click();
     await detalle(page);
     await page.close();
@@ -127,6 +201,7 @@ async function tours(lang, width, failures) {
     await page.locator('.of-bot[data-signal=permission] .of-bot-btn').click();
     await card(page).getByRole('button', { name: t.deny, exact: true }).waitFor();
     await shot(page, 'detalle-permiso');
+    await clear(page, 'permiso');
     await card(page).getByRole('button', { name: t.approve, exact: true }).click();
     await page.locator('.of-bot[data-signal=permission]').waitFor({ state: 'detached' });
     assert.equal(await card(page).getByRole('button', { name: t.stop, exact: true }).count(), 1, 'trabajando: se puede detener');
@@ -151,6 +226,17 @@ async function tours(lang, width, failures) {
     await page.locator('.of-room-btn').first().click();
     await card(page).getByRole('button', { name: t.room, exact: true }).waitFor();
     await shot(page, 'detalle-sala');
+    await clear(page, 'sala');
+    // Y con todos los demás, estén donde estén.
+    await page.keyboard.press('Escape');
+    for (const id of await page.locator('[data-bot]').evaluateAll((all) => all.map((el) => el.dataset.bot).filter((v) => !v.startsWith('lead')))) {
+      await page.locator(`[data-bot=${id}]`).dispatchEvent('click');
+      await card(page).waitFor();
+      await clear(page, `ficha de ${id}`);
+      await page.keyboard.press('Escape');
+      await card(page).waitFor({ state: 'detached' });
+    }
+    await page.locator('.of-room-btn').first().click();
     await card(page).getByRole('button', { name: t.room, exact: true }).click();
     await page.locator('.bt-room').waitFor();
     if (width < 860) await page.locator('.bt-back').click();
@@ -188,10 +274,11 @@ async function tours(lang, width, failures) {
     assert.equal(await moving(), 0, 'sin foco no queda ninguna animación en marcha');
     await page.close();
   };
-  return [...(width === 1440 && lang === 'es' ? [vida] : []), grande, pequeno].filter((view) => !opt('solo') || opt('solo').split(',').includes(view.name)).map((view) => ({ name: view.name, run: async () => {
-    const before = failures.length;
+  return [...(width === 1440 && lang === 'es' ? [vida] : []), grande, pequeno, juegos, puntero].filter((view) => !opt('solo') || opt('solo').split(',').includes(view.name)).map((view) => ({ name: view.name, run: async () => {
+    // Las vistas corren a la vez: cada una cuenta solo los fallos de su idioma y su ancho.
+    const mine = () => failures.filter((f) => f.message.startsWith(`${lang} ${width}`)).length, before = mine();
     await view().catch((e) => failures.push(new Error(`${lang} ${width} ${view.name}: ${e.message.split('\n').slice(0, 6).join('\n')}`)));
-    console.log(`${failures.length === before ? 'PASS' : 'FAIL'} ${lang} ${width} ${view.name}`);
+    console.log(`${mine() === before ? 'PASS' : 'FAIL'} ${lang} ${width} ${view.name}`);
   } }));
 }
 
@@ -202,7 +289,7 @@ try {
   const alone = (job) => job.name === 'vida';
   const jobs = (await Promise.all(langs.flatMap((lang) => widths.map((w) => tours(lang, w, failures))))).flat();
   for (const job of jobs.filter(alone)) { jobs.splice(jobs.indexOf(job), 1); await job.run(); }
-  await Promise.all(workers(5).map(async () => { while (jobs.length) await jobs.shift().run(); }));
+  await Promise.all(workers(8).map(async () => { while (jobs.length) await jobs.shift().run(); }));
   for (const f of failures) console.error('FAIL', f.message);
   if (failures.length) process.exitCode = 1;
   console.log('Capturas en', out);

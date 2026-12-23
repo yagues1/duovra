@@ -1,5 +1,6 @@
-// Dos plantillas para revisar la Oficina en un navegador: `?bots=oficina` (3 bots y 1 sala) y
-// `?bots=oficina-grande` (14 bots y 3 salas, varios trabajando y uno pidiendo permiso).
+// Tres plantillas para revisar la Oficina en un navegador: `?bots=oficina` (5 bots y 1 sala),
+// `?bots=oficina-grande` (14 bots y 3 salas, varios trabajando y uno pidiendo permiso) y
+// `?bots=oficina-descanso` (12 bots libres, para ver en marcha la Sala de Juegos y la Cafetería).
 type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
 interface Demo {
@@ -30,12 +31,13 @@ const TEAM: [string, string, string, string, string, string][] = [
 
 let staged = false;
 
-export function officeScene(large: boolean, demo: Demo) {
+export function officeScene(scene: string, demo: Demo) {
   if (staged) return;
   staged = true;
   const { bots, tasks, rooms, lives, teamRuns, bot, busy, read, edit } = demo;
+  const large = scene === 'oficina-grande', free = scene === 'oficina-descanso';
   const now = Date.now();
-  bots.splice(0, bots.length, ...TEAM.slice(0, large ? 14 : 3).map((row, i) => bot(...row, { createdAt: now - 9e8 + i * 1000 })));
+  bots.splice(0, bots.length, ...TEAM.slice(0, large ? 14 : free ? 12 : 5).map((row, i) => bot(...row, { createdAt: now - 9e8 + i * 1000 })));
   tasks.length = rooms.length = 0;
   for (const id of Object.keys(lives)) delete lives[id];
 
@@ -48,6 +50,10 @@ export function officeScene(large: boolean, demo: Demo) {
     };
   };
 
+  if (free) {
+    room('room-producto', 'Producto', ['lia', 'nilo', 'uma']);
+    return;
+  }
   if (!large) {
     room('room-producto', 'Producto', ['lia', 'nilo'], { mode: 'team', leader: null });
     busy('uma', 'Revisa la ortografía de la web.', [{ ...read('web/inicio.md'), status: 'running' }]);

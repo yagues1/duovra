@@ -58,8 +58,11 @@ export function behind(a: Box, b: Box): boolean {
 /**
  * Orden de pintado, de atrás adelante. Una suma `x + y` no basta con muebles largos (una mampara junto a
  * una silla), así que se ordena por relaciones: cada pieza va después de todas las que tapa.
+ * `people` son los sitios donde puede haber alguien: cuentan para el orden, sin salir en él. Dos muebles que no
+ * se tocan pueden ir en cualquier orden, salvo si alguien sentado queda entre los dos.
  */
-export function depthSort<T extends Box>(items: readonly T[]): T[] {
+export function depthSort<T extends Box>(furniture: readonly T[], people: readonly Box[] = []): T[] {
+  const items: readonly Box[] = [...furniture, ...people];
   const start = items.map((_, i) => i).sort((i, j) => {
     const a = items[i], b = items[j];
     return a.x + a.y - (b.x + b.y) || i - j;
@@ -70,7 +73,7 @@ export function depthSort<T extends Box>(items: readonly T[]): T[] {
     if (seen.has(i)) return;
     seen.add(i);
     for (const j of start) if (j !== i && !seen.has(j) && overlaps(items[i], items[j]) && behind(items[j], items[i])) visit(j);
-    out.push(items[i]);
+    if (i < furniture.length) out.push(furniture[i]);
   };
   start.forEach(visit);
   return out;

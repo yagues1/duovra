@@ -1,12 +1,14 @@
-import { ChevronLeft, Maximize, Minus, Plus } from 'lucide-react';
+import { ChevronLeft, Coffee, Gamepad2, Maximize, Minus, Plus } from 'lucide-react';
 import { useReducedMotionConfig } from 'motion/react';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import type { BotRoom, BotSummary } from '../../../lib/bots/api';
 import { leaderAvatar } from '../../../lib/bots/buddy';
-import { planBounds } from '../../../lib/bots/office/camera';
-import { depthSort, itemLayer, path, project, type Vec3 } from '../../../lib/bots/office/iso';
-import { officeState, spotFor, type RoomStatus } from '../../../lib/bots/office/placement';
-import { planOffice, type RoomPlan } from '../../../lib/bots/office/plan';
+import { activityLine } from '../../../lib/bots/office/activity';
+import { SLAB, coreBounds, planBounds, spotsOf, type Area } from '../../../lib/bots/office/camera';
+import { botBox, depthSort, itemLayer, path, project, type Vec3 } from '../../../lib/bots/office/iso';
+import { liveStations, officeState, seatResting, spotFor, type RoomStatus } from '../../../lib/bots/office/placement';
+import { planOffice, type RestSpot, type RoomPlan } from '../../../lib/bots/office/plan';
+import { placeCard, type Rect } from '../../../lib/bots/office/popover';
 import { headerStatusLine, leaderDisplayName } from '../../../lib/bots/present';
 import { useBots } from '../../../state/bots';
 import { tr, useTr } from '../../../i18n';
@@ -22,6 +24,7 @@ import { useRoomRuns } from './useRoomRuns';
 /** Cuánto dura el gesto de «hecho» al terminar un turno. */
 const ACK_MS = 1600;
 const FOCUS_ZOOM = 1.35;
+const CARD_WIDTH = 272;
 
 type Card = { kind: 'bot' | 'room'; id: string; anchor: HTMLElement; point?: { x: number; y: number } };
 
@@ -44,6 +47,17 @@ export function Office({ onPickBot, onPickRoom, onBack }: { onPickBot: (id: stri
   const runs = useRoomRuns(rooms);
   const view = useRef<HTMLDivElement>(null);
   const world = useRef<HTMLDivElement>(null);
+  const top = useRef<HTMLDivElement>(null);
+  const zoom = useRef<HTMLDivElement>(null);
+  /** Las fichas se abren dentro del plano, por debajo de la barra de estado y sin tapar el zoom. */
+  const place = useCallback((anchor: Rect, size: { w: number; h: number }) => {
+    const v = view.current!.getBoundingClientRect(), bar = top.current!.getBoundingClientRect();
+    const area = { left: Math.max(8, v.left + 10), top: bar.bottom + 8, right: Math.min(window.innerWidth - 8, v.right - 10), bottom: Math.min(window.innerHeight - 8, v.bottom - 10) };
+    const z = zoom.current!.getBoundingClientRect();
+    // El nombre va justo debajo de los pies: la ficha se abre por debajo de él.
+    if (anchor.bottom > anchor.top) anchor = { left: anchor.left, top: anchor.top, right: anchor.right, bottom: anchor.bottom + 14 };
+    return placeCard(anchor, size, area, [{ left: z.left - 6, top: z.top - 6, right: z.right + 6, bottom: z.bottom + 6 }]);
+  }, []);
   const [card, setCard] = useState<Card | null>(null);
   const close = useCallback(() => setCard(null), []);
 
@@ -55,10 +69,18 @@ export function Office({ onPickBot, onPickRoom, onBack }: { onPickBot: (id: stri
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [botKey(bots), roomKey(rooms)],
   );
-  const sorted = useMemo(() => depthSort(plan.items), [plan]);
+  const sorted = useMemo(() => depthSort(plan.items, spotsOf(plan).map((s) => botBox(s.x, s.y, s.z))), [plan]);
   const bounds = useMemo(() => planBounds(plan), [plan]);
-  const camera = useCamera(view, world, bounds, still, close);
+  const core = useMemo(() => coreBounds(plan), [plan]);
+  const camera = useCamera(view, world, bounds, core, still, close);
   const state = useMemo(() => officeState({ bots, rooms, live, runs, globalPaused }), [bots, rooms, live, runs, globalPaused]);
+  // Quien descansa conserva su sitio de un render a otro: solo se mueve si vuelve al trabajo o se queda sin pareja.
+  const seated = useRef<Record<string, RestSpot>>({});
+  const resting = state.places.filter((p) => p.zone === 'lounge').map((p) => p.botId).join('\n');
+  const rest = useMemo(() => (seated.current = seatResting(plan, resting ? resting.split('\n') : [], seated.current)), [plan, resting]);
+  // Con todo en pausa duermen donde estén: nadie juega.
+  const stations = useMemo(() => (globalPaused ? new Set<string>() : liveStations(rest)), [rest, globalPaused]);
+  const pastimeOf = (id: string) => (rest[id] && stations.has(rest[id].station) ? rest[id].activity : null);
   const placeOf = new Map(state.places.map((p) => [p.botId, p]));
   const summaryOf = new Map(bots.map((b) => [b.bot.id, b]));
 
@@ -84,7 +106,7 @@ export function Office({ onPickBot, onPickRoom, onBack }: { onPickBot: (id: stri
   const needing = state.places.filter((p) => p.signal);
   const visitNeeding = () => {
     const place = needing[next.current++ % needing.length];
-    const spot = spotFor(plan, place, rooms);
+    const spot = spotFor(plan, place, rooms, rest);
     const p = project(spot.x, spot.y, 0.7);
     close();
     camera.focus(p, FOCUS_ZOOM);
@@ -132,11 +154,12 @@ export function Office({ onPickBot, onPickRoom, onBack }: { onPickBot: (id: stri
       >
         <div ref={world} className="office-world">
           <OfficeShell plan={plan} />
-          <RoomFloors plans={plan.rooms} status={state.rooms} onPick={pickRoom} />
+          <RoomFloors plans={plan.rooms} status={state.rooms} open={card?.kind === 'room' ? card.id : null} onPick={pickRoom} />
           {sorted.map((item, i) => (
             <Furniture key={item.id} item={item} layer={itemLayer(i)}
               lit={item.kind === 'desk' ? placeOf.get(item.botId!)?.zone === 'desk' && !!placeOf.get(item.botId!)?.active
-                : (item.kind === 'screen' || item.kind === 'table') && state.rooms.some((r) => r.id === item.roomId && r.tone === 'working')} />
+                : item.station ? stations.has(item.station)
+                  : (item.kind === 'screen' || item.kind === 'table') && state.rooms.some((r) => r.id === item.roomId && r.tone === 'working')} />
           ))}
           {plan.rooms.map((room) => {
             const data = rooms.find((r) => r.id === room.id);
@@ -151,10 +174,11 @@ export function Office({ onPickBot, onPickRoom, onBack }: { onPickBot: (id: stri
           })}
           {state.places.map((place) => {
             const found = summaryOf.get(place.botId)!;
-            const line = headerStatusLine(found, live[place.botId]) ?? (globalPaused ? tr('En pausa') : tr('Libre'));
+            const activity = pastimeOf(place.botId);
+            const line = headerStatusLine(found, live[place.botId]) ?? (globalPaused ? tr('En pausa') : activity ? activityLine(activity) : tr('Libre'));
             return (
               <OfficeBot key={place.botId} id={place.botId} name={found.bot.name} label={`${found.bot.name}. ${line}`} avatar={found.bot.avatar} mood={place.mood} signal={place.signal}
-                ack={Date.now() - (lastAckAt[place.botId] ?? 0) < ACK_MS} spot={spotFor(plan, place, rooms)} sorted={sorted} still={still}
+                ack={Date.now() - (lastAckAt[place.botId] ?? 0) < ACK_MS} spot={spotFor(plan, place, rooms, rest)} activity={activity} sorted={sorted} still={still}
                 open={card?.kind === 'bot' && card.id === place.botId} onPick={pickBot} />
             );
           })}
@@ -162,9 +186,9 @@ export function Office({ onPickBot, onPickRoom, onBack }: { onPickBot: (id: stri
             const data = rooms.find((r) => r.id === room.id);
             const status = state.rooms.find((r) => r.id === room.id);
             if (!data || !status) return null;
-            const p = project(room.x + room.w / 2, room.y, plan.wall + 0.12);
+            const p = project(room.x + room.w / 2, room.y, room.y < 0.1 ? plan.wall + 0.12 : 1.95);
             return (
-              <div key={room.id} className="of-room" data-label data-tone={status.tone} style={{ left: p.x, top: p.y, '--accent-room': ACCENT[room.accent] } as CSSProperties}>
+              <div key={room.id} className="of-room" data-label data-stick={stickBox(room, p)} data-tone={status.tone} style={{ left: p.x, top: p.y, '--accent-room': ACCENT[room.accent] } as CSSProperties}>
                 <button type="button" className="of-room-btn" data-spot aria-haspopup="dialog" aria-expanded={card?.kind === 'room' && card.id === room.id}
                   aria-label={tr('Sala {name}', { name: data.name })} onClick={(event) => pickRoom(room.id, event.currentTarget)}>
                   <i aria-hidden /><span>{data.name}</span>
@@ -172,38 +196,51 @@ export function Office({ onPickBot, onPickRoom, onBack }: { onPickBot: (id: stri
               </div>
             );
           })}
+          {plan.commons.map((zone) => {
+            // Al pie de la fachada, fuera de la planta: dentro caería sobre lámparas y gente.
+            const p = project(zone.x + zone.w, zone.y + zone.d / 2, -SLAB);
+            const Icon = zone.zone === 'cafe' ? Coffee : Gamepad2;
+            return (
+              <div key={zone.zone} className="of-zone" data-label data-stick={stickBox(zone, p)} style={{ left: p.x, top: p.y }}>
+                <span><Icon size={12} aria-hidden /> {zone.zone === 'cafe' ? tr('Cafetería') : tr('Sala de juegos')}</span>
+              </div>
+            );
+          })}
         </div>
       </div>
 
-      <div className="office-top">
+      <div ref={top} className="office-top">
         <button type="button" className="btn-icon office-back" aria-label={tr('Volver a la lista')} onClick={onBack}><ChevronLeft size={18} aria-hidden /></button>
         <div className="office-pill" role="status">
           {summary.length ? summary.map((text, i) => <span key={i} data-on={i === 0 && counts.working > 0 ? '' : undefined}>{text}</span>) : <span>{globalPaused ? tr('Todos en pausa') : tr('Todo tranquilo')}</span>}
           {counts.needsYou > 0 && <button type="button" onClick={visitNeeding}>{counts.needsYou === 1 ? tr('1 te necesita') : tr('{n} te necesitan', { n: counts.needsYou })}</button>}
         </div>
       </div>
-      <div className="office-zoom" role="group" aria-label={tr('Zoom')}>
+      <div ref={zoom} className="office-zoom" role="group" aria-label={tr('Zoom')}>
         <button type="button" className="btn-icon" aria-label={tr('Alejar')} onClick={() => camera.zoom(-1)}><Minus size={16} aria-hidden /></button>
         <button type="button" className="btn-icon" aria-label={tr('Acercar')} onClick={() => camera.zoom(1)}><Plus size={16} aria-hidden /></button>
         <button type="button" className="office-center" onClick={() => camera.fit()}><Maximize size={14} aria-hidden /> {tr('Centrar')}</button>
       </div>
 
-      <Popover open={!!(cardBot || cardRoom)} onClose={close} anchor={card?.anchor ?? null} point={card?.point} width={312} role="dialog" className="of-pop"
+      <Popover open={!!(cardBot || cardRoom)} onClose={close} anchor={card?.anchor ?? null} point={card?.point} place={place} width={CARD_WIDTH} role="dialog" className="of-pop"
         ariaLabel={cardBot?.bot.name ?? cardRoom?.name}>
-        {cardBot && <BotCard key={cardBot.bot.id} summary={cardBot} place={placeOf.get(cardBot.bot.id)!} room={rooms.find((r) => r.id === placeOf.get(cardBot.bot.id)!.roomId)} onChat={() => onPickBot(cardBot.bot.id)} onClose={close} />}
+        {cardBot && <BotCard key={cardBot.bot.id} summary={cardBot} place={placeOf.get(cardBot.bot.id)!} activity={pastimeOf(cardBot.bot.id)} room={rooms.find((r) => r.id === placeOf.get(cardBot.bot.id)!.roomId)} onChat={() => onPickBot(cardBot.bot.id)} onClose={close} />}
         {cardRoom && <RoomCard key={cardRoom.id} room={cardRoom} run={runs[cardRoom.id]} bots={bots} onOpen={() => onPickRoom(cardRoom.id)} onClose={close} />}
       </Popover>
     </section>
   );
 }
 
+/** Estancia y punto del que cuelga su rótulo: lo lee la cámara para que no se pierda al acercarse. */
+const stickBox = ({ x, y, w, d }: Area, tag: { x: number; y: number }) => [x, y, w, d, tag.x, tag.y].map((n) => Math.round(n * 100) / 100).join(' ');
+
 /** Suelo de cada sala: es también su zona de clic. Con el ratón basta; el teclado usa el rótulo. */
-function RoomFloors({ plans, status, onPick }: { plans: readonly RoomPlan[]; status: readonly RoomStatus[]; onPick: (id: string, anchor: HTMLElement, point: { x: number; y: number }) => void }) {
+function RoomFloors({ plans, status, open, onPick }: { plans: readonly RoomPlan[]; open: string | null; status: readonly RoomStatus[]; onPick: (id: string, anchor: HTMLElement, point: { x: number; y: number }) => void }) {
   return (
     <svg className="of-floors" aria-hidden="true">
       {plans.map((room) => {
         const { x, y, w, d } = room;
-        return <path key={room.id} className="of-floor" data-tone={status.find((s) => s.id === room.id)?.tone} style={{ '--accent-room': ACCENT[room.accent] } as CSSProperties}
+        return <path key={room.id} className="of-floor" data-open={room.id === open || undefined} data-tone={status.find((s) => s.id === room.id)?.tone} style={{ '--accent-room': ACCENT[room.accent] } as CSSProperties}
           d={path([[x, y, 0], [x + w, y, 0], [x + w, y + d, 0], [x, y + d, 0]] as Vec3[])}
           onClick={(event) => onPick(room.id, event.currentTarget.ownerSVGElement as unknown as HTMLElement, { x: event.clientX, y: event.clientY })} />;
       })}

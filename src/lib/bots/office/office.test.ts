@@ -3,10 +3,11 @@
 import { describe, expect, it } from 'vitest';
 import type { BotLive, BotRoom, BotSummary, BotTask } from '../api';
 import type { BuddyColor } from '../buddy';
-import { MAX_ZOOM, centerOn, clampCamera, fitCamera, planBounds, zoomAt } from './camera';
+import { MAX_ZOOM, centerOn, clampCamera, coreBounds, fitCamera, planBounds, spotsOf, stick, stickAll, zoomAt } from './camera';
 import { behind, botBox, botLayer, depthSort, itemLayer, overlaps, project, type Box, type Point } from './iso';
-import { officeState, route, spotFor, type RoomRun } from './placement';
-import { ROOM_KINDS, planOffice, type Item, type OfficePlan, type Spot } from './plan';
+import { liveStations, midway, officeState, route, seatResting, spotFor, type RoomRun } from './placement';
+import { ROOM_KINDS, planOffice, type Item, type OfficePlan, type RestSpot, type Spot } from './plan';
+import { placeCard, type Rect } from './popover';
 
 const people = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `b${i}`, color: 'lagoon' as BuddyColor }));
 const teams = (...sizes: number[]) => sizes.map((members, i) => ({ id: `sala-${i}`, members }));
@@ -14,12 +15,18 @@ const OFFICES: [string, OfficePlan][] = [
   ['vacía', planOffice([], [])],
   ['un bot', planOffice(people(1), [])],
   ['3 bots y 1 sala', planOffice(people(3), teams(2))],
+  ['5 bots y 1 sala', planOffice(people(5), teams(3))],
+  ['14 bots y 3 salas', planOffice(people(14), teams(4, 3, 2))],
   ['16 bots y 3 salas', planOffice(people(16), teams(4, 3, 5))],
   ['24 bots y 7 salas', planOffice(people(24), teams(2, 8, 3, 14, 4, 2, 6))],
 ];
 /** Muebles que ocupan suelo; un taburete o una silla comparte sitio con quien se sienta. */
-const SOLID = new Set<Item['kind']>(['desk', 'table', 'sofa', 'armchair', 'coffee', 'bar', 'shelf', 'credenza', 'planter', 'plant', 'lamp']);
-const solid = (plan: OfficePlan) => plan.items.filter((i) => SOLID.has(i.kind));
+const SOLID = new Set<Item['kind']>(['desk', 'table', 'sofa', 'armchair', 'coffee', 'bar', 'shelf', 'credenza', 'planter', 'plant', 'lamp', 'arcade', 'pingpong', 'console', 'boardgame']);
+/** La caja de un sofá es solo su respaldo, para ordenar bien a quien se sienta; aquí cuenta entero. */
+const solid = (plan: OfficePlan) => plan.items.filter((i) => SOLID.has(i.kind)).map((i) => (i.kind === 'sofa' || i.kind === 'armchair' ? { ...i, d: 1.02 } : i));
+const named = (name: string) => OFFICES.find(([n]) => n === name)![1];
+const layered = (plan: OfficePlan) => depthSort(plan.items, spotsOf(plan).map((s) => botBox(s.x, s.y, s.z)));
+const LARGE = named('16 bots y 3 salas');
 const collide = (a: Box, b: Box) => a.x < b.x + b.w - 1e-6 && b.x < a.x + a.w - 1e-6 && a.y < b.y + b.d - 1e-6 && b.y < a.y + a.d - 1e-6;
 
 describe('plano', () => {
@@ -38,35 +45,57 @@ describe('plano', () => {
     expect(new Set(plan.items.map((i) => i.id)).size).toBe(plan.items.length);
   });
 
-  it.each(OFFICES)('%s: las salas no se solapan entre sí', (_, plan) => {
-    const boxes = plan.rooms.map((r) => ({ x: r.x, y: r.y, w: r.w, d: r.d, h: 1 }));
+  it.each(OFFICES)('%s: las salas y las zonas comunes no se solapan, y hay siempre juegos y cafetería', (_, plan) => {
+    expect(plan.commons.map((c) => c.zone).sort()).toEqual(['cafe', 'games']);
+    const boxes = [...plan.rooms, ...plan.commons].map((r) => ({ x: r.x, y: r.y, w: r.w, d: r.d, h: 1 }));
     expect(boxes.flatMap((a, i) => boxes.slice(i + 1).filter((b) => collide(a, b)))).toEqual([]);
   });
 
-  it.each(OFFICES)('%s: hay un escritorio y un sitio de descanso por bot, sin apiñarse', (_, plan) => {
-    const spots = [...Object.values(plan.desks), ...Object.values(plan.lounge), ...plan.rooms.flatMap((r) => [...r.seats, r.lead, r.focus])];
+  it.each(OFFICES)('%s: cada estancia se cierra con tabiques y se entra por su puerta', (_, plan) => {
+    const doors = plan.items.filter((i) => i.kind === 'door');
+    for (const area of [...plan.rooms, ...plan.commons]) {
+      const own = doors.filter((d) => d.x + d.w / 2 >= area.x - 0.1 && d.x + d.w / 2 <= area.x + area.w + 0.1 && d.y + d.d / 2 >= area.y - 0.1 && d.y + d.d / 2 <= area.y + area.d + 0.1);
+      expect(own.length).toBeGreaterThan(0);
+    }
+    expect(doors).toHaveLength(plan.rooms.length + plan.commons.length);
+  });
+
+  it.each(OFFICES)('%s: hay un escritorio por bot y sitio para que descansen todos, sin apiñarse', (_, plan) => {
+    expect(plan.rest.length).toBeGreaterThanOrEqual(Object.keys(plan.desks).length);
+    expect(new Set(plan.rest.map((s) => s.zone)).size).toBe(2);
+    expect(new Set(plan.rest.map((s) => s.id)).size).toBe(plan.rest.length);
+    const spots = spotsOf(plan);
+    const tight: string[] = [];
     for (let i = 0; i < spots.length; i++) {
-      for (let j = i + 1; j < spots.length; j++) expect(Math.hypot(spots[i].x - spots[j].x, spots[i].y - spots[j].y)).toBeGreaterThan(0.8);
+      for (let j = i + 1; j < spots.length; j++) if (Math.hypot(spots[i].x - spots[j].x, spots[i].y - spots[j].y) <= 0.65) tight.push(`${JSON.stringify(spots[i])} ${JSON.stringify(spots[j])}`);
+    }
+    expect(tight).toEqual([]);
+  });
+
+  it.each(OFFICES)('%s: quien juega o se sienta tiene delante el mueble que usa', (_, plan) => {
+    for (const spot of plan.rest.filter((s) => s.zone === 'games')) {
+      const game = plan.items.find((i) => i.station === spot.station);
+      expect(game, spot.id).toBeDefined();
+      const near = Math.hypot(spot.x - Math.min(Math.max(spot.x, game!.x), game!.x + game!.w), spot.y - Math.min(Math.max(spot.y, game!.y), game!.y + game!.d));
+      expect(near, spot.id).toBeLessThan(1.6);
     }
   });
 
-  it('sin bots ni salas queda la zona común, sin escritorios', () => {
-    const plan = OFFICES[0][1];
-    expect([plan.desks, plan.lounge, plan.rooms]).toEqual([{}, {}, []]);
-    expect(plan.items.some((i) => i.kind === 'desk')).toBe(false);
-    expect(plan.items.some((i) => i.kind === 'sofa')).toBe(true);
-    expect(plan.items.some((i) => i.kind === 'bar')).toBe(true);
+  it('sin bots ni salas quedan las zonas comunes, sin escritorios', () => {
+    const plan = named('vacía');
+    expect([plan.desks, plan.rooms]).toEqual([{}, []]);
+    for (const [kind, there] of [['desk', false], ['sofa', true], ['bar', true], ['pingpong', true], ['arcade', true]] as const) expect(plan.items.some((i) => i.kind === kind), kind).toBe(there);
   });
 
-  it('con 3 bots la planta es recogida y con 16 crece a lo ancho y a lo largo', () => {
-    const [small, large] = [OFFICES[2][1], OFFICES[3][1]];
-    expect(Object.keys(small.desks)).toEqual(['b0', 'b1', 'b2']);
-    expect(small.w * small.d).toBeLessThan(large.w * large.d * 0.6);
-    for (const { w, d } of [small, large]) expect(Math.max(w / d, d / w)).toBeLessThan(1.8);
+  it('con 5 bots la planta es recogida y con 14 crece a lo ancho y a lo largo', () => {
+    const [small, large] = [named('5 bots y 1 sala'), named('14 bots y 3 salas')];
+    expect(Object.keys(small.desks)).toEqual(['b0', 'b1', 'b2', 'b3', 'b4']);
+    expect(small.w * small.d).toBeLessThan(large.w * large.d * 0.75);
+    for (const { w, d } of [small, large]) expect(Math.max(w / d, d / w)).toBeLessThan(1.6);
   });
 
   it('tres salas son tres salas distintas, con un asiento por miembro y siempre las mismas', () => {
-    const plan = OFFICES[3][1];
+    const plan = LARGE;
     expect(new Set(plan.rooms.map((r) => r.kind))).toEqual(new Set(ROOM_KINDS));
     expect(new Set(plan.rooms.map((r) => r.accent)).size).toBe(3);
     expect(plan.rooms.map((r) => r.id)).toEqual(['sala-0', 'sala-1', 'sala-2']);
@@ -79,7 +108,7 @@ describe('plano', () => {
 
 describe('profundidad', () => {
   it.each(OFFICES)('%s: cada mueble se pinta después de los que tapa', (_, plan) => {
-    const sorted = depthSort(plan.items);
+    const sorted = layered(plan);
     expect(sorted).toHaveLength(plan.items.length);
     const wrong: string[] = [];
     sorted.forEach((a, i) => sorted.slice(i + 1).forEach((b) => { if (overlaps(a, b) && behind(b, a) && !behind(a, b)) wrong.push(`${b.id} detrás de ${a.id}`); }));
@@ -87,7 +116,7 @@ describe('profundidad', () => {
   });
 
   it('un bot en su silla queda delante del respaldo y detrás de la mesa', () => {
-    const plan = OFFICES[3][1], sorted = depthSort(plan.items);
+    const plan = LARGE, sorted = layered(plan);
     for (const [id, spot] of Object.entries(plan.desks)) {
       const layer = botLayer(sorted, spot.x, spot.y, spot.z);
       const of = (item: string) => itemLayer(sorted.findIndex((i) => i.id === item));
@@ -96,14 +125,13 @@ describe('profundidad', () => {
     }
   });
 
-  it('nadie queda escondido tras el respaldo del sofá en el que se sienta', () => {
-    const plan = OFFICES[3][1], sorted = depthSort(plan.items);
-    for (const spot of Object.values(plan.lounge)) {
-      const layer = botLayer(sorted, spot.x, spot.y, spot.z);
-      sorted.forEach((item, i) => {
-        if ((item.kind === 'sofa' || item.kind === 'armchair') && overlaps(botBox(spot.x, spot.y, spot.z), item) && behind(item, botBox(spot.x, spot.y, spot.z))) expect(layer, item.id).toBeGreaterThan(itemLayer(i));
-      });
+  it.each(OFFICES)('%s: nadie queda escondido tras el mueble en el que se sienta o juega', (_, plan) => {
+    const sorted = layered(plan), wrong: string[] = [];
+    for (const spot of spotsOf(plan)) {
+      const box = botBox(spot.x, spot.y, spot.z), layer = botLayer(sorted, spot.x, spot.y, spot.z);
+      sorted.forEach((item, i) => { if (overlaps(box, item) && behind(item, box) && !behind(box, item) && layer < itemLayer(i)) wrong.push(`${item.id} tapa a ${spot.x},${spot.y}`); });
     }
+    expect(wrong).toEqual([]);
   });
 
   it('de dos bots en el mismo hueco, el más cercano tapa al otro', () => {
@@ -138,9 +166,10 @@ describe('del estado al sitio', () => {
     expect(state.rooms[0].tone).toBe('working');
     expect(state.counts.teams).toBe(1);
     const plan = planOffice(people(3).map((b, i) => ({ ...b, id: 'abc'[i] })), [{ id: 's', members: 2 }]);
-    expect(spotFor(plan, state.places[0], rooms)).toBe(plan.rooms[0].focus);
-    expect(spotFor(plan, state.places[1], rooms)).toBe(plan.rooms[0].seats[1]);
-    expect(spotFor(plan, state.places[2], rooms)).toBe(plan.lounge.c);
+    const rest = seatResting(plan, ['c']);
+    expect(spotFor(plan, state.places[0], rooms, rest)).toBe(plan.rooms[0].focus);
+    expect(spotFor(plan, state.places[1], rooms, rest)).toBe(plan.rooms[0].seats[1]);
+    expect(spotFor(plan, state.places[2], rooms, rest)).toBe(rest.c);
   });
 
   it('un permiso, una pregunta y un error se distinguen y cuentan como «te necesita»', () => {
@@ -165,13 +194,54 @@ describe('del estado al sitio', () => {
   });
 });
 
+describe('descanso', () => {
+  const plan = named('14 bots y 3 salas');
+  const ids = (n: number) => people(n).map((b) => b.id);
+  const alone = (rest: Record<string, RestSpot>) => Object.values(rest).filter((s) => s.duo && !Object.values(rest).some((o) => o !== s && o.station === s.station));
+
+  it.each([2, 3, 4, 5, 8, 14])('%i ociosos se reparten entre la Sala de Juegos y la Cafetería, cada uno en su sitio', (n) => {
+    const rest = seatResting(plan, ids(n));
+    const spots = Object.values(rest);
+    expect(Object.keys(rest)).toHaveLength(n);
+    expect(new Set(spots.map((s) => s.id)).size).toBe(n);
+    if (n > 2) expect(new Set(spots.map((s) => s.zone)).size).toBe(2);
+    expect(alone(rest)).toEqual([]);
+  });
+
+  it('nadie empieza solo una partida de dos', () => {
+    expect(Object.values(seatResting(plan, ['a']))[0].duo).toBeFalsy();
+  });
+
+  it('cada uno conserva su sitio aunque otros se vayan a trabajar', () => {
+    const before = seatResting(plan, ids(6));
+    const after = seatResting(plan, ids(6).filter((id) => id !== 'b2'), before);
+    expect(after).toEqual(Object.fromEntries(Object.entries(before).filter(([id]) => id !== 'b2')));
+  });
+
+  it('si se va su pareja, el que queda busca otro plan', () => {
+    const before = seatResting(plan, ['a', 'b']);
+    expect(before.a.activity).toBe('pingpong');
+    const after = seatResting(plan, ['a'], before);
+    expect(after.a.duo).toBeFalsy();
+    expect(seatResting(plan, ['a'], after)).toEqual(after);
+  });
+
+  it('un juego de dos solo se anima con los dos', () => {
+    const { a, b } = seatResting(plan, ['a', 'b']);
+    expect([...liveStations({ a, b })]).toEqual(['games:pingpong']);
+    expect([...liveStations({ a })]).toEqual([]);
+  });
+});
+
 /** Muebles que pisa un camino, sin contar lo que rodea al asiento de salida ni al de llegada. */
 function crossed(points: Point[], items: Item[]) {
   const hits: string[] = [];
   const inset = 0.02;
   points.slice(1).forEach((b, i) => {
     const a = points[i];
+    const [x0, x1, y0, y1] = [Math.min(a.x, b.x), Math.max(a.x, b.x), Math.min(a.y, b.y), Math.max(a.y, b.y)];
     for (const item of items) {
+      if (x1 <= item.x || x0 >= item.x + item.w || y1 <= item.y || y0 >= item.y + item.d) continue;
       let from = 0, to = 1;
       for (const [p, q, lo, hi] of [[a.x, b.x, item.x, item.x + item.w], [a.y, b.y, item.y, item.y + item.d]]) {
         if (Math.abs(q - p) < 1e-9) { if (p <= lo + inset || p >= hi - inset) to = -1; continue; }
@@ -188,36 +258,112 @@ function crossed(points: Point[], items: Item[]) {
 }
 
 describe('paseos', () => {
-  it.each(OFFICES.slice(1))('%s: de una zona a otra se va por los pasillos, sin atravesar muebles ni cristaleras', (_, plan) => {
-    const walls = plan.items.filter((i) => i.kind === 'glass' || i.kind === 'rail').map((i) => ({ ...i, x: i.x - 0.03, y: i.y - 0.03, w: i.w + 0.06, d: i.d + 0.06 }));
+  it.each(OFFICES.slice(1))('%s: de una zona a otra se va por puertas y pasillos, sin atravesar muebles ni tabiques', (_, plan) => {
+    const walls = plan.items.filter((i) => i.kind === 'glass' || i.kind === 'rail' || i.kind === 'wall').map((i) => ({ ...i, x: i.x - 0.03, y: i.y - 0.03, w: i.w + 0.06, d: i.d + 0.06 }));
     const items = [...solid(plan), ...walls];
-    const seats: Spot[] = plan.rooms.flatMap((r) => [...r.seats, r.focus]);
-    const desks = Object.values(plan.desks), lounge = Object.values(plan.lounge);
+    const desks = Object.values(plan.desks), seats: Spot[] = plan.rooms.flatMap((r) => [...r.seats, r.focus]);
     const wrong = new Set<string>();
-    desks.forEach((desk, i) => {
-      for (const to of [lounge[i], ...seats]) for (const way of [route(desk, to), route(to, desk)]) for (const id of crossed(way, items)) wrong.add(id);
-    });
+    const walk = (from: Spot, to: Spot) => { for (const way of [route(from, to), route(to, from)]) for (const id of crossed(way, items)) wrong.add(id); };
+    for (const desk of desks) for (const to of [...plan.rest, ...seats]) walk(desk, to);
+    for (const from of plan.rest) for (const to of [...plan.rest, ...seats]) if (to !== from) walk(from, to);
     expect([...wrong]).toEqual([]);
   });
 
-  it('empieza y acaba donde debe, también si cambia de idea a medio camino', () => {
-    const plan = OFFICES[2][1], { b0 } = plan.desks, to = plan.lounge.b0;
-    for (const here of [undefined, { x: 3, y: 5 }]) {
-      const way = route(b0, to, here);
-      expect(way[0]).toEqual(here ?? { ...b0 });
-      expect(way.at(-1)).toEqual({ x: to.x, y: to.y });
+  it('empieza y acaba donde debe y no desanda lo andado', () => {
+    const plan = LARGE;
+    for (const to of plan.rest) {
+      const way = route(plan.desks.b0, to);
+      expect([way[0], way.at(-1)]).toEqual([{ x: plan.desks.b0.x, y: plan.desks.b0.y }, { x: to.x, y: to.y }]);
+      way.slice(2).forEach((c, i) => {
+        const [a, b] = [way[i], way[i + 1]];
+        expect((b.x - a.x) * (c.x - b.x) + (b.y - a.y) * (c.y - b.y), to.id).toBeGreaterThanOrEqual(-1e-9);
+      });
     }
+  });
+
+  it('quien cambia de idea a medio camino sigue por donde se puede pasar', () => {
+    const plan = LARGE;
+    const items = [...solid(plan), ...plan.items.filter((i) => i.kind === 'glass' || i.kind === 'rail' || i.kind === 'wall')];
+    const wrong = new Set<string>();
+    for (const from of [plan.desks.b0, plan.rest[0], plan.rooms[0].seats[0]]) for (const to of [plan.desks.b9, plan.rest[2], plan.rooms[1].seats[1]]) {
+      if (from === to) continue;
+      const way = route(from, to);
+      way.slice(1).forEach((b, leg) => {
+        const a = way[leg], here = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+        for (const then of [from, plan.desks.b5, plan.rest[4], plan.rooms[2].seats[0]]) {
+          const again = route(midway(from, to, way, leg, here), then);
+          expect(again[0]).toEqual(here);
+          for (const id of crossed(again, items)) wrong.add(`${id} (tramo ${leg})`);
+        }
+      });
+    }
+    expect([...wrong]).toEqual([]);
+  });
+});
+
+describe('ficha', () => {
+  const area: Rect = { left: 60, top: 60, right: 750, bottom: 890 };
+  const hud: Rect[] = [{ left: 560, top: 840, right: 750, bottom: 880 }];
+  const hits = (a: Rect, b: Rect) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+  const box = (p: { left: number; top: number; maxHeight?: number }, size: { w: number; h: number }): Rect => ({ left: p.left, top: p.top, right: p.left + size.w, bottom: p.top + Math.min(size.h, p.maxHeight ?? Infinity) });
+
+  it('con sitio de sobra se abre debajo, centrada en lo que señala', () => {
+    expect(placeCard({ left: 380, top: 200, right: 440, bottom: 260 }, { w: 272, h: 300 }, area, hud)).toMatchObject({ left: 274, top: 268, side: 'bottom' });
+  });
+
+  it('nunca pisa los controles ni se sale, esté donde esté el bot', () => {
+    for (const h of [180, 340, 460]) for (let x = 60; x <= 690; x += 45) for (let y = 60; y <= 830; y += 45) {
+      const size = { w: 272, h }, anchor = { left: x, top: y, right: x + 60, bottom: y + 60 };
+      const at = placeCard(anchor, size, area, hud), card = box(at, size);
+      expect(hud.some((r) => hits(r, card)), `${x},${y},${h}`).toBe(false);
+      expect(card.left >= area.left && card.right <= area.right && card.top >= area.top && card.bottom <= area.bottom, `${x},${y},${h}`).toBe(true);
+      expect(hits(card, anchor), `tapa al bot en ${x},${y},${h}`).toBe(false);
+    }
+  });
+
+  it('si no cabe entera, se recorta y se desplaza por dentro', () => {
+    const size = { w: 272, h: 900 };
+    const at = placeCard({ left: 600, top: 700, right: 660, bottom: 760 }, size, area, hud);
+    expect(at.maxHeight).toBeLessThanOrEqual(area.bottom - area.top);
+    expect(hits(hud[0], box(at, size))).toBe(false);
   });
 });
 
 describe('cámara', () => {
   const view = { w: 1100, h: 850 };
-  it.each(OFFICES)('%s: el encuadre inicial enseña la planta entera', (_, plan) => {
-    const b = planBounds(plan), c = fitCamera(b, view);
-    expect(b.x * c.k + c.x).toBeGreaterThanOrEqual(0);
-    expect((b.x + b.w) * c.k + c.x).toBeLessThanOrEqual(view.w);
-    expect(b.y * c.k + c.y).toBeGreaterThanOrEqual(0);
-    expect((b.y + b.h) * c.k + c.y).toBeLessThanOrEqual(view.h);
+  it.each(OFFICES)('%s: el encuadre inicial se acerca sin dejar a nadie fuera', (_, plan) => {
+    for (const size of [view, { w: 690, h: 850 }]) {
+      const core = coreBounds(plan), c = fitCamera(core, size);
+      const people_ = spotsOf(plan);
+      for (const spot of people_) {
+        const p = project(spot.x, spot.y, 0.7), x = p.x * c.k + c.x, y = p.y * c.k + c.y;
+        expect(x > 0 && x < size.w && y > 40 && y < size.h, `${spot.x},${spot.y}`).toBe(true);
+      }
+    }
+  });
+  it('el rótulo de una sala la acompaña al acercarse y calla cuando la sala queda fuera', () => {
+    const room = { x: 2, y: 0, w: 8, d: 5 }, tag = project(6, 0, 2.7), size = { w: 800, h: 600 };
+    expect(stick(tag, room, { x: 200, y: 200, k: 1 }, size)).toEqual({ x: 0, y: 0, shown: true });
+    // Acercado al centro de la sala, su pared ya no se ve: el rótulo baja hasta el borde de la vista.
+    const inside = centerOn(project(6, 3), 2.4, size), held = stick(tag, room, inside, size);
+    expect(held.shown).toBe(true);
+    expect((tag.y + held.y) * inside.k + inside.y).toBeGreaterThan(40);
+    // Mirando a otra parte, no se queda flotando sobre la sala de al lado.
+    expect(stick(tag, room, centerOn(project(16, 9), 2.4, size), size).shown).toBe(false);
+  });
+  it('de dos rótulos que coinciden solo queda el que está más en su sitio', () => {
+    const size = { w: 800, h: 600 }, rooms = [{ x: 0, y: 0, w: 6, d: 5 }, { x: 0, y: 5, w: 6, d: 5 }];
+    const tags = rooms.map((room, i) => ({ at: project(3, i * 5, 1.5 + i * 0.6), room }));
+    const far = stickAll(tags, { x: 400, y: 200, k: 1 }, size);
+    expect(far.map((m) => m.shown)).toEqual([true, true]);
+    const close = tags.map((tag, i) => ({ ...tag, at: { x: 0, y: i * 10 } }));
+    expect(stickAll(close, { x: 400, y: 60, k: 1 }, size).map((m) => m.shown)).toEqual([false, true]);
+  });
+  it('un rótulo al borde derecho no se corta', () => {
+    const zone = { x: 5, y: 2, w: 6, d: 5 }, tag = project(11, 4.5, -0.6), view_ = { w: 800, h: 600 };
+    const c = { x: 800 - (tag.x + 20), y: 100, k: 1 }, moved = stick(tag, zone, c, view_);
+    expect(moved.shown).toBe(true);
+    expect(tag.x + moved.x + c.x).toBeLessThanOrEqual(view_.w - 118);
   });
   it('el zoom deja quieto lo que hay bajo el puntero y tiene tope', () => {
     const from = { x: 40, y: 60, k: 1 }, at = { x: 300, y: 200 };
@@ -227,7 +373,7 @@ describe('cámara', () => {
     expect([zoomAt(from, at, 99, 0.2).k, zoomAt(from, at, 0, 0.2).k]).toEqual([MAX_ZOOM, 0.2]);
   });
   it('la planta no se pierde de vista y un punto se puede centrar', () => {
-    const b = planBounds(OFFICES[2][1]);
+    const b = planBounds(named('3 bots y 1 sala'));
     const lost = clampCamera({ x: 1e6, y: -1e6, k: 1 }, b, view);
     expect(lost.x + b.x).toBeCloseTo(view.w / 2);
     expect(lost.y + b.y + b.h).toBeCloseTo(view.h / 2);

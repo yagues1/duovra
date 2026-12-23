@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type RefObject } from 'react';
-import { NEAR_ZOOM, centerOn, clampCamera, fitCamera, zoomAt, type Bounds, type Camera } from '../../../lib/bots/office/camera';
+import { NEAR_ZOOM, centerOn, clampCamera, fitCamera, stickAll, zoomAt, type Bounds, type Camera } from '../../../lib/bots/office/camera';
 import type { Point } from '../../../lib/bots/office/iso';
 
 const STEP = 1.35;
@@ -18,14 +18,16 @@ export interface OfficeCamera {
 
 /**
  * Pan y zoom del plano. Escribe directamente en el DOM: mover la cámara no vuelve a renderizar la escena.
+ * `bounds` es la planta entera, de la que no se sale; `core`, lo que se encuadra al abrir.
  * Mientras nadie la toque, la planta se reencuadra sola al cambiar el tamaño de la ventana o crecer.
  */
-export function useCamera(view: RefObject<HTMLDivElement | null>, world: RefObject<HTMLDivElement | null>, bounds: Bounds, still: boolean, onMove: () => void): OfficeCamera {
-  const state = useRef({ now: { x: 0, y: 0, k: 1 } as Camera, target: { x: 0, y: 0, k: 1 } as Camera, frame: 0, last: 0, touched: false, dragged: false, ready: false });
-  const live = useRef({ bounds, still, onMove });
-  live.current = { bounds, still, onMove };
+export function useCamera(view: RefObject<HTMLDivElement | null>, world: RefObject<HTMLDivElement | null>, bounds: Bounds, core: Bounds, still: boolean, onMove: () => void): OfficeCamera {
+  const state = useRef({ now: { x: 0, y: 0, k: 1 } as Camera, target: { x: 0, y: 0, k: 1 } as Camera, frame: 0, last: 0, touched: false, dragged: false, ready: false, size: { w: 1, h: 1 } });
+  const live = useRef({ bounds, core, still, onMove });
+  live.current = { bounds, core, still, onMove };
 
-  const size = useCallback(() => ({ w: view.current?.clientWidth || 1, h: view.current?.clientHeight || 1 }), [view]);
+  // Se mide al cambiar de tamaño, no en cada cuadro: leerlo mientras se pinta obligaría a recalcular el plano.
+  const size = useCallback(() => state.current.size, []);
 
   const paint = useCallback(() => {
     const el = world.current;
@@ -35,6 +37,13 @@ export function useCamera(view: RefObject<HTMLDivElement | null>, world: RefObje
     el.toggleAttribute('data-near', k >= NEAR_ZOOM);
     // La escala se escribe solo en los rótulos: heredada desde el plano, cada paso de zoom recalcularía miles de nodos.
     for (const label of el.querySelectorAll<HTMLElement>('[data-label]')) if (label.style.getPropertyValue('--k') !== String(k)) label.style.setProperty('--k', String(k));
+    // Al acercarse, el rótulo de cada estancia la acompaña en vez de quedarse fuera por arriba.
+    const labels = [...el.querySelectorAll<HTMLElement>('[data-stick]')];
+    const tags = labels.map((label) => { const [x, y, w, d, tx, ty] = label.dataset.stick!.split(' ').map(Number); return { at: { x: tx, y: ty }, room: { x, y, w, d } }; });
+    stickAll(tags, state.current.now, state.current.size).forEach((move, i) => {
+      labels[i].toggleAttribute('data-off', !move.shown);
+      labels[i].style.transform = move.x || move.y ? `translate(${move.x.toFixed(1)}px, ${move.y.toFixed(1)}px)` : '';
+    });
   }, [world]);
   // Un rótulo recién montado (un bot nuevo) también necesita su escala.
   useLayoutEffect(paint);
@@ -68,8 +77,8 @@ export function useCamera(view: RefObject<HTMLDivElement | null>, world: RefObje
     s.frame = requestAnimationFrame(step);
   }, [paint, settle, size, world]);
 
-  const minZoom = useCallback(() => Math.min(0.5, fitCamera(live.current.bounds, size()).k * 0.8), [size]);
-  const fit = useCallback(() => { state.current.touched = false; live.current.onMove(); go(fitCamera(live.current.bounds, size())); }, [go, size]);
+  const minZoom = useCallback(() => Math.min(0.5, fitCamera(live.current.core, size()).k * 0.8), [size]);
+  const fit = useCallback(() => { state.current.touched = false; live.current.onMove(); go(fitCamera(live.current.core, size())); }, [go, size]);
 
   useLayoutEffect(() => {
     const el = view.current;
@@ -77,14 +86,15 @@ export function useCamera(view: RefObject<HTMLDivElement | null>, world: RefObje
     const refit = () => {
       const s = state.current;
       const jump = !s.ready;
+      s.size = { w: el.clientWidth || 1, h: el.clientHeight || 1 };
       s.ready = true;
-      go(s.touched ? s.target : fitCamera(live.current.bounds, size()), jump);
+      go(s.touched ? s.target : fitCamera(live.current.core, size()), jump);
     };
     refit();
     const observer = new ResizeObserver(() => { state.current.ready = false; refit(); });
     observer.observe(el);
     return () => observer.disconnect();
-  }, [bounds.x, bounds.y, bounds.w, bounds.h, go, size, view]);
+  }, [core.x, core.y, core.w, core.h, go, size, view]);
 
   useEffect(() => {
     const el = view.current;

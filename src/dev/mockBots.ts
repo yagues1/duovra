@@ -341,7 +341,7 @@ export function mockBots(cmd: string, a: Row, query: URLSearchParams): unknown {
   if (query.get('bots') === 'vacio' && bots.length === 6 && bots[0].id === 'lia') { bots.length = 0; tasks.length = 0; }
   if (query.get('bots') === 'sala') roomScene();
   if (query.get('bots') === 'flujo' || query.get('bots') === 'fallo') flowScene(query.get('bots') === 'fallo');
-  if (query.get('bots')?.startsWith('oficina')) officeScene(query.get('bots') === 'oficina-grande', { bots, tasks, rooms, lives, teamRuns, bot, busy, read, edit });
+  if (query.get('bots')?.startsWith('oficina')) officeScene(query.get('bots')!, { bots, tasks, rooms, lives, teamRuns, bot, busy, read, edit });
   const b = bots.find((x) => x.id === a.botId);
   const t = b && active(b.id);
   switch (cmd) {

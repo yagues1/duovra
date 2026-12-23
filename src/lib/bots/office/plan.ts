@@ -1,12 +1,14 @@
 /**
  * Plano de la Oficina. Se genera a partir de cuántos bots y qué salas hay: no hay un mapa fijo.
  *
- *   ┌ salas de equipo (una por sala real; saltan de fila si son muchas) ┬ barra de café, si cabe ┐
- *   ├──────────────────────────── pasillo ───────────────────────────────────────────────────────┤
- *   └ estudio: islas de escritorios, uno por bot ───────────────────────┴ zona común ────────────┘
+ *   ┌ salas de equipo, una por sala real (saltan de fila si son muchas) ┬ cafetería, si cabe ┐
+ *   ├──────────────────────── pasillo ──────────────────────────────────┴────────────────────┤
+ *   │ estudio: islas de escritorios, uno por bot │ paso │ cafetería, si no cupo arriba        │
+ *   └────────────────────────────────────────────┴──────┴ sala de juegos ─────────────────────┘
  *
- * Cada sitio trae el camino hasta el pasillo, para que un bot vaya de una zona a otra sin cruzar muebles.
- * Es una función pura: los mismos datos dan siempre el mismo plano.
+ * Cada estancia tiene su puerta y cada sitio trae el camino hasta el pasillo pasando por ella, para que un
+ * bot vaya de una a otra sin cruzar muros ni muebles. Es una función pura: los mismos datos dan siempre el
+ * mismo plano.
  */
 import type { BuddyColor } from '../buddy';
 import type { Box, Point } from './iso';
@@ -19,7 +21,9 @@ export type RoomAccent = (typeof ROOM_ACCENTS)[number];
 
 export type ItemKind =
   | 'desk' | 'chair' | 'table' | 'stool' | 'pouf' | 'sofa' | 'armchair' | 'coffee' | 'bar' | 'barback'
-  | 'plant' | 'planter' | 'lamp' | 'pendant' | 'shelf' | 'glass' | 'rail' | 'screen' | 'board' | 'credenza';
+  | 'plant' | 'planter' | 'lamp' | 'pendant' | 'shelf' | 'screen' | 'board' | 'credenza'
+  | 'arcade' | 'pingpong' | 'console' | 'boardgame'
+  | 'glass' | 'rail' | 'wall' | 'door';
 
 export interface Item extends Box {
   id: string;
@@ -31,6 +35,8 @@ export interface Item extends Box {
   /** Bot dueño del escritorio: su monitor se enciende con él. */
   botId?: string;
   roomId?: string;
+  /** Juego al que pertenece: se anima mientras alguien juega. */
+  station?: string;
   variant?: number;
   /** Hacia dónde mira: `y` hacia abajo a la izquierda (por defecto), `x` hacia abajo a la derecha. */
   face?: 'x' | 'y';
@@ -40,6 +46,22 @@ export interface Spot extends Point {
   z: number;
   /** Camino desde el sitio hasta el pasillo principal. */
   exit: Point[];
+  /** Mira hacia la izquierda de la pantalla. */
+  left?: boolean;
+}
+
+export type Activity = 'pingpong' | 'arcade' | 'console' | 'board' | 'coffee' | 'read' | 'chat';
+export type CommonZone = 'games' | 'cafe';
+
+/** Sitio de la Sala de Juegos o de la Cafetería. */
+export interface RestSpot extends Spot {
+  id: string;
+  zone: CommonZone;
+  activity: Activity;
+  /** Juego o mueble que se comparte. */
+  station: string;
+  /** Hace falta otro en el mismo juego. */
+  duo?: boolean;
 }
 
 export interface RoomPlan {
@@ -58,6 +80,7 @@ export interface RoomPlan {
   focus: Spot;
 }
 
+export interface CommonPlan { zone: CommonZone; x: number; y: number; w: number; d: number }
 export interface Rug { x: number; y: number; w: number; d: number; r: number; tone: RoomAccent | 'wool' | 'stone' }
 export interface Glow { x: number; y: number; r: number; k: number }
 
@@ -66,8 +89,10 @@ export interface OfficePlan {
   d: number;
   wall: number;
   rooms: RoomPlan[];
+  commons: CommonPlan[];
   desks: Record<string, Spot>;
-  lounge: Record<string, Spot>;
+  /** Sitios de descanso por orden de preferencia: alterna juegos y cafetería. Siempre hay al menos uno por bot. */
+  rest: RestSpot[];
   items: Item[];
   rugs: Rug[];
   glows: Glow[];
@@ -78,19 +103,28 @@ export interface OfficePlan {
 export interface PlanBot { id: string; color: BuddyColor }
 export interface PlanRoom { id: string; members: number; accent?: RoomAccent }
 
-const WALL = 2.5;
-const PASSAGE = 1.7;
-const DESK_W = 2.55;
-const DESK_D = 2.5;
+const WALL = 2.6;
+const PASSAGE = 1.6;
+/** Paso entre el estudio y las estancias de su derecha. */
+const SPINE = 1.3;
+const DESK_W = 2.35;
+const DESK_D = 2.3;
 const AISLE = 0.95;
-const SEAT = 1.28;
+const SEAT = 1.42;
 const PER_ROW = 6;
-const CLUSTER_W = 6.2;
-const CLUSTER_D = 5;
-const CLUSTER_SEATS = 7;
-const BAR_W = 4.6;
-const BAR_D = 2.5;
-const LANE = 1.5;
+const LANE = 1.4;
+/** Hueco de una puerta. */
+const DOOR = 1.25;
+const GLASS = 1.7;
+/** Ancho de la Cafetería y de la Sala de Juegos cuando van una sobre otra. */
+const COMMON_W = 6.7;
+const CAFE_D = 5.2;
+const CAFE_EXTRA = 2.7;
+const GAMES_D = [3.4, 6.2, 8.7] as const;
+/** Sitios de cada módulo. */
+const CAFE_SEATS = 7;
+const EXTRA_SEATS = 4;
+const GAME_SEATS = [4, 8, 12] as const;
 
 export function hash(text: string): number {
   let h = 2166136261;
@@ -113,20 +147,36 @@ function roomSize(members: number) {
   const beyond = Math.max(0, members - 1);
   const back = Math.min(PER_ROW, Math.max(2, beyond));
   const front = Math.ceil(Math.max(0, beyond - PER_ROW) / PER_ROW);
-  const table = back * SEAT + 0.3;
-  return { back, front, table, w: table + 3.5, d: 4.7 + front * 1.05 };
+  // Un hueco al final de la fila del fondo, para que quien ocupa la cabecera no tape al último.
+  const table = back * SEAT + 0.7;
+  return { back, front, table, w: table + 4, d: 4.9 + front * 1.05 };
 }
 
-function layRoom(room: PlanRoom, x: number, y: number, kind: RoomKind, accent: RoomAccent, corridor: number, via: Point[], outer: boolean) {
-  const { back, front, table, w, d } = roomSize(room.members);
+/** Tabique con una puerta: los dos paños y el marco. `axis` es la dirección en la que corre. */
+function doorway(id: string, axis: 'x' | 'y', at: number, from: number, to: number, door: number, kind: 'glass' | 'rail', extra: Partial<Item> = {}): Item[] {
+  const h = kind === 'rail' ? 0.46 : GLASS;
+  const run = (name: string, a: number, b: number, k: ItemKind, height: number): Item => axis === 'y'
+    ? { ...extra, id: `${id}:${name}`, kind: k, face: 'y', x: a, y: at, w: b - a, d: 0.05, h: height }
+    : { ...extra, id: `${id}:${name}`, kind: k, face: 'x', x: at, y: a, w: 0.05, d: b - a, h: height };
+  const a = door - DOOR / 2, b = door + DOOR / 2;
+  return [
+    ...(a - from > 0.08 ? [run('a', from, a, kind, h)] : []),
+    run('door', a, b, 'door', 1.85),
+    ...(to - b > 0.08 ? [run('b', b, to, kind, h)] : []),
+  ];
+}
+
+function layRoom(room: PlanRoom, x: number, y: number, w: number, kind: RoomKind, accent: RoomAccent, corridor: number, via: Point[], outer: boolean) {
+  const { back, front, table, d } = roomSize(room.members);
   const items: Item[] = [];
   const id = (name: string) => `${room.id}:${name}`;
   const add = (kind_: ItemKind, name: string, box: Box, extra: Partial<Item> = {}) => items.push({ ...box, id: id(name), kind: kind_, accent, roomId: room.id, ...extra });
-  const tx = x + 1.45, ty = y + 2.1, td = kind === 'strategy' ? 1.3 : 1.15;
+  // La mesa queda centrada, con aire hasta el cristal por los dos lados.
+  const tx = x + (w - table) / 2 - 0.1, ty = y + 2.2, td = kind === 'strategy' ? 1.3 : 1.15;
   const door = x + w / 2, sill = y + d - 0.42;
   const leave = (sx: number, sy: number): Point[] => {
-    const side = sx < door ? x + 0.5 : x + w - 0.5;
-    const edge = ty + td + 0.3;
+    const side = sx < door ? tx - 1.15 : tx + table + 1.25;
+    const edge = ty + td + 0.32;
     // Se rodea la mesa por el lado más cercano y se cruza junto a su canto, sin llegar a las plantas de las esquinas.
     const around = sy < ty + td ? [{ x: side, y: sy }, { x: side, y: edge }, { x: door, y: edge }] : [{ x: sx, y: sill }];
     return [...around, { x: door, y: sill }, { x: door, y: corridor }, ...via];
@@ -135,114 +185,180 @@ function layRoom(room: PlanRoom, x: number, y: number, kind: RoomKind, accent: R
 
   const seats: Spot[] = [];
   const low = kind === 'strategy';
-  const seatZ = low ? 0.26 : 0.24;
   for (let i = 0; i < back; i++) {
-    const sx = tx + 0.15 + SEAT * (i + 0.5);
-    seats.push(spot(sx, ty - 0.3, seatZ));
-    if (low) add('stool', `seat${i}`, { x: sx - 0.25, y: ty - 0.66, w: 0.5, d: 0.2, h: 0.26 }, { variant: 1 });
+    const sx = tx + 0.1 + SEAT * (i + 0.5);
+    seats.push(spot(sx, ty - 0.3, 0.2));
+    if (low) add('stool', `seat${i}`, { x: sx - 0.28, y: ty - 0.66, w: 0.56, d: 0.2, h: 0.3 }, { variant: 1 });
     else add('chair', `seat${i}`, { x: sx - 0.3, y: ty - 0.8, w: 0.6, d: 0.32, h: 0.95 }, { variant: 1 });
   }
   // Cabecera derecha: la segunda en ocuparse, para que tres personas no queden en fila.
-  const end = spot(tx + table + 0.75, ty + 0.3, seatZ);
-  add('stool', 'end', { x: end.x - 0.25, y: end.y - 0.36, w: 0.5, d: 0.2, h: 0.26 }, { variant: 1 });
+  const end = spot(tx + table + 0.62, ty + td / 2 - 0.12, 0.16);
+  add('stool', 'end', { x: end.x - 0.28, y: end.y - 0.36, w: 0.56, d: 0.2, h: 0.3 }, { variant: 1 });
   seats.splice(Math.min(2, seats.length), 0, end);
   for (let row = 0; row < front; row++) {
-    for (let i = 0; i < PER_ROW; i++) seats.push(spot(tx + 0.15 + SEAT * (i + 0.5), ty + td + 0.62 + row * 1.05));
+    for (let i = 0; i < PER_ROW; i++) seats.push(spot(tx + 0.1 + SEAT * (i + 0.5), ty + td + 0.66 + row * 1.05));
   }
-  const lead = spot(tx - 0.5, ty + td / 2 - 0.05, seatZ);
-  add('stool', 'lead', { x: lead.x - 0.25, y: lead.y - 0.36, w: 0.5, d: 0.2, h: 0.26 }, { variant: 2 });
+  const lead = spot(tx - 0.52, ty + td / 2, 0.16);
+  add('stool', 'lead', { x: lead.x - 0.28, y: lead.y - 0.36, w: 0.56, d: 0.2, h: 0.3 }, { variant: 2 });
   add('table', 'table', { x: tx, y: ty, w: table, d: td, h: 0.58 }, { variant: ROOM_KINDS.indexOf(kind) });
 
   // Pared del fondo: lo que da carácter a cada sala. El sitio de quien lleva el turno queda a su derecha.
   const wide = Math.min(2.7, table);
-  const bx = Math.max(x + 1.5, x + w - 3.4 - wide);
+  const bx = Math.max(x + 1.5, x + w - 2.6 - wide);
   if (kind === 'briefing') {
     add('screen', 'screen', { x: bx, y: y + 0.06, w: wide, d: 0.1, z: 0.92, h: 1.15 });
     add('credenza', 'credenza', { x: bx + 0.1, y: y + 0.1, w: wide - 0.2, d: 0.42, h: 0.42 });
-    add('plant', 'plant', { x: x + 0.3, y: y + 0.3, w: 0.6, d: 0.6, h: 1.25 }, { variant: 0 });
+    add('plant', 'plant', { x: x + 0.35, y: y + 0.35, w: 0.6, d: 0.6, h: 1.25 }, { variant: 0 });
   } else if (kind === 'strategy') {
     add('board', 'board', { x: bx - 0.2, y: y + 0.06, w: wide + 0.3, d: 0.1, z: 0.62, h: 1.4 });
-    add('pouf', 'pouf', { x: x + 0.42, y: y + d - 0.95, w: 0.72, d: 0.72, h: 0.34 });
-    add('plant', 'plant', { x: x + w - 0.95, y: y + d - 0.85, w: 0.6, d: 0.6, h: 1.05 }, { variant: 1 });
+    add('pouf', 'pouf', { x: x + 0.4, y: y + d - 0.95, w: 0.66, d: 0.66, h: 0.34 });
+    add('plant', 'plant', { x: x + 0.35, y: y + 0.35, w: 0.6, d: 0.6, h: 1.25 }, { variant: 1 });
   } else {
     add('shelf', 'shelf', { x: bx - 0.3, y: y + 0.08, w: wide + 0.4, d: 0.4, h: 1.75 }, { variant: 1 });
-    add('plant', 'plant', { x: x + 0.3, y: y + d - 0.85, w: 0.6, d: 0.6, h: 1.25 }, { variant: 2 });
+    add('plant', 'plant', { x: x + 0.35, y: y + d - 0.85, w: 0.6, d: 0.6, h: 1.25 }, { variant: 2 });
     for (let i = 0, n = table > 3.4 ? 3 : 2; i < n; i++) {
       add('pendant', `pendant${i}`, { x: tx + (table * (i + 0.5)) / n - 0.2, y: ty + td / 2 - 0.2, w: 0.4, d: 0.4, z: 2.05, h: 0.8 });
     }
   }
   if (kind !== 'atelier') add('pendant', 'pendant', { x: tx + table / 2 - 0.05, y: ty + td / 2 - 0.3, w: 0.6, d: 0.6, z: 2.7, h: 0.6 }, { variant: 1 });
-  const focus = spot(x + w - 1.3, y + 0.95);
+  const focus = spot(x + w - 1.35, y + 1);
 
-  // Cristalera: entera al fondo y a los lados, y baja delante para no tapar a nadie.
-  if (outer) add('glass', 'back', { x, y: y - 0.05, w, d: 0.05, h: 1.7 }, { face: 'y' });
-  if (x > 0.1) add('glass', 'left', { x: x - 0.05, y, w: 0.05, d, h: 1.7 }, { face: 'x' });
-  add('rail', 'front-a', { x, y: y + d, w: w / 2 - 0.75, d: 0.05, h: 0.5 }, { face: 'y' });
-  add('rail', 'front-b', { x: door + 0.75, y: y + d, w: w / 2 - 0.75, d: 0.05, h: 0.5 }, { face: 'y' });
+  // Cristalera con machón de obra junto a la pared; delante baja a murete para no tapar a nadie.
+  if (outer) add('glass', 'back', { x, y: y - 0.05, w, d: 0.05, h: GLASS }, { face: 'y' });
+  if (x > 0.1) add('glass', 'left', { x: x - 0.05, y, w: 0.05, d, h: GLASS }, { face: 'x', variant: 1 });
+  items.push(...doorway(id('front'), 'y', y + d, x, x + w, door, 'rail', { accent, roomId: room.id }));
 
   const plan: RoomPlan = { id: room.id, kind, accent, x, y, w, d, seats, lead, focus };
   const rug: Rug = kind === 'strategy'
-    ? { x: tx - 1, y: ty - 1, w: table + 2, d: td + 1.9, r: 1.5, tone: accent }
-    : { x: tx - 0.95, y: ty - 0.95, w: table + 1.9, d: td + 1.75, r: kind === 'briefing' ? 0.12 : 0.5, tone: accent };
+    ? { x: tx - 1.05, y: ty - 1, w: table + 2.15, d: td + 1.8, r: 1.5, tone: accent }
+    : { x: tx - 1.05, y: ty - 0.95, w: table + 2.15, d: td + 1.65, r: kind === 'briefing' ? 0.12 : 0.5, tone: accent };
   return { plan, items, rug, glow: { x: tx + table / 2, y: ty + td / 2, r: table * 0.62 + 1.4, k: 1 } satisfies Glow };
 }
 
-/** Un sofá en L, dos pufs y una mesa baja: siete sitios. */
-function layCluster(n: number, x: number, y: number, exit: (p: Point) => Point[]) {
-  const items: Item[] = [];
-  const add = (kind: ItemKind, name: string, box: Box, extra: Partial<Item> = {}) => items.push({ ...box, id: `lounge${n}:${name}`, kind, ...extra });
-  // Se sale por delante, entre la mesa baja y el brazo corto del sofá.
-  const gap = x + 1.75, front = y + 4.55;
-  const spot = (sx: number, sy: number, z: number, out: Point): Spot => {
-    const way = out.y < front ? [out, { x: gap, y: out.y }, { x: gap, y: front }] : [out];
-    return { x: sx, y: sy, z, exit: [...way, ...exit({ x: gap, y: front })] };
-  };
-  const sx = x + 1.35, sy = y + 0.45;
-  add('sofa', 'sofa', { x: sx, y: sy, w: 3.4, d: 0.42, h: 0.82 }, { variant: n });
-  add('armchair', 'side', { x: x + 0.3, y: y + 1.35, w: 0.42, d: 2.3, h: 0.82 }, { face: 'x', variant: n });
-  add('coffee', 'table', { x: x + 2.3, y: y + 2.15, w: 1.5, d: 0.9, h: 0.32 }, { variant: n });
-  add('pouf', 'pouf-a', { x: x + 4.5, y: y + 2.2, w: 0.66, d: 0.3, h: 0.32 }, { variant: 1 });
-  add('pouf', 'pouf-b', { x: x + 2.75, y: y + 3.65, w: 0.66, d: 0.3, h: 0.32 }, { variant: 2 });
-  add('lamp', 'lamp', { x: x + 0.45, y: y + 0.4, w: 0.4, d: 0.4, h: 1.75 });
-  add('plant', 'plant', { x: x + 5.1, y: y + 0.4, w: 0.66, d: 0.66, h: 1.45 }, { variant: n % 3 });
-  const lane = y + 1.6;
-  const seats = [
-    spot(sx + 1.7, sy + 0.62, 0.36, { x: sx + 1.7, y: lane }),
-    spot(x + 1.02, y + 2, 0.36, { x: gap, y: y + 2 }),
-    spot(sx + 0.62, sy + 0.62, 0.36, { x: sx + 0.62, y: lane }),
-    spot(x + 4.83, y + 2.7, 0.3, { x: x + 4.83, y: front }),
-    spot(sx + 2.78, sy + 0.62, 0.36, { x: sx + 2.78, y: lane }),
-    spot(x + 1.02, y + 3.05, 0.36, { x: gap, y: y + 3.05 }),
-    spot(x + 3.08, y + 4.15, 0.3, { x: x + 3.08, y: front }),
-  ];
-  return { items, seats, rug: { x: x + 0.75, y: y + 1, w: 4.75, d: 3.5, r: 0.35, tone: 'wool' } satisfies Rug, glow: { x: x + 2.6, y: y + 2.2, r: 3.1, k: 1 } satisfies Glow };
+interface Common { items: Item[]; rugs: Rug[]; glows: Glow[]; rest: RestSpot[] }
+
+/** De la puerta al pasillo. `lane` es la franja despejada de la estancia que da a la puerta. */
+type Way = { lane: number; out: Point[] };
+
+/**
+ * Cafetería: barra con taburetes contra la pared y, delante, un sofá y una butaca de lectura.
+ * Cada tramo adicional suma otro sofá y otra butaca.
+ */
+function layCafe(x: number, y: number, w: number, d: number, extras: number, walled: boolean, { lane, out }: Way): Common {
+  const items: Item[] = [], rugs: Rug[] = [], glows: Glow[] = [], rest: RestSpot[] = [];
+  const add = (kind: ItemKind, name: string, box: Box, extra: Partial<Item> = {}) => items.push({ ...box, id: `cafe:${name}`, kind, ...extra });
+  const seat = (name: string, activity: Activity, station: string, p: Point & { z: number; left?: boolean }, way: Point[]) =>
+    rest.push({ ...p, id: `cafe:${name}`, zone: 'cafe', activity, station, exit: [...way, ...out] });
+  const gap = x + 0.8;
+
+  const bw = 3.9, bx = x + 0.45;
+  add('barback', 'bar:back', { x: bx, y: y + 0.06, w: bw, d: 0.32, z: walled ? 1 : 0.95, h: walled ? 0.95 : 0.6 }, { variant: walled ? 0 : 1 });
+  add('bar', 'bar', { x: bx, y: y + 0.45, w: bw, d: 0.66, h: 0.78 });
+  for (const i of [0, 1, 2]) {
+    const sx = bx + (bw * (i + 0.5)) / 3;
+    add('stool', `bar:stool${i}`, { x: sx - 0.28, y: y + 1.2, w: 0.56, d: 0.2, h: 0.42 }, { variant: 3 });
+    add('pendant', `bar:pendant${i}`, { x: sx - 0.16, y: y + 0.62, w: 0.32, d: 0.32, z: 1.72, h: 0.8 });
+    seat(`bar${i}`, 'coffee', 'bar', { x: sx, y: y + 1.6, z: 0.28 }, [{ x: sx, y: lane }]);
+  }
+  glows.push({ x: bx + bw / 2, y: y + 1.2, r: 2.6, k: 0.9 });
+  // Rincón de lectura junto a la barra.
+  add('shelf', 'shelf', { x: bx + bw + 0.3, y: y + 0.08, w: Math.min(2.8, x + w - bx - bw - 0.5), d: 0.4, h: walled ? 1.75 : 1.32 }, { variant: 2 });
+
+  const slack = Math.max(0, d - CAFE_D - extras * CAFE_EXTRA) / (extras + 1);
+  for (let n = 0; n <= extras; n++) {
+    const top = y + 2.75 + n * CAFE_EXTRA + slack * (n + 0.5);
+    const front = top + 1.32, sx = x + 1.35;
+    const back = [{ x: gap, y: front }, { x: gap, y: lane }];
+    add('sofa', `sofa${n}`, { x: sx, y: top, w: 3, d: 0.42, h: 0.82 }, { variant: n });
+    add('coffee', `table${n}`, { x: sx + 0.75, y: top + 1.55, w: 1.5, d: 0.7, h: 0.32 }, { variant: n });
+    const ax = x + 4.95 + Math.min(0.8, (w - COMMON_W) / 3);
+    add('armchair', `armchair${n}`, { x: ax, y: top + 0.12, w: 1.12, d: 0.4, h: 0.82 }, { variant: n + 1 });
+    add('lamp', `lamp${n}`, { x: ax + 1.18, y: top - 0.08, w: 0.4, d: 0.4, h: 1.75 });
+    // Se sientan en el borde: el cuerpo descansa en el asiento y los pies cuelgan por delante.
+    for (const [i, u] of [0.78, 2.22, 1.5].entries()) seat(`sofa${n}:${i}`, i === 2 ? 'chat' : 'coffee', `sofa${n}`, { x: sx + u, y: top + 0.9, z: 0.12 }, [{ x: sx + u, y: front }, ...back]);
+    seat(`armchair${n}`, 'read', `armchair${n}`, { x: ax + 0.56, y: top + 1.02, z: 0.12, left: true }, [{ x: ax + 0.56, y: front }, ...back]);
+    rugs.push({ x: sx - 0.25, y: top + 0.4, w: ax + 1.25 - sx + 0.25, d: 2, r: 0.3, tone: 'wool' });
+    glows.push({ x: sx + 2.6, y: top + 1.2, r: 2.9, k: 0.95 });
+  }
+  if (w > COMMON_W + 1.4) add('plant', 'plant', { x: x + w - 0.95, y: y + d - 1, w: 0.66, d: 0.66, h: 1.45 }, { variant: 2 });
+  return { items, rugs, glows, rest };
 }
 
-/** Barra de café con taburetes delante, para que se vea a quien los ocupa. */
-function layBar(x: number, y: number, stools: number, walled: boolean, exit: (p: Point) => Point[]) {
-  const items: Item[] = [];
-  const w = BAR_W - 0.7;
-  if (walled) items.push({ id: 'bar:back', kind: 'barback', x: x + 0.3, y: y + 0.06, w, d: 0.34, z: 1, h: 0.95 });
-  items.push({ id: 'bar', kind: 'bar', x: x + 0.3, y: y + 0.45, w, d: 0.7, h: 0.78 });
-  const seats = Array.from({ length: stools }, (_, i): Spot => {
-    const sx = x + 0.3 + (w * (i + 0.5)) / stools;
-    items.push({ id: `bar:stool${i}`, kind: 'stool', x: sx - 0.25, y: y + 1.26, w: 0.5, d: 0.2, h: 0.38, variant: 3 });
-    const out = { x: sx, y: y + 2.1 };
-    return { x: sx, y: y + 1.62, z: 0.38, exit: [out, ...exit(out)] };
-  });
-  for (const i of [0, 1, 2]) items.push({ id: `bar:pendant${i}`, kind: 'pendant', x: x + 0.3 + (w * (i + 0.5)) / 3 - 0.16, y: y + 0.65, w: 0.32, d: 0.32, z: 1.72, h: 0.8 });
-  return { items, seats, glow: { x: x + BAR_W / 2, y: y + 1.2, r: 2.7, k: 0.9 } satisfies Glow };
+/** Sala de Juegos: recreativas y ping-pong; después, consola y tablero; con mucha gente, otra ronda de máquinas. */
+function layGames(x: number, y: number, w: number, d: number, strips: number, { lane, out }: Way): Common {
+  const items: Item[] = [], rugs: Rug[] = [], glows: Glow[] = [], rest: RestSpot[] = [];
+  const add = (kind: ItemKind, name: string, box: Box, extra: Partial<Item> = {}) => items.push({ ...box, id: `games:${name}`, kind, ...extra });
+  const seat = (name: string, activity: Activity, station: string, p: { x: number; y: number; z?: number; left?: boolean; duo?: boolean }, way: Point[]) =>
+    rest.push({ z: 0, ...p, id: `games:${name}`, zone: 'games', activity, station: `games:${station}`, exit: [...way, ...out] });
+  const aisle = x + 2.35;
+  const arcades = (n: number, top: number) => {
+    for (const i of [0, 1]) {
+      const ay = top + i * 1.12, name = `arcade${n * 2 + i}`;
+      add('arcade', name, { x: x + 0.1, y: ay, w: 0.78, d: 0.8, h: 1.5 }, { variant: n * 2 + i, station: `games:${name}`, face: 'x' });
+      const p = { x: x + 1.42, y: ay + 0.42 };
+      seat(name, 'arcade', name, { ...p, left: true }, [{ x: aisle, y: p.y }, { x: aisle, y: lane }]);
+    }
+    glows.push({ x: x + 1.2, y: top + 1, r: 1.7, k: 0.55 });
+  };
+  const board = (n: number, cx: number, cy: number) => {
+    add('boardgame', `board${n}`, { x: cx - 0.5, y: cy - 0.5, w: 1, d: 1, h: 0.5 }, { variant: n, station: `games:board${n}` });
+    for (const side of [-1, 1]) {
+      const sx = cx + side * 1.08;
+      add('stool', `board${n}:stool${side}`, { x: sx - 0.28, y: cy - 0.36, w: 0.56, d: 0.2, h: 0.3 }, { variant: 4 });
+      seat(`board${n}:${side < 0 ? 'a' : 'b'}`, 'board', `board${n}`, { x: sx, y: cy, z: 0.16, left: side > 0, duo: true }, [{ x: sx, y: cy + 0.85 }, { x: aisle, y: cy + 0.85 }, { x: aisle, y: lane }]);
+    }
+    rugs.push({ x: cx - 1.55, y: cy - 0.95, w: 3.1, d: 1.95, r: 0.95, tone: n ? 'dusk' : 'plum' });
+    glows.push({ x: cx, y: cy, r: 1.9, k: 0.75 });
+  };
+
+  arcades(0, y + 0.22);
+  const px = x + w - 3.25 - Math.min(0.8, (w - COMMON_W) / 2), py = y + 0.72;
+  add('pingpong', 'pingpong', { x: px, y: py, w: 2.3, d: 1.25, h: 0.56 }, { station: 'games:pingpong' });
+  seat('pingpong:a', 'pingpong', 'pingpong', { x: px - 0.42, y: py + 0.62, duo: true }, [{ x: px - 0.42, y: lane }]);
+  seat('pingpong:b', 'pingpong', 'pingpong', { x: px + 2.72, y: py + 0.62, left: true, duo: true }, [{ x: px + 2.72, y: lane }]);
+  glows.push({ x: px + 1.15, y: py + 0.62, r: 2.3, k: 0.85 });
+
+  const slack = Math.max(0, d - GAMES_D[strips - 1]);
+  if (strips > 1) {
+    const top = y + 3.6 + slack * 0.4;
+    add('console', 'console', { x: x + 0.12, y: top, w: 0.42, d: 1.7, h: 1.2 }, { station: 'games:console', face: 'x' });
+    for (const i of [0, 1]) {
+      const p = { x: x + 1.62, y: top + 0.3 + i * 1.18 };
+      add('pouf', `console:pouf${i}`, { x: p.x - 0.36, y: p.y - 0.42, w: 0.72, d: 0.3, h: 0.3 }, { variant: 1 + i });
+      seat(`console${i}`, 'console', 'console', { ...p, z: 0.17, left: true }, [{ x: aisle, y: p.y }, { x: aisle, y: lane }]);
+    }
+    rugs.push({ x: x + 0.75, y: top - 0.25, w: 1.75, d: 2.25, r: 0.25, tone: 'teal' });
+    glows.push({ x: x + 1.3, y: top + 0.85, r: 1.7, k: 0.5 });
+    board(0, x + w - 2.35, top + 0.85);
+  }
+  if (strips > 2) {
+    const top = y + 6.35 + slack * 0.8;
+    arcades(1, top);
+    board(1, x + w - 2.35, top + 0.95);
+  }
+  if (strips === 2 || slack > 0.9) add('plant', 'plant', { x: x + w - 0.9, y: y + d - 0.95, w: 0.62, d: 0.62, h: 1.3 }, { variant: 1 });
+  return { items, rugs, glows, rest };
 }
+
+/** Orden en el que se van llenando los sitios: primero una partida, luego alguien al sofá, y así. */
+const PREFERENCE = [
+  'games:pingpong:a', 'games:pingpong:b', 'cafe:sofa0:0', 'games:arcade1', 'cafe:bar1', 'games:board0:a', 'games:board0:b', 'cafe:armchair0', 'games:console0', 'games:console1',
+  'cafe:sofa0:1', 'games:arcade0', 'cafe:bar0', 'cafe:bar2', 'cafe:sofa0:2',
+];
 
 export function planOffice(bots: readonly PlanBot[], rooms: readonly PlanRoom[]): OfficePlan {
   const items: Item[] = [];
   const rugs: Rug[] = [];
   const glows: Glow[] = [];
   const n = bots.length;
-  const stools = n > 8 ? 4 : 3;
 
-  // Zona común: siempre cabe todo el equipo descansando a la vez.
-  const clusters = Math.max(1, Math.ceil((n - stools) / CLUSTER_SEATS));
+  // Zonas comunes: siempre cabe todo el equipo descansando a la vez, repartido entre las dos.
+  let base = n > 6 ? 2 : 1, extras = 0;
+  while (CAFE_SEATS + extras * EXTRA_SEATS + GAME_SEATS[base - 1] < n) {
+    if (base < GAME_SEATS.length && extras >= base - 1) base++;
+    else extras++;
+  }
+  const cafeD = CAFE_D + extras * CAFE_EXTRA;
 
   // Salas: carácter y color estables por identificador, sin repetir mientras queden libres.
   const kinds: RoomKind[] = [];
@@ -254,135 +370,160 @@ export function planOffice(bots: readonly PlanBot[], rooms: readonly PlanRoom[])
   }
   const sizes = rooms.map((room) => roomSize(room.members));
 
-  // Se prueban varias anchuras de estudio y de fila de salas y se queda la planta más recogida.
-  const layout = (cols: number, perRow: number) => {
+  // Se prueban varias anchuras de estudio y de fila de salas, con la cafetería arriba o a la derecha, y se
+  // queda la planta más recogida.
+  const layout = (cols: number, perRow: number, cafeUp: boolean) => {
     const rowsOfRooms: number[][] = [];
     for (let i = 0; i < rooms.length; i += perRow) rowsOfRooms.push(rooms.slice(i, i + perRow).map((_, j) => i + j));
     const lane = rowsOfRooms.length > 1 ? LANE : 0;
     const rowW = rowsOfRooms.map((row) => row.reduce((sum, i) => sum + sizes[i].w, 0) + lane);
     const rowD = rowsOfRooms.map((row) => Math.max(...row.map((i) => sizes[i].d)));
-    const islands = Math.ceil(cols / 2);
-    const studioW = cols * DESK_W + islands * AISLE + 0.6;
+    if (cafeUp) rowD[0] = Math.max(rowD[0], cafeD);
+    const studioW = n ? cols * DESK_W + Math.ceil(cols / 2) * AISLE + 0.4 : 0;
     const deskRows = Math.ceil(n / cols);
-    const base = studioW + CLUSTER_W + 0.4;
-    // La barra va contra la pared del fondo si la fila de salas le deja sitio (o si no hay salas).
-    const spare = rowsOfRooms.length === 1 ? Math.max(base, ...rowW) - rowW[0] : 0;
-    const barAbove = spare >= BAR_W;
-    const loungeD = (barAbove ? 0 : BAR_D + 0.2) + clusters * CLUSTER_D;
-    const lowerD = Math.max(deskRows * DESK_D + 0.7, loungeD);
-    const w = Math.max(base, ...rowW);
-    const d = rowD.reduce((sum, v) => sum + v + PASSAGE, 0) + (rowsOfRooms.length ? 0 : 0.5) + lowerD + 0.3;
-    return { cols, rowsOfRooms, rowW, rowD, lane, deskRows, studioW, barAbove, lowerD, w, d, score: w + d + Math.abs(w - d * 1.15) * 0.35 };
+    const w = Math.max(studioW + SPINE + COMMON_W, ...rowW, cafeUp ? rowW[0] + COMMON_W : 0);
+    const studioD = deskRows * DESK_D + 0.75;
+    const above = cafeUp ? 0 : cafeD;
+    // Si el estudio es más hondo, la sala de juegos aprovecha el sitio con otra ronda de juegos.
+    let strips = base;
+    while (strips < 2 && above + GAMES_D[strips] <= studioD + 1.2) strips++;
+    const lowerD = Math.max(studioD, above + GAMES_D[strips - 1]);
+    const d = rowD.reduce((sum, v) => sum + v + PASSAGE, 0) + lowerD;
+    return { cols, rowsOfRooms, rowW, rowD, lane, deskRows, studioW, cafeUp, strips, lowerD, w, d, score: w + d + Math.abs(w - d * 1.15) * 0.3 };
   };
-  let best = layout(1, Math.max(1, rooms.length));
+  let best = layout(1, Math.max(1, rooms.length), false);
   for (let cols = 1; cols <= Math.max(1, Math.min(8, n)); cols++) {
     for (let perRow = 1; perRow <= Math.max(1, rooms.length); perRow++) {
-      const next = layout(cols, perRow);
-      if (next.score < best.score - 1e-6) best = next;
+      for (const cafeUp of rooms.length && perRow === rooms.length ? [false, true] : [false]) {
+        const next = layout(cols, perRow, cafeUp);
+        if (next.score < best.score - 1e-6) best = next;
+      }
     }
   }
-  const { cols, rowsOfRooms, rowW, rowD, lane, deskRows, studioW, barAbove, lowerD, w, d } = best;
+  const { cols, rowsOfRooms, rowW, rowD, lane, deskRows, studioW, cafeUp, strips, lowerD, w, d } = best;
+  const lower = rowD.reduce((sum, v) => sum + v + PASSAGE, 0);
+  const main = rowsOfRooms.length ? lower - PASSAGE / 2 : 0.55;
 
-  // Salas, de la fila del fondo a la más cercana al estudio.
+  // Salas, de la fila del fondo a la más cercana al estudio. Lo que sobra a lo ancho se reparte entre ellas.
   const plans: RoomPlan[] = [];
-  let y = 0;
-  const lower = rowD.reduce((sum, v) => sum + v + PASSAGE, 0) + (rowsOfRooms.length ? 0 : 0.5);
-  const main = rowsOfRooms.length ? lower - PASSAGE / 2 : 0.4;
+  let y = 0, rowEnd = 0;
   rowsOfRooms.forEach((row, r) => {
     const corridor = y + rowD[r] + PASSAGE / 2;
     let x = r > 0 ? lane : 0;
     // Las filas de atrás bajan al pasillo principal por el paso lateral.
     const via = r < rowsOfRooms.length - 1 ? [{ x: lane / 2, y: corridor }, { x: lane / 2, y: main }] : [];
+    const room = w - (cafeUp ? COMMON_W : 0) - rowW[r];
+    const wider = Math.min(1.5, room / row.length);
     for (const i of row) {
-      const { plan, items: furniture, rug, glow } = layRoom(rooms[i], x, y + rowD[r] - sizes[i].d, kinds[i], accents[i], corridor, via, r > 0 || rowD[r] > sizes[i].d + 0.1);
+      const { plan, items: furniture, rug, glow } = layRoom(rooms[i], x, y + rowD[r] - sizes[i].d, sizes[i].w + wider, kinds[i], accents[i], corridor, via, r > 0 || rowD[r] > sizes[i].d + 0.1);
       plans.push(plan);
       items.push(...furniture);
       rugs.push(rug);
       glows.push(glow);
-      x += sizes[i].w;
+      x += plan.w;
     }
     // Cierre de la última sala de la fila, si no llega a la pared.
-    items.push({ id: `row${r}:end`, kind: 'glass', x, y, w: 0.05, d: rowD[r], h: 1.7, face: 'x' });
+    if (x < w - 0.3) items.push({ id: `row${r}:end`, kind: 'glass', x: x - 0.05, y, w: 0.05, d: rowD[r], h: GLASS, face: 'x', variant: 1 });
+    if (r === 0) rowEnd = x;
     y += rowD[r] + PASSAGE;
   });
 
-  // Estudio: parejas de escritorios separadas por pasillos.
+  // Estudio: parejas de escritorios separadas por pasillos, detrás de un murete con un paso en cada pasillo.
   const desks: Record<string, Spot> = {};
-  const colX = (c: number) => 0.6 + c * DESK_W + Math.floor(c / 2) * AISLE;
-  const aisleX = (c: number) => colX(c - (c % 2)) + (c % 2 || c === cols - 1 ? (c % 2 ? 2 : 1) * DESK_W + AISLE / 2 - 0.1 : -0.25);
-  const studioTop = lower + Math.max(0, (lowerD - deskRows * DESK_D - 0.7) / 2) + 0.35;
+  const islands = Math.ceil(cols / 2);
+  const commonX = w - COMMON_W;
+  const spine = commonX - SPINE / 2;
+  const aisle = AISLE + Math.min(0.6, Math.max(0, commonX - SPINE - studioW) / islands);
+  const pad = Math.max(0, commonX - SPINE - studioW - (aisle - AISLE) * islands) / 2;
+  const colX = (c: number) => 0.4 + pad + c * DESK_W + Math.floor(c / 2) * aisle;
+  const pairOf = (island: number) => Math.min(2, cols - island * 2);
+  const aisleX = (c: number) => colX(c - (c % 2)) + pairOf(Math.floor(c / 2)) * DESK_W + aisle / 2 - 0.12;
+  const studioTop = lower + (rowsOfRooms.length ? 0 : 0.7) + Math.max(0, (lowerD - (rowsOfRooms.length ? 0 : 0.7) - deskRows * DESK_D - 0.5) / 2) + 0.3;
+  if (n) {
+    const edge = commonX - SPINE, rail = lower + (rowsOfRooms.length ? 0 : 0.95);
+    let from = 0;
+    for (let i = 0; i < islands; i++) {
+      const at = aisleX(i * 2);
+      if (at - 0.45 - from > 0.3) items.push({ id: `studio:rail${i}`, kind: 'rail', x: from, y: rail, w: at - 0.45 - from, d: 0.05, h: 0.46, face: 'y' });
+      from = at + 0.45;
+    }
+    if (edge - from > 0.3) items.push({ id: 'studio:rail-end', kind: 'rail', x: from, y: rail, w: edge - from, d: 0.05, h: 0.46, face: 'y' });
+    items.push({ id: 'studio:side', kind: 'rail', x: edge, y: rail, w: 0.05, d: d - rail - 0.1, h: 0.46, face: 'x' });
+  }
   bots.forEach((bot, i) => {
     const c = i % cols, r = Math.floor(i / cols);
-    const x = colX(c), top = studioTop + r * DESK_D;
-    const dx = x + 0.2, dy = top + 1.25;
-    items.push({ id: `desk:${bot.id}`, kind: 'desk', x: dx, y: dy, w: 2.05, d: 0.92, h: 0.6, tone: bot.color, botId: bot.id, variant: hash(bot.id) % 4 });
-    items.push({ id: `chair:${bot.id}`, kind: 'chair', x: dx + 1, y: dy - 0.86, w: 0.6, d: 0.32, h: 0.98, variant: 0 });
-    const lane_ = top + 0.12;
-    desks[bot.id] = { x: dx + 1.3, y: dy - 0.36, z: 0.25, exit: [{ x: dx + 1.3, y: lane_ }, { x: aisleX(c), y: lane_ }, { x: aisleX(c), y: main }] };
+    const dx = colX(c) + 0.12, top = studioTop + r * DESK_D, dy = top + 1.22;
+    items.push({ id: `desk:${bot.id}`, kind: 'desk', x: dx, y: dy, w: 2.05, d: 0.92, h: 0.6, tone: bot.color, botId: bot.id, variant: spreadVariant(i, bot.id) });
+    items.push({ id: `chair:${bot.id}`, kind: 'chair', x: dx + 1, y: dy - 0.86, w: 0.6, d: 0.32, h: 0.98, tone: bot.color, variant: 0 });
+    const lane_ = top + 0.1;
+    desks[bot.id] = { x: dx + 1.3, y: dy - 0.36, z: 0.22, exit: [{ x: dx + 1.3, y: lane_ }, { x: aisleX(c), y: lane_ }, { x: aisleX(c), y: main }] };
   });
-  // Huecos de la última fila: verde y luz en vez de escritorios vacíos.
+  // Huecos de la última fila: verde y almacenaje en vez de escritorios vacíos.
   for (let i = n; n > 0 && i < cols * deskRows; i++) {
     const x = colX(i % cols), top = studioTop + Math.floor(i / cols) * DESK_D;
-    items.push({ id: `fill${i}:planter`, kind: 'planter', x: x + 0.35, y: top + 1.4, w: 1.6, d: 0.5, h: 1.1, variant: i % 3 });
+    if ((i - n) % 2) items.push({ id: `fill${i}:credenza`, kind: 'credenza', x: x + 0.35, y: top + 1.4, w: 1.7, d: 0.5, h: 0.5, variant: 1 });
+    else items.push({ id: `fill${i}:planter`, kind: 'planter', x: x + 0.35, y: top + 1.4, w: 1.6, d: 0.5, h: 1.1, variant: i % 3 });
   }
-  for (let c = 0; c < cols; c += 2) {
-    const wide = Math.min(2, cols - c) * DESK_W;
-    rugs.push({ x: colX(c) - 0.05, y: studioTop + 0.25, w: wide - 0.1, d: deskRows * DESK_D - 0.2, r: 0.18, tone: 'stone' });
-    for (let r = 0; r < deskRows; r++) glows.push({ x: colX(c) + wide / 2, y: studioTop + r * DESK_D + 1.3, r: wide * 0.42 + 0.9, k: 0.62 });
+  for (let i = 0; i < islands && n; i++) {
+    const wide = pairOf(i) * DESK_W;
+    rugs.push({ x: colX(i * 2) - 0.08, y: studioTop + 0.22, w: wide + 0.02, d: deskRows * DESK_D - 0.1, r: 0.18, tone: i % 2 ? 'dusk' : 'stone' });
+    for (let r = 0; r < deskRows; r++) glows.push({ x: colX(i * 2) + wide / 2, y: studioTop + r * DESK_D + 1.3, r: wide * 0.42 + 0.9, k: 0.6 });
   }
 
-  // Zona común, a la derecha del estudio y repartida en todo el alto.
-  const lx = w - CLUSTER_W + 0.1;
-  const spine = Math.max(studioW - 0.15, lx - 0.25);
-  const exit = (p: Point): Point[] => [{ x: spine, y: p.y }, { x: spine, y: main }];
-  const loungeSeats: Spot[][] = [];
-  let ly = lower + 0.1;
-  const spaceForBar = barAbove ? 0 : BAR_D + 0.2;
-  const bar = barAbove
-    ? layBar(w - Math.min(w - rowW.at(-1)!, BAR_W + 0.6) + 0.1, 0, stools, true, (p) => [{ x: p.x, y: main }])
-    : layBar(lx + 0.6, rowsOfRooms.length ? ly : 0.02, stools, rowsOfRooms.length === 0, exit);
-  items.push(...bar.items);
-  glows.push(bar.glow);
-  ly += spaceForBar;
-  const free = Math.max(0, (lowerD - spaceForBar - clusters * CLUSTER_D) / (clusters + 1));
-  for (let i = 0; i < clusters; i++) {
-    ly += free;
-    const cluster = layCluster(i, lx, ly, exit);
-    items.push(...cluster.items);
-    rugs.push(cluster.rug);
-    glows.push(cluster.glow);
-    loungeSeats.push(cluster.seats);
-    ly += CLUSTER_D;
+  // Cafetería: en la fila del fondo, contra la pared, o a la derecha del estudio.
+  const commons: CommonPlan[] = [];
+  const rest: RestSpot[] = [];
+  const use = (zone: CommonPlan, common: Common) => {
+    commons.push(zone);
+    items.push(...common.items);
+    rugs.push(...common.rugs);
+    glows.push(...common.glows);
+    rest.push(...common.rest);
+  };
+  let below = lower;
+  if (cafeUp) {
+    const zone: CommonPlan = { zone: 'cafe', x: rowEnd, y: 0, w: w - rowEnd, d: rowD[0] };
+    const door = rowEnd + 0.8;
+    use(zone, layCafe(zone.x, 0, zone.w, zone.d, extras, true, { lane: 2.2, out: [{ x: door, y: 2.2 }, { x: door, y: main }] }));
+    items.push(...doorway('cafe:front', 'y', rowD[0], rowEnd, w, door, 'rail'));
+  } else {
+    const slack = Math.max(0, lowerD - cafeD - GAMES_D[strips - 1]) / 2;
+    const zone: CommonPlan = { zone: 'cafe', x: commonX, y: below, w: COMMON_W, d: cafeD + slack };
+    const at = below + 2.2, walled = !rowsOfRooms.length;
+    use(zone, layCafe(commonX, below, COMMON_W, zone.d, extras, walled, { lane: at, out: [{ x: commonX + 0.8, y: at }, { x: spine, y: at }, { x: spine, y: main }] }));
+    if (!walled) items.push({ id: 'cafe:wall', kind: 'wall', x: commonX, y: below, w: COMMON_W, d: 0.05, h: 1.62 });
+    items.push(...doorway('cafe:side', 'x', commonX - 0.05, below, below + zone.d, at, 'glass'));
+    below += zone.d;
   }
-  // Reparto: primero un par en cada sofá, luego la barra, para que no se apiñen en una esquina.
-  const seatOrder: Spot[] = [];
-  for (let k = 0; k < CLUSTER_SEATS; k++) {
-    for (const seats of loungeSeats) seatOrder.push(seats[k]);
-    if (k % 2 === 1 || k === 0) seatOrder.push(...bar.seats.splice(0, 1));
-  }
-  seatOrder.push(...bar.seats);
-  const lounge = Object.fromEntries(bots.map((bot, i) => [bot.id, seatOrder[i]]));
+  const games: CommonPlan = { zone: 'games', x: commonX, y: below, w: COMMON_W, d: d - below };
+  const at = below + 2.85;
+  use(games, layGames(commonX, below, COMMON_W, games.d, strips, { lane: at, out: [{ x: spine, y: at }, { x: spine, y: main }] }));
+  items.push({ id: 'games:back', kind: 'glass', x: commonX, y: below - 0.05, w: COMMON_W, d: 0.05, h: 1.25, face: 'y', variant: 2 });
+  items.push(...doorway('games:side', 'x', commonX - 0.05, below, d, at, 'glass'));
+  const rank = (spot: RestSpot) => { const i = PREFERENCE.indexOf(spot.id); return i < 0 ? PREFERENCE.length : i; };
+  rest.sort((a, b) => rank(a) - rank(b));
 
   // Hueco de la fila de salas que no ocupa nadie: biblioteca y plantas contra la pared.
-  if (rowsOfRooms.length) {
-    const from = rowW.at(-1)! + 0.4, to = barAbove ? w - BAR_W - 0.6 : w - 0.4;
-    if (rowsOfRooms.length === 1 && to - from > 1.6) {
-      const len = Math.min(2.8, to - from - 0.2);
-      items.push({ id: 'library', kind: 'shelf', x: from, y: 0.08, w: len, d: 0.4, h: 1.75, variant: 2 });
-      if (to - from > 3.8) items.push({ id: 'library:plant', kind: 'plant', x: from + len + 0.35, y: 0.35, w: 0.66, d: 0.66, h: 1.45, variant: 0 });
-    }
-    if (barAbove) items.push({ id: 'corner:plant', kind: 'plant', x: w - 0.95, y: rowD[0] - 1.1, w: 0.66, d: 0.66, h: 1.45, variant: 1 });
+  if (rowsOfRooms.length && !cafeUp && w - rowEnd > 2) {
+    const from = rowEnd + 0.4, len = Math.min(2.8, w - from - 0.6);
+    items.push({ id: 'library', kind: 'shelf', x: from, y: 0.08, w: len, d: 0.4, h: 1.75, variant: 2 });
+    if (w - from - len > 1.2) items.push({ id: 'library:plant', kind: 'plant', x: from + len + 0.35, y: 0.35, w: 0.66, d: 0.66, h: 1.45, variant: 0 });
   }
 
   const windows: OfficePlan['windows'] = [];
   const glaze = (side: 'x' | 'y', from: number, to: number) => {
     const count = Math.floor((to - from) / 2.9);
-    const gap = count ? (to - from - count * 2.3) / (count + 1) : 0;
+    const gap = count > 0 ? (to - from - count * 2.3) / (count + 1) : 0;
     for (let i = 0; i < count; i++) windows.push({ side, from: from + gap + i * (2.3 + gap), len: 2.3 });
   };
   if (rowsOfRooms.length) glaze('x', 0.6, rowD[0] - 0.4);
   glaze('x', rowsOfRooms.length ? rowD[0] + 0.5 : 0.4, d - 0.3);
-  if (!rowsOfRooms.length) glaze('y', 0.4, lx + 0.4);
+  if (!rowsOfRooms.length) glaze('y', 0.4, commonX - 0.2);
 
-  return { w, d, wall: WALL, rooms: plans, desks, lounge, items, rugs, glows, windows };
+  return { w, d, wall: WALL, rooms: plans, commons, desks, rest, items, rugs, glows, windows };
+}
+
+/** Detalles de cada escritorio: vecinos distintos y siempre los mismos para el mismo bot. */
+function spreadVariant(index: number, id: string): number {
+  return (index * 3 + (hash(id) % 2)) % 6;
 }

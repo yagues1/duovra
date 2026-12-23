@@ -58,10 +58,10 @@ afterEach(async () => {
 
 describe('ficha de un bot', () => {
   const noop = () => undefined;
-  const show = async (s: BotSummary, turn?: BotLive, over: { onChat?: () => void; onClose?: () => void } = {}) => {
+  const show = async (s: BotSummary, turn?: BotLive, over: { onChat?: () => void; onClose?: () => void; activity?: 'pingpong' } = {}) => {
     const lives = turn ? { [s.bot.id]: turn } : {};
     useBots.setState({ bots: [s], live: lives });
-    await mount(<BotCard summary={s} place={officeState({ bots: [s], rooms: [], live: lives }).places[0]} onChat={over.onChat ?? noop} onClose={over.onClose ?? noop} />);
+    await mount(<BotCard summary={s} place={officeState({ bots: [s], rooms: [], live: lives }).places[0]} activity={over.activity} onChat={over.onChat ?? noop} onClose={over.onClose ?? noop} />);
   };
 
   it('en reposo solo abre su chat, y cierra la ficha al hacerlo', async () => {
@@ -70,6 +70,15 @@ describe('ficha de un bot', () => {
     expect(buttons()).toEqual(['Abrir chat']);
     await press('Abrir chat');
     expect([onChat.mock.calls.length, onClose.mock.calls.length]).toEqual([1, 1]);
+  });
+
+  it.each([['es', 'Jugando al ping-pong'], ['en', 'Playing ping-pong']] as const)('jugando lo dice en %s, y trabajando deja de decirlo', async (lang, words) => {
+    setLocale(lang);
+    await show(summary(LIA), undefined, { activity: 'pingpong' });
+    expect(text()).toContain(words);
+    await act(async () => unmount?.());
+    await show(summary(LIA, {}), live(), { activity: 'pingpong' });
+    expect(text()).not.toContain(words);
   });
 
   it('trabajando enseña su encargo y se puede detener', async () => {
@@ -125,16 +134,28 @@ describe('escena', () => {
     for (const name of ['Alejar', 'Acercar']) expect(html).toContain(`aria-label="${name}"`);
     expect(html).toContain('1 te necesita');
     expect(html.match(/class="of-bot"/g)).toHaveLength(3);
+    expect(html).toContain('aria-label="Noa. Tomando un café"');
+    for (const zone of ['Sala de juegos', 'Cafetería']) expect(html).toContain(zone);
   });
 
   it('las sombras y la luz son relleno normal: ni un filtro SVG', () => {
+    expect(stage()).not.toMatch(/undefined|NaN/);
     expect(stage()).not.toMatch(/<filter|feDropShadow|feGaussianBlur/);
   });
 });
 
 it('el paseo avanza por el camino y mira hacia donde va', () => {
   const way = [{ x: 0, y: 0 }, { x: 2, y: 0 }, { x: 2, y: 3 }];
-  expect(along(way, 1)).toEqual({ x: 1, y: 0, left: false });
-  expect(along(way, 3)).toEqual({ x: 2, y: 1, left: true });
-  expect(along(way, 99)).toEqual({ x: 2, y: 3, left: true });
+  expect(along(way, 1)).toEqual({ x: 1, y: 0, left: false, leg: 0 });
+  expect(along(way, 3)).toEqual({ x: 2, y: 1, left: true, leg: 1 });
+  expect(along(way, 99)).toEqual({ x: 2, y: 3, left: true, leg: 1 });
+});
+
+it('con todo en pausa nadie juega ni tiene nada entre manos', () => {
+  Object.assign(useBots.getInitialState(), { bots: [summary(LIA), summary(NOA)], rooms: [], live: {}, globalPaused: true });
+  try {
+    const html = renderToStaticMarkup(<Office onPickBot={() => undefined} onPickRoom={() => undefined} onBack={() => undefined} />);
+    expect(html).toContain('aria-label="Noa. En pausa"');
+    expect(html).not.toMatch(/data-activity|data-pastime/);
+  } finally { Object.assign(useBots.getInitialState(), { bots: [], globalPaused: false }); }
 });

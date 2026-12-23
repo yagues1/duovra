@@ -533,14 +533,17 @@ Límites de los datos guardados:
 
 Vista inicial de la sección cuando no hay ningún hilo abierto, y entrada fija sobre la lista. Solo frontend: no guarda nada propio ni añade comandos.
 
-- **Plano** (`src/lib/bots/office/plan.ts`): función pura de los bots y las salas que hay. Prueba varias distribuciones y se queda la más recogida; los mismos datos dan siempre el mismo plano. Cada sala recibe uno de tres caracteres (pantalla, pizarra o mesa de estudio) y un color, sin repetir mientras queden libres.
-- **Sitio de cada bot** (`placement.ts`): encargo propio → su escritorio; encargo de equipo en marcha o a la espera → la sala, y quien lleva el turno, junto a la pantalla; sin encargo o en pausa → zona común. El Líder no sale de su sala.
+- **Plano** (`src/lib/bots/office/plan.ts`): función pura de los bots y las salas que hay. Prueba varias distribuciones y se queda la más recogida; los mismos datos dan siempre el mismo plano. Hay cuatro tipos de estancia, cada una con sus tabiques, su puerta y su suelo: el estudio, una sala por equipo, la Sala de Juegos y la Cafetería. Las dos últimas crecen por tramos hasta que cabe todo el equipo descansando. Cada sala recibe uno de tres caracteres (pantalla, pizarra o mesa de estudio) y un color, sin repetir mientras queden libres.
+- **Sitio de cada bot** (`placement.ts`): encargo propio → su escritorio; encargo de equipo en marcha o a la espera → la sala, y quien lleva el turno, junto a la pantalla; sin encargo o en pausa → Sala de Juegos o Cafetería. El Líder no sale de su sala.
+- **Descanso** (`placement.ts::seatResting`): reparte a los libres alternando juegos y cafetería; cada uno conserva su sitio y los juegos de dos solo se ocupan en pareja. Es decorativo: no cambia ningún estado, y con la pausa global nadie juega.
+- **Rutas** (`placement.ts::route`): cada sitio trae su salida hasta el pasillo por la puerta de su estancia; un paseo une dos salidas y `midway` permite cambiar de rumbo a mitad de camino sin atravesar nada.
 - **Encargos de sala** (`useRoomRuns.ts`): el store solo sigue la sala abierta, así que la Oficina lee cada una con `bot_room_thread` al entrar y tras los eventos que la afectan.
 - **Profundidad** (`iso.ts`): los muebles se ordenan por oclusión real (no por distancia) y cada bot calcula su capa entre ellos en cada paso.
 - **Cámara** (`camera.ts`, `useCamera.ts`): escribe en el DOM sin renderizar React. `--k` (la escala de los rótulos) se pone en cada rótulo y no en el plano: heredada, cada paso de zoom recalculaba los estilos de miles de nodos.
+- **Fichas** (`popover.ts::placeCard`): se abren junto al bot dentro del plano, nunca sobre la barra de estado ni el zoom; si no caben, se recortan antes que taparlos. `Popover` las recibe por su prop `place`.
 - **Dibujo** (`src/components/bots/office/`): SVG por mueble con caras, aristas y degradados, sin filtros.
 
-QA visual: `node scripts/qa/office-v1.mjs`, con los escenarios `?bots=oficina` y `?bots=oficina-grande`.
+QA visual: `node scripts/qa/office-v2.mjs`, con los escenarios `?bots=oficina` (5 bots, 1 sala), `?bots=oficina-grande` (14 y 3) y `?bots=oficina-descanso` (todos libres).
 
 ## 13. Decisiones pendientes
 

@@ -1,8 +1,9 @@
 /** Lo que no se mueve ni tapa a nadie: suelo de roble, paredes, ventanas, alfombras, sombras y luz. */
 import { memo } from 'react';
+import { SLAB } from '../../../lib/bots/office/camera';
 import { at, path, roundedRect, type Vec3 } from '../../../lib/bots/office/iso';
 import { hash, type Item, type ItemKind, type OfficePlan } from '../../../lib/bots/office/plan';
-import { PLANKS, rugTone } from './materials';
+import { ACCENT, PLANKS, rugTone } from './materials';
 import { Halo, Line, Pane, Sheet } from './solids';
 
 /** Degradados compartidos por toda la escena. Sin filtros: las sombras y halos son relleno normal. */
@@ -23,13 +24,15 @@ export const OfficeDefs = memo(function OfficeDefs() {
         <linearGradient id="of-wall-y" x1="0" y1="0" x2="0" y2="1">{stops([[0, '#34353a', 1], [0.6, '#3e3c3d', 1], [1, '#474140', 1]])}</linearGradient>
         <linearGradient id="of-wall-x" x1="0" y1="0" x2="0" y2="1">{stops([[0, '#45464a', 1], [0.6, '#504d4c', 1], [1, '#5a5250', 1]])}</linearGradient>
         <linearGradient id="of-dusk" x1="0" y1="0" x2="0" y2="1">{stops([[0, '#26374c', 1], [0.55, '#4b5b6d', 1], [0.82, '#a48268', 1], [1, '#c79a6c', 1]])}</linearGradient>
-        <linearGradient id="of-slab" x1="0" y1="0" x2="0" y2="1">{stops([[0, '#2a211b', 1], [1, '#15110f', 1]])}</linearGradient>
+        <linearGradient id="of-slab" x1="0" y1="0" x2="0" y2="1">{stops([[0, '#3a3633', 1], [1, '#1c1a19', 1]])}</linearGradient>
+        <linearGradient id="of-slab-x" x1="0" y1="0" x2="0" y2="1">{stops([[0, '#282523', 1], [1, '#131211', 1]])}</linearGradient>
       </defs>
     </svg>
   );
 });
 
 const PLANK = 0.5;
+const area = ({ x, y, w, d }: { x: number; y: number; w: number; d: number }, inset = 0): Vec3[] => rect(x + inset, y + inset, w - inset * 2, d - inset * 2);
 const rect = (x: number, y: number, w: number, d: number): Vec3[] => [[x, y, 0], [x + w, y, 0], [x + w, y + d, 0], [x, y + d, 0]];
 
 /** Tablas a rompejuntas, agrupadas por tono: miles de baldosas en un puñado de trazados. */
@@ -64,7 +67,7 @@ const FOOT: Partial<Record<ItemKind, (i: Item) => [number, number, number, numbe
   stool: (i) => [i.w / 2 - 0.2, 0.16, 0.4, 0.4, 0.2],
   pouf: (i) => [0, 0.08, i.w, i.w, 0.33],
   sofa: (i) => [0, 0, i.w, 1.04, 0.14],
-  armchair: (i) => [0, 0, 1.04, i.d, 0.14],
+  armchair: (i) => [0, 0, i.w, 1.04, 0.14],
   table: (i) => [0, 0, i.w, i.d, 0.3],
   coffee: (i) => [0, 0, i.w, i.d, 0.36],
   plant: (i) => [0.08, 0.08, i.w - 0.16, i.d - 0.16, 0.3],
@@ -73,6 +76,10 @@ const FOOT: Partial<Record<ItemKind, (i: Item) => [number, number, number, numbe
   credenza: (i) => [0, 0, i.w, i.d, 0.04],
   planter: (i) => [0, 0, i.w, i.d, 0.04],
   lamp: (i) => [0.04, 0.04, i.w - 0.08, i.d - 0.08, 0.2],
+  arcade: (i) => [0, 0, i.w, i.d, 0.04],
+  pingpong: (i) => [0.05, 0.05, i.w - 0.1, i.d - 0.1, 0.05],
+  console: (i) => [0, 0, i.w, i.d, 0.04],
+  boardgame: (i) => [0.02, 0.02, i.w - 0.04, i.d - 0.04, 0.48],
 };
 
 /** Sombra blanda de contacto: tres huellas cada vez mayores, desplazadas en contra de la luz. */
@@ -88,6 +95,34 @@ function shadows(items: readonly Item[]) {
     });
   }
   return rings;
+}
+
+/** Baldosa a tresbolillo de la Cafetería: un solo trazado sobre el tono base. */
+function Tiles({ x, y, w, d }: { x: number; y: number; w: number; d: number }) {
+  const size = 0.62;
+  let light = '', joints = '';
+  for (let r = 0; r * size < d; r++) {
+    const y0 = y + r * size, y1 = Math.min(y + d, y0 + size);
+    joints += `M${at(x, y0)}L${at(x + w, y0)}`;
+    for (let c = 0; c * size < w; c++) {
+      const x0 = x + c * size, x1 = Math.min(x + w, x0 + size);
+      if (r === 0) joints += `M${at(x0, y)}L${at(x0, y + d)}`;
+      if ((r + c) % 2) light += path([[x0, y0, 0], [x1, y0, 0], [x1, y1, 0], [x0, y1, 0]]);
+    }
+  }
+  return <><path d={path(area({ x, y, w, d }))} fill="#4b4642" /><path d={light} fill="#57514b" /><path d={joints} fill="none" stroke="#322e2b" strokeWidth=".8" strokeOpacity=".8" /></>;
+}
+
+/** Suelo propio de cada estancia: se lee dónde empieza y acaba aun sin mirar los tabiques. */
+function ZoneFloors({ plan }: { plan: OfficePlan }) {
+  return (
+    <>
+      {plan.commons.map((zone) => (zone.zone === 'cafe'
+        ? <Tiles key="cafe" {...zone} />
+        : <g key="games"><path d={path(area(zone))} fill="#2b2f38" /><path d={path(area(zone, 0.18))} fill="none" stroke="#6a7688" strokeWidth="1" strokeOpacity=".35" /></g>))}
+      {plan.rooms.map((room) => <path key={room.id} d={path(area(room))} fill={ACCENT[room.accent]} opacity=".09" />)}
+    </>
+  );
 }
 
 function Window({ side, from, len, wall }: { side: 'x' | 'y'; from: number; len: number; wall: number }) {
@@ -117,13 +152,19 @@ export const OfficeShell = memo(function OfficeShell({ plan }: { plan: OfficePla
   return (
     <svg className="of-shell" aria-hidden="true">
       {/* Sombra del edificio y canto del forjado */}
-      {[0.1, 0.35, 0.65, 1, 1.4, 1.85].map((s) => <path key={s} d={path(roundedRect(-s * 0.4, -s * 0.4, w + s * 1.4, d + s * 1.4, s, 4).map(([x, y]): Vec3 => [x, y, -0.5]))} fill="#000" opacity=".085" />)}
-      <path d={path([[0, d, 0], [w, d, 0], [w, d, -0.34], [0, d, -0.34]])} fill="url(#of-slab)" />
-      <path d={path([[w, d, 0], [w, 0, 0], [w, 0, -0.34], [w, d, -0.34]])} fill="#120e0c" />
+      {[0.1, 0.4, 0.8, 1.25, 1.75].map((s) => <path key={s} d={path(roundedRect(-s * 0.3, -s * 0.3, w + s * 1.1, d + s * 1.1, s, 4).map(([x, y]): Vec3 => [x, y, -SLAB - 0.12]))} fill="#000" opacity=".07" />)}
+      <path d={path([[0, d, 0], [w, d, 0], [w, d, -SLAB], [0, d, -SLAB]])} fill="url(#of-slab)" />
+      <path d={path([[w, d, 0], [w, 0, 0], [w, 0, -SLAB], [w, d, -SLAB]])} fill="url(#of-slab-x)" />
+      {/* Canto de madera sobre el hormigón: da la escala del corte */}
+      <path d={path([[0, d, 0], [w, d, 0], [w, d, -0.12], [0, d, -0.12]])} fill="#5b4332" />
+      <path d={path([[w, d, 0], [w, 0, 0], [w, 0, -0.12], [w, d, -0.12]])} fill="#3d2d22" />
+      <Line from={[0, d, -0.13]} to={[w, d, -0.13]} stroke="#0c0a09" width={0.9} opacity={0.7} />
+      <Line from={[w, d, -0.13]} to={[w, 0, -0.13]} stroke="#0c0a09" width={0.9} opacity={0.7} />
 
       {boards.shades.map((shade, i) => <path key={i} d={shade} fill={PLANKS[i]} />)}
       <path d={boards.grain} fill="none" stroke="#2f2219" strokeWidth=".7" strokeOpacity=".5" />
       <path d={boards.seams} fill="none" stroke="#2a1e17" strokeWidth=".9" strokeOpacity=".75" />
+      <ZoneFloors plan={plan} />
       <Line from={[0, d, 0]} to={[w, d, 0]} stroke="#8d6d53" width={1.2} opacity={0.8} />
       <Line from={[w, d, 0]} to={[w, 0, 0]} stroke="#6b513e" width={1.2} opacity={0.8} />
 

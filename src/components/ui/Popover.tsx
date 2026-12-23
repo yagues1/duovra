@@ -19,11 +19,13 @@ interface Props {
   role?: 'menu' | 'dialog';
   ariaLabel?: string;
   composerMotion?: boolean;
+  /** Colocación propia, para superficies que deben respetar controles vecinos. Recibe el tamaño completo del contenido. */
+  place?: (anchor: { left: number; top: number; right: number; bottom: number }, size: { w: number; h: number }) => { left: number; top: number; maxHeight?: number };
 }
 
 /** Posiciona la superficie antes de pintarla y coordina el foco con el disparador. */
 export function Popover({
-  open, onClose, anchor, point, placement = 'bottom-start', children, className = '', width, menuId, role = 'menu', ariaLabel, composerMotion = false,
+  open, onClose, anchor, point, placement = 'bottom-start', children, className = '', width, menuId, role = 'menu', ariaLabel, composerMotion = false, place,
 }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLElement | null>(null);
@@ -33,7 +35,7 @@ export function Popover({
   // En un menú de opciones, el foco empieza en la opción marcada.
   const firstFocus = (menu: HTMLElement | null) => (role === 'menu' ? menu?.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]:not(:disabled)') : null)
     ?? menu?.querySelector<HTMLElement>(preferredFocus) ?? menu;
-  const [pos, setPos] = useState<{ left: number; top: number; above: boolean; origin: number } | null>(null);
+  const [pos, setPos] = useState<{ left: number; top: number; above: boolean; origin: number; maxHeight?: number } | null>(null);
   const motion = usePopupMotion(open, composerMotion);
 
   useLayoutEffect(() => {
@@ -46,6 +48,13 @@ export function Popover({
       const r = point
         ? { left: point.x, right: point.x, top: point.y, bottom: point.y }
         : anchor.getBoundingClientRect();
+      if (place) {
+        const natural = el.scrollHeight + el.offsetHeight - el.clientHeight;
+        const { left, top, maxHeight } = place(r, { w, h: natural });
+        const next = { left, top, maxHeight, above: top < r.top, origin: Math.max(0, Math.min(w, (r.left + r.right) / 2 - left)) };
+        setPos((prev) => (prev && (Object.keys(next) as (keyof typeof next)[]).every((key) => prev[key] === next[key]) ? prev : next));
+        return;
+      }
       const vw = window.innerWidth;
       const vh = window.innerHeight;
       const gap = point ? 0 : 8;
@@ -73,7 +82,7 @@ export function Popover({
       window.removeEventListener('resize', compute);
       window.removeEventListener('scroll', compute, true);
     };
-  }, [open, anchor, point, placement, width]);
+  }, [open, anchor, point, placement, width, place]);
 
   useLayoutEffect(() => {
     if (!open) {
@@ -159,7 +168,7 @@ export function Popover({
       data-side={above ? 'top' : 'bottom'}
       className={`surface-popup popover fixed z-[90] p-1.5 ${className}`}
       onTransitionEnd={composerMotion ? motion.onTransitionEnd : undefined}
-      style={{ left: pos?.left ?? 0, top: pos?.top ?? 0, width, maxWidth: 'calc(100vw - 16px)', visibility: pos ? undefined : 'hidden', transformOrigin: composerMotion && pos ? `${pos.origin}px ${above ? 'bottom' : 'top'}` : undefined }}
+      style={{ left: pos?.left ?? 0, top: pos?.top ?? 0, width, maxHeight: pos?.maxHeight, maxWidth: 'calc(100vw - 16px)', visibility: pos ? undefined : 'hidden', transformOrigin: composerMotion && pos ? `${pos.origin}px ${above ? 'bottom' : 'top'}` : undefined }}
       onFocusCapture={(event) => { lastFocused.current = event.target; }}
       onBlurCapture={(event) => {
         if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) lastFocused.current = null;

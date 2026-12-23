@@ -3,7 +3,7 @@ import type { BuddyMood } from '../../../components/bots/Buddy';
 import type { BotLive, BotRoom, BotRoomTeamRun, BotSummary, BotTask } from '../api';
 import { LEADER_ID, botMoment, botMood, isRoomTask, roomNeeds } from '../present';
 import type { Point } from './iso';
-import type { OfficePlan, Spot } from './plan';
+import type { OfficePlan, RestSpot, Spot } from './plan';
 
 /** Lo que se sabe del encargo de una sala sin tenerla abierta. */
 export interface RoomRun {
@@ -100,32 +100,86 @@ export function officeState({ bots, rooms, live, runs = {}, globalPaused = false
   };
 }
 
+/**
+ * Reparte a quienes descansan entre la Sala de Juegos y la Cafetería. Cada uno conserva su sitio mientras
+ * siga libre de trabajo; quien se queda sin pareja en un juego de dos busca otro plan.
+ */
+export function seatResting(plan: OfficePlan, resting: readonly string[], prev: Readonly<Record<string, RestSpot>> = {}): Record<string, RestSpot> {
+  const spots = new Map(plan.rest.map((spot) => [spot.id, spot]));
+  const taken = new Map<string, string>();
+  const at = new Map<string, RestSpot>();
+  const sit = (bot: string, spot: RestSpot) => { at.set(bot, spot); taken.set(spot.id, bot); };
+  for (const bot of resting) {
+    const spot = prev[bot] && spots.get(prev[bot].id);
+    if (spot && !taken.has(spot.id)) sit(bot, spot);
+  }
+  const free = () => plan.rest.filter((spot) => !taken.has(spot.id));
+  const alone = (spot: RestSpot) => spot.duo && plan.rest.filter((s) => s.station === spot.station && taken.has(s.id)).length === 1;
+  const waiting = resting.filter((bot) => !at.has(bot));
+  while (waiting.length) {
+    const open = free();
+    if (!open.length) break;
+    // Primero, completar una partida a medias; no se abre otra si no queda con quién jugarla.
+    sit(waiting.shift()!, open.find((s) => alone(s)) ?? open.find((s) => !s.duo || waiting.length > 0) ?? open[0]);
+  }
+  for (const [bot, spot] of at) {
+    if (!alone(spot)) continue;
+    const other = free().find((s) => !s.duo);
+    if (other) { taken.delete(spot.id); sit(bot, other); }
+  }
+  return Object.fromEntries(at);
+}
+
+/** Juegos y rincones en marcha: los de dos necesitan a los dos. */
+export function liveStations(rest: Readonly<Record<string, RestSpot>>): Set<string> {
+  const here = Object.values(rest);
+  return new Set(here.filter((s) => !s.duo || here.some((o) => o !== s && o.station === s.station)).map((s) => s.station));
+}
+
 /** Sitio concreto de un bot en el plano. */
-export function spotFor(plan: OfficePlan, place: Place, rooms: readonly BotRoom[]): Spot {
+export function spotFor(plan: OfficePlan, place: Place, rooms: readonly BotRoom[], rest: Readonly<Record<string, RestSpot>>): Spot {
   if (place.zone === 'room') {
     const room = plan.rooms.find((r) => r.id === place.roomId);
     const seat = rooms.find((r) => r.id === place.roomId)?.memberIds.indexOf(place.botId) ?? -1;
     if (room && place.focus) return room.focus;
     if (room?.seats[seat]) return room.seats[seat];
-    // Le ayuda alguien de fuera del equipo: trabaja en su escritorio.
-    return plan.desks[place.botId];
   }
-  return place.zone === 'desk' ? plan.desks[place.botId] : plan.lounge[place.botId];
+  // Si le ayuda alguien de fuera del equipo, trabaja en su escritorio.
+  return (place.zone === 'lounge' && rest[place.botId]) || plan.desks[place.botId];
 }
 
 const near = (a: Point, b: Point) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y) < 0.01;
 
-/** Paseo de un sitio a otro por los pasillos. `here` es donde está ahora, por si cambia de idea a medio camino. */
-export function route(from: Spot, to: Spot, here: Point = from): Point[] {
-  const settled = near(from, here);
-  const start = settled ? [here, ...from.exit] : [here];
-  const main = to.exit.at(-1) ?? to;
-  if (!settled) start.push({ x: here.x, y: main.y });
-  const points = [...start, ...to.exit.toReversed(), { x: to.x, y: to.y }];
-  // Tramo común de ida y vuelta (misma sala o misma zona): se salta para no ir hasta el pasillo y volver.
-  for (let i = 0; settled && i < from.exit.length; i++) {
-    const j = to.exit.findIndex((p) => near(p, from.exit[i]));
-    if (j >= 0) return [here, ...from.exit.slice(0, i + 1), ...to.exit.slice(0, j).toReversed(), { x: to.x, y: to.y }].filter((p, k, all) => !k || !near(p, all[k - 1]));
+/** Quita repeticiones y los tramos de ida y vuelta por la misma línea (subir hasta el pasillo para volver a bajar). */
+function tidy(points: readonly Point[]): Point[] {
+  const out: Point[] = [];
+  for (const p of points) {
+    out.push(p);
+    while (out.length > 1) {
+      const [a, b, c] = [out.at(-3), out.at(-2)!, out.at(-1)!];
+      if (near(b, c)) { out.pop(); continue; }
+      const back = a && ((a.x === b.x && b.x === c.x && (b.y - a.y) * (c.y - b.y) < 0) || (a.y === b.y && b.y === c.y && (b.x - a.x) * (c.x - b.x) < 0));
+      if (!back) break;
+      out.splice(-2, 1);
+    }
   }
-  return points.filter((p, k) => !k || !near(p, points[k - 1]));
+  return out;
+}
+
+/** Paseo de un sitio a otro por puertas y pasillos. */
+export function route(from: Spot, to: Spot): Point[] {
+  const start = { x: from.x, y: from.y }, end = { x: to.x, y: to.y };
+  // Tramo común de ida y vuelta (misma sala o misma estancia): se salta para no ir hasta el pasillo y volver.
+  for (let i = 0; i < from.exit.length; i++) {
+    const j = to.exit.findIndex((p) => near(p, from.exit[i]));
+    if (j >= 0) return tidy([start, ...from.exit.slice(0, i + 1), ...to.exit.slice(0, j).toReversed(), end]);
+  }
+  return tidy([start, ...from.exit, ...to.exit.toReversed(), end]);
+}
+
+/** Alguien que cambia de idea a medio camino: su salida es lo que le queda del recorrido hasta el pasillo. */
+export function midway(from: Spot, to: Spot, points: readonly Point[], leg: number, here: Point): Spot {
+  const via = (p: Point | undefined, exit: readonly Point[]) => { const i = p ? exit.findIndex((e) => near(e, p)) : -1; return i < 0 ? null : exit.slice(i); };
+  const [last, next] = [points[leg], points[leg + 1]];
+  return { ...here, z: 0, exit: via(next, from.exit) ?? via(last, to.exit) ?? via(next, to.exit) ?? (near(last, from) ? from.exit : to.exit) };
 }

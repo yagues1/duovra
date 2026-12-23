@@ -3,6 +3,8 @@ import { useEffect, useState, type CSSProperties } from 'react';
 import { botsApi, type Bot, type BotRoom, type BotRoomThread, type BotSummary } from '../../../lib/bots/api';
 import { BUDDY_COLORS, leaderAvatar } from '../../../lib/bots/buddy';
 import { botMood, headerStatusLine, humanError, isBusy, leaderDisplayName, liveLine, queueCountLabel, roomInspectorStatus, roomNeeds, teamRunBar } from '../../../lib/bots/present';
+import { activityLine } from '../../../lib/bots/office/activity';
+import type { Activity } from '../../../lib/bots/office/plan';
 import type { Place, RoomRun } from '../../../lib/bots/office/placement';
 import { useBots } from '../../../state/bots';
 import { tr } from '../../../i18n';
@@ -13,7 +15,7 @@ import { Approval } from '../WorkCard';
 const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
 
 /** Ficha rápida de un bot: qué hace y lo que se puede hacer con él sin salir de la Oficina. */
-export function BotCard({ summary, place, room, onChat, onClose }: { summary: BotSummary; place: Place; room?: BotRoom; onChat: () => void; onClose: () => void }) {
+export function BotCard({ summary, place, activity = null, room, onChat, onClose }: { summary: BotSummary; place: Place; activity?: Activity | null; room?: BotRoom; onChat: () => void; onClose: () => void }) {
   const { bot, task, queued } = summary;
   const live = useBots((s) => s.live[bot.id]);
   const globalPaused = useBots((s) => s.globalPaused);
@@ -23,7 +25,7 @@ export function BotCard({ summary, place, room, onChat, onClose }: { summary: Bo
   const approvals = Object.entries(live?.approvals ?? {});
   const error = task?.state === 'review' ? humanError(task) : null;
   const tone = place.signal === 'error' ? 'error' : place.signal ? 'waiting' : place.active ? 'working' : 'online';
-  const status = headerStatusLine(summary, live) ?? (globalPaused ? tr('En pausa') : place.zone === 'room' ? tr('Con su equipo') : tr('Descansando'));
+  const status = headerStatusLine(summary, live) ?? (globalPaused ? tr('En pausa') : place.zone === 'room' ? tr('Con su equipo') : activityLine(activity ?? 'chat'));
   const doing = live && !approvals.length ? liveLine(live.items) : null;
   const stop = async () => {
     setStopping(true);
@@ -33,7 +35,7 @@ export function BotCard({ summary, place, room, onChat, onClose }: { summary: Bo
   return (
     <div className="of-card">
       <header className="of-card-head">
-        <span className="of-card-avatar" style={{ '--bot': BUDDY_COLORS[bot.avatar.color] } as CSSProperties}><Buddy avatar={bot.avatar} variant="avatar" size={40} mood={botMood(summary, live)} /></span>
+        <span className="of-card-avatar" style={{ '--bot': BUDDY_COLORS[bot.avatar.color] } as CSSProperties}><Buddy avatar={bot.avatar} variant="avatar" size={34} mood={botMood(summary, live)} /></span>
         <div>
           <strong>{bot.name}</strong>
           {bot.role && <small>{bot.role}</small>}
@@ -91,7 +93,7 @@ export function RoomCard({ room, run, bots, onOpen, onClose }: { room: BotRoom; 
       {active && <p className="of-card-task"><span>{tr('Encargo')}</span>{oneLine(teamRun.prompt)}</p>}
       {active && <p className="of-card-note">{steps === 1 ? tr('1 entrega hecha') : tr('{n} entregas hechas', { n: steps })}</p>}
       <div className="of-card-members">
-        <AvatarStack bots={members} leader={room.mode === 'team' ? { avatar: leaderAvatar(room), name: leaderDisplayName(room), mood: run?.leaderMood ?? 'idle' } : null} size={28} max={6} />
+        <AvatarStack bots={members} leader={room.mode === 'team' ? { avatar: leaderAvatar(room), name: leaderDisplayName(room), mood: run?.leaderMood ?? 'idle' } : null} size={24} max={6} />
         <span>{members.map((m) => m.name).join(', ')}</span>
       </div>
       <div className="of-card-actions">
