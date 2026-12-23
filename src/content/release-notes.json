@@ -2,6 +2,95 @@
   "$comment": "Fuente única de las notas de versión (es/en). Genera CHANGELOG.md con scripts/release/release-notes.mjs write.",
   "releases": [
     {
+      "version": "1.0.37",
+      "title": {
+        "es": "Claridad y control",
+        "en": "Clarity & Control"
+      },
+      "items": [
+        {
+          "title": {
+            "es": "Los tokens de entrada de Claude Code, completos.",
+            "en": "Claude Code input tokens, in full."
+          },
+          "body": {
+            "es": "Claude Code reutiliza en caché casi todo el contexto, y Duovra solo mostraba como entrada la parte nueva: a menudo, unos pocos tokens por turno. Ahora «Entrada» y «Total» incluyen la caché, con el desglose de entrada nueva, creación de caché y lectura de caché, y coinciden en el chat, el detalle del turno y Estadísticas. Verás cifras más altas que en la 1.0.36, también en turnos anteriores: cambia lo que se cuenta, no lo que has consumido.",
+            "en": "Claude Code reuses almost all of the context from cache, and Duovra only showed the new part as input: often just a few tokens per turn. “Input” and “Total” now include the cache, broken down into new input, cache creation and cache reads, and they match across the chat, the turn details and Statistics. You will see higher figures than in 1.0.36, for earlier turns too: what changes is what is counted, not what you have used."
+          }
+        },
+        {
+          "title": {
+            "es": "El coste ya no desaparece con las tareas en segundo plano.",
+            "en": "Costs no longer vanish with background tasks."
+          },
+          "body": {
+            "es": "Cuando Claude Code seguía trabajando tras responder, por una tarea en segundo plano, el turno perdía su coste, sus pasos y su duración. Ahora se suman los dos tramos. Un turno que detienes a medias conserva también los tokens de salida que realmente generó.",
+            "en": "When Claude Code kept working after replying because of a background task, the turn lost its cost, steps and duration. Both parts are now added together. A turn you stop halfway also keeps the output tokens it actually generated."
+          }
+        },
+        {
+          "title": {
+            "es": "Encolar, Redirigir y Detener en un solo control.",
+            "en": "Queue, Redirect and Stop in a single control."
+          },
+          "body": {
+            "es": "Mientras el agente trabaja, «Detener» está siempre a la vista. Al escribir aparece a su lado un único botón con la acción elegida y una flecha para cambiarla: «Encolar» espera a que termine el turno, «Redirigir» lo detiene y envía tu mensaje, y «Enviar ya» entra en un turno de Codex sin cortarlo. Duovra recuerda tu elección, y, si envías con Enter, Ctrl+Enter (⌘+Enter en macOS) hace la contraria.",
+            "en": "While the agent is working, “Stop” is always in view. As you type, a single button appears next to it with the chosen action and an arrow to change it: “Queue” waits for the turn to finish, “Redirect” stops it and sends your message, and “Send now” joins a Codex turn without stopping it. Duovra remembers your choice, and if you send with Enter, Ctrl+Enter (⌘+Enter on macOS) does the opposite."
+          }
+        },
+        {
+          "title": {
+            "es": "Redirigir funciona como esperas.",
+            "en": "Redirect works as you expect."
+          },
+          "body": {
+            "es": "Duovra comprueba que el mensaje se puede enviar antes de detener el turno, así que un envío rechazado ya no te deja sin respuesta. Después, la cola continúa en su orden en vez de quedarse en pausa. Al redirigir un encargo de la cola, se usa el agente, el modelo, los permisos y los adjuntos con los que lo encolaste. Con Antigravity CLI, que no confirma las interrupciones, «Redirigir» no está disponible y se indica el motivo: puedes encolar o detener.",
+            "en": "Duovra checks that the message can be sent before stopping the turn, so a rejected send no longer leaves you without a reply. The queue then continues in order instead of staying paused. Redirecting to a queued message uses the agent, model, permissions and attachments it was queued with. With Antigravity CLI, which does not confirm interruptions, “Redirect” is unavailable and the reason is shown: you can queue or stop."
+          }
+        },
+        {
+          "title": {
+            "es": "Un Nexo nuevo e iconos más claros.",
+            "en": "A new Nexo and clearer icons."
+          },
+          "body": {
+            "es": "Nexo estrena silueta: un hexágono suave con dos nodos por orejas, que se enlazan cuando trabaja. En los tamaños pequeños, Aura, Flujo y Nexo pierden la boca y ganan ojos más grandes, separados y con brillo, para que se reconozcan de un vistazo.",
+            "en": "Nexo gets a new silhouette: a soft hexagon with two nodes for ears, which link up while it works. At small sizes, Aura, Flujo and Nexo lose the mouth and gain larger, wider-set eyes with a highlight, so you can recognize them at a glance."
+          }
+        },
+        {
+          "title": {
+            "es": "Los Buddy, redibujados.",
+            "en": "Buddies, redrawn."
+          },
+          "body": {
+            "es": "Ocho siluetas distintas, con volumen, brazos y pies, y una postura y una mirada propias para cada estado. La antena, las orejitas, el brote, el halo y la bufanda se ajustan a cada cuerpo en lugar de quedar superpuestos. Tus bots conservan la forma, el color y el accesorio que elegiste, con el dibujo nuevo.",
+            "en": "Eight distinct silhouettes with volume, arms and feet, and a pose and gaze of their own for each status. The antenna, ears, sprout, halo and scarf fit each body instead of sitting on top of it. Your bots keep the shape, color and accessory you chose, with the new artwork."
+          }
+        },
+        {
+          "title": {
+            "es": "Estadísticas de un vistazo.",
+            "en": "Statistics at a glance."
+          },
+          "body": {
+            "es": "Menos controles y menos texto: arriba eliges el ámbito, el periodo y la métrica, y el resto está en «Filtros». Las cifras clave dan paso a una gráfica principal, un mapa de actividad por día y hora, y clasificaciones con barras; el detalle aparece al pasar el cursor o con el teclado. «Combinado» se llama ahora «Todo» y el periodo «Hoy» se ha retirado: quedan 7 días, 30 días y todo.",
+            "en": "Fewer controls and less text: at the top you choose the scope, period and metric, and everything else is under “Filters”. Key figures lead into a main chart, an activity map by day and hour, and rankings with bars; details appear on hover or with the keyboard. “Combined” is now called “All” and the “Today” period has been removed: 7 days, 30 days and all time remain."
+          }
+        },
+        {
+          "title": {
+            "es": "Bots y Salas, más sencillos.",
+            "en": "Simpler Bots and Rooms."
+          },
+          "body": {
+            "es": "La lista tiene una sola acción principal, «Crear», y cada bot y cada sala su propio menú, también con clic derecho. El creador, las fichas y Ajustes → Bots muestran lo del día a día y pliegan en «Avanzado» los permisos, las carpetas, los respaldos y los límites, con un resumen que se lee sin abrirlo. En las salas, los archivos se agrupan por encargo y puedes pedir cambios a la propuesta de equipo antes de crearla. La configuración de tus bots no cambia.",
+            "en": "The list has a single main action, “Create”, and each bot and room has its own menu, also available with a right-click. The creator, the panels and Settings → Bots show the everyday options and fold permissions, folders, backups and limits under “Advanced”, with a summary you can read without opening it. In rooms, files are grouped by request, and you can ask for changes to the proposed team before creating it. Your bots’ settings do not change."
+          }
+        }
+      ]
+    },
+    {
       "version": "1.0.36",
       "title": {
         "es": "Equipos con Líder",
