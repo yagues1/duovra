@@ -95,12 +95,27 @@ impl Sim {
 impl Drop for Sim {
     fn drop(&mut self) {
         self.studio.shutting_down.store(true, Ordering::SeqCst);
+        // `studio` se suelta después de este `drop` y hay tareas que retienen su `Arc`.
+        self.studio.db.close_for_tests();
         // Los simuladores ya terminaron; un fallo de borrado no invalida la prueba.
         for _ in 0..20 {
             if std::fs::remove_dir_all(&self.dir).is_ok() || !self.dir.exists() { break; }
             std::thread::sleep(Duration::from_millis(100));
         }
     }
+}
+
+#[tokio::test]
+async fn sim_borra_su_carpeta_aunque_la_prueba_falle_y_la_base_siga_retenida() {
+    let mut retained = None;
+    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let sim = Sim::new("cleanup");
+        retained = Some((sim.dir.clone(), sim.studio.clone()));
+        panic!("fallo provocado");
+    }));
+    assert!(failed.is_err());
+    let (dir, _studio) = retained.unwrap();
+    assert!(!dir.exists(), "quedó {}", dir.display());
 }
 
 /// Cabecera común de los simuladores de Claude Code (stream-json por stdout).

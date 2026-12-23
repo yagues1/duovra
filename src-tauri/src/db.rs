@@ -546,6 +546,17 @@ impl Db {
         Ok(())
     }
 
+    /// Solo pruebas: suelta los ficheros SQLite aunque alguna tarea siga reteniendo el
+    /// `Arc<Db>`; en Windows no se puede borrar su carpeta mientras estén abiertos.
+    #[cfg(test)]
+    pub(crate) fn close_for_tests(&self) {
+        for conn in std::iter::once(&self.conn).chain(self._owner.as_ref()) {
+            if let Ok(empty) = Connection::open_in_memory() {
+                *conn.lock() = empty;
+            }
+        }
+    }
+
     #[cfg(test)]
     pub fn open_memory() -> Result<Self> {
         let mut conn = Connection::open_in_memory()?;
