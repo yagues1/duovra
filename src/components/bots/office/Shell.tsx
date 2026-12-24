@@ -1,7 +1,7 @@
 /** Lo que no se mueve ni tapa a nadie: suelo de roble, paredes, ventanas, alfombras, sombras y luz. */
 import { memo } from 'react';
 import { SLAB } from '../../../lib/bots/office/camera';
-import { at, path, roundedRect, type Vec3 } from '../../../lib/bots/office/iso';
+import { at, path, project, roundedRect, type Vec3 } from '../../../lib/bots/office/iso';
 import { hash, type Item, type ItemKind, type OfficePlan } from '../../../lib/bots/office/plan';
 import { ACCENT, PLANKS, rugTone } from './materials';
 import { Halo, Line, Pane, Sheet } from './solids';
@@ -79,6 +79,8 @@ const FOOT: Partial<Record<ItemKind, (i: Item) => [number, number, number, numbe
   arcade: (i) => [0, 0, i.w, i.d, 0.04],
   pingpong: (i) => [0.05, 0.05, i.w - 0.1, i.d - 0.1, 0.05],
   console: (i) => [0, 0, i.w, i.d, 0.04],
+  gameshelf: (i) => [0, 0, i.w, i.d, 0.04],
+  bench: (i) => [0, 0, i.w, i.d, 0.06],
   boardgame: (i) => [0.02, 0.02, i.w - 0.04, i.d - 0.04, 0.48],
 };
 
@@ -144,6 +146,22 @@ function Window({ side, from, len, wall }: { side: 'x' | 'y'; from: number; len:
   );
 }
 
+/** Sol bajo que entra por una ventana: tres paños en diagonal, los de sus hojas, que se apagan al alejarse de la pared. */
+function Beam({ side, from, len, id }: { side: 'x' | 'y'; from: number; len: number; id: string }) {
+  const reach = 3.3, drift = 1.5;
+  const p = (u: number, out: number): Vec3 => { const v = from + u * len + drift * (out / reach); return side === 'x' ? [out, v, 0] : [v, out, 0]; };
+  // El degradado avanza en perpendicular a la pared, en pantalla.
+  const a = project(...p(0.5, 0.1)), run = 92, dir = side === 'x' ? 1 : -1;
+  return (
+    <>
+      <linearGradient id={id} gradientUnits="userSpaceOnUse" x1={a.x} y1={a.y} x2={a.x + dir * run * 0.447} y2={a.y + run * 0.894}>
+        <stop offset="0" stopColor="#ffd2a0" stopOpacity=".2" /><stop offset=".5" stopColor="#f3c6a0" stopOpacity=".1" /><stop offset="1" stopColor="#d9bfae" stopOpacity="0" />
+      </linearGradient>
+      <path d={[0, 1, 2].map((i) => path([p(i / 3 + 0.02, 0.1), p((i + 1) / 3 - 0.02, 0.1), p((i + 1) / 3 - 0.02, reach), p(i / 3 + 0.02, reach)])).join('')} fill={`url(#${id})`} />
+    </>
+  );
+}
+
 export const OfficeShell = memo(function OfficeShell({ plan }: { plan: OfficePlan }) {
   const { w, d, wall } = plan;
   const boards = floorboards(w, d);
@@ -179,11 +197,10 @@ export const OfficeShell = memo(function OfficeShell({ plan }: { plan: OfficePla
       <Pane axis="x" at={0} from={0} z={0} len={d} h={0.09} fill="#1c1d20" />
       {[0.5, 0.26, 0.1].map((s, i) => <g key={s} fill="#0d0a09" opacity=".13"><path d={path(rect(0, 0, w, s))} /><path d={path(rect(0, 0, s * (1 - i * 0.1), d))} /></g>)}
       {plan.windows.map((win, i) => <Window key={i} {...win} wall={wall} />)}
-      {/* Lo que entra de la calle: un paño frío y tenue junto a cada ventana */}
-      {plan.windows.map((win, i) => <path key={i} d={path((win.side === 'x' ? [[0.1, win.from, 0], [0.1, win.from + win.len, 0], [2.3, win.from + win.len + 0.9, 0], [2.3, win.from + 0.9, 0]] : [[win.from, 0.1, 0], [win.from + win.len, 0.1, 0], [win.from + win.len + 0.9, 2.3, 0], [win.from + 0.9, 2.3, 0]]) as Vec3[])} fill="#9fc0d8" opacity=".055" />)}
-
       {plan.rugs.map((rug, i) => {
-        const fill = rug.tone === 'wool' ? '#6a6159' : rug.tone === 'stone' ? '#3d3632' : rugTone(rug.tone);
+        const fill = rug.tone === 'wool' ? '#6a6159' : rug.tone === 'stone' ? '#3d3632' : rug.tone === 'mat' ? '#4b433d' : rugTone(rug.tone);
+        // Tapete bajo la silla: fino y sin cenefa, solo marca el puesto.
+        if (rug.tone === 'mat') return <Sheet key={i} {...rug} fill={fill} opacity={0.75} stroke="#6b6058" />;
         return (
           <g key={i}>
             <Sheet {...rug} x={rug.x + 0.04} y={rug.y + 0.05} fill="#0d0a09" opacity={0.3} />
@@ -192,6 +209,7 @@ export const OfficeShell = memo(function OfficeShell({ plan }: { plan: OfficePla
           </g>
         );
       })}
+      {plan.windows.map((win, i) => <Beam key={i} {...win} id={`of-beam-${i}`} />)}
       {rings.map((ring, i) => <path key={i} d={ring} fill="#0a0706" opacity=".17" />)}
       {plan.glows.map((glow, i) => <Halo key={i} x={glow.x} y={glow.y} r={glow.r} opacity={0.62 * glow.k} />)}
     </svg>

@@ -4,21 +4,15 @@ import { BUDDY_COLORS } from '../../../lib/bots/buddy';
 import { at, path, project, type Vec3 } from '../../../lib/bots/office/iso';
 import { ROOM_KINDS, type Item, type ItemKind } from '../../../lib/bots/office/plan';
 import type { Power } from '../../../lib/bots/office/pose';
-import { seatsAlong, tableDecor, type DecorKind } from '../../../lib/bots/office/tabletop';
+import { WORK_AREA, deskDecor, seatsAlong, tableDecor, type DecorKind } from '../../../lib/bots/office/tabletop';
+import { Art, Bench, Clock, Espresso, GameShelf, Menu, Monstera, Pastries, Slats } from './Decor';
 import { Arcade, BoardGame, GameConsole, Laptop, Monitor, PingPong, readCrew, type Crew } from './Gear';
-import { ACCENT, CLAY_POT, GRAPHITE, LEAVES, LINEN, METAL, OAK, PALE_OAK, STONE_POT, WALNUT, mix, tint, type Material } from './materials';
+import { ACCENT, CLAY_POT, GRAPHITE, LINEN, METAL, OAK, PALE_OAK, STONE_POT, WALNUT, mix, tint, type Material } from './materials';
 import { Block, Disc, Drum, Halo, Line, Pane, Sheet, Slab, type Solid } from './solids';
+import { Binders, Books, Leaves, Mug, Sprig, Trailing } from './props';
 
 const accentOf = (item: Item) => ACCENT[item.accent ?? 'clay'];
 const fabric = (item: Item) => tint(mix(accentOf(item), '#5b5450', 0.38), 0.2);
-
-function Mug({ x, y, z, color = '#d6cdbd' }: { x: number; y: number; z: number; color?: string }) {
-  return <><Drum x={x} y={y} z={z} r={0.055} h={0.12} m={tint(color)} /><Disc x={x} y={y} z={z + 0.12} r={0.04} fill="#3a2418" /></>;
-}
-
-function Books({ x, y, z, colors }: { x: number; y: number; z: number; colors: string[] }) {
-  return <>{colors.map((c, i) => <Block key={i} x={x + (i % 2) * 0.03} y={y} z={z + i * 0.055} w={0.34 - i * 0.02} d={0.24} h={0.05} m={tint(c)} />)}</>;
-}
 
 /** Pantalla encendida: fondo en degradado y unas líneas de trabajo, nítidas a cualquier zoom. */
 function Display({ axis, pos, from, z, len, h, lit, chart }: { axis: 'x' | 'y'; pos: number; from: number; z: number; len: number; h: number; lit: boolean; chart?: boolean }) {
@@ -41,11 +35,11 @@ function Display({ axis, pos, from, z, len, h, lit, chart }: { axis: 'x' | 'y'; 
 }
 
 /** Madera, patas y objetos de cada puesto: dos vecinos nunca son iguales. */
-const DESKS: { wood: Material; drawers: Material; twin?: boolean; lamp?: boolean }[] = [
-  { wood: OAK, drawers: WALNUT, lamp: true },
+const DESKS: { wood: Material; drawers: Material; twin?: boolean }[] = [
+  { wood: OAK, drawers: WALNUT },
   { wood: PALE_OAK, drawers: GRAPHITE },
   { wood: WALNUT, drawers: WALNUT, twin: true },
-  { wood: PALE_OAK, drawers: OAK, lamp: true },
+  { wood: PALE_OAK, drawers: OAK },
   { wood: OAK, drawers: GRAPHITE, twin: true },
   { wood: WALNUT, drawers: PALE_OAK },
 ];
@@ -68,7 +62,7 @@ function Desk({ item, power }: { item: Item; power: Power }) {
   const { w, d } = item;
   const tone = BUDDY_COLORS[item.tone ?? 'bone'], lit = power !== 'off';
   const top = 0.6;
-  const { wood, drawers, twin, lamp } = DESKS[(item.variant ?? 0) % DESKS.length];
+  const { wood, drawers, twin } = DESKS[(item.variant ?? 0) % DESKS.length];
   return (
     <>
       <Sheet x={0.1} y={0.1} w={w - 0.15} d={d - 0.12} fill="#0d0a09" opacity={0.4} />
@@ -83,18 +77,22 @@ function Desk({ item, power }: { item: Item; power: Power }) {
       {lit && <><Halo x={0.98} y={0.52} z={top} r={0.62} opacity={0.75} /><Halo x={0.92} y={0.34} z={top} r={0.46} tone="cool" opacity={0.7} /></>}
       <Monitor x={0.84} y={0.13} z={top} w={0.94} h={0.54} power={power} />
       {twin && <Monitor x={1.62} y={0.16} z={top} w={0.56} h={0.36} power={power === 'ask' || power === 'fail' ? 'think' : power} chart />}
-      <Sheet x={0.5} y={0.42} z={top + 0.005} w={0.98} d={0.46} r={0.05} fill={mix(tone, '#26211f', 0.62)} />
+      <Sheet {...WORK_AREA} z={top + 0.005} r={0.05} fill={mix(tone, '#26211f', 0.62)} />
       <Block x={0.66} y={0.56} z={top + 0.01} w={0.58} d={0.2} h={0.025} m={GRAPHITE} />
       <Line from={[0.7, 0.63, top + 0.037]} to={[1.2, 0.63, top + 0.037]} stroke="#6b6f77" width={0.9} opacity={0.8} />
       <Line from={[0.7, 0.7, top + 0.037]} to={[1.2, 0.7, top + 0.037]} stroke="#6b6f77" width={0.9} opacity={0.8} />
       <Disc x={1.36} y={0.66} z={top + 0.02} r={0.045} fill="#8b8d90" />
-      {lamp && <DeskLamp x={w - 0.24} y={0.2} z={top} lit={lit} />}
-      {item.variant === 0 && <Mug x={1.84} y={0.7} z={top} color={mix(tone, '#d6cdbd', 0.4)} />}
-      {item.variant === 1 && <Sprig x={1.8} y={0.3} z={top} />}
-      {item.variant === 2 && <Books x={1.62} y={0.56} z={top} colors={['#7a4f3d', '#4f6470', mix(tone, '#4b4541', 0.45)]} />}
-      {item.variant === 4 && <><Mug x={1.86} y={0.74} z={top} color="#7d9474" /><Books x={0.05} y={0.1} z={top} colors={['#b0894a', '#5b6d78']} /></>}
-      {item.variant === 5 && <><Sprig x={1.84} y={0.24} z={top} /><Sheet x={1.66} y={0.56} z={top + 0.004} w={0.22} d={0.28} fill={mix(tone, '#d9d1c2', 0.55)} /></>}
-      {item.variant === 3 && <><Sheet x={1.6} y={0.44} z={top + 0.004} w={0.22} d={0.3} fill="#d9d1c2" /><Mug x={1.88} y={0.76} z={top} /></>}
+      {deskDecor(item.variant ?? 0).map(({ kind, x, y, w: dw, d: dd }) => {
+        const cx = x + dw / 2, cy = y + dd / 2;
+        const draw: Partial<Record<DecorKind, ReactNode>> = {
+          lamp: <DeskLamp x={cx} y={cy} z={top} lit={lit} />,
+          mug: <Mug x={cx} y={cy} z={top} color={mix(tone, '#d6cdbd', 0.4)} />,
+          sprig: <Sprig x={cx} y={cy} z={top} />,
+          books: <Books x={x} y={y} z={top} colors={['#7a4f3d', '#4f6470', mix(tone, '#4b4541', 0.45)]} />,
+          paper: <><Block x={x} y={y} z={top} w={dw} d={dd} h={0.018} m={tint(mix(tone, '#d9d1c2', 0.6), 0.3)} /><Line from={[x + 0.05, y + 0.02, top + 0.02]} to={[x + 0.05, y + dd - 0.02, top + 0.02]} stroke="#3a322d" width={0.8} opacity={0.6} /></>,
+        };
+        return <g key={kind} data-decor={kind}>{draw[kind]}</g>;
+      })}
     </>
   );
 }
@@ -161,7 +159,7 @@ function TableTop({ item, lit }: { item: Item; lit: boolean }) {
   return <>{tableDecor(ROOM_KINDS[item.variant ?? 0], d, seatsAlong(w)).map(({ kind, x, y, w: dw, d: dd }, i) => {
     const cx = x + dw / 2, cy = y + dd / 2;
     const line = (v: number, to: number) => <Line key={v} from={[x + 0.07, y + v, z + 0.01]} to={[x + to, y + v, z + 0.01]} stroke="#8b8172" width={0.8} />;
-    const draw: Record<DecorKind, ReactNode> = {
+    const draw: Partial<Record<DecorKind, ReactNode>> = {
       paper: <><Sheet x={x} y={y} z={z + 0.004} w={dw} d={dd} fill="#d9d1c2" />{line(0.1, 0.3)}</>,
       pad: <><Sheet x={x} y={y} z={z + 0.004} w={dw} d={dd} fill="#2a2c31" />{lit && <Halo x={cx} y={cy} z={z} r={0.3} tone="cool" opacity={0.7} />}</>,
       notes: <>{([[0, 0, '#e0b663'], [0.24, 0.12, '#c98a70'], [0.12, 0.34, '#8fae9c']] as const).map(([dx, dy, c]) => <Sheet key={c} x={x + dx} y={y + dy} z={z + 0.004} w={0.17} d={0.17} fill={c} />)}</>,
@@ -169,6 +167,15 @@ function TableTop({ item, lit }: { item: Item; lit: boolean }) {
       books: <Books x={x} y={y} z={z} colors={['#4f6470', '#b08a4a', mix(accent, '#4b4541', 0.2)]} />,
       pot: <><Drum x={cx} y={cy} z={z} r={0.07} h={0.16} m={GRAPHITE} />{[-0.04, 0.02, 0.06].map((o, k) => <Line key={o} from={[cx + o, cy, z + 0.14]} to={[cx + o * 1.8, cy, z + 0.32]} stroke={['#d9a75c', '#b0694c', '#8fae9c'][k]} width={1.5} />)}</>,
       mug: <Mug x={cx} y={cy} z={z} color={mix(accent, '#d6cdbd', 0.35)} />,
+      // Jarra de agua con dos vasos sobre una bandeja.
+      carafe: (
+        <>
+          <Slab x={x} y={y} z={z} w={dw} d={dd} h={0.015} r={0.06} m={WALNUT} />
+          {([[x + 0.1, y + 0.09, 0.05, 0.03, 0.2], [x + 0.2, y + 0.06, 0.028, 0.034, 0.08], [x + 0.24, y + 0.14, 0.028, 0.034, 0.08]] as const).map(([gx, gy, r, r2, h]) => (
+            <g key={gx} opacity=".82"><Drum x={gx} y={gy} z={z + 0.015} r={r} r2={r2} h={h} m={{ t: '#d5e6e8', l: '#9fbcc2', r: '#6f8b92', e: '#f0f8f8' }} /></g>
+          ))}
+        </>
+      ),
     };
     return <g key={i} data-decor={kind}>{draw[kind]}</g>;
   })}</>;
@@ -287,15 +294,10 @@ function Bar({ item }: { item: Item }) {
       <Line from={[0.1, d - 0.05, h - 0.09]} to={[w - 0.1, d - 0.05, h - 0.09]} stroke="#ffcf8f" width={1.6} opacity={0.85} />
       <path d={path([[0.08, d - 0.05, h - 0.1], [w - 0.08, d - 0.05, h - 0.1], [w - 0.08, d - 0.05, h - 0.42], [0.08, d - 0.05, h - 0.42]])} fill="url(#of-down)" opacity=".5" />
       <Block z={h - 0.06} w={w} d={d} h={0.06} m={GRAPHITE} />
-      {/* Cafetera, campana y tazas */}
-      <Block x={0.36} y={0.14} z={h} w={0.66} d={0.38} h={0.12} m={METAL} />
-      <Block x={0.36} y={0.14} z={h + 0.12} w={0.66} d={0.16} h={0.2} m={tint('#a7a49e', 0.4)} />
-      <Block x={0.36} y={0.14} z={h + 0.32} w={0.66} d={0.38} h={0.08} m={tint('#bdb9b2', 0.4)} />
-      <Line from={[0.56, 0.42, h + 0.32]} to={[0.56, 0.42, h + 0.24]} stroke="#17181a" width={2.4} />
-      <Line from={[0.82, 0.42, h + 0.32]} to={[0.82, 0.42, h + 0.24]} stroke="#17181a" width={2.4} />
-      <Mug x={0.56} y={0.42} z={h + 0.12} /><Mug x={0.82} y={0.42} z={h + 0.12} color="#b0694c" />
-      <Drum x={w - 1.3} y={0.34} z={h} r={0.16} h={0.03} m={PALE_OAK} />
-      <Disc x={w - 1.36} y={0.32} z={h + 0.07} r={0.06} fill="#b57a42" /><Disc x={w - 1.24} y={0.38} z={h + 0.07} r={0.06} fill="#c48b51" />
+      <Espresso x={0.3} y={0.12} z={h} />
+      {[0, 1, 2, 3].map((i) => <Drum key={i} x={1.36} y={0.26} z={h + i * 0.055} r={0.055} r2={0.065} h={0.06} m={tint(i % 2 ? '#cdb99b' : '#d6cdbd', 0.4)} />)}
+      <Mug x={1.56} y={0.4} z={h} color="#b0694c" />
+      <Pastries x={w - 1.2} y={0.33} z={h} />
       <Sprig x={w - 0.42} y={0.3} z={h} />
     </>
   );
@@ -303,39 +305,27 @@ function Bar({ item }: { item: Item }) {
 
 function BarBack({ item }: { item: Item }) {
   const { w, d } = item;
-  const jar = (x: number, z: number, c: string, h = 0.2) => <Drum key={`${x}${z}`} x={x} y={0.17} z={z} r={0.065} h={h} m={tint(c)} />;
+  /** Bote de cristal con lo que lleva dentro y su tapa de madera. */
+  const jar = (x: number, z: number, c: string, h: number) => (
+    <g key={`${x}${z}`}><Drum x={x} y={0.17} z={z} r={0.065} h={h} m={tint(c)} /><Drum x={x} y={0.17} z={z + h} r={0.055} h={0.03} m={OAK} /></g>
+  );
   return (
     <>
       {[1, 1.48].map((z) => <g key={z}><Halo x={w / 2} y={0.05} z={z - 0.02} r={1.1} opacity={0.4} /><Block y={0} z={z} w={w} d={d} h={0.05} m={OAK} /></g>)}
-      {['#d6cdbd', '#8c6550', '#d6cdbd', '#7d9474', '#b0894a', '#d6cdbd', '#5b6d78'].map((c, i) => jar(0.3 + (i * (w - 0.6)) / 6, 1.05, c, 0.16 + (i % 3) * 0.05))}
-      {['#5b6d78', '#d6cdbd', '#a5674c', '#d6cdbd'].map((c, i) => jar(0.42 + i * 0.34, 1.53, c, 0.2))}
-      <Trailing x={w - 0.6} y={0.18} z={1.53} />
+      {[0.28, 0.46, 0.64].map((x, i) => <Mug key={x} x={x} y={0.18} z={1.05} color={['#d6cdbd', '#b0694c', '#5b6d78'][i]} />)}
+      {['#6b4a35', '#c9b48e', '#7d9474', '#b0894a', '#8c6550'].map((c, i) => jar(1.18 + i * 0.22, 1.05, c, 0.15 + (i % 3) * 0.04))}
+      <Trailing x={0.34} y={0.18} z={1.53} />
+      {['#5b6d78', '#d6cdbd', '#a5674c', '#d6cdbd'].map((c, i) => jar(0.92 + i * 0.24, 1.53, c, 0.17 + (i % 2) * 0.03))}
+      <Trailing x={w - 0.42} y={0.18} z={1.53} />
     </>
   );
 }
 
 /* ── Plantas ── */
 
-const leaf = (x: number, y: number, angle: number, length: number, width: number): string => {
-  const a = (angle * Math.PI) / 180, dx = Math.sin(a), dy = -Math.cos(a);
-  const tip = [x + dx * length, y + dy * length], mid = [x + dx * length * 0.5, y + dy * length * 0.5];
-  const f = (n: number) => n.toFixed(1);
-  return `M${f(x)} ${f(y)}Q${f(mid[0] - dy * width)} ${f(mid[1] + dx * width)} ${f(tip[0])} ${f(tip[1])}Q${f(mid[0] + dy * width)} ${f(mid[1] - dx * width)} ${f(x)} ${f(y)}Z`;
-};
-const Leaves = ({ list }: { list: [number, number, number, number, number, number][] }) => <>{list.map(([x, y, a, l, w, c], i) => <path key={i} d={leaf(x, y, a, l, w)} fill={LEAVES[c]} stroke="#35443a" strokeWidth=".5" strokeOpacity=".55" />)}</>;
-
-function Sprig({ x, y, z }: { x: number; y: number; z: number }) {
-  const p = project(x, y, z + 0.13);
-  return <><Drum x={x} y={y} z={z} r={0.07} r2={0.085} h={0.13} m={LINEN} /><Leaves list={[[p.x, p.y, -52, 11, 4, 2], [p.x, p.y, 50, 11, 4, 2], [p.x, p.y, -20, 14, 4, 0], [p.x, p.y, 24, 13, 4, 1], [p.x, p.y, 2, 15, 3.6, 3]]} /></>;
-}
-
-function Trailing({ x, y, z }: { x: number; y: number; z: number }) {
-  const p = project(x, y, z + 0.14);
-  return <><Leaves list={[[p.x - 6, p.y + 2, 200, 16, 3.4, 2], [p.x + 5, p.y + 3, 164, 19, 3.4, 0]]} /><Drum x={x} y={y} z={z} r={0.09} r2={0.11} h={0.15} m={LINEN} /><Leaves list={[[p.x, p.y, -64, 12, 4, 1], [p.x, p.y, 62, 13, 4, 0], [p.x, p.y, -18, 12, 4, 3], [p.x, p.y, 26, 12, 4, 1], [p.x + 2, p.y + 3, 188, 15, 3.4, 1]]} /></>;
-}
-
 function Plant({ item }: { item: Item }) {
   const { w, d, h, variant = 0 } = item;
+  if (variant === 3) return <Monstera item={item} />;
   const cx = w / 2, cy = d / 2, r = w * 0.36;
   const pot = variant === 1 ? CLAY_POT : variant === 2 ? LINEN : STONE_POT;
   const p = project(cx, cy, 0.42);
@@ -424,7 +414,7 @@ function Shelf({ item }: { item: Item }) {
         </g>
       ))}
       <Trailing x={w - 0.4} y={0.2} z={h} />
-      <Drum x={0.4} y={0.2} z={h} r={0.1} r2={0.07} h={0.22} m={CLAY_POT} />
+      <Drum x={0.2} y={0.2} z={h} r={0.1} r2={0.07} h={0.22} m={CLAY_POT} />
       <Block x={w - 0.05} y={d - 0.05} w={0.05} d={0.05} h={h} m={METAL} />
       <Block x={0} y={d - 0.05} w={0.05} d={0.05} h={h} m={METAL} />
     </>
@@ -483,20 +473,37 @@ function Screen({ item, lit }: { item: Item; lit: boolean }) {
 function Board({ item }: { item: Item }) {
   const { w, h } = item, z = item.z ?? 0.6, y = 0.085;
   const p = (u: number, v: number): Vec3 => [u * w, y, z + v * h];
-  const note = (u: number, v: number, c: string) => <path key={`${u}${v}`} d={path([p(u, v), p(u + 0.075, v), p(u + 0.075, v + 0.15), p(u, v + 0.15)])} fill={c} />;
+  const quad = (u: number, v: number, du: number, dv: number) => path([p(u, v), p(u + du, v), p(u + du, v + dv), p(u, v + dv)]);
   const ink = (points: [number, number][], color: string, width = 1.3) => <path d={`M${points.map(([u, v]) => at(...p(u, v))).join('L')}`} fill="none" stroke={color} strokeWidth={width} strokeLinecap="round" strokeLinejoin="round" />;
+  const accent = accentOf(item), dark = '#4a4f55';
+  /** Nota adhesiva: su sombra, el papel, el borde pegado y dos líneas escritas. */
+  const note = (u: number, v: number, c: string) => (
+    <g key={`${u}${v}`}>
+      <path d={quad(u + 0.006, v - 0.012, 0.09, 0.19)} fill="#0d0a09" opacity=".22" /><path d={quad(u, v, 0.09, 0.19)} fill={c} /><path d={quad(u, v + 0.155, 0.09, 0.035)} fill="#fff" opacity=".22" />
+      {ink([[u + 0.018, v + 0.115], [u + 0.07, v + 0.115]], '#3b3530', 0.9)}{ink([[u + 0.018, v + 0.06], [u + 0.052, v + 0.06]], '#3b3530', 0.9)}
+    </g>
+  );
+  const box = (u: number, v: number, c: string) => <><path d={quad(u, v, 0.12, 0.17)} fill={c} opacity=".28" />{ink([[u, v], [u + 0.12, v], [u + 0.12, v + 0.17], [u, v + 0.17], [u, v]], c, 1.5)}{ink([[u + 0.03, v + 0.085], [u + 0.09, v + 0.085]], dark, 1.1)}</>;
+  /** Flecha con la punta en el último punto. `du`, `dv`: hacia dónde apunta. */
+  const arrow = (points: [number, number][], du: number, dv: number) => {
+    const [u, v] = points.at(-1)!;
+    return <>{ink(points, dark)}<path d={path([p(u, v), p(u - du * 0.022 - dv * 0.014, v - dv * 0.05 - du * 0.028), p(u - du * 0.022 + dv * 0.014, v - dv * 0.05 + du * 0.028)])} fill={dark} stroke={dark} strokeWidth=".6" strokeLinejoin="round" /></>;
+  };
   return (
     <>
       <Block z={z} w={w} d={0.08} h={h} m={METAL} />
-      <path d={path([p(0.02, 0.05), p(0.98, 0.05), p(0.98, 0.95), p(0.02, 0.95)])} fill="url(#of-board)" />
-      {ink([[0.08, 0.84], [0.3, 0.84]], '#4a4f55', 1.8)}
-      {ink([[0.08, 0.62], [0.2, 0.62], [0.2, 0.44], [0.08, 0.44], [0.08, 0.62]], accentOf(item), 1.5)}
-      {ink([[0.2, 0.53], [0.32, 0.53]], '#4a4f55')}
-      {ink([[0.32, 0.64], [0.45, 0.64], [0.45, 0.42], [0.32, 0.42], [0.32, 0.64]], '#4a4f55', 1.5)}
-      {ink([[0.385, 0.42], [0.385, 0.26], [0.2, 0.26]], '#4a4f55')}
-      {ink([[0.08, 0.26], [0.18, 0.26]], accentOf(item), 1.8)}
-      {[note(0.56, 0.68, '#e0b663'), note(0.67, 0.7, '#c98a70'), note(0.78, 0.67, '#8fae9c'), note(0.57, 0.44, '#8fae9c'), note(0.68, 0.46, '#e0b663'), note(0.8, 0.42, mix(accentOf(item), '#e7dccb', 0.3)), note(0.62, 0.2, '#c98a70')]}
+      <path d={quad(0.02, 0.05, 0.96, 0.9)} fill="url(#of-board)" />
+      {/* Título y, debajo, un proceso de tres pasos que vuelve a empezar */}
+      {ink([[0.07, 0.86], [0.27, 0.86]], dark, 2)}{ink([[0.07, 0.79], [0.18, 0.79]], accent, 1.3)}
+      {box(0.07, 0.5, accent)}{box(0.25, 0.5, '#4f7f95')}{box(0.43, 0.5, '#b58333')}
+      {arrow([[0.195, 0.585], [0.24, 0.585]], 1, 0)}{arrow([[0.375, 0.585], [0.42, 0.585]], 1, 0)}
+      {arrow([[0.49, 0.48], [0.49, 0.38], [0.13, 0.38], [0.13, 0.47]], 0, 1)}
+      {/* Tres tareas; las dos primeras, hechas */}
+      {[0.27, 0.19, 0.11].map((v, i) => <g key={v}>{i < 2 ? ink([[0.07, v], [0.08, v - 0.022], [0.1, v + 0.028]], '#5f8a63', 1.5) : <path d={quad(0.072, v - 0.022, 0.022, 0.045)} fill="none" stroke={dark} strokeWidth=".9" />}{ink([[0.125, v], [0.36 - i * 0.05, v]], '#8b8172', 1.2)}</g>)}
+      {ink([[0.605, 0.1], [0.605, 0.9]], '#8b8172', 0.7)}
+      {[note(0.64, 0.68, '#e0b663'), note(0.75, 0.695, '#d58d73'), note(0.86, 0.67, '#93b7a1'), note(0.64, 0.42, '#8fb0c6'), note(0.75, 0.435, '#e0b663'), note(0.86, 0.41, mix(accent, '#e7dccb', 0.35)), note(0.64, 0.16, '#93b7a1'), note(0.75, 0.175, '#c3a0bb')]}
       <Block x={w * 0.3} y={0.08} z={z - 0.02} w={w * 0.4} d={0.08} h={0.03} m={METAL} />
+      {[['#b0694c', 0.36], ['#4f7f95', 0.42], ['#3a3d42', 0.48]].map(([c, u]) => <Line key={c} from={[w * (u as number), 0.13, z + 0.02]} to={[w * (u as number) + 0.13, 0.13, z + 0.02]} stroke={c as string} width={1.8} />)}
     </>
   );
 }
@@ -508,7 +515,10 @@ function Credenza({ item }: { item: Item }) {
       <Block x={0.08} y={0.06} w={w - 0.16} d={d - 0.12} h={0.08} m={METAL} />
       <Block z={0.08} w={w} d={d} h={h - 0.08} m={WALNUT} />
       {[1 / 3, 2 / 3].map((k) => <Line key={k} from={[w * k, d + 0.001, 0.1]} to={[w * k, d + 0.001, h - 0.02]} stroke="#24170f" width={1} />)}
-      <Mug x={w - 0.3} y={0.2} z={h} color={accentOf(item)} />
+      <Binders x={0.14} y={0.12} z={h} colors={[mix(accentOf(item), '#3a322d', 0.15), '#cfc6b6', '#5b6d78', mix(accentOf(item), '#3a322d', 0.15), '#47484c'].slice(0, w > 1.6 ? 5 : 3)} />
+      {/* En el Estudio, la maceta va junto a los archivadores: el otro extremo queda bajo el nombre del vecino. */}
+      <Books x={item.variant === 1 ? w * 0.6 : w * 0.5} y={0.16} z={h} colors={['#7a4f3d', '#cfc6b6']} />
+      <Sprig x={item.variant === 1 ? 0.84 : w - 0.24} y={d / 2} z={h} />
     </>
   );
 }
@@ -570,6 +580,12 @@ const DRAW: Record<ItemKind, Draw> = {
   console: (item, power, crew) => <GameConsole item={item} power={power} crew={crew} />,
   boardgame: (item, power, crew) => <BoardGame item={item} power={power} crew={crew} />,
   wall: (item) => <Wall item={item} />,
+  slats: (item) => <Slats item={item} />,
+  art: (item) => <Art item={item} />,
+  clock: (item) => <Clock item={item} />,
+  menu: (item) => <Menu item={item} />,
+  gameshelf: (item) => <GameShelf item={item} />,
+  bench: (item) => <Bench item={item} />,
   door: (item) => <Door item={item} />,
 };
 

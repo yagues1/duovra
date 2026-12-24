@@ -128,6 +128,9 @@ function front(pose: Pose, b: Build): Arms {
   }
 }
 
+/** Brazo tendido del hombro al teclado: el codo solo cae un poco, sin asomar más allá de la mano. */
+const stretch = (from: XY, to: XY): Hold => ({ by: [from[0] + (to[0] - from[0]) * 0.56, (from[1] + to[1]) / 2 + 2.6], to });
+
 /** De espaldas, mirando arriba a la derecha: el cuerpo tapa lo que sujetan y solo asoma el lado al que miran. */
 function rear(pose: Pose, b: Build, hands?: Hands<XY>): Arms {
   const [nx, ny] = nearRoot(b, true), edge = 32 + b.hip;
@@ -141,7 +144,7 @@ function rear(pose: Pose, b: Build, hands?: Hands<XY>): Arms {
   switch (pose) {
     case 'walk': return { near: { by: [nx + 2, ny + 4], to: [nx + 3.6, 49.4] }, far: { by: [32 - b.hip - 2, b.y + 3.6], to: [32 - b.hip - 1.6, 47.6] } };
     // Cada mano, en su mitad del teclado de verdad. Sin teclado delante, los brazos descansan.
-    case 'type': return hands ? { near: { by: [Math.max(edge + 6, hands.near[0] - 1), Math.max(ny + 2.4, hands.near[1] + 7)], to: hands.near }, far: { by: [hands.far[0] - 5, hands.far[1] + 5], to: hands.far }, out: true } : { near: rest, far: hidden };
+    case 'type': return hands ? { near: stretch([nx, ny], hands.near), far: { by: [hands.far[0] - 5, hands.far[1] + 4], to: hands.far }, out: true } : { near: rest, far: hidden };
     case 'think': return both({ by: [Math.max(edge, 32 + b.jaw) + 6, ny + 5], to: [32 + b.jaw + 3, 38.6] });
     case 'ask': return { near: { by: [raised + 0.4, 40], to: [raised, 28.6] }, far: hidden };
     case 'fail': return { near: { by: [32 + b.head + 4.4, 41], to: [32 + b.head + 3, 31.4] }, far: hidden };

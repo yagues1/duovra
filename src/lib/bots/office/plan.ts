@@ -12,7 +12,7 @@
  */
 import type { BuddyColor } from '../buddy';
 import { isBack, type Facing } from './facing';
-import { botBox, type Box, type Point, type Vec3 } from './iso';
+import { botBox, project, type Box, type Point, type Vec3 } from './iso';
 import { LAPTOP, SEAT, SEAT_FROM, laptopAt } from './tabletop';
 
 export type RoomKind = 'briefing' | 'strategy' | 'atelier';
@@ -24,7 +24,8 @@ export type RoomAccent = (typeof ROOM_ACCENTS)[number];
 export type ItemKind =
   | 'desk' | 'chair' | 'backrest' | 'laptop' | 'table' | 'stool' | 'pouf' | 'sofa' | 'armchair' | 'coffee' | 'bar' | 'barback'
   | 'plant' | 'planter' | 'lamp' | 'pendant' | 'shelf' | 'screen' | 'board' | 'credenza'
-  | 'arcade' | 'pingpong' | 'console' | 'boardgame'
+  | 'arcade' | 'pingpong' | 'console' | 'boardgame' | 'gameshelf' | 'bench'
+  | 'slats' | 'art' | 'clock' | 'menu'
   | 'glass' | 'rail' | 'wall' | 'door';
 
 export interface Item extends Box {
@@ -104,7 +105,7 @@ export interface RoomPlan {
 }
 
 export interface CommonPlan { zone: CommonZone; x: number; y: number; w: number; d: number }
-export interface Rug { x: number; y: number; w: number; d: number; r: number; tone: RoomAccent | 'wool' | 'stone' }
+export interface Rug { x: number; y: number; w: number; d: number; r: number; tone: RoomAccent | 'wool' | 'stone' | 'mat' }
 export interface Glow { x: number; y: number; r: number; k: number }
 
 export interface OfficePlan {
@@ -139,6 +140,13 @@ export const DESK_SEAT: Point = { x: 0.72, y: 1.25 };
 export const DESK_KEYS: Vec3 = [0.95, 0.66, 0.635];
 /** Tablero de una mesa de sala. */
 const TABLE_H = 0.58;
+/** Lámparas de una sala: tan altas que, en pantalla, quedan por encima de los nombres de la fila del fondo. */
+const LAMP_Z = 3.9;
+/** Si la pantalla de una lámpara deja a la vista un tramo de la pared del fondo (de `a` a `b`, entre dos alturas). */
+function clearOfLamp(lamp: Box, a: number, b: number, low: number, high: number): boolean {
+  const at = project(lamp.x + lamp.w / 2, lamp.y + lamp.d / 2, lamp.z ?? 0), wide = 12 + lamp.w * 14;
+  return project(b, 0).x < at.x - wide || project(a, 0).x > at.x + wide || project(b, 0, low).y < at.y - 26 || project(a, 0, high).y > at.y + wide * 0.44;
+}
 const PER_ROW = 6;
 const LANE = 1.4;
 /** Hueco de una puerta. */
@@ -149,6 +157,8 @@ const COMMON_W = 6.7;
 const CAFE_D = 5.2;
 const CAFE_EXTRA = 2.7;
 const GAMES_D = [3.4, 6.2, 8.7] as const;
+/** Largo del paño macizo del fondo de la Sala de Juegos, tras las recreativas: después, el vidrio deja ver la Cafetería. */
+const GAMES_WALL = 2.56;
 /** Sitios de cada módulo. */
 const CAFE_SEATS = 7;
 const EXTRA_SEATS = 4;
@@ -220,13 +230,13 @@ function layRoom(room: PlanRoom, x: number, y: number, w: number, kind: RoomKind
     else add('chair', `seat${i}`, { x: sx - 0.3, y: ty - 0.8, w: 0.6, d: 0.32, h: 0.95 }, { variant: 1 });
   }
   // Cabecera derecha: la segunda en ocuparse, para que tres personas no queden en fila.
-  const end = spot(tx + table + 0.6, ty + td / 2 - 0.12, 'nw', 0.2);
+  const end = spot(tx + table + 0.48, ty + td / 2 - 0.12, 'nw', 0.2);
   add('stool', 'end', { x: end.x - 0.28, y: end.y - 0.36, w: 0.56, d: 0.2, h: 0.3 }, { variant: 1 });
   seats.splice(Math.min(2, seats.length), 0, end);
   for (let row = 0; row < front; row++) {
     for (let i = 0; i < PER_ROW; i++) {
       // Los de la primera fila, en taburete: a la altura de su portátil. Detrás se sigue la sesión de pie.
-      const seat = spot(tx + SEAT_FROM + SEAT * (i + 0.5), ty + td + 0.66 + row * 1.05, 'ne', row ? 0 : 0.2);
+      const seat = spot(tx + SEAT_FROM + SEAT * (i + 0.5), ty + td + 0.52 + row * 1.05, 'ne', row ? 0 : 0.2);
       if (!row) add('stool', `front${i}`, { x: seat.x - 0.28, y: seat.y - 0.36, w: 0.56, d: 0.2, h: 0.3 }, { variant: 1 });
       seats.push(seat);
     }
@@ -256,7 +266,7 @@ function layRoom(room: PlanRoom, x: number, y: number, w: number, kind: RoomKind
     add('credenza', 'credenza', { x: bx + 0.1, y: y + 0.1, w: wide - 0.2, d: 0.42, h: 0.42 });
     add('plant', 'plant', { x: x + 0.35, y: y + 0.35, w: 0.6, d: 0.6, h: 1.25 }, { variant: 0 });
   } else if (kind === 'strategy') {
-    add('board', 'board', { x: bx - 0.2, y: y + 0.06, w: wide + 0.3, d: 0.1, z: 0.62, h: 1.4 });
+    add('board', 'board', { x: bx - 0.2, y: y + 0.06, w: wide + 0.3, d: 0.1, z: 0.92, h: 1.4 });
     add('pouf', 'pouf', { x: x + 0.4, y: y + d - 0.95, w: 0.66, d: 0.66, h: 0.34 });
     add('plant', 'plant', { x: x + 0.35, y: y + 0.35, w: 0.6, d: 0.6, h: 1.25 }, { variant: 1 });
   } else {
@@ -264,11 +274,20 @@ function layRoom(room: PlanRoom, x: number, y: number, w: number, kind: RoomKind
     add('shelf', 'shelf', { x: bx - 0.3, y: y + 0.08, w: wide * 0.44, d: 0.4, h: 1.75 }, { variant: 1 });
     add('screen', 'screen', { x: bx + wide * 0.44 - 0.1, y: y + 0.06, w: wide * 0.56 + 0.1, d: 0.1, z: 0.92, h: 1.05 });
     add('plant', 'plant', { x: x + 0.35, y: y + d - 0.85, w: 0.6, d: 0.6, h: 1.25 }, { variant: 2 });
-    for (let i = 0, n = table > 3.4 ? 3 : 2; i < n; i++) {
-      add('pendant', `pendant${i}`, { x: tx + (table * (i + 0.5)) / n - 0.2, y: ty + td / 2 - 0.2, w: 0.4, d: 0.4, z: 2.05, h: 0.8 });
-    }
+    // Hacia la izquierda de la mesa: a la derecha taparían la estantería.
+    (table > 5 ? [0.16, 0.43, 0.7] : [0.2, 0.5]).forEach((k, i) => add('pendant', `pendant${i}`, { x: tx + table * k - 0.2, y: ty + td / 2 - 0.2, w: 0.4, d: 0.4, z: LAMP_Z, h: 0.6 }));
   }
-  if (kind !== 'atelier') add('pendant', 'pendant', { x: tx + table / 2 - 0.05, y: ty + td / 2 - 0.3, w: 0.6, d: 0.6, z: 2.7, h: 0.6 }, { variant: 1 });
+  if (kind !== 'atelier') add('pendant', 'pendant', { x: tx + table / 2 - 0.05, y: ty + td / 2 - 0.3, w: 0.6, d: 0.6, z: LAMP_Z, h: 0.6 }, { variant: 1 });
+  // En la pared de obra, a la derecha de la pantalla: por encima de quien lleva el turno y del vidrio, si lo hay delante.
+  if (y < 0.5) {
+    const z = y < 0.1 ? 1.5 : 1.86;
+    if (kind === 'briefing') for (const i of [0, 1]) add('art', `art${i}`, { x: x + w - 2.2 + i * 0.62, y: 0.01, w: 0.48, d: 0.04, z, h: 0.62 }, { variant: i });
+    else add('clock', 'clock', { x: x + w - 1.85, y: 0.01, w: 0.5, d: 0.05, z, h: 0.5 });
+    // En una sala grande queda pared de sobra al otro lado: donde ninguna lámpara tape los cuadros, o en ninguna parte.
+    const lamps = items.filter((i) => i.kind === 'pendant');
+    const from = bx - x > 3.6 ? [1.5, 1.2, 1.8, 2.1, 2.4].find((k) => k + 1.4 < bx - x && lamps.every((lamp) => clearOfLamp(lamp, x + k, x + k + 1.1, z, z + 0.62))) : undefined;
+    if (from !== undefined) for (const i of [0, 1]) add('art', `side${i}`, { x: x + from + i * 0.62, y: 0.01, w: 0.48, d: 0.04, z, h: 0.62 }, { variant: 2 - i });
+  }
   // A la derecha de la pantalla o la pizarra y vuelto hacia ella, con la mesa al otro lado: no le da la espalda a nadie.
   const focus = spot(x + w - 1.85, y + 0.86, 'nw');
 
@@ -301,7 +320,7 @@ function layCafe(x: number, y: number, w: number, d: number, extras: number, wal
   const gap = x + 0.8;
 
   const bw = 3.9, bx = x + 0.45;
-  add('barback', 'bar:back', { x: bx, y: y + 0.06, w: bw, d: 0.32, z: walled ? 1 : 0.95, h: walled ? 0.95 : 0.6 }, { variant: walled ? 0 : 1 });
+  add('barback', 'bar:back', { x: bx, y: y + 0.06, w: bw - 0.95, d: 0.32, z: walled ? 1 : 0.95, h: walled ? 0.95 : 0.6 }, { variant: walled ? 0 : 1 });
   add('bar', 'bar', { x: bx, y: y + 0.45, w: bw, d: 0.66, h: 0.78 });
   for (const i of [0, 1, 2]) {
     const sx = bx + (bw * (i + 0.5)) / 3;
@@ -310,8 +329,12 @@ function layCafe(x: number, y: number, w: number, d: number, extras: number, wal
     seat(`bar${i}`, 'coffee', 'bar', { x: sx, y: y + 1.6, z: 0.28, face: 'ne' }, [{ x: sx, y: lane }]);
   }
   glows.push({ x: bx + bw / 2, y: y + 1.2, r: 2.6, k: 0.9 });
-  // Rincón de lectura junto a la barra.
-  add('shelf', 'shelf', { x: bx + bw + 0.3, y: y + 0.08, w: Math.min(2.8, x + w - bx - bw - 0.5), d: 0.4, h: walled ? 1.75 : 1.32 }, { variant: 2 });
+  // Donde acaban las baldas, la carta: queda libre de lámparas y por encima de quien está en la barra.
+  add('menu', 'menu', { x: bx + bw - 0.78, y: y + 0.01, w: 0.68, d: 0.05, z: walled ? 1.08 : 0.86, h: walled ? 0.84 : 0.66 });
+  // Rincón de lectura junto a la barra y, en la esquina que no pisa nadie, una planta alta.
+  add('shelf', 'shelf', { x: bx + bw + 0.3, y: y + 0.08, w: Math.min(2.8, w - 5.72), d: 0.4, h: walled ? 1.75 : 1.32 }, { variant: 2 });
+
+  add('plant', 'plant', { x: x + w - 0.84, y: y + 0.14, w: 0.68, d: 0.68, h: 1.7 }, { variant: 3 });
 
   const slack = Math.max(0, d - CAFE_D - extras * CAFE_EXTRA) / (extras + 1);
   for (let n = 0; n <= extras; n++) {
@@ -330,7 +353,6 @@ function layCafe(x: number, y: number, w: number, d: number, extras: number, wal
     rugs.push({ x: sx - 0.25, y: top + 0.4, w: ax + 1.25 - sx + 0.25, d: 2, r: 0.3, tone: 'wool' });
     glows.push({ x: sx + 2.6, y: top + 1.2, r: 2.9, k: 0.95 });
   }
-  if (w > COMMON_W + 1.4) add('plant', 'plant', { x: x + w - 0.95, y: y + d - 1, w: 0.66, d: 0.66, h: 1.45 }, { variant: 2 });
   return { items, rugs, glows, rest };
 }
 
@@ -350,7 +372,9 @@ function layGames(x: number, y: number, w: number, d: number, strips: number, { 
     }
     glows.push({ x: x + 1.2, y: top + 1, r: 1.7, k: 0.55 });
   };
+  let lastBoard = y;
   const board = (n: number, cx: number, cy: number) => {
+    lastBoard = cy;
     add('boardgame', `board${n}`, { x: cx - 0.5, y: cy - 0.5, w: 1, d: 1, h: 0.5 }, { variant: n, station: `games:board${n}` });
     for (const side of [-1, 1]) {
       const sx = cx + side * 0.96;
@@ -367,6 +391,12 @@ function layGames(x: number, y: number, w: number, d: number, strips: number, { 
   seat('pingpong:a', 'pingpong', 'pingpong', { x: px - 0.42, y: py + 0.62, face: 'se', duo: true }, [{ x: px - 0.42, y: lane }]);
   seat('pingpong:b', 'pingpong', 'pingpong', { x: px + 2.72, y: py + 0.62, face: 'nw', duo: true }, [{ x: px + 2.72, y: lane }]);
   glows.push({ x: px + 1.15, y: py + 0.62, r: 2.3, k: 0.85 });
+
+  // Contra el paño macizo: juegos de mesa y mandos en una balda baja y, encima, dos cuadros con su luz.
+  add('gameshelf', 'shelf', { x: x + 1.45, y: y + 0.06, w: 0.95, d: 0.32, h: 0.86 });
+  for (const i of [0, 1]) add('art', `art${i}`, { x: x + 1.38 + i * 0.6, y: y + 0.01, w: 0.48, d: 0.04, z: 1.02, h: 0.56 }, { variant: 3 + i });
+  // Un banco bajo cierra la sala por delante, más allá de todos los pasos.
+  add('bench', 'bench', { x: x + w - 3.4, y: y + d - 0.42, w: 1.9, d: 0.34, h: 0.3 });
 
   const slack = Math.max(0, d - GAMES_D[strips - 1]);
   if (strips > 1) {
@@ -386,7 +416,8 @@ function layGames(x: number, y: number, w: number, d: number, strips: number, { 
     arcades(1, top);
     board(1, x + w - 2.35, top + 0.95);
   }
-  if (strips === 2 || slack > 0.9) add('plant', 'plant', { x: x + w - 0.9, y: y + d - 0.95, w: 0.62, d: 0.62, h: 1.3 }, { variant: 1 });
+  // En la esquina, y solo si no tapa a quien juega en el tablero de detrás.
+  if ((strips === 2 || slack > 0.9) && y + d - 0.65 - lastBoard > 1.8) add('plant', 'plant', { x: x + w - 0.9, y: y + d - 0.95, w: 0.62, d: 0.62, h: 1.3 }, { variant: 1 });
   return { items, rugs, glows, rest };
 }
 
@@ -500,6 +531,11 @@ export function planOffice(bots: readonly PlanBot[], rooms: readonly PlanRoom[])
     if (edge - from > 0.3) items.push({ id: 'studio:rail-end', kind: 'rail', x: from, y: rail, w: edge - from, d: 0.05, h: 0.46, face: 'y' });
     items.push({ id: 'studio:side', kind: 'rail', x: edge, y: rail, w: 0.05, d: d - rail - 0.1, h: 0.46, face: 'x' });
   }
+  for (let i = 0; i < islands && n; i++) {
+    const wide = pairOf(i) * DESK_W;
+    rugs.push({ x: colX(i * 2) - 0.08, y: studioTop + 0.22, w: wide + 0.02, d: deskRows * DESK_D - 0.1, r: 0.18, tone: i % 2 ? 'dusk' : 'stone' });
+    for (let r = 0; r < deskRows; r++) glows.push({ x: colX(i * 2) + wide / 2, y: studioTop + r * DESK_D + 1, r: wide * 0.42 + 0.9, k: 0.6 });
+  }
   bots.forEach((bot, i) => {
     const c = i % cols, r = Math.floor(i / cols);
     const dx = colX(c) + 0.12, top = studioTop + r * DESK_D, dy = top + 0.22;
@@ -508,6 +544,7 @@ export function planOffice(bots: readonly PlanBot[], rooms: readonly PlanRoom[])
     const seat = { x: dx + DESK_SEAT.x, y: dy + DESK_SEAT.y };
     items.push({ id: `chair:${bot.id}`, kind: 'chair', x: seat.x - 0.3, y: seat.y - 0.3, w: 0.6, d: 0.1, h: 0.3, tone: bot.color, variant: 0 });
     items.push({ id: `backrest:${bot.id}`, kind: 'backrest', x: seat.x - 0.24, y: seat.y + 0.22, w: 0.48, d: 0.07, z: 0.34, h: 0.36, tone: bot.color });
+    rugs.push({ x: seat.x - 0.52, y: seat.y - 0.44, w: 1.04, d: 0.98, r: 0.22, tone: 'mat' });
     const lane_ = top + 1.98;
     desks[bot.id] = { ...seat, z: 0.22, face: 'ne', keys: [dx + DESK_KEYS[0], dy + DESK_KEYS[1], DESK_KEYS[2]], exit: [{ x: seat.x, y: lane_ }, { x: aisleX(c), y: lane_ }, { x: aisleX(c), y: main }] };
   });
@@ -517,12 +554,6 @@ export function planOffice(bots: readonly PlanBot[], rooms: readonly PlanRoom[])
     if ((i - n) % 2) items.push({ id: `fill${i}:credenza`, kind: 'credenza', x: x + 0.35, y: top + 0.6, w: 1.7, d: 0.5, h: 0.5, variant: 1 });
     else items.push({ id: `fill${i}:planter`, kind: 'planter', x: x + 0.35, y: top + 0.6, w: 1.6, d: 0.5, h: 1.1, variant: i % 3 });
   }
-  for (let i = 0; i < islands && n; i++) {
-    const wide = pairOf(i) * DESK_W;
-    rugs.push({ x: colX(i * 2) - 0.08, y: studioTop + 0.22, w: wide + 0.02, d: deskRows * DESK_D - 0.1, r: 0.18, tone: i % 2 ? 'dusk' : 'stone' });
-    for (let r = 0; r < deskRows; r++) glows.push({ x: colX(i * 2) + wide / 2, y: studioTop + r * DESK_D + 1, r: wide * 0.42 + 0.9, k: 0.6 });
-  }
-
   // Cafetería: en la fila del fondo, contra la pared, o a la derecha del estudio.
   const commons: CommonPlan[] = [];
   const rest: RestSpot[] = [];
@@ -551,7 +582,8 @@ export function planOffice(bots: readonly PlanBot[], rooms: readonly PlanRoom[])
   const games: CommonPlan = { zone: 'games', x: commonX, y: below, w: COMMON_W, d: d - below };
   const at = below + 2.85;
   use(games, layGames(commonX, below, COMMON_W, games.d, strips, { lane: at, out: [{ x: spine, y: at }, { x: spine, y: main }] }));
-  items.push({ id: 'games:back', kind: 'glass', x: commonX, y: below - 0.05, w: COMMON_W, d: 0.05, h: 1.25, face: 'y', variant: 2 });
+  items.push({ id: 'games:back', kind: 'glass', x: commonX + GAMES_WALL, y: below - 0.05, w: COMMON_W - GAMES_WALL, d: 0.05, h: 1.25, face: 'y', variant: 2 });
+  items.push({ id: 'games:wall', kind: 'wall', x: commonX, y: below - 0.05, w: GAMES_WALL, d: 0.05, h: 1.78 });
   items.push(...doorway('games:side', 'x', commonX - 0.05, below, d, at, 'glass'));
   const rank = (spot: RestSpot) => { const i = PREFERENCE.indexOf(spot.id); return i < 0 ? PREFERENCE.length : i; };
   rest.sort((a, b) => rank(a) - rank(b));
@@ -572,6 +604,14 @@ export function planOffice(bots: readonly PlanBot[], rooms: readonly PlanRoom[])
   if (rowsOfRooms.length) glaze('x', 0.6, rowD[0] - 0.4);
   glaze('x', rowsOfRooms.length ? rowD[0] + 0.5 : 0.4, d - 0.3);
   if (!rowsOfRooms.length) glaze('y', 0.4, commonX - 0.2);
+  // Estudio: el hueco de ventana del centro de su pared (dos, si es muy larga) lleva listones de madera con una balda.
+  const side = rowsOfRooms.length ? 'x' : 'y';
+  const bays = n ? windows.filter((win) => win.side === side && win.from + win.len / 2 > (side === 'x' ? lower : 0)) : [];
+  for (const k of bays.length > 4 ? [0.2, 0.75] : bays.length ? [0.5] : []) {
+    const { from, len } = bays[Math.floor(bays.length * k)];
+    windows.splice(windows.findIndex((win) => win.side === side && win.from === from), 1);
+    items.push({ id: `studio:slats${from.toFixed(1)}`, kind: 'slats', face: side, z: 0.1, h: 2.3, ...(side === 'x' ? { x: 0, y: from, w: 0.24, d: len } : { x: from, y: 0, w: len, d: 0.24 }) });
+  }
 
   return { w, d, wall: WALL, rooms: plans, commons, desks, rest, items, rugs, glows, windows };
 }

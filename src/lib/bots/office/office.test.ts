@@ -11,7 +11,7 @@ import { liveStations, midway, officeState, route, seatResting, spotFor, type Ro
 import { ROOM_KINDS, bodyBoxes, planOffice, type Item, type OfficePlan, type RestSpot, type Spot } from './plan';
 import { placeCard, type Rect } from './popover';
 import { effortOf, faceAt, poseOf, powerOf } from './pose';
-import { CLEAR, seatsAlong, tableDecor } from './tabletop';
+import { CLEAR, WORK_AREA, deskDecor, seatsAlong, tableDecor } from './tabletop';
 
 const people = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `b${i}`, color: 'lagoon' as BuddyColor }));
 const teams = (...sizes: number[]) => sizes.map((members, i) => ({ id: `sala-${i}`, members }));
@@ -25,7 +25,7 @@ const OFFICES: [string, OfficePlan][] = [
   ['24 bots y 7 salas', planOffice(people(24), teams(2, 8, 3, 14, 4, 2, 6))],
 ];
 /** Muebles que ocupan suelo; un taburete o una silla comparte sitio con quien se sienta. */
-const SOLID = new Set<Item['kind']>(['desk', 'table', 'sofa', 'armchair', 'coffee', 'bar', 'shelf', 'credenza', 'planter', 'plant', 'lamp', 'arcade', 'pingpong', 'console', 'boardgame']);
+const SOLID = new Set<Item['kind']>(['desk', 'table', 'sofa', 'armchair', 'coffee', 'bar', 'shelf', 'credenza', 'planter', 'plant', 'lamp', 'arcade', 'pingpong', 'console', 'boardgame', 'gameshelf', 'bench', 'slats']);
 /** La caja de un sofá es solo su respaldo, para ordenar bien a quien se sienta; aquí cuenta entero. */
 const solid = (plan: OfficePlan) => plan.items.filter((i) => SOLID.has(i.kind)).map((i) => (i.kind === 'sofa' || i.kind === 'armchair' ? { ...i, d: 1.02 } : i));
 const named = (name: string) => OFFICES.find(([n]) => n === name)![1];
@@ -564,5 +564,83 @@ describe('puestos con portátil', () => {
 
   it('el nombre de quien tiene la mesa delante va sobre su cabeza', () => {
     for (const { name, room } of TABLES) for (const seat of [...room.seats, room.lead]) if (seat.laptop) expect(seat.tagUp, `${name} ${seat.face}`).toBe(!isBack(seat.face));
+  });
+});
+
+describe('decoración', () => {
+  interface Flat { x0: number; x1: number; y0: number; y1: number }
+  const touch = (a: Flat, b: Flat) => a.x0 < b.x1 - 0.5 && b.x0 < a.x1 - 0.5 && a.y0 < b.y1 - 0.5 && b.y0 < a.y1 - 0.5;
+  /** Cabeza y nombre de quien está ahí, en píxeles de la escena, con el zoom más lejano que enseña los nombres. */
+  const K = 0.92;
+  const headOf = (spot: Spot): Flat => { const p = project(spot.x, spot.y, spot.z); return { x0: p.x - 20, x1: p.x + 20, y0: p.y - 62, y1: p.y - 24 }; };
+  const nameOf = (spot: Spot): Flat => { const p = project(spot.x, spot.y, spot.z), up = spot.tagUp; return { x0: p.x - 30 / K, x1: p.x + 30 / K, y0: p.y + (up ? -66 - 18 / K : 8), y1: p.y + (up ? -66 : 8 + 18 / K) }; };
+  /** Pantalla y bombilla de una lámpara colgante. */
+  const shade = (i: Item): Flat => { const p = project(i.x + i.w / 2, i.y + i.d / 2, i.z), wide = 10 + i.w * 14; return { x0: p.x - wide, x1: p.x + wide, y0: p.y - 14, y1: p.y + wide * 0.44 }; };
+  const flat = (i: Item): Flat => { const z = i.z ?? 0, q = [project(i.x, i.y + i.d, z), project(i.x + i.w, i.y, z + i.h), project(i.x, i.y, z + i.h), project(i.x + i.w, i.y + i.d, z)]; return { x0: q[0].x, x1: q[1].x, y0: q[2].y, y1: q[3].y }; };
+  /** Una sala llena de cada carácter y tamaño, como primera de la planta y como única. */
+  const FULL = ROOM_KINDS.flatMap((kind) => [2, 3, 4, 6, 9, 12].map((members): [string, OfficePlan] => {
+    let id = 0;
+    while (planOffice([], [{ id: `mesa-${id}`, members }]).rooms[0].kind !== kind) id++;
+    return [`${kind} de ${members}`, planOffice(people(members), [{ id: `mesa-${id}`, members }])];
+  }));
+  const ALL = [...OFFICES, ...FULL];
+
+  it.each(ALL)('%s: ninguna lámpara colgante tapa una cabeza ni un nombre de su sala', (_, plan) => {
+    const wrong: string[] = [];
+    for (const room of plan.rooms) for (const lamp of plan.items.filter((i) => i.kind === 'pendant' && i.roomId === room.id)) {
+      for (const spot of [...room.seats, room.lead, room.focus]) {
+        if (touch(shade(lamp), headOf(spot))) wrong.push(`${lamp.id} tapa una cabeza en ${spot.x},${spot.y}`);
+        if (touch(shade(lamp), nameOf(spot))) wrong.push(`${lamp.id} tapa un nombre en ${spot.x},${spot.y}`);
+      }
+    }
+    expect(wrong).toEqual([]);
+  });
+
+  it.each(ALL)('%s: lo colgado en la pared no pisa ventanas ni otras piezas, y nadie de su estancia lo tapa con su nombre', (_, plan) => {
+    const hung = plan.items.filter((i) => ['art', 'clock', 'menu', 'slats', 'board', 'screen', 'barback'].includes(i.kind));
+    const wrong: string[] = [];
+    // De pared a pared: se comparan a lo largo y en altura las piezas que comparten plano.
+    const span = (i: Item) => (i.face === 'x' ? { wall: `x${i.x.toFixed(0)}`, a: i.y, b: i.y + i.d } : { wall: `y${(i.y - 0.3).toFixed(0)}`, a: i.x, b: i.x + i.w });
+    hung.forEach((i, n) => {
+      const p = span(i), z = i.z ?? 0;
+      for (const win of plan.windows) if (win.side === (i.face ?? 'y') && (win.side === 'x' ? i.x : i.y) < 0.5 && p.a < win.from + win.len && win.from < p.b) wrong.push(`${i.id} sobre una ventana`);
+      for (const o of hung.slice(n + 1)) { const q = span(o), oz = o.z ?? 0; if (p.wall === q.wall && p.a < q.b && q.a < p.b && z < oz + o.h && oz < z + i.h) wrong.push(`${i.id} × ${o.id}`); }
+    });
+    for (const i of hung.filter((h) => h.kind === 'art' || h.kind === 'clock' || h.kind === 'menu')) for (const spot of spotsOf(plan)) if (touch(flat(i), nameOf(spot))) wrong.push(`un nombre pisa ${i.id}`);
+    expect(wrong).toEqual([]);
+  });
+
+  it.each(ALL)('%s: ni las lámparas tapan los cuadros ni la planta de juegos a quien juega al ajedrez', (_, plan) => {
+    const wrong: string[] = [];
+    for (const lamp of plan.items.filter((i) => i.kind === 'pendant')) for (const art of plan.items.filter((i) => i.kind === 'art' || i.kind === 'clock')) if (touch(shade(lamp), flat(art))) wrong.push(`${lamp.id} tapa ${art.id}`);
+    for (const plant of plan.items.filter((i) => i.id === 'games:plant')) {
+      const p = project(plant.x + plant.w / 2, plant.y + plant.d / 2, 0);
+      for (const spot of plan.rest.filter((s) => s.activity === 'board')) {
+        const q = project(spot.x, spot.y, spot.z);
+        if (touch({ x0: p.x - 20, x1: p.x + 20, y0: p.y - 56, y1: p.y }, { x0: q.x - 14, x1: q.x + 14, y0: q.y - 62, y1: q.y })) wrong.push(`la planta tapa a ${spot.id}`);
+      }
+    }
+    expect(wrong).toEqual([]);
+  });
+
+  it('cada estancia tiene lo suyo', () => {
+    const has = (plan: OfficePlan, kind: Item['kind'], id = '') => plan.items.some((i) => i.kind === kind && i.id.startsWith(id));
+    for (const [name, plan] of OFFICES) {
+      expect(has(plan, 'slats'), name).toBe(Object.keys(plan.desks).length > 0);
+      if (Object.keys(plan.desks).length) expect(plan.windows.length, `${name}: queda luz de la calle`).toBeGreaterThan(0);
+      for (const [kind, id] of [['menu', 'cafe:'], ['plant', 'cafe:'], ['gameshelf', 'games:'], ['art', 'games:'], ['bench', 'games:']] as const) expect(has(plan, kind, id), `${name}: ${id}${kind}`).toBe(true);
+    }
+  });
+
+  it('los adornos de un escritorio caben en él y no entran donde se trabaja, ni se pisan', () => {
+    for (let variant = 0; variant < 6; variant++) {
+      const decor = deskDecor(variant);
+      decor.forEach((o, i) => {
+        const where = `${o.kind} en el ${variant}`;
+        expect(o.x > 0 && o.x + o.w < 2.05 && o.y > 0 && o.y + o.d < 0.92, where).toBe(true);
+        expect(collide({ ...o, z: 0 }, { ...WORK_AREA, h: 1 }), where).toBe(false);
+        for (const other of decor.slice(i + 1)) expect(collide(o, other), `${where} y ${other.kind}`).toBe(false);
+      });
+    }
   });
 });

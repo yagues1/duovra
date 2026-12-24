@@ -247,6 +247,10 @@
     .of-reach { animation: of-reach 12.8s ease-in-out infinite; }
   }
 }
+@media (prefers-reduced-motion: no-preference) {
+  /* La cafetera siempre está encendida: un hilo de vapor al compás de todo lo demás. */
+  :root:not([data-intensity='reduced'], [data-animations='off']) .of-vapor { animation: of-steam 6.4s ease-in-out infinite; }
+}
 /* Quieta, la escena se entiende igual: la mano descansa y la pelota espera en el aire. */
 .of-reach { opacity: 0; }
 :root[data-away] .office :is(.of-item *, .of-bot *) { animation-play-state: paused !important; }

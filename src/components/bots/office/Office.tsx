@@ -220,7 +220,7 @@ export function Office({ onPickBot, onPickRoom, onBack }: { onPickBot: (id: stri
             const data = rooms.find((r) => r.id === room.id);
             const status = state.rooms.find((r) => r.id === room.id);
             if (!data || !status) return null;
-            const p = project(room.x + room.w / 2, room.y, room.y < 0.1 ? plan.wall + 0.12 : 1.95);
+            const p = project(room.x + room.w / 2, room.y, room.y < 0.1 ? plan.wall + 0.12 : 2.42);
             return (
               <div key={room.id} className="of-room" data-label data-stick={stickBox(room, p)} data-tone={status.tone} style={{ left: p.x, top: p.y, '--accent-room': ACCENT[room.accent] } as CSSProperties}>
                 <button type="button" className="of-room-btn" data-spot aria-haspopup="dialog" aria-expanded={card?.kind === 'room' && card.id === room.id}

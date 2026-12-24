@@ -173,15 +173,15 @@ export function Arcade({ item, power }: GearProps) {
   const screen = (u: number, v: number): Vec3 => [0.56 - v * 0.14, 0.1 + (1 - u) * (d - 0.2), 0.78 + v * 0.42];
   return (
     <>
-      {lit && <g className="of-glow"><Halo x={1.1} y={d / 2} r={0.85} tone="cool" opacity={0.8} /></g>}
+      {lit ? <g className="of-glow"><Halo x={1.1} y={d / 2} r={0.85} tone="cool" opacity={0.8} /></g> : <Halo x={1} y={d / 2} r={0.7} tone="cool" opacity={0.34} />}
       <Block x={0} y={0} w={0.64} d={d} h={0.66} m={body} />
       <Block x={0} y={0} z={0.66} w={0.4} d={d} h={h - 0.66} m={body} />
       <Pane axis="x" at={0.645} from={0.12} z={0.1} len={d - 0.24} h={0.4} fill="#0f1012" opacity={0.55} />
       <Disc x={0.66} y={d / 2} z={0.3} r={0.03} fill="#d9a75c" />
       <Plane o={[0.42, d - 0.06, 1.24]} u={[0.42, 0.06, 1.24]} v={[0.64, d - 0.06, 0.66]}><rect width="100" height="100" fill="#0d0e10" /></Plane>
       <Plane o={screen(0, 1)} u={screen(1, 1)} v={screen(0, 0)} className="of-game">
-        <rect width="100" height="100" fill={lit ? '#173c48' : '#15252c'} />
-        <g opacity={lit ? 1 : 0.45}>{variant % 2 ? <Blocks /> : <Invaders />}</g>
+        <rect width="100" height="100" fill={lit ? '#173c48' : '#17323c'} />
+        <g opacity={lit ? 1 : 0.66}>{variant % 2 ? <Blocks /> : <Invaders />}</g>
         <path d="M0 0H36L14 100H0Z" fill="#fff" opacity=".05" />
       </Plane>
       <Block x={0.5} y={0.02} z={0.62} w={0.28} d={d - 0.04} h={0.08} m={side} />
@@ -227,7 +227,7 @@ export function GameConsole({ item, power, crew }: GearProps) {
       <Block z={0.06} w={w} d={d} h={0.34} m={WALNUT} />
       <Pane axis="x" at={w + 0.002} from={0.5} z={0.12} len={0.7} h={0.2} fill="#17120e" />
       <Block x={w - 0.1} y={0.68} z={0.13} w={0.1} d={0.34} h={0.07} m={tint('#cfc6b6', 0.4)} />
-      {lit && <g className="of-glow"><Halo x={w + 0.5} y={d / 2} r={1.05} tone="cool" opacity={0.85} /></g>}
+      {lit ? <g className="of-glow"><Halo x={w + 0.5} y={d / 2} r={1.05} tone="cool" opacity={0.85} /></g> : <Halo x={w + 0.4} y={d / 2} r={0.8} tone="cool" opacity={0.3} />}
       <Block x={0.12} y={d / 2 - 0.12} z={0.4} w={0.08} d={0.24} h={0.1} m={METAL} />
       <Block x={0.12} y={0.04} z={0.48} w={0.08} d={d - 0.08} h={h - 0.45} m={METAL} />
       <Plane o={[0.205, d - 0.08, top]} u={[0.205, 0.08, top]} v={[0.205, d - 0.08, 0.52]}>
@@ -240,7 +240,10 @@ export function GameConsole({ item, power, crew }: GearProps) {
             {[0, 1].map((i) => <g key={i} className="of-obstacle" style={nth(i)}>{i ? <rect x="91" y="68" width="6" height="10" rx="1.5" fill="#a45f45" /> : <circle cx="94" cy="46" r="4" fill="#ffca47" stroke="#8a5a0e" />}</g>)}
             {[0, 1].map((i) => { const c = BUDDY_TONES[crew[i]?.color ?? (i ? 'coral' : 'bone')]; return <g key={i} className="of-hero" style={nth(i)}><rect x={16 + i * 19} y="60" width="10" height="18" rx="4" fill={c.base} stroke="#14262c" strokeWidth="1.4" /><rect x={20 + i * 19} y="64" width="5" height="5" rx="2" fill="#fdf8f1" /></g>; })}
           </>
-        ) : <Work power="off" />}
+        ) : (
+          // En espera: el menú de la consola, a media luz.
+          <><rect width="100" height="100" fill="#1b3440" /><rect x="10" y="20" width="38" height="46" rx="4" fill="#33606b" /><path d="M10 58L24 42L34 54L48 44V62a4 4 0 0 1-4 4H14a4 4 0 0 1-4-4Z" fill="#274b55" />{['#7a5a4c', '#5f7059', '#5b5470'].map((c, i) => <rect key={c} x={54 + i * 13} y="20" width="10" height="46" rx="3" fill={c} />)}<path d="M10 80H34" stroke="#8fb0b5" strokeWidth="4" strokeLinecap="round" opacity=".7" /></>
+        )}
       </Plane>
       <Sprout x={0.2} y={d - 0.02} z={0.4} />
     </>

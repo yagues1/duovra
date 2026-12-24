@@ -30,10 +30,9 @@ capture.mjs exige intro ausente, bootstrap mock, conversación e historial corre
 
 ```powershell
 & .\scripts\qa\visual-stage-c\resources.test.ps1
-node scripts/qa/visual-stage-c/regressions.mjs
 ```
 
-Última ejecución: 70 comprobaciones PowerShell (`resources.test.ps1`) y 16 grupos Node (`regressions.mjs`). Los escenarios no se declaran observados por estas pruebas aisladas.
+Última ejecución: 70 comprobaciones PowerShell (`resources.test.ps1`). Los 16 grupos Node de `regressions.mjs` se retiraron en la 1.0.39: `overlay.mjs` está anclado a un `mockTauri.ts` que ya no existe y no llegaban a arrancar. Los escenarios no se declaran observados por estas pruebas aisladas.
 
 ## Último intento real (histórico, 1.0.11)
 

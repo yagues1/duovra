@@ -305,3 +305,33 @@ it('ninguna pieza dibujada con `transform` recibe el origen de giro del CSS: la 
     }
   }
 });
+
+it('tecleando de espaldas, el brazo va del hombro al teclado sin asomar más allá de la mano ni colgar en curva', async () => {
+  const { planOffice } = await import('../../../lib/bots/office/plan');
+  const { handsOn, toBody } = await import('../../../lib/bots/office/body');
+  const { isBack } = await import('../../../lib/bots/office/facing');
+  const plan = planOffice(Array.from({ length: 9 }, (_, i) => ({ id: `b${i}`, color: 'jade' as const })), [{ id: 'mesa', members: 9 }]);
+  const spots = [...Object.values(plan.desks).slice(0, 1), ...plan.rooms[0].seats].filter((s) => s.keys && isBack(s.face));
+  expect(new Set(spots.map((s) => s.face))).toEqual(new Set(['ne', 'nw']));
+  for (const shape of BUDDY_SHAPES) for (const spot of spots) {
+    const on = handsOn(spot.keys!, spot.face), seat = [spot.x, spot.y, spot.z] as const;
+    const hands = { near: toBody(seat, spot.face, on.near), far: toBody(seat, spot.face, on.far) };
+    const html = renderToStaticMarkup(<OfficeBuddy avatar={{ v: 1, shape, color: 'jade', detail: 'none' }} size={70} mood="working" facing={spot.face} pose="type" hands={hands} />);
+    const arm = /data-arm="near"[^>]*><path d="M([\d.-]+) ([\d.-]+) Q([\d.-]+) ([\d.-]+) /.exec(html)!;
+    const [, y0, bx, by] = arm.slice(1).map(Number);
+    expect(bx, `${shape} ${spot.face}: codo por fuera de la mano`).toBeLessThan(hands.near[0]);
+    expect(by, `${shape} ${spot.face}: codo colgando`).toBeLessThan(Math.max(y0, hands.near[1]) + 6);
+  }
+});
+
+it('el vapor de la cafetera calla con la ventana detrás y con movimiento reducido', async () => {
+  const fs = await import(/* @vite-ignore */ ['node', 'fs'].join(':'));
+  const css: string = fs.readFileSync('src/styles/office.css', 'utf8');
+  // La única regla que lo anima vive dentro de `no-preference` y respeta los ajustes de la aplicación.
+  const rules = [...css.matchAll(/([^{}]*)\.of-vapor \{ animation/g)];
+  expect(rules).toHaveLength(1);
+  expect(rules[0][1]).toContain(":root:not([data-intensity='reduced'], [data-animations='off'])");
+  const block = css.lastIndexOf('@media', rules[0].index! + rules[0][1].length);
+  expect(css.slice(block, block + 60)).toContain('prefers-reduced-motion: no-preference');
+  expect(css).toMatch(/:root\[data-away\] \.office :is\(\.of-item \*, \.of-bot \*\) \{ animation-play-state: paused !important; \}/);
+});
