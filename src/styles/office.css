@@ -107,6 +107,10 @@
 .office-world[data-near] .of-tag, .of-over[data-signal] .of-tag, .of-bot:is(:hover, :focus-within, [data-open]) + .of-over .of-tag { opacity: 1; }
 
 .of-sign { top: -64px; }
+/* En una mesa, el nombre de quien la tiene delante va sobre su cabeza: a sus pies taparía el portátil del puesto contrario. */
+.of-over[data-up] .of-tag { top: -66px; }
+.of-over[data-up] .of-tag > span { top: auto; bottom: 0; transform-origin: 0 100%; }
+.of-over[data-up] .of-sign { top: calc(-66px - 21px / var(--k, 1)); }
 /* Aviso de cristal grafito: icono solo de lejos; de cerca, también dice qué espera. */
 .of-sign > span {
   position: absolute;

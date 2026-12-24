@@ -5,9 +5,9 @@ import type { BotRoom, BotSummary } from '../../../lib/bots/api';
 import { leaderAvatar } from '../../../lib/bots/buddy';
 import { activityLine } from '../../../lib/bots/office/activity';
 import { SLAB, coreBounds, planBounds, spotsOf, type Area } from '../../../lib/bots/office/camera';
-import { botBox, depthSort, itemLayer, path, project, type Vec3 } from '../../../lib/bots/office/iso';
+import { depthSort, itemLayer, path, project, type Vec3 } from '../../../lib/bots/office/iso';
 import { isAttentionSignal, liveStations, officeState, seatResting, spotFor, type RoomStatus } from '../../../lib/bots/office/placement';
-import { planOffice, type RestSpot, type RoomPlan } from '../../../lib/bots/office/plan';
+import { bodyBoxes, planOffice, type RestSpot, type RoomPlan } from '../../../lib/bots/office/plan';
 import { faceAt, poseOf, powerOf, type Pose, type Power } from '../../../lib/bots/office/pose';
 import { placeCard, type Rect } from '../../../lib/bots/office/popover';
 import { headerStatusLine, leaderDisplayName } from '../../../lib/bots/present';
@@ -75,7 +75,7 @@ export function Office({ onPickBot, onPickRoom, onBack }: { onPickBot: (id: stri
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [botKey(bots), roomKey(rooms)],
   );
-  const sorted = useMemo(() => depthSort(plan.items, spotsOf(plan).map((s) => botBox(s.x, s.y, s.z))), [plan]);
+  const sorted = useMemo(() => depthSort(plan.items, spotsOf(plan).flatMap(bodyBoxes)), [plan]);
   const bounds = useMemo(() => planBounds(plan), [plan]);
   const core = useMemo(() => coreBounds(plan), [plan]);
   const camera = useCamera(view, world, bounds, core, still, close);

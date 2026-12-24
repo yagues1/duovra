@@ -4,12 +4,14 @@ import { describe, expect, it } from 'vitest';
 import type { BotLive, BotRoom, BotSummary, BotTask } from '../api';
 import type { BuddyColor } from '../buddy';
 import { MAX_ZOOM, centerOn, clampCamera, coreBounds, fitCamera, planBounds, spotsOf, stick, stickAll, zoomAt } from './camera';
+import { bodyPoint, handsOn, toBody } from './body';
 import { facingOf, isBack, regard, type Facing } from './facing';
 import { behind, botBox, botLayer, depthSort, itemLayer, overlaps, project, type Box, type Point } from './iso';
 import { liveStations, midway, officeState, route, seatResting, spotFor, type RoomRun } from './placement';
-import { ROOM_KINDS, planOffice, type Item, type OfficePlan, type RestSpot, type Spot } from './plan';
+import { ROOM_KINDS, bodyBoxes, planOffice, type Item, type OfficePlan, type RestSpot, type Spot } from './plan';
 import { placeCard, type Rect } from './popover';
 import { effortOf, faceAt, poseOf, powerOf } from './pose';
+import { CLEAR, seatsAlong, tableDecor } from './tabletop';
 
 const people = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `b${i}`, color: 'lagoon' as BuddyColor }));
 const teams = (...sizes: number[]) => sizes.map((members, i) => ({ id: `sala-${i}`, members }));
@@ -27,7 +29,7 @@ const SOLID = new Set<Item['kind']>(['desk', 'table', 'sofa', 'armchair', 'coffe
 /** La caja de un sofá es solo su respaldo, para ordenar bien a quien se sienta; aquí cuenta entero. */
 const solid = (plan: OfficePlan) => plan.items.filter((i) => SOLID.has(i.kind)).map((i) => (i.kind === 'sofa' || i.kind === 'armchair' ? { ...i, d: 1.02 } : i));
 const named = (name: string) => OFFICES.find(([n]) => n === name)![1];
-const layered = (plan: OfficePlan) => depthSort(plan.items, spotsOf(plan).map((s) => botBox(s.x, s.y, s.z)));
+const layered = (plan: OfficePlan) => depthSort(plan.items, spotsOf(plan).flatMap(bodyBoxes));
 const LARGE = named('16 bots y 3 salas');
 const collide = (a: Box, b: Box) => a.x < b.x + b.w - 1e-6 && b.x < a.x + a.w - 1e-6 && a.y < b.y + b.d - 1e-6 && b.y < a.y + a.d - 1e-6;
 
@@ -496,5 +498,71 @@ describe('cámara', () => {
     expect(lost.y + b.y + b.h).toBeCloseTo(view.h / 2);
     const p = project(4, 3), c = centerOn(p, 2, view);
     expect([p.x * c.k + c.x, p.y * c.k + c.y]).toEqual([view.w / 2, view.h / 2]);
+  });
+});
+
+describe('puestos con portátil', () => {
+  const SIZES = [2, 3, 4, 6, 7, 9, 12, 14];
+  /** Una sala de cada carácter y tamaño, y la oficina entera en la que cae. */
+  const TABLES = ROOM_KINDS.flatMap((kind) => SIZES.map((members) => {
+    let id = 0;
+    while (planOffice([], [{ id: `mesa-${id}`, members }]).rooms[0].kind !== kind) id++;
+    const plan = planOffice(people(members), [{ id: `mesa-${id}`, members }]), room = plan.rooms[0];
+    return { name: `${kind} de ${members}`, plan, room, table: plan.items.find((i) => i.kind === 'table')!, laptops: plan.items.filter((i) => i.kind === 'laptop') };
+  }));
+
+  it('ningún portátil se abre encima de un adorno ni lo tapa por delante', () => {
+    for (const { name, room, table, laptops } of TABLES) {
+      const decor = tableDecor(room.kind, table.d, seatsAlong(table.w));
+      expect(decor.length, name).toBeGreaterThan(1);
+      for (const o of decor) {
+        const box = { ...o, x: table.x + o.x, y: table.y + o.y, z: table.h, h: Math.max(o.h, 0.01) }, where = `${name}: ${o.kind}`;
+        expect(o.x > 0 && o.x + o.w < table.w && o.y > 0 && o.y + o.d < table.d, `${where} dentro de la mesa`).toBe(true);
+        for (const l of laptops) {
+          const gap = Math.max(l.x - (box.x + box.w), box.x - (l.x + l.w), l.y - (box.y + box.d), box.y - (l.y + l.d));
+          expect(gap, `${where} y ${l.id}`).toBeGreaterThanOrEqual(CLEAR - 1e-9);
+          // El portátil se pinta después que la mesa: lo que esté delante de él no puede coincidir en pantalla.
+          if (overlaps(box, l)) expect(behind(box, l), `${where} delante de ${l.id}`).toBe(true);
+        }
+      }
+    }
+  });
+
+  it('las manos caen sobre el teclado propio, en las cuatro orientaciones', () => {
+    const faces = new Set<Facing>();
+    for (const { name, room, laptops } of TABLES) for (const seat of [...room.seats, room.lead]) {
+      if (!seat.laptop) { expect(seat.keys, name).toBeUndefined(); continue; }
+      faces.add(seat.face);
+      const l = laptops.find((i) => i.id === seat.laptop)!, at = [seat.x, seat.y, seat.z] as const, on = handsOn(seat.keys!, seat.face);
+      for (const [x, y, z] of [on.near, on.far]) {
+        expect(x > l.x && x < l.x + l.w && y > l.y && y < l.y + l.d, `${name} ${l.id}`).toBe(true);
+        expect(z - l.z!, name).toBeCloseTo(0.03);
+      }
+      const near = toBody(at, seat.face, on.near), far = toBody(at, seat.face, on.far);
+      // La mano del lado de la cámara queda más abajo, y las dos por delante del cuerpo.
+      expect(near[1], name).toBeGreaterThan(far[1]);
+      expect(Math.min(near[0], far[0]), name).toBeGreaterThan(42);
+      // Ida y vuelta entre el plano y el dibujo.
+      const p = project(...on.near), back = bodyPoint(at, seat.face, near);
+      expect(back[0]).toBeCloseTo(p.x); expect(back[1]).toBeCloseTo(p.y);
+    }
+    expect([...faces].sort()).toEqual(['ne', 'nw', 'se', 'sw']);
+    const { desks } = named('5 bots y 1 sala');
+    for (const desk of Object.values(desks)) expect(desk.keys).toBeDefined();
+  });
+
+  it('de espaldas, los brazos van por encima del portátil; de frente, por debajo de su tapa', () => {
+    for (const plan of [...TABLES.map((t) => t.plan), ...OFFICES.map(([, p]) => p)]) {
+      const sorted = layered(plan);
+      for (const seat of plan.rooms.flatMap((r) => [...r.seats, r.lead])) {
+        if (!seat.laptop) continue;
+        const body = botLayer(sorted, seat.x, seat.y, seat.z), laptop = itemLayer(sorted.findIndex((i) => i.id === seat.laptop));
+        expect(isBack(seat.face) ? body > laptop : body < laptop, `${seat.laptop} ${seat.face}`).toBe(true);
+      }
+    }
+  });
+
+  it('el nombre de quien tiene la mesa delante va sobre su cabeza', () => {
+    for (const { name, room } of TABLES) for (const seat of [...room.seats, room.lead]) if (seat.laptop) expect(seat.tagUp, `${name} ${seat.face}`).toBe(!isBack(seat.face));
   });
 });

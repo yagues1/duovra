@@ -1,9 +1,10 @@
 /** Posturas de `<OfficeBuddy>`: dónde nace cada brazo, adónde llega y qué sujeta. Se dibuja mirando a la derecha; la izquierda es su reflejo. */
 import type { CSSProperties, ReactNode } from 'react';
 import type { Avatar, BuddyGeometry, BuddyShape } from '../../../lib/bots/buddy';
+import type { Hands, XY } from '../../../lib/bots/office/body';
 import type { Pose } from '../../../lib/bots/office/pose';
 import { fmt, type Paint } from '../buddyPaint';
-import { Limb, Mitten, type Reach, type XY } from './buddyLimb';
+import { Limb, Mitten, type Reach } from './buddyLimb';
 
 /* ── Lo que llevan en la mano. El origen es el centro del objeto, salvo en la pala y el rotulador: su empuñadura. ── */
 
@@ -87,13 +88,15 @@ const farRoot = ({ half, y }: Build, back: boolean): XY => [32 + (back ? -0.8 : 
 
 interface Hold { by: XY; to: XY; /** Por delante de la cabeza. */ over?: boolean }
 interface Arms {
-  near: Hold;
+  near?: Hold;
   far?: Hold;
   prop?: { node: ReactNode; at: XY; turn?: number; /** Se mueve con ese brazo; si no, está quieto en su sitio. */ with?: 'near' | 'far' };
   /** Las manos, por delante de lo que sujetan entre las dos. */
   grips?: XY[];
   /** Mano cercana al beber: de ahí sale el giro del sorbo. */
   sip?: XY;
+  /** Estirados sobre un teclado. */
+  out?: boolean;
 }
 
 const angle = (a: XY, b: XY) => (Math.atan2(b[1] - a[1], b[0] - a[0]) * 180) / Math.PI;
@@ -107,7 +110,8 @@ function front(pose: Pose, b: Build): Arms {
   const raised = 32 + b.head + 3.6;
   switch (pose) {
     case 'walk': return { near: { by: [nx - 1, ny + 4], to: [nx + 2.4, 50.4] }, far: { by: [edge + 1.6, b.y + 3.4], to: [edge + 2, 47.8] } };
-    case 'type': { const e = elbows(b); return { near: { by: [nx, ny + 5.4], to: e.near }, far: { by: [edge + 1, b.y + 3], to: e.far } }; }
+    // Los pone enteros el portátil (`typingReach`), por encima de la mesa: aquí no se dibuja ninguno, o saldrían dobles.
+    case 'type': return {};
     // Una mano cruzada sobre la barriga y la otra en la barbilla, por fuera de la mejilla.
     case 'think': return { near: { by: [nx + 0.6, ny + 6.6], to: [cx, 49.4] }, far: { by: [Math.max(edge, 32 + b.jaw) + 6, b.y + 6], to: [32 + b.jaw + 2, 38.4] } };
     case 'ask': return { near: rest, far: { by: [raised + 0.4, 39], to: [raised, 28.6] } };
@@ -125,7 +129,7 @@ function front(pose: Pose, b: Build): Arms {
 }
 
 /** De espaldas, mirando arriba a la derecha: el cuerpo tapa lo que sujetan y solo asoma el lado al que miran. */
-function rear(pose: Pose, b: Build): Arms {
+function rear(pose: Pose, b: Build, hands?: Hands<XY>): Arms {
   const [nx, ny] = nearRoot(b, true), edge = 32 + b.hip;
   const cx = edge - 0.6;
   const rest: Hold = { by: [nx + 2.8, ny + 3.4], to: [nx + 2, 50.6] };
@@ -136,7 +140,8 @@ function rear(pose: Pose, b: Build): Arms {
   const both = (near: Hold, prop?: Arms['prop']): Arms => ({ near, prop });
   switch (pose) {
     case 'walk': return { near: { by: [nx + 2, ny + 4], to: [nx + 3.6, 49.4] }, far: { by: [32 - b.hip - 2, b.y + 3.6], to: [32 - b.hip - 1.6, 47.6] } };
-    case 'type': return { near: { by: [edge + 2, ny + 3.6], to: [edge + 8, 42.6] }, far: { by: [edge, 41], to: [edge + 9.6, 38] } };
+    // Cada mano, en su mitad del teclado de verdad. Sin teclado delante, los brazos descansan.
+    case 'type': return hands ? { near: { by: [Math.max(edge + 6, hands.near[0] - 1), Math.max(ny + 2.4, hands.near[1] + 7)], to: hands.near }, far: { by: [hands.far[0] - 5, hands.far[1] + 5], to: hands.far }, out: true } : { near: rest, far: hidden };
     case 'think': return both({ by: [Math.max(edge, 32 + b.jaw) + 6, ny + 5], to: [32 + b.jaw + 3, 38.6] });
     case 'ask': return { near: { by: [raised + 0.4, 40], to: [raised, 28.6] }, far: hidden };
     case 'fail': return { near: { by: [32 + b.head + 4.4, 41], to: [32 + b.head + 3, 31.4] }, far: hidden };
@@ -152,11 +157,26 @@ function rear(pose: Pose, b: Build): Arms {
   }
 }
 
-/** Codos de quien teclea de frente: hasta ahí llega la mascota; los antebrazos los pone el portátil, por encima de la mesa. */
-const elbows = (b: Build): { near: XY; far: XY } => ({ near: [32 + b.hip * 0.2, 50], far: [32 + b.hip + 1.6, 47] });
-export const typingElbows = (shape: BuddyShape, geo: BuddyGeometry) => elbows(buildOf(shape, geo));
-/** Hombro lejano de frente: de ahí sale la mano que mueve ficha en el tablero. */
-export const farShoulder = (shape: BuddyShape, geo: BuddyGeometry): XY => farRoot(buildOf(shape, geo), false);
+/** Por dónde asoma, de frente, el brazo del otro lado: justo en el contorno del cuerpo, que tapa el resto. */
+const farEdge = (b: Build): XY => [32 + b.hip - 1.4, b.y + 4.4];
+/**
+ * Los dos brazos de quien teclea de frente, de una pieza y en su lienzo de 64. Los dibuja el portátil, por encima de la mesa
+ * y por detrás de la tapa. El cercano baja pegado al costado y pasa por debajo de la barriga; el lejano asoma por su contorno.
+ */
+export function typingReach(shape: BuddyShape, geo: BuddyGeometry, { near, far }: Hands<XY>): Hands<Reach> {
+  const b = buildOf(shape, geo), [x, y] = nearRoot(b, false), side = farEdge(b);
+  return {
+    near: { from: [x, y], by: [x + 2.4, near[1] + 3], to: near },
+    far: { from: side, by: [(side[0] + far[0]) / 2, Math.max(side[1], far[1]) + 0.6], to: far },
+  };
+}
+/** De frente, el brazo del otro lado estirado hasta `hand`: el que mueve ficha en el tablero. */
+export function farReach(shape: BuddyShape, geo: BuddyGeometry, hand: XY): Reach {
+  const edge = farEdge(buildOf(shape, geo));
+  // El brazo arranca un poco más afuera que el ala, para no pisar la tripa.
+  const side: XY = shape === 'egg' ? edge : [edge[0] + 2.5, edge[1]];
+  return { from: side, by: [(side[0] + hand[0]) / 2, (side[1] + hand[1]) / 2 - 1.4], to: hand };
+}
 
 /** Giro (y un poco de alcance) que lleva la mano de `to` a `sip` desde el hombro, sin pasarse de estirar el brazo. */
 function sipFrom(root: XY, to: XY, sip: XY): string {
@@ -167,29 +187,29 @@ function sipFrom(root: XY, to: XY, sip: XY): string {
 export interface Posed { behind: ReactNode; front: ReactNode; /** Lo que sujeta entre las dos manos, por delante de la bufanda. */ held: ReactNode; over: ReactNode }
 
 /** Los brazos de una postura y lo que sujetan, cada pieza en su capa: detrás del cuerpo, delante de él y delante de la cabeza. */
-export function posedArms(pose: Pose, back: boolean, { shape, detail }: Avatar, geo: BuddyGeometry, paint: Paint): Posed {
-  const build = buildOf(shape, geo), arms = (back ? rear : front)(pose, build);
+export function posedArms(pose: Pose, back: boolean, { shape, detail }: Avatar, geo: BuddyGeometry, paint: Paint, hands?: Hands<XY>): Posed {
+  const build = buildOf(shape, geo), arms = back ? rear(pose, build, hands) : front(pose, build);
   const { prop } = arms, roots = { near: nearRoot(build, back), far: farRoot(build, back) };
   // Al cruzarse por delante de la bufanda, el brazo sale por debajo de ella: su hombro queda tapado.
-  if (arms.near.over && detail === 'cheeks') roots.near = [roots.near[0], roots.near[1] + 3];
+  if (arms.near?.over && detail === 'cheeks') roots.near = [roots.near[0], roots.near[1] + 3];
   const style = (side: 'near' | 'far') => ({
     transformOrigin: roots[side].map((v) => `${fmt(v)}px`).join(' '),
-    ...(side === 'near' && arms.sip ? { '--sip': sipFrom(roots.near, arms.near.to, arms.sip) } : {}),
+    ...(side === 'near' && arms.near && arms.sip ? { '--sip': sipFrom(roots.near, arms.near.to, arms.sip) } : {}),
   }) as CSSProperties;
   const held = prop && <g transform={`translate(${fmt(prop.at[0])} ${fmt(prop.at[1])})${prop.turn ? ` rotate(${prop.turn})` : ''}`}>{prop.node}</g>;
   const arm = (side: 'near' | 'far', hold: Hold, carried?: ReactNode) => {
     const reach: Reach = { from: roots[side], by: hold.by, to: hold.to };
-    return <g data-arm={side} style={style(side)}>{carried}<Limb shape={shape} reach={reach} paint={paint} /></g>;
+    return <g data-arm={side} style={style(side)}>{carried}<Limb shape={shape} reach={reach} paint={paint} out={arms.out} /></g>;
   };
   // De espaldas, lo que va con el brazo cercano queda igualmente detrás del cuerpo: se mueve a la vez, en su propia capa.
   const apart = back && prop?.with === 'near';
-  const near = arm('near', arms.near, prop?.with === 'near' && !apart ? held : null);
+  const near = arms.near && arm('near', arms.near, prop?.with === 'near' && !apart ? held : null);
   const far = arms.far && arm('far', arms.far, prop?.with === 'far' ? held : null);
   const still = prop && !prop.with ? held : null;
   return {
     behind: <>{far}{apart && <g data-arm="near" style={style('near')}>{held}</g>}{back && still}</>,
-    front: arms.near.over ? null : near,
+    front: arms.near?.over ? null : near,
     held: <>{!back && still}{arms.grips?.map((at, i) => <Mitten key={i} shape={shape} at={at} paint={paint} />)}</>,
-    over: arms.near.over ? near : null,
+    over: arms.near?.over ? near : null,
   };
 }

@@ -242,6 +242,8 @@ describe('mascota en tres cuartos', () => {
 
   it('los brazos llevan el relleno del cuerpo; los del Búho son sus alas', () => {
     for (const shape of BUDDY_SHAPES) for (const pose of POSES) for (const facing of ['se', 'ne'] as const) {
+      // Al teclear de frente los pone enteros el portátil: aquí saldrían dobles.
+      if (pose === 'type' && facing === 'se') { expect(draw(shape, facing, pose), shape).not.toContain('data-arm'); continue; }
       const limbs = [...draw(shape, facing, pose).matchAll(/<g data-arm="\w+"[^>]*>(?:<g transform[^>]*><g data-prop.*?<\/g><\/g>)?<path d="[^"]+" fill="([^"]+)"/g)].map((m) => m[1]);
       expect(limbs.length, `${shape} ${facing} ${pose}`).toBeGreaterThan(0);
       for (const fill of limbs) expect(fill, `${shape} ${facing} ${pose}`).toMatch(shape === 'egg' ? /^#0D6E7A$/ : /-body\)$/);
@@ -287,4 +289,19 @@ describe('mascota en tres cuartos', () => {
       if (shape === 'egg') expect(Math.abs(notch - nose), `máscara ${where}`).toBeLessThan(0.05);
     }
   }, MANY);
+});
+
+it('ninguna pieza dibujada con `transform` recibe el origen de giro del CSS: la cola y el halo se quedan en su anclaje', async () => {
+  const fs = await import(/* @vite-ignore */ ['node', 'fs'].join(':'));
+  const css = `${fs.readFileSync('src/styles/bots.css', 'utf8')}${fs.readFileSync('src/styles/office.css', 'utf8')}`;
+  // Con `transform-box: fill-box`, el atributo `transform` del SVG también giraría o se reflejaría sobre el centro de la pieza.
+  const boxed = [...css.matchAll(/([^{}]+)\{[^{}]*transform-box: fill-box/g)].flatMap(([, s]) => [...s.matchAll(/\[data-(part|prop|foot)(?:='(\w+)')?\]/g)].map((m) => ({ attr: `data-${m[1]}`, value: m[2] })));
+  expect(boxed.length).toBeGreaterThan(3);
+  expect(boxed.some((b) => b.attr === 'data-part' && !b.value)).toBe(false);
+  for (const shape of BUDDY_SHAPES) for (const detail of BUDDY_DETAILS) for (const facing of ['se', 'sw', 'nw', 'ne'] as const) {
+    const html = renderToStaticMarkup(<OfficeBuddy avatar={{ v: 1, shape, color: 'jade', detail }} size={70} mood="idle" facing={facing} pose="type" />);
+    for (const [tag] of html.matchAll(/<[a-z]+[^>]*\stransform="[^>]*>/g)) for (const { attr, value } of boxed) {
+      expect(tag.includes(value ? `${attr}="${value}"` : `${attr}=`), `${shape} ${detail} ${facing}: ${tag}`).toBe(false);
+    }
+  }
 });

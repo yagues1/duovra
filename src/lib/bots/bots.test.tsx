@@ -1866,6 +1866,31 @@ describe('equipos: consultas en vivo, papeles y asistente', () => {
       expect(out).toContain('Soy el Líder del equipo.');
     });
 
+    it('mientras piensa hay una sola cabecera del Líder, con su hora y sin hueco vacío encima', () => {
+      const heads = (out: string) => (out.match(/room-sender-name/g) ?? []).length;
+      const running = note({ id: 'a2', content: '', status: 'running', createdAt: 3 });
+      const live = { runId: 'r', messageId: 'a2', items: [] };
+      // Recién enviado, sin respuesta del motor todavía.
+      const sent = view(chat({ sending: 'Hola' }));
+      expect(heads(sent)).toBe(1);
+      expect(sent).toContain('Pensando…');
+      // El hilo guardado ya trae el mensaje vacío del turno, con o sin el aviso de que ha arrancado.
+      for (const state of [{ messages: [mine, running], live }, { messages: [mine, running], sending: 'Hola' }]) {
+        const out = view(chat(state));
+        expect(heads(out)).toBe(1);
+        expect(out.match(/Pensando…/g)).toHaveLength(1);
+        expect(out).not.toMatch(/data-role="bot"/);
+      }
+      expect(view(chat({ messages: [mine, running], live })).match(/room-sender-time/g)).toHaveLength(1);
+      // Al escribir sigue siendo la misma fila; los turnos anteriores conservan la suya.
+      const writing = view(chat({ messages: [mine, note(), { ...mine, id: 'u2' }, running], live: { ...live, items: [{ id: 't', kind: 'text', status: 'running', text: 'Voy con ello' }] as never } }));
+      expect(heads(writing)).toBe(2);
+      expect(writing).toContain('Voy con ello');
+      expect(writing).not.toContain('Pensando…');
+      // Un turno detenido no desaparece del hilo.
+      expect(heads(view(chat({ messages: [mine, note({ content: '', status: 'cancelled' })] })))).toBe(1);
+    });
+
     it('la propuesta cooperativa se enseña entera antes de aplicarla: bots, apoyo, sin sesgo, dinámica y quién sale', () => {
       const out = view(chat({ messages: [mine, note({ plan })] }));
       const text = out.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');

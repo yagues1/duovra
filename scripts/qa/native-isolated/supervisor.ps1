@@ -1,3 +1,4 @@
+# Supervisor de procesos compartido por managed-task.ps1 y visual-stage-c (el recorrido nativo que le dio nombre a la carpeta se retiró en la 1.0.39).
 # Only called after the existing resource preflight. The job owns every descendant.
 $script:qaSupervisorDir=$PSScriptRoot
 function Invoke-QaSupervised {

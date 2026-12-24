@@ -1,8 +1,9 @@
 /** El brazo de `<OfficeBuddy>`: la misma pieza con volumen del `<Buddy>` frontal, pero con codo. En el Búho es su ala. */
 import type { BuddyShape } from '../../../lib/bots/buddy';
+import type { XY } from '../../../lib/bots/office/body';
 import { Form, type Paint } from '../buddyPaint';
 
-export type XY = readonly [x: number, y: number];
+export type { XY };
 /** Del hombro a la mano, pasando cerca del codo. */
 export interface Reach { from: XY; by: XY; to: XY }
 
@@ -14,6 +15,9 @@ interface Cut { root: number; elbow: [left: number, right: number]; hand: number
 const ARM: Cut = { root: 2.6, elbow: [2.8, 2.8], hand: 3 };
 /** El ala es ancha a media altura, por el lado de las plumas, y acaba en punta roma: con ella sujeta las cosas. */
 const WING = { root: 2.9, lead: 2.7, trail: 9.4, tip: 2 };
+/** Sobre un teclado, estirados: más finos y con las plumas recogidas, para no tapar la barriga ni lo que usan. */
+const ARM_OUT: Cut = { root: 2.5, elbow: [2.4, 2.4], hand: 2.5 };
+const WING_OUT = { root: 2.7, lead: 2.5, trail: 5, tip: 2.1 };
 
 /** Contorno de una pieza de grosor variable sobre una curva. `open` deja el arranque sin canto: ahí sigue otra pieza. */
 function outline({ from, by, to }: Reach, { root, elbow, hand }: Cut, open = false): string {
@@ -23,20 +27,21 @@ function outline({ from, by, to }: Reach, { root, elbow, hand }: Cut, open = fal
   return open ? body : `${body} A${root} ${root} 0 0 1 ${off(from, a, root)} Z`;
 }
 
-/** Un brazo o un ala. `joined`: prolonga a otra pieza, así que su arranque va sin canto. */
-export function Limb({ shape, reach, paint, joined }: { shape: BuddyShape; reach: Reach; paint: Paint; joined?: boolean }) {
+/** Un brazo o un ala. `joined`: asoma por detrás de otra pieza, así que su arranque va sin canto. `out`: estirado sobre un teclado. */
+export function Limb({ shape, reach, paint, joined, out: far }: { shape: BuddyShape; reach: Reach; paint: Paint; joined?: boolean; out?: boolean }) {
   const wing = shape === 'egg';
   const { from, by, to } = reach;
-  let cut = ARM;
+  let cut = far ? ARM_OUT : ARM;
   if (wing) {
+    const span = far ? WING_OUT : WING;
     // Las plumas cuelgan del lado de abajo y de fuera.
     const out = Math.sign(from[0] - 32) || 1, along = unit(to[0] - from[0], to[1] - from[1]);
     const left = along[1] * out * 0.8 - along[0] > 0;
-    cut = { root: WING.root, elbow: left ? [WING.trail, WING.lead] : [WING.lead, WING.trail], hand: WING.tip };
+    cut = { root: span.root, elbow: left ? [span.trail, span.lead] : [span.lead, span.trail], hand: span.tip };
   }
   const fill = wing ? paint.tone.shadow : paint.body;
   // Los brazos nacen del cuerpo sin canto propio en el hombro: es la misma tela. El ala, de otro tono, sí se perfila entera.
-  if (joined) return <><path d={outline(reach, { ...cut, root: 3.2 })} fill={fill} /><path d={outline(reach, { ...cut, root: 3.2 }, true)} fill="none" stroke={paint.edge} strokeWidth="0.9" strokeLinejoin="round" /></>;
+  if (joined) return <><path d={outline(reach, cut)} fill={fill} /><path d={outline(reach, cut, true)} fill="none" stroke={paint.edge} strokeWidth="0.9" strokeLinejoin="round" /></>;
   return (
     <>
       {wing ? <Form d={outline(reach, cut)} paint={paint} fill={fill} /> : <><path d={outline(reach, cut)} fill={fill} /><path d={outline(reach, cut)} fill={paint.shade} /><path d={outline(reach, cut, true)} fill="none" stroke={paint.edge} strokeWidth="0.9" strokeLinejoin="round" /></>}

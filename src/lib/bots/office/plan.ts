@@ -11,8 +11,9 @@
  * mismo plano.
  */
 import type { BuddyColor } from '../buddy';
-import type { Facing } from './facing';
-import type { Box, Point, Vec3 } from './iso';
+import { isBack, type Facing } from './facing';
+import { botBox, type Box, type Point, type Vec3 } from './iso';
+import { LAPTOP, SEAT, SEAT_FROM, laptopAt } from './tabletop';
 
 export type RoomKind = 'briefing' | 'strategy' | 'atelier';
 export const ROOM_KINDS: readonly RoomKind[] = ['briefing', 'strategy', 'atelier'];
@@ -55,6 +56,21 @@ export interface Spot extends Point {
   face: Facing;
   /** Portátil que abre sobre la mesa al sentarse aquí. */
   laptop?: string;
+  /** Centro del teclado que usa aquí: ahí caen sus manos al teclear. */
+  keys?: Vec3;
+  /** El nombre va sobre la cabeza: a sus pies está la mesa, con los portátiles de los demás. */
+  tagUp?: boolean;
+}
+
+/**
+ * Lo que ocupa alguien en ese sitio al ordenar los muebles. Si usa un portátil de espaldas a la cámara, también el tramo hasta
+ * él: su cuerpo solo no llega a tocarlo, y sin esa relación otro mueble podía dejar el portátil por encima de sus brazos.
+ */
+export function bodyBoxes(spot: Spot): Box[] {
+  const body = botBox(spot.x, spot.y, spot.z);
+  if (!spot.laptop || !spot.keys || !isBack(spot.face)) return [body];
+  const x = spot.keys[0] + LAPTOP.deep / 2, y = spot.keys[1] + LAPTOP.deep / 2, arms = { ...body, z: TABLE_H, h: 0.6 };
+  return [body, spot.face === 'nw' ? { ...arms, x, w: body.x - x } : { ...arms, y, d: body.y - y }];
 }
 
 export type Activity = 'pingpong' | 'arcade' | 'console' | 'board' | 'coffee' | 'read' | 'chat';
@@ -119,7 +135,10 @@ const DESK_D = 2.3;
 const AISLE = 0.95;
 /** Dónde se sienta cada uno, desde la esquina del fondo de su escritorio. */
 export const DESK_SEAT: Point = { x: 0.72, y: 1.25 };
-const SEAT = 1.42;
+/** Centro del teclado de un escritorio, desde esa misma esquina. */
+export const DESK_KEYS: Vec3 = [0.95, 0.66, 0.635];
+/** Tablero de una mesa de sala. */
+const TABLE_H = 0.58;
 const PER_ROW = 6;
 const LANE = 1.4;
 /** Hueco de una puerta. */
@@ -195,34 +214,38 @@ function layRoom(room: PlanRoom, x: number, y: number, w: number, kind: RoomKind
   const seats: Spot[] = [];
   const low = kind === 'strategy';
   for (let i = 0; i < back; i++) {
-    const sx = tx + 0.1 + SEAT * (i + 0.5);
+    const sx = tx + SEAT_FROM + SEAT * (i + 0.5);
     seats.push(spot(sx, ty - 0.3, 'sw', 0.2));
     if (low) add('stool', `seat${i}`, { x: sx - 0.28, y: ty - 0.66, w: 0.56, d: 0.2, h: 0.3 }, { variant: 1 });
     else add('chair', `seat${i}`, { x: sx - 0.3, y: ty - 0.8, w: 0.6, d: 0.32, h: 0.95 }, { variant: 1 });
   }
   // Cabecera derecha: la segunda en ocuparse, para que tres personas no queden en fila.
-  const end = spot(tx + table + 0.62, ty + td / 2 - 0.12, 'nw', 0.16);
+  const end = spot(tx + table + 0.6, ty + td / 2 - 0.12, 'nw', 0.2);
   add('stool', 'end', { x: end.x - 0.28, y: end.y - 0.36, w: 0.56, d: 0.2, h: 0.3 }, { variant: 1 });
   seats.splice(Math.min(2, seats.length), 0, end);
   for (let row = 0; row < front; row++) {
-    for (let i = 0; i < PER_ROW; i++) seats.push(spot(tx + 0.1 + SEAT * (i + 0.5), ty + td + 0.66 + row * 1.05, 'ne'));
+    for (let i = 0; i < PER_ROW; i++) {
+      // Los de la primera fila, en taburete: a la altura de su portátil. Detrás se sigue la sesión de pie.
+      const seat = spot(tx + SEAT_FROM + SEAT * (i + 0.5), ty + td + 0.66 + row * 1.05, 'ne', row ? 0 : 0.2);
+      if (!row) add('stool', `front${i}`, { x: seat.x - 0.28, y: seat.y - 0.36, w: 0.56, d: 0.2, h: 0.3 }, { variant: 1 });
+      seats.push(seat);
+    }
   }
-  const lead = spot(tx - 0.52, ty + td / 2, 'se', 0.16);
+  // Tan cerca de la mesa como los del fondo: así llega al teclado sin cruzar el brazo por toda la barriga.
+  const lead = spot(tx - 0.3, ty + td / 2, 'se', 0.2);
   add('stool', 'lead', { x: lead.x - 0.28, y: lead.y - 0.36, w: 0.56, d: 0.2, h: 0.3 }, { variant: 2 });
-  add('table', 'table', { x: tx, y: ty, w: table, d: td, h: 0.58 }, { variant: ROOM_KINDS.indexOf(kind) });
+  add('table', 'table', { x: tx, y: ty, w: table, d: td, h: TABLE_H }, { variant: ROOM_KINDS.indexOf(kind) });
   // Un portátil por sitio con mesa delante, junto al canto y mirando a su dueño.
-  const across = 0.42, deep = 0.34, edge = 0.06;
   [...seats, lead].forEach((seat, i) => {
     if (seat.y > ty + td + 1) return;
-    const box = {
-      sw: { x: seat.x - across / 2, y: ty + edge, w: across, d: deep },
-      ne: { x: seat.x - across / 2, y: ty + td - edge - deep, w: across, d: deep },
-      se: { x: tx + edge, y: seat.y - across / 2, w: deep, d: across },
-      nw: { x: tx + table - edge - deep, y: seat.y - across / 2, w: deep, d: across },
-    }[seat.face];
+    const on = laptopAt(table, td, seat.face, seat.face === 'sw' || seat.face === 'ne' ? seat.x - tx : seat.y - ty);
+    const box = { ...on, x: tx + on.x, y: ty + on.y };
     const name = seat === lead ? 'laptop:lead' : `laptop:${i}`;
     seat.laptop = id(name);
-    add('laptop', name, { ...box, z: 0.58, h: 0.3 }, { look: seat.face, sit: [seat.x - box.x, seat.y - box.y, seat.z] });
+    seat.keys = [box.x + box.w / 2, box.y + box.d / 2, TABLE_H + 0.03];
+    // De cara a la escena, la mesa queda a sus pies.
+    seat.tagUp = seat.face === 'sw' || seat.face === 'se';
+    add('laptop', name, { ...box, z: TABLE_H, h: LAPTOP.high }, { look: seat.face, sit: [seat.x - box.x, seat.y - box.y, seat.z] });
   });
 
   // Pared del fondo: lo que da carácter a cada sala. El sitio de quien lleva el turno queda a su derecha.
@@ -486,7 +509,7 @@ export function planOffice(bots: readonly PlanBot[], rooms: readonly PlanRoom[])
     items.push({ id: `chair:${bot.id}`, kind: 'chair', x: seat.x - 0.3, y: seat.y - 0.3, w: 0.6, d: 0.1, h: 0.3, tone: bot.color, variant: 0 });
     items.push({ id: `backrest:${bot.id}`, kind: 'backrest', x: seat.x - 0.24, y: seat.y + 0.22, w: 0.48, d: 0.07, z: 0.34, h: 0.36, tone: bot.color });
     const lane_ = top + 1.98;
-    desks[bot.id] = { ...seat, z: 0.22, face: 'ne', exit: [{ x: seat.x, y: lane_ }, { x: aisleX(c), y: lane_ }, { x: aisleX(c), y: main }] };
+    desks[bot.id] = { ...seat, z: 0.22, face: 'ne', keys: [dx + DESK_KEYS[0], dy + DESK_KEYS[1], DESK_KEYS[2]], exit: [{ x: seat.x, y: lane_ }, { x: aisleX(c), y: lane_ }, { x: aisleX(c), y: main }] };
   });
   // Huecos de la última fila: verde y almacenaje en vez de escritorios vacíos.
   for (let i = n; n > 0 && i < cols * deskRows; i++) {

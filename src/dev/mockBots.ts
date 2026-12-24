@@ -1,6 +1,6 @@
 // Equipo simulado para revisar la sección Bots en un navegador. No es una prueba de los proveedores.
 // `?bots=vacio` empieza sin ninguno; `?bots=sala` deja a Uma pidiendo permiso en una sala;
-// `?bots=equipo` hace que el asistente responda con una propuesta de equipo;
+// `?bots=equipo` hace que el asistente responda con una propuesta de equipo; `?bots=pensando`, que se quede pensando;
 // `?bots=flujo` enseña un flujo por su segundo paso y `?bots=fallo`, el mismo flujo parado por un error;
 // `?bots=oficina` y `?bots=oficina-grande`, dos plantillas para la Oficina (ver officeScene.ts).
 import { emitFixture } from '../lib/tauriTransport';
@@ -242,7 +242,16 @@ function roomScene() {
 const teamRuns: Record<string, Row> = {};
 const leaderSaid: Record<string, Row[]> = {};
 const roomTurns: Record<string, Row[]> = {};
-const assistantState = (roomId: string) => ({ messages: structuredClone(leaderSaid[roomId] ?? []), live: null, appliedMessageId: null });
+let leaderThinking: Row | null = null;
+const assistantState = (roomId: string) => ({ messages: structuredClone(leaderSaid[roomId] ?? []), live: structuredClone(leaderThinking), appliedMessageId: null });
+/** `?bots=pensando`: el turno del Líder arranca y se queda pensando, con su mensaje aún vacío en el hilo guardado. */
+function leaderThinks(roomId: string, text: string) {
+  const at = Date.now(), messageId = uid('ld'), runId = uid('run');
+  const row = { status: 'done', error: null, createdAt: at, plan: null, planError: null };
+  leaderSaid[roomId] = [...(leaderSaid[roomId] ?? []), { ...row, id: uid('ld'), seq: 1, role: 'user', content: text }, { ...row, id: messageId, seq: 2, role: 'assistant', content: '', status: 'running' }];
+  leaderThinking = { runId, messageId, items: [] };
+  emitFixture('bot-event', { type: 'assistantStarted', roomId: null, runId, messageId });
+}
 /** Lo que propone el Líder de un equipo nuevo: dos bots por crear, uno que cambia y otro que sigue igual. */
 function teamProposal(roomId: string, text: string) {
   const at = Date.now();
@@ -355,6 +364,7 @@ export function mockBots(cmd: string, a: Row, query: URLSearchParams): unknown {
     case 'bots_storage_info': return { path: 'C:\\Users\\Demo\\AppData\\Roaming\\Duovra\\bots', bytes: 4_300_000, fileCount: 38, botCount: bots.length };
     case 'bot_team_assistant_send':
       if (new URLSearchParams(location.search).get('bots') === 'equipo') teamProposal(String(a.roomId), String(a.text));
+      if (new URLSearchParams(location.search).get('bots') === 'pensando') leaderThinks(String(a.roomId), String(a.text));
       return assistantState(String(a.roomId));
     case 'bot_team_assistant_get':
       return assistantState(String(a.roomId));

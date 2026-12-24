@@ -2,8 +2,9 @@
 import { memo, type ReactNode } from 'react';
 import { BUDDY_COLORS } from '../../../lib/bots/buddy';
 import { at, path, project, type Vec3 } from '../../../lib/bots/office/iso';
-import type { Item, ItemKind } from '../../../lib/bots/office/plan';
+import { ROOM_KINDS, type Item, type ItemKind } from '../../../lib/bots/office/plan';
 import type { Power } from '../../../lib/bots/office/pose';
+import { seatsAlong, tableDecor, type DecorKind } from '../../../lib/bots/office/tabletop';
 import { Arcade, BoardGame, GameConsole, Laptop, Monitor, PingPong, readCrew, type Crew } from './Gear';
 import { ACCENT, CLAY_POT, GRAPHITE, LEAVES, LINEN, METAL, OAK, PALE_OAK, STONE_POT, WALNUT, mix, tint, type Material } from './materials';
 import { Block, Disc, Drum, Halo, Line, Pane, Sheet, Slab, type Solid } from './solids';
@@ -154,23 +155,37 @@ function Stool({ item }: { item: Item }) {
   );
 }
 
+/** Lo que hay sobre la mesa. El sitio de cada adorno lo decide `tableDecor`, lejos de los portátiles. */
+function TableTop({ item, lit }: { item: Item; lit: boolean }) {
+  const { w, d, h: z } = item, accent = accentOf(item);
+  return <>{tableDecor(ROOM_KINDS[item.variant ?? 0], d, seatsAlong(w)).map(({ kind, x, y, w: dw, d: dd }, i) => {
+    const cx = x + dw / 2, cy = y + dd / 2;
+    const line = (v: number, to: number) => <Line key={v} from={[x + 0.07, y + v, z + 0.01]} to={[x + to, y + v, z + 0.01]} stroke="#8b8172" width={0.8} />;
+    const draw: Record<DecorKind, ReactNode> = {
+      paper: <><Sheet x={x} y={y} z={z + 0.004} w={dw} d={dd} fill="#d9d1c2" />{line(0.1, 0.3)}</>,
+      pad: <><Sheet x={x} y={y} z={z + 0.004} w={dw} d={dd} fill="#2a2c31" />{lit && <Halo x={cx} y={cy} z={z} r={0.3} tone="cool" opacity={0.7} />}</>,
+      notes: <>{([[0, 0, '#e0b663'], [0.24, 0.12, '#c98a70'], [0.12, 0.34, '#8fae9c']] as const).map(([dx, dy, c]) => <Sheet key={c} x={x + dx} y={y + dy} z={z + 0.004} w={0.17} d={0.17} fill={c} />)}</>,
+      sheet: <><Sheet x={x} y={y} z={z + 0.004} w={dw} d={dd} fill="#d9d1c2" /><Sheet x={x + 0.05} y={y + 0.05} z={z + 0.008} w={0.18} d={0.15} fill={mix(accent, '#d9d1c2', 0.25)} />{line(0.28, 0.34)}</>,
+      books: <Books x={x} y={y} z={z} colors={['#4f6470', '#b08a4a', mix(accent, '#4b4541', 0.2)]} />,
+      pot: <><Drum x={cx} y={cy} z={z} r={0.07} h={0.16} m={GRAPHITE} />{[-0.04, 0.02, 0.06].map((o, k) => <Line key={o} from={[cx + o, cy, z + 0.14]} to={[cx + o * 1.8, cy, z + 0.32]} stroke={['#d9a75c', '#b0694c', '#8fae9c'][k]} width={1.5} />)}</>,
+      mug: <Mug x={cx} y={cy} z={z} color={mix(accent, '#d6cdbd', 0.35)} />,
+    };
+    return <g key={i} data-decor={kind}>{draw[kind]}</g>;
+  })}</>;
+}
+
 function Table({ item, lit }: { item: Item; lit: boolean }) {
   const { w, d, h, variant } = item;
   const z = h;
   if (variant === 1) {
     // Estrategia: óvalo claro sobre un pie central, con notas y rotuladores.
-    const note = (x: number, y: number, c: string) => <Sheet key={`${x}`} x={x} y={y} z={z + 0.004} w={0.17} d={0.17} fill={c} />;
     return (
       <>
         <Sheet x={0.2} y={0.2} w={w - 0.2} d={d - 0.2} r={0.6} fill="#0d0a09" opacity={0.42} />
         <Drum x={w / 2} y={d / 2} r={0.42} r2={0.12} h={0.08} m={METAL} />
         <Drum x={w / 2} y={d / 2} z={0.06} r={0.12} h={h - 0.12} m={METAL} />
         <Slab z={h - 0.07} w={w} d={d} h={0.07} r={0.65} m={PALE_OAK} />
-        {note(w * 0.36, 0.5, '#e0b663')}{note(w * 0.36 + 0.24, 0.62, '#c98a70')}{note(w * 0.36 + 0.12, 0.84, '#8fae9c')}
-        <Sheet x={w * 0.62} y={0.42} z={z + 0.004} w={0.5} d={0.36} fill="#d9d1c2" />
-        <Line from={[w * 0.62 + 0.08, 0.52, z + 0.01]} to={[w * 0.62 + 0.4, 0.52, z + 0.01]} stroke="#8b8172" width={0.8} />
-        <Line from={[w * 0.62 + 0.08, 0.62, z + 0.01]} to={[w * 0.62 + 0.3, 0.62, z + 0.01]} stroke="#8b8172" width={0.8} />
-        <Mug x={w - 0.36} y={0.86} z={z} color={mix(accentOf(item), '#d6cdbd', 0.35)} />
+        <TableTop item={item} lit={lit} />
       </>
     );
   }
@@ -186,49 +201,61 @@ function Table({ item, lit }: { item: Item; lit: boolean }) {
       <Slab z={h - thick} w={w} d={d} h={thick} r={atelier ? 0.06 : 0.22} m={wood} />
       <Line from={[0.25, d * 0.36, z]} to={[w - 0.25, d * 0.36, z]} stroke={wood.l} width={0.6} opacity={0.55} />
       <Line from={[0.25, d * 0.68, z]} to={[w - 0.25, d * 0.68, z]} stroke={wood.l} width={0.6} opacity={0.55} />
-      {atelier ? (
-        <>
-          <Books x={0.32} y={0.42} z={z} colors={['#4f6470', '#b08a4a', mix(accentOf(item), '#4b4541', 0.2)]} />
-          <Sheet x={w * 0.42} y={0.3} z={z + 0.004} w={0.62} d={0.44} fill="#d9d1c2" />
-          <Sheet x={w * 0.42 + 0.06} y={0.36} z={z + 0.008} w={0.24} d={0.18} fill={mix(accentOf(item), '#d9d1c2', 0.25)} />
-          <Drum x={w - 0.4} y={0.5} z={z} r={0.07} h={0.16} m={GRAPHITE} />
-          {[-0.04, 0.02, 0.06].map((o, i) => <Line key={o} from={[w - 0.4 + o, 0.5, z + 0.14]} to={[w - 0.4 + o * 1.8, 0.5, z + 0.32]} stroke={['#d9a75c', '#b0694c', '#8fae9c'][i]} width={1.5} />)}
-        </>
-      ) : (
-        <>
-          {[0.24, w / 2 - 0.2, w - 0.72].map((x, i) => (
-            <g key={x}>
-              <Sheet x={x} y={0.44} z={z + 0.004} w={0.42} d={0.3} fill={i === 1 ? '#2a2c31' : '#d9d1c2'} />
-              {i === 1 && lit && <Halo x={x + 0.21} y={0.58} z={z} r={0.3} tone="cool" opacity={0.7} />}
-              {i !== 1 && <Line from={[x + 0.07, 0.54, z + 0.01]} to={[x + 0.3, 0.54, z + 0.01]} stroke="#8b8172" width={0.8} />}
-            </g>
-          ))}
-          <Mug x={w / 2 + 0.46} y={0.5} z={z} color={mix(accentOf(item), '#d6cdbd', 0.35)} />
-        </>
-      )}
+      <TableTop item={item} lit={lit} />
     </>
   );
 }
 
 const SOFAS = ['#8d857a', '#7a8674', '#8a6f63', '#6f7a86'];
 
-/** Sofá o butaca mirando a `+y`, o a `+x` con las mismas piezas cambiadas de eje: la luz se recalcula sola. */
+/** Fondo de un sofá o butaca, y altura de su asiento. */
+const SOFA_D = 1.02;
+const SEAT_TOP = 0.36;
+
+/** Cojín mullido, apoyado en el asiento y recostado contra el respaldo, con su sombra en los dos. `x`, su lado izquierdo. */
+function Pillow({ x, color, turn }: { x: number; color: string; turn: (p: Vec3) => Vec3 }) {
+  const w = 0.36, back = 0.27, foot = 0.5, lean = 0.4, thick = 0.13, z = SEAT_TOP + 0.005, top = z + 0.27, m = tint(color, 0.2);
+  // Con el mueble girado, la cara que se ve de frente es la que antes quedaba de lado: se cambian sus tonos.
+  const turned = turn([1, 0, 0])[1] === 1, face = turned ? m.r : m.l, flank = turned ? m.l : m.r;
+  const poly = (points: Vec3[], fill: string, opacity?: number) => <path d={path(points.map(turn))} fill={fill} stroke={fill} strokeWidth={opacity ? 0 : 3.6} strokeLinejoin="round" opacity={opacity} />;
+  return (
+    <g data-pillow="">
+      {poly([[x - 0.05, back, z], [x + w + 0.07, back, z], [x + w + 0.07, foot + 0.08, z], [x - 0.05, foot + 0.08, z]], '#0d0a09', 0.26)}
+      {poly([[x - 0.03, back, z], [x + w + 0.04, back, z], [x + w + 0.03, back, top - 0.06], [x + 0.01, back, top - 0.06]], '#0d0a09', 0.22)}
+      {poly([[x + w, foot - thick, z], [x + w, foot, z], [x + w, lean, top], [x + w, lean - thick, top]], flank)}
+      {poly([[x, foot, z], [x + w, foot, z], [x + w, lean, top], [x, lean, top]], face)}
+      {poly([[x, lean - thick, top], [x + w, lean - thick, top], [x + w, lean, top], [x, lean, top]], m.t)}
+      <path d={`M${at(...turn([x + 0.02, lean, top]))}L${at(...turn([x + w, lean, top]))}`} fill="none" stroke={m.e} strokeWidth=".8" strokeOpacity=".5" strokeLinecap="round" />
+    </g>
+  );
+}
+
+/**
+ * Sofá o butaca mirando a `+y`, o a `+x` con las mismas piezas cambiadas de eje: la luz se recalcula sola. Ninguna pieza
+ * atraviesa a otra y van de atrás adelante: respaldo, brazo del fondo, base, asiento, cojín y, tapándolos, el brazo de delante.
+ */
 function Sofa({ item, long }: { item: Item; long: number }) {
-  const turn = (b: Solid): Solid => (item.face === 'x' ? { ...b, x: b.y, y: b.x, w: b.d, d: b.w } : b);
+  const turned = item.face === 'x';
+  const turn = (b: Solid): Solid => (turned ? { ...b, x: b.y, y: b.x, w: b.d, d: b.w } : b);
   const m = tint(SOFAS[(item.variant ?? 0) % SOFAS.length], 0.22);
   const seat = tint(mix(m.t, '#e7dccb', 0.1), 0.2);
   const cushions = Math.round((long - 0.4) / 1.02);
-  const cw = (long - 0.44) / cushions;
+  const arm = 0.2, back = 0.26, foot = 0.05, cw = (long - arm * 2) / cushions;
   const single = long < 1.6;
-  const parts: Solid[] = [
-    { x: 0, y: 0, z: 0.05, w: long, d: 1.02, h: 0.2, m },
-    { x: 0, y: 0, z: 0.1, w: long, d: 0.26, h: single ? 0.74 : 0.66, m },
-    ...Array.from({ length: cushions }, (_, i) => ({ x: 0.22 + i * cw + 0.02, y: 0.28, z: 0.25, w: cw - 0.04, d: 0.74, h: 0.11, m: seat })),
-    { x: 0, y: 0.04, z: 0.05, w: 0.2, d: 1, h: 0.46, m },
-    { x: long - 0.2, y: 0.04, z: 0.05, w: 0.2, d: 1, h: 0.46, m },
+  const armrest = (x: number): Solid => ({ x, y: back, z: foot, w: arm, d: SOFA_D - back, h: 0.46, m });
+  const rear: Solid[] = [
+    { x: 0, y: 0, z: foot, w: long, d: back, h: single ? 0.79 : 0.71, m },
+    armrest(0),
+    { x: arm, y: back, z: foot, w: long - arm * 2, d: SOFA_D - back, h: 0.2, m },
+    ...Array.from({ length: cushions }, (_, i) => ({ x: arm + i * cw + 0.02, y: back + 0.01, z: foot + 0.2, w: cw - 0.04, d: SOFA_D - back - 0.01, h: SEAT_TOP - foot - 0.2, m: seat })),
   ];
-  const pillow = turn({ x: single ? 0.3 : 0.27, y: 0.26, z: 0.37, w: 0.34, d: 0.12, h: 0.28, m: tint((item.variant ?? 0) % 2 ? '#b98a4c' : '#a5674c', 0.2) });
-  return <>{parts.map((b, i) => <Block key={i} {...turn(b)} soft={3} />)}<Block {...pillow} soft={3.4} /></>;
+  return (
+    <>
+      {rear.map((b, i) => <Block key={i} {...turn(b)} soft={3} />)}
+      <Pillow x={arm + (single ? 0.17 : 0.1)} color={(item.variant ?? 0) % 2 ? '#b98a4c' : '#a5674c'} turn={([a, b, c]) => (turned ? [b, a, c] : [a, b, c])} />
+      <Block {...turn(armrest(long - arm))} soft={3} />
+    </>
+  );
 }
 
 function Coffee({ item }: { item: Item }) {

@@ -2,7 +2,7 @@ import { createRef } from 'react';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Mascot } from './Mascot';
-import { HERO_SIZE, MascotHost } from './MascotHost';
+import { cornerSpot, HERO_SIZE, MascotHost } from './MascotHost';
 import { Brain } from './engine/brain';
 import { createCharacter } from './engine/characters';
 import { AGENT_COLORS, fromActivity, STATES, type MascotState } from './engine/states';
@@ -200,6 +200,24 @@ describe('sin bocadillo: la mascota no escribe nada sobre el chat', () => {
       expect(html).not.toContain('bubble');
       expect(html.replace(/<[^>]*>/g, '')).toBe('');
       expect(html).toContain(`data-s="${state}"`);
+    }
+  });
+});
+
+describe('sitio junto al compositor', () => {
+  it('guarda siempre el mismo aire con su borde, con la barra lateral abierta o cerrada', () => {
+    // Hueco a la derecha del compositor con la barra lateral abierta (≈190) y cerrada (≈330): antes la mascota se alejaba.
+    const [open, closed] = [cornerSpot(190, 96), cornerSpot(330, 96)];
+    expect(closed).toEqual(open);
+    expect(open.gap).toBeLessThanOrEqual(10);
+  });
+
+  it('cabe en el hueco mínimo que le reserva el compositor y nunca es más alta que él', () => {
+    for (let room = 92; room < 600; room += 7) for (const height of [64, 96, 220]) {
+      const { size, gap } = cornerSpot(room, height);
+      expect(gap).toBeGreaterThan(0);
+      expect(gap + size).toBeLessThanOrEqual(room);
+      expect(size * .905).toBeLessThanOrEqual(height + 1e-9);
     }
   });
 });

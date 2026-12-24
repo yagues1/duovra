@@ -18,6 +18,16 @@ const FLOOR_BASE = Math.round(HERO_SIZE * 1.7);
 const FEET = .905;
 
 /**
+ * Sitio junto al compositor: tamaño y aire hasta su borde derecho, según el hueco `room` que queda hasta el de la
+ * ventana y el alto del compositor. El aire es siempre el mismo, así que la mascota lo acompaña con la barra lateral
+ * abierta o cerrada; solo mengua si el hueco no da para más.
+ */
+export function cornerSpot(room: number, composerHeight: number): { size: number; gap: number } {
+  const size = Math.max(40, Math.min(CORNER_MAX, room - CORNER_AIR * 2, composerHeight / FEET));
+  return { size, gap: Math.min(CORNER_AIR, Math.max(0, (room - size) / 2)) };
+}
+
+/**
  * Anfitrión (1.0.7): una sola mascota viva y grande por conversación.
  * - Conversación vacía: preside el centro, sobre el hueco `[data-mascot-anchor]` del estado vacío.
  * - Con mensajes: se queda en la esquina, en un hueco propio a la derecha del compositor y nunca más alta
@@ -123,9 +133,9 @@ export const MascotHost = memo(function MascotHost({ view, agent, empty, ready =
         x = ar.left - sr.left + (ar.width - s) / 2;
         y = ar.top - sr.top + (ar.height - s) / 2;
       } else {
-        const room = sr.right - cr.right;
-        s = Math.max(40, Math.min(CORNER_MAX, room - CORNER_AIR * 2, cr.height / FEET));
-        x = cr.right - sr.left + (room - s) / 2;
+        const spot = cornerSpot(sr.right - cr.right, cr.height);
+        s = spot.size;
+        x = cr.right - sr.left + spot.gap;
         y = cr.bottom - sr.top - s * FEET;
       }
       const scale = s / HERO_SIZE;

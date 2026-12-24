@@ -21,7 +21,9 @@
 .buddy[data-variant='avatar'] { display: block; overflow: hidden; border-radius: 50%; }
 /* En la lista, el punto del avatar ya lleva el color del estado: la mascota aporta solo el gesto. */
 .team-avatar [data-sign] { display: none; }
-.buddy :is([data-part], [data-foot]) {
+/* Solo las piezas que mueve el CSS giran sobre su propio centro. En las demás, este origen se aplicaría también al `transform`
+   con el que se dibujan: la cola reflejada del Gatito, el halo o el brote acabarían lejos de su anclaje. */
+.buddy :is([data-part='rig'], [data-part='lids'], [data-part='shadow'], [data-prop='hand'], [data-foot]) {
   transform-box: fill-box;
   transform-origin: center;
 }

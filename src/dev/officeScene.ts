@@ -1,6 +1,11 @@
-// Tres plantillas para revisar la Oficina en un navegador: `?bots=oficina` (5 bots y 1 sala),
-// `?bots=oficina-grande` (14 bots y 3 salas, varios trabajando y uno pidiendo permiso) y
-// `?bots=oficina-descanso` (12 bots libres, para ver en marcha la Sala de Juegos y la Cafetería).
+// Plantillas para revisar la Oficina en un navegador: `?bots=oficina` (5 bots y 1 sala),
+// `?bots=oficina-grande` (14 bots y 3 salas, varios trabajando y uno pidiendo permiso),
+// `?bots=oficina-descanso` (12 bots libres, para ver en marcha la Sala de Juegos y la Cafetería) y
+// `?bots=oficina-mesa-briefing` (o `strategy`, `atelier`: 9 bots en la misma mesa, con puestos enfrentados).
+// Con el nombre de una especie al final (`oficina-grande-arch`), todos son de esa especie, cada uno de un color.
+import { BUDDY_SHAPES } from '../lib/bots/buddy';
+import { ROOM_KINDS, hash } from '../lib/bots/office/plan';
+
 type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
 interface Demo {
@@ -35,9 +40,11 @@ export function officeScene(scene: string, demo: Demo) {
   if (staged) return;
   staged = true;
   const { bots, tasks, rooms, lives, teamRuns, bot, busy, read, edit } = demo;
-  const large = scene === 'oficina-grande', free = scene === 'oficina-descanso';
+  const large = scene.startsWith('oficina-grande'), free = scene.startsWith('oficina-descanso');
+  const kind = ROOM_KINDS.find((k) => scene.startsWith(`oficina-mesa-${k}`)), only = BUDDY_SHAPES.find((s) => scene.endsWith(`-${s}`));
+  const leader = only ? { mode: 'team', leaderAppearance: { v: 1, shape: only, color: 'mustard', detail: 'none' } } : { mode: 'team', leader: null };
   const now = Date.now();
-  bots.splice(0, bots.length, ...TEAM.slice(0, large ? 14 : free ? 12 : 5).map((row, i) => bot(...row, { createdAt: now - 9e8 + i * 1000 })));
+  bots.splice(0, bots.length, ...TEAM.slice(0, large ? 14 : free ? 12 : kind ? 10 : 5).map(([id, name, role, shape, color, detail], i) => bot(id, name, role, only ?? shape, color, detail, { createdAt: now - 9e8 + i * 1000 })));
   tasks.length = rooms.length = 0;
   for (const id of Object.keys(lives)) delete lives[id];
 
@@ -54,13 +61,23 @@ export function officeScene(scene: string, demo: Demo) {
     room('room-producto', 'Producto', ['lia', 'nilo', 'uma']);
     return;
   }
+  if (kind) {
+    // El carácter de una sala sale de su identificador: se busca uno que dé el pedido.
+    let id = 'room-mesa-0';
+    for (let i = 1; ROOM_KINDS[hash(id) % ROOM_KINDS.length] !== kind; i++) id = `room-mesa-${i}`;
+    const members = bots.map((b) => b.id);
+    room(id, 'Mesa', members, leader);
+    const turn = busy(members[0], 'Prepara la reunión.', [{ ...read('docs/reunion.md'), status: 'running' }], { source: `room:${id}:team:run-${id}:turn:1` }, { roomId: id });
+    team(id, members[0], 'Preparad la reunión', 'Prepara la reunión', [], turn.id);
+    return;
+  }
   if (!large) {
-    room('room-producto', 'Producto', ['lia', 'nilo'], { mode: 'team', leader: null });
+    room('room-producto', 'Producto', ['lia', 'nilo'], leader);
     busy('uma', 'Revisa la ortografía de la web.', [{ ...read('web/inicio.md'), status: 'running' }]);
     return;
   }
-  room('room-producto', 'Producto', ['lia', 'uma', 'nilo', 'sara'], { mode: 'team', leader: null });
-  room('room-lanzamiento', 'Lanzamiento', ['bruno', 'vera', 'leo'], { mode: 'team', leader: null });
+  room('room-producto', 'Producto', ['lia', 'uma', 'nilo', 'sara'], leader);
+  room('room-lanzamiento', 'Lanzamiento', ['bruno', 'vera', 'leo'], leader);
   room('room-calidad', 'Calidad', ['tobi', 'iker']);
 
   const review = busy('uma', 'Revisa la comparativa y valida la licencia.', [read('docs/licencias.md'), { ...read('entregas/comparativa.md'), status: 'running' }], { source: 'room:room-producto:team:run-room-producto:turn:3' }, { roomId: 'room-producto' });

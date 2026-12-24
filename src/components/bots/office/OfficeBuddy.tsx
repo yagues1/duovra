@@ -1,5 +1,6 @@
 import { memo, useId } from 'react';
 import { BUDDY_SHAPES, buddyShape, type Avatar, type BuddyGeometry, type BuddyShape } from '../../../lib/bots/buddy';
+import type { Hands, XY } from '../../../lib/bots/office/body';
 import { isBack, isLeft, type Facing } from '../../../lib/bots/office/facing';
 import type { Pose } from '../../../lib/bots/office/pose';
 import { BuddyDefs, buddyPaint, type BuddyMood } from '../Buddy';
@@ -35,13 +36,13 @@ const FIT = Object.fromEntries(BUDDY_SHAPES.map((shape) => { const geo = buddySh
 /** Cuánto se corre el nudo de la bufanda hacia donde mira. */
 const KNOT = 2.6;
 
-interface OfficeBuddyProps { avatar: Avatar; size: number; mood: BuddyMood; facing: Facing; pose: Pose; ack?: boolean }
+interface OfficeBuddyProps { avatar: Avatar; size: number; mood: BuddyMood; facing: Facing; pose: Pose; /** Tecleando de espaldas, dónde cae cada mano, en su lienzo de 64. */ hands?: Hands<XY>; ack?: boolean }
 
 /**
  * El `<Buddy>` dentro de la Oficina: la misma mascota, con sus mismas piezas, vista en las cuatro direcciones
  * isométricas. `se` y `ne` se dibujan; `sw` y `nw` son su reflejo. Fuera de la Oficina se usa siempre `<Buddy>`.
  */
-export const OfficeBuddy = memo(function OfficeBuddy({ avatar, size, mood, facing, pose, ack }: OfficeBuddyProps) {
+export const OfficeBuddy = memo(function OfficeBuddy({ avatar, size, mood, facing, pose, hands, ack }: OfficeBuddyProps) {
   const pid = 'ob' + useId().replace(/\W/g, '');
   const { shape, detail, color } = avatar;
   const geo = FIT[shape] ?? FIT.circle;
@@ -50,7 +51,7 @@ export const OfficeBuddy = memo(function OfficeBuddy({ avatar, size, mood, facin
   const part = { shape, detail, geo, paint, mood, bust: false };
   const accessory = { detail, geo, paint, color, id: pid };
   const view = { avatar, geo, paint };
-  const arms = posedArms(pose, back, avatar, geo, paint);
+  const arms = posedArms(pose, back, avatar, geo, paint, hands);
   // El pie del lado de la cámara queda un poco más abajo.
   const feet = geo.feet && ([['left', -1], ['right', 1]] as const).map(([side, s]) => (
     <g key={side} data-foot={side}>

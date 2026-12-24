@@ -216,6 +216,8 @@ export function BotRoomAssistant({
                 />
               );
             }
+            // El turno en curso ya tiene su fila al final del hilo: aquí repetiría la cabecera sobre un hueco vacío.
+            if (msg.id === live?.messageId || (msg.status === 'running' && !msg.content.trim())) return null;
             const failed = msg.status === 'error' || (Boolean(msg.error) && !msg.content.trim()) || Boolean(msg.planError);
             const waitingPlan = Boolean(msg.plan) && assistant?.appliedMessageId !== msg.id;
             return (
@@ -255,7 +257,7 @@ export function BotRoomAssistant({
 
           {(live || sending) && (
             <div className="ba-live room-leader-msg" style={{ '--bot': BUDDY_COLORS[leaderBuddy.color] } as CSSProperties}>
-              <LeaderSender avatar={leaderBuddy} name={tr('Líder')} mood="working" />
+              <LeaderSender avatar={leaderBuddy} name={tr('Líder')} at={messages.find((m) => m.id === live?.messageId)?.createdAt} mood="working" />
               {draft?.text.trim() && (
                 <article className="bt-msg selectable" data-role="bot">
                   <Markdown text={draft.text} streaming basePath="" />

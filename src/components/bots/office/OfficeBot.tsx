@@ -1,24 +1,16 @@
 import { CircleHelp, Clock, ShieldAlert, TriangleAlert } from 'lucide-react';
-import { memo, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { memo, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { tr } from '../../../i18n';
 import { BUDDY_COLORS, type Avatar } from '../../../lib/bots/buddy';
-import { facingTo, isLeft, type Facing } from '../../../lib/bots/office/facing';
-import { botLayer, project, type Box, type Point, type Vec3 } from '../../../lib/bots/office/iso';
+import { BUDDY_SIZE, FEET, handsOn, toBody } from '../../../lib/bots/office/body';
+import { facingTo, isBack, type Facing } from '../../../lib/bots/office/facing';
+import { botLayer, project, type Box, type Point } from '../../../lib/bots/office/iso';
 import { midway, route, type Signal } from '../../../lib/bots/office/placement';
 import type { Spot } from '../../../lib/bots/office/plan';
 import type { Pose } from '../../../lib/bots/office/pose';
 import type { BuddyMood } from '../Buddy';
 import { OfficeBuddy } from './OfficeBuddy';
 
-/** Lado del `<Buddy>` a escala 1. Sentado asoma por encima de la mesa sin tapar su monitor. */
-export const BUDDY_SIZE = 70;
-/** Dónde apoya los pies dentro de su lienzo de 64. */
-const FEET = 57 / 64;
-/** Punto del dibujo de una mascota (en su lienzo de 64) llevado a la escena, si está en `seat` mirando a `face`. */
-export function bodyPoint(seat: Vec3, face: Facing, [x, y]: readonly [number, number]): [number, number] {
-  const p = project(...seat), k = BUDDY_SIZE / 64;
-  return [p.x + (isLeft(face) ? 32 - x : x - 32) * k, p.y + (y - FEET * 64) * k];
-}
 /** Baldosas por segundo, y lo máximo que dura un paseo por larga que sea la oficina. */
 const SPEED = 3.6;
 const LONGEST_MS = 3200;
@@ -137,6 +129,13 @@ export const OfficeBot = memo(function OfficeBot({ id, name, label, avatar, mood
     if (!still && !document.documentElement.hasAttribute('data-away')) figure.current?.animate?.([{ transform: 'scaleX(.62)' }, { transform: 'none' }], { duration: TURN_MS, easing: 'cubic-bezier(.23, 1, .32, 1)' });
   }, [face, still]);
 
+  // De espaldas teclea la propia mascota: sus manos van al teclado de este sitio. De frente las pone el portátil.
+  const hands = useMemo(() => {
+    if (pose !== 'type' || !spot.keys || !isBack(facing)) return undefined;
+    const on = handsOn(spot.keys, facing), seat = [spot.x, spot.y, spot.z] as const;
+    return { near: toBody(seat, facing, on.near), far: toBody(seat, facing, on.far) };
+  }, [pose, spot, facing]);
+
   const Sign = signal && SIGN[signal];
   return <>
     <div ref={ref} className="of-bot" data-signal={signal ?? undefined} data-open={open || undefined} style={{ '--bot': BUDDY_COLORS[avatar.color] } as CSSProperties}>
@@ -145,12 +144,12 @@ export const OfficeBot = memo(function OfficeBot({ id, name, label, avatar, mood
         style={{ width: BUDDY_SIZE, height: BUDDY_SIZE, left: -BUDDY_SIZE / 2, top: -BUDDY_SIZE * FEET }}
         onClick={(event) => onPick(id, event.currentTarget)}>
         <span ref={figure} className="of-figure">
-          <OfficeBuddy avatar={avatar} size={BUDDY_SIZE} mood={walking ? 'walking' : mood} facing={face} pose={walking ? 'walk' : pose} ack={ack && !walking} />
+          <OfficeBuddy avatar={avatar} size={BUDDY_SIZE} mood={walking ? 'walking' : mood} facing={face} pose={walking ? 'walk' : pose} hands={walking ? undefined : hands} ack={ack && !walking} />
         </span>
       </button>
     </div>
     {/* Nombre y señal, por encima de los muebles: se leen aunque una mesa tape al bot. */}
-    <div ref={over} className="of-over" data-label data-signal={signal ?? undefined} style={{ '--bot': BUDDY_COLORS[avatar.color] } as CSSProperties} aria-hidden>
+    <div ref={over} className="of-over" data-label data-up={(!walking && spot.tagUp) || undefined} data-signal={signal ?? undefined} style={{ '--bot': BUDDY_COLORS[avatar.color] } as CSSProperties} aria-hidden>
       {Sign && <span className="of-sign"><span><Sign size={12} strokeWidth={2.2} /><b>{signText(signal)}</b></span></span>}
       <span className="of-tag"><span>{name}</span></span>
     </div>
