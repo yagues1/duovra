@@ -1,7 +1,6 @@
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Activity,
-  AppWindow,
   Bot,
   BrainCircuit,
   ChartNoAxesCombined,
@@ -54,7 +53,7 @@ import { asLanguagePref, LANGUAGE_KEY, tr, type LanguagePref } from '../../i18n'
 import { trBackend } from '../../i18n/backend';
 import { UpdateSettings, useDistribution } from '../distribution/Distribution';
 import { SPRING } from '../../lib/motion';
-import { defaultConfigDir, modLabel, platform, withMod } from '../../lib/platform';
+import { defaultConfigDir, platform, withMod } from '../../lib/platform';
 import { composerShortcutLabel } from '../../lib/shortcuts';
 import { AgentCapabilities } from './AgentCapabilities';
 import { ContextSettings } from './ContextSettings';
@@ -65,7 +64,6 @@ import { restoreConfirmBody } from '../../lib/backups';
 import { useClaudeQuota } from '../../hooks/useClaudeQuota';
 import { useTelemetryStatus, telemetryStateLabel } from '../../lib/telemetry';
 import { forceQuotaRefresh } from '../../state/quotaAuto';
-import { STOP_SERVER_SETTING } from '../livepreview/serverPolicy';
 import { ShortcutList } from './ShortcutSettings';
 import { TelemetryPrivacyCard } from './TelemetryPrivacy';
 import { SnippetSettings } from './SnippetSettings';
@@ -77,7 +75,7 @@ const REPO = 'https://github.com/yagues1/duovra';
 // Getters: las etiquetas se traducen al leerlas, así cambian de idioma sin reiniciar.
 // 1.0.20: cuatro secciones, sin grupos intermedios.
 /**
- * Índice de Ajustes (1.0.21): nueve bloques cortos agrupados. La columna izquierda es la navegación
+ * Índice de Ajustes (1.0.21): ocho bloques cortos agrupados. La columna izquierda es la navegación
  * rápida: un clic (o ↑/↓, Inicio/Fin) salta directamente a cualquier bloque.
  */
 const SECTIONS: { id: SettingsSection; label: string; hint: string; group: string; icon: (size: number) => ReactNode }[] = [
@@ -87,7 +85,6 @@ const SECTIONS: { id: SettingsSection; label: string; hint: string; group: strin
   { id: 'agents', get label() { return tr('Agentes y sesiones'); }, get hint() { return tr('Agente de las conversaciones nuevas, escritura, avisos y worktrees.'); }, get group() { return tr('Agentes'); }, icon: (n) => <Bot size={n} /> },
   { id: 'bots', get label() { return tr('Bots'); }, get hint() { return tr('Cómo empiezan los bots nuevos, cuota, rutinas y avisos.'); }, get group() { return tr('Agentes'); }, icon: (n) => <BotsIcon size={n} /> },
   { id: 'permissions', get label() { return tr('Herramientas y permisos'); }, get hint() { return tr('Qué puede ejecutar cada agente y qué funciones admite.'); }, get group() { return tr('Agentes'); }, icon: (n) => <ShieldCheck size={n} /> },
-  { id: 'preview', get label() { return tr('Live Preview y navegador'); }, get hint() { return tr('Dónde se abren los enlaces web y qué hacer con los servidores de desarrollo.'); }, get group() { return tr('Espacio de trabajo'); }, icon: (n) => <AppWindow size={n} /> },
   { id: 'usage', get label() { return tr('Costes y cuotas'); }, get hint() { return tr('Cuota restante de cada proveedor, actualizada automáticamente.'); }, get group() { return tr('Espacio de trabajo'); }, icon: (n) => <Gauge size={n} /> },
   { id: 'shortcuts', get label() { return tr('Atajos de teclado'); }, get hint() { return tr('Combinaciones de Duovra; puedes cambiarlas.'); }, get group() { return tr('Espacio de trabajo'); }, icon: (n) => <Keyboard size={n} /> },
   { id: 'data', get label() { return tr('Privacidad, datos y sistema'); }, get hint() { return tr('Actualizaciones, datos locales, copias de seguridad, privacidad y diagnóstico.'); }, get group() { return tr('Sistema'); }, icon: (n) => <Database size={n} /> },
@@ -320,7 +317,6 @@ function SettingsFrame({ open, intensity }: { open: boolean; intensity: Intensit
                   {activeSection === 'agents' && <AgentsSection />}
                   {activeSection === 'bots' && <><Header id="bots" /><BotsSettingsSection /></>}
                   {activeSection === 'permissions' && <PermissionsSection />}
-                  {activeSection === 'preview' && <PreviewSection />}
                   {activeSection === 'usage' && <UsageSection />}
                   {activeSection === 'shortcuts' && <ShortcutsSection />}
                   {activeSection === 'data' && <DataSection />}
@@ -1134,9 +1130,6 @@ function StartupCard() {
 
 // ---------- Flujo de trabajo y Nexo ----------
 
-/** Clave de la preferencia de enlaces: un clic normal en un enlace web lo abre en Workbench. */
-export const LINKS_IN_WORKBENCH_KEY = 'links.openInWorkbench';
-
 function AgentsSection() {
   const [agent, setAgent] = useSetting<AgentId>('defaults.agent', 'codex');
   const [enterSends, setEnterSends] = useSetting('composer.enterToSend', true);
@@ -1187,28 +1180,6 @@ function AgentsSection() {
             }}>{tr('Elegir carpeta…')}</button>
             {worktreeDir && <button className="btn" onClick={() => setWorktreeDir('')}>{tr('Junto al repositorio')}</button>}
           </div>
-        </Field>
-      </Card>
-    </>
-  );
-}
-
-// ---------- Live Preview y navegador ----------
-
-function PreviewSection() {
-  const [linksInWorkbench, setLinksInWorkbench] = useSetting(LINKS_IN_WORKBENCH_KEY, true);
-  const [stopServers, setStopServers] = useSetting(STOP_SERVER_SETTING, false);
-  return (
-    <>
-      <Header id="preview" />
-      <Card title={tr('Enlaces')}>
-        <Field label={tr('Abrir enlaces en Workbench')} hint={tr('Un clic en un enlace web lo abre en la vista previa de Workbench. {mod}+clic, el clic central y las páginas de inicio de sesión se abren siempre en el navegador.', { mod: modLabel() })}>
-          <Switch label={tr('Abrir enlaces en Workbench')} checked={linksInWorkbench !== false} onChange={setLinksInWorkbench} />
-        </Field>
-      </Card>
-      <Card title={tr('Servidores de desarrollo')}>
-        <Field label={tr('Detener el servidor automáticamente')} hint={tr('Al cerrar Live Preview o cambiar de proyecto, Duovra detiene el servidor que inició en ese espacio, con todos sus subprocesos. Los servidores que abriste fuera de Duovra no se tocan.')}>
-          <Switch label={tr('Detener el servidor automáticamente')} checked={stopServers === true} onChange={setStopServers} />
         </Field>
       </Card>
     </>

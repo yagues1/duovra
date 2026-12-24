@@ -1,10 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { defaultConfigDir, detectPlatform, modPressed, previewDevTools, setPlatform, withMod } from './platform';
+import { defaultConfigDir, detectPlatform, modPressed, setPlatform, withMod } from './platform';
 import { checkBinding, comboFromEvent, effectiveBindings, formatCombo, matchesCombo, parseCombo, serializeCombo } from './shortcuts';
 import { onlyImageNames } from './attachments';
 import { insideRoot } from './chatDrop';
 import { foldPath, relativeTo } from './format';
-import { relativeFolder } from './activityTimeline';
 
 const press = (k: string, mods: Partial<{ ctrl: boolean; meta: boolean; shift: boolean; alt: boolean }> = {}) => ({
   key: k, code: k.length === 1 && /[a-z]/i.test(k) ? `Key${k.toUpperCase()}` : '',
@@ -18,13 +17,6 @@ describe('plataforma (1.0.25)', () => {
     expect(detectPlatform('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Edg/140.0')).toBe('windows');
     expect(detectPlatform('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)')).toBe('macos');
     expect(detectPlatform('Mozilla/5.0 (X11; Ubuntu; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko)')).toBe('linux');
-  });
-
-  it('solo Windows ofrece las herramientas CDP de Live Preview', () => {
-    setPlatform('linux');
-    expect(previewDevTools()).toBe(false);
-    setPlatform('windows');
-    expect(previewDevTools()).toBe(true);
   });
 });
 
@@ -91,8 +83,6 @@ describe('rutas: mayúsculas solo sin distinguir en raíces de Windows', () => {
     expect(insideRoot('/home/ana/app/src/a.ts', '/home/ana/App')).toBeNull();
     expect(relativeTo('/Users/ana/Proyecto/a.ts', '/Users/ana/proyecto')).toBe('/Users/ana/Proyecto/a.ts');
     expect(relativeTo('C:\\P\\a.ts', 'c:\\p')).toBe('a.ts');
-    expect(relativeFolder('/srv/App/lib/', '/srv/app')).toBe('/srv/App/lib/');
-    expect(relativeFolder('/srv/app/lib/', '/srv/app')).toBe('lib/');
     expect(foldPath('A', '\\\\srv\\recurso')).toBe('a');
   });
 });

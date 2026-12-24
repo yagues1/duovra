@@ -31,9 +31,9 @@ describe('deriveActivity', () => {
     const r = run({ items: [item({ kind: 'command' })], approvals: [{ approvalId: 'a', info: { agent: 'codex', kind: 'command', options: [] } }, { approvalId: 'b', info: { agent: 'codex', kind: 'command', options: [] } }] });
     expect(deriveActivity(r, undefined, NOW)).toBe('waiting');
   });
-  it('un ítem fallido se ve solo mientras no haya otro en curso', () => {
+  it('un paso fallido en un turno en curso no es un error: el agente sigue pensando', () => {
     const failed = item({ kind: 'command', status: 'failed', exitCode: 1 });
-    expect(deriveActivity(run({ items: [failed] }), undefined, NOW)).toBe('error');
+    expect(deriveActivity(run({ items: [failed] }), undefined, NOW)).toBe('thinking');
     expect(deriveActivity(run({ items: [failed, item({ kind: 'command' })] }), undefined, NOW)).toBe('tools');
   });
   it('el texto en streaming es «generando respuesta» incluso con un bloque de código', () => {
@@ -88,7 +88,7 @@ describe('estado coherente del turno (cabecera, compositor y mascota)', () => {
   });
   it('una acción fallida con el turno en curso no se presenta como error del turno', () => {
     const r = run({ items: [item({ kind: 'command', status: 'failed', exitCode: 1 })] });
-    expect(activityLabel(r, deriveActivity(r, undefined, NOW)).label).toBe('Una acción ha fallado');
-    expect(TURN_LABEL[turnPhase(r)]).toBe('Trabajando');
+    expect(activityLabel(r, deriveActivity(r, undefined, NOW)).label).toBe('Pensando');
+    expect(TURN_LABEL[turnPhase(r)]).toBe('Pensando');
   });
 });

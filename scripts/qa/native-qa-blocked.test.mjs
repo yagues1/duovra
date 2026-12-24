@@ -40,7 +40,6 @@ const historicalEntrypoints = [
   'update-flow-lifecycle.mjs',
   'visual-webview.mjs',
   'webview.mjs',
-  'workbench.mjs',
 ];
 
 test('known historical CDP and provider entrypoints import the gate first',()=>{

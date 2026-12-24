@@ -1,45 +1,49 @@
 import { createContext, lazy, memo, Suspense, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { AppWindow, Check, CodeXml, Copy, Eye, Maximize, Maximize2, Network, PanelRightOpen } from 'lucide-react';
+import { Check, CodeXml, Copy, ExternalLink, Eye, Maximize, Maximize2, Network } from 'lucide-react';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { useReducedMotionConfig } from 'motion/react';
 import { nextLength, safeCut } from '../../lib/smoothText';
 import { highlight } from '../../lib/highlight';
 import { activeRoot, activeSpace, useStore } from '../../state/store';
 import { basename } from '../../lib/format';
-
-import { fenceComplete, visualFile, visualLanguage } from '../../lib/visual/types';
+import { api, errorText } from '../../lib/ipc';
+import { fenceComplete, visualLanguage } from '../../lib/visual/types';
 import { useVisual } from '../visual/useVisual';
-import { openVisualTab } from '../../lib/visual/tabs';
+import { expandVisual } from '../../lib/visual/expand';
 import { WIDGET_LANGUAGE } from '../../lib/widgets/view';
 import { tr, useTr } from '../../i18n';
+import { trBackend } from '../../i18n/backend';
 import { useBots } from '../../state/bots';
 import { botsApi } from '../../lib/bots/api';
-import { isLocalUrl } from '../../lib/livePreview';
-import { useLivePreview } from '../../state/livePreview';
-import { fileTabPath, localLink } from '../../lib/localLinks';
+import { localLink, projectPath } from '../../lib/localLinks';
 import { markdownBlocks, stabilizeStreamingMarkdown } from '../../lib/markdownBlocks';
 
 const InteractiveFence = lazy(() => import('../widgets/InteractiveFence'));
 
 const PATH_RE = /^(?:[A-Za-z]:[\\/]|\.{0,2}[\\/])?(?:[\w.%@-]+[\\/])*[\w.%@-]+\.[A-Za-z0-9]{1,8}(?::\d+(?::\d+)?|#L?\d+(?:-L?\d+)?)?$/;
 
-/** Abre un archivo citado en la respuesta en el panel de consulta. */
-export function openFileTab(path: string, line?: number, preview = false) {
+const openFailed = (error: unknown) =>
+  useStore.getState().toast(tr('No se pudo abrir el archivo: {error}', { error: trBackend(errorText(error)) }), 'error');
+
+/**
+ * Abre un archivo citado en el hilo con la aplicación del sistema (el texto y el código, en el editor).
+ * Los ejecutables nunca se lanzan: el backend los muestra en su carpeta y aquí se dice.
+ */
+export function openFile(path: string) {
   const s = useStore.getState();
-  // Los bots no tienen Workbench: se muestra el archivo en su carpeta, sin tocar el espacio del Chat.
+  // Los bots trabajan en su propia carpeta, no en el espacio del Chat.
   if (s.view === 'bots') {
     const { selected, act } = useBots.getState();
     if (selected) void act(() => botsApi.reveal(selected, path));
     return;
   }
-  const root = activeRoot(s);
   const space = activeSpace(s);
-  if (!root || !space) return;
-  const file = fileTabPath(path, root);
-  const identity = /^[a-z]:[\\/]/i.test(root) ? file.toLowerCase() : file;
-  s.openTab({ id: `file:${space}:${identity}`, kind: 'file', title: basename(file), payload: { path: file, projectId: space, line, preview } });
+  if (!space) return;
+  void api.openExternal(space, projectPath(path, activeRoot(s) ?? '')).then((how) => {
+    if (how === 'reveal') useStore.getState().toast(tr('Se muestra en su carpeta: Duovra no abre este tipo de archivo.'));
+  }, openFailed);
 }
 
 export function CopyButton({ text, label = tr('Copiar'), announcement, icon }: { text: string; label?: string; announcement?: string; icon?: ReactNode }) {
@@ -140,8 +144,8 @@ function MermaidFence({ code, complete }: { code: string; complete: boolean }) {
     {showing && <button className="code-copy" type="button" aria-label={tr('Ajustar diagrama')} aria-pressed={fit} onClick={() => setFit((value) => !value)}>
       <Maximize size={13} aria-hidden />
     </button>}
-    <button className="code-copy" type="button" data-workbench aria-label={tr('Ampliar diagrama en Workbench')}
-      onClick={() => openVisualTab({ kind: 'mermaid', text: code }, 'Diagrama Mermaid')}>
+    <button className="code-copy" type="button" aria-label={tr('Ampliar diagrama')}
+      onClick={() => expandVisual({ kind: 'mermaid', text: code }, tr('Diagrama Mermaid'))}>
       <Maximize2 size={13} aria-hidden />
     </button>
   </>;
@@ -191,8 +195,8 @@ const MarkdownCode: NonNullable<Components['code']> = ({ className, children, no
     const complete = !source.streaming || confirmed;
     if (kind === 'mermaid') return <MermaidFence code={code} complete={complete} />;
     return <CodeBlock code={code} lang={lang} pending={!complete} actions={kind && complete && (
-      <button className="code-copy" type="button" data-workbench onClick={() => openVisualTab({ kind, text: code })}>
-        <Eye size={13} aria-hidden /> Vista previa
+      <button className="code-copy" type="button" onClick={() => expandVisual({ kind, text: code })}>
+        <Eye size={13} aria-hidden /> {tr('Vista previa')}
       </button>
     )} />;
   }
@@ -200,44 +204,19 @@ const MarkdownCode: NonNullable<Components['code']> = ({ className, children, no
   const resolved = !insideLink && m && /[\\/.]/.test(text) ? localLink(text.trim(), source.basePath) : undefined;
   if (resolved) {
     return (
-      <button type="button" className="file-ref" onClick={() => openFileTab(resolved.path, resolved.line, !resolved.line && !!visualFile(resolved.path))}>
-        <code>{text}<PanelRightOpen size={11} className="ml-1 inline align-[-1px] opacity-70" aria-hidden /></code>
+      <button type="button" className="file-ref" onClick={() => openFile(resolved.path)}>
+        <code>{text}<ExternalLink size={11} className="ml-1 inline align-[-1px] opacity-70" aria-hidden /></code>
       </button>
     );
   }
   return <code>{children}</code>;
 };
 
-/** Acción discreta junto a un servidor local mencionado por el agente. Nunca abre nada por sí sola. */
-function PreviewLinkAction({ url }: { url: string }) {
-  const space = useStore((s) => (s.view === 'bots' ? null : activeSpace(s)));
-  if (!space) return null;
-  const label = tr('Abrir en Live Preview');
-  return <button type="button" className="lp-link-action" aria-label={`${label}: ${url}`}
-    onClick={() => {
-      useLivePreview.getState().requestOpen(space, url);
-      useStore.getState().openPanel('preview');
-    }}><AppWindow size={11} aria-hidden /></button>;
-}
-
-export function openMarkdownExternalLink(
-  href: string,
-  opts?: { ctrlKey?: boolean; metaKey?: boolean; shiftKey?: boolean; altKey?: boolean; button?: number },
-): 'preview' | 'external' | null {
-  if (!/^https?:/i.test(href)) return null;
-  const unmodifiedLeft =
-    !opts?.ctrlKey && !opts?.metaKey && !opts?.shiftKey && !opts?.altKey && (opts?.button === undefined || opts.button === 0);
-  if (unmodifiedLeft) {
-    const state = useStore.getState();
-    const space = state.view === 'bots' ? null : activeSpace(state);
-    if (space) {
-      useLivePreview.getState().requestOpen(space, href);
-      state.openPanel('preview');
-      return 'preview';
-    }
-  }
+/** Los enlaces web se abren siempre en el navegador del sistema. */
+export function openMarkdownExternalLink(href: string): boolean {
+  if (!/^https?:/i.test(href)) return false;
   void openUrl(href);
-  return 'external';
+  return true;
 }
 
 const components: Components = {
@@ -258,19 +237,18 @@ function MarkdownImage({ src, alt }: { src?: string; alt?: string }) {
   if (!basePath) return <img src={src} alt={alt ?? ''} />;
   const local = src ? localLink(src, basePath) : undefined;
   if (insideLink) return <span>{alt || (local && basename(local.path))}</span>;
-  return local ? <button type="button" className="file-ref" onClick={() => openFileTab(local.path, undefined, true)}>{alt || basename(local.path)}</button> : <span>{alt}</span>;
+  return local ? <button type="button" className="file-ref" onClick={() => openFile(local.path)}>{alt || basename(local.path)}</button> : <span>{alt}</span>;
 }
 
 function MarkdownLink({ href, children }: { href?: string; children?: ReactNode }) {
   const { basePath } = useContext(MarkdownSource);
   children = <InsideLink.Provider value={true}>{children}</InsideLink.Provider>;
   const local = href ? localLink(href, basePath) : undefined;
-  if (local) return <button type="button" className="file-ref"
-    onClick={() => openFileTab(local.path, local.line, !local.line)}>{children}</button>;
-  return <><a href={href} onClick={(event) => {
+  if (local) return <button type="button" className="file-ref" onClick={() => openFile(local.path)}>{children}</button>;
+  return <a href={href} onClick={(event) => {
     event.preventDefault();
-    if (href) openMarkdownExternalLink(href, event);
-  }}>{children}</a>{href && isLocalUrl(href) && <PreviewLinkAction url={href} />}</>;
+    if (href) openMarkdownExternalLink(href);
+  }}>{children}</a>;
 }
 
 export const Markdown = memo(function Markdown({ text, streaming = false, basePath = '' }: { text: string; streaming?: boolean; basePath?: string }) {

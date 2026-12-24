@@ -29,7 +29,7 @@ describe('chatDrop', () => {
     expect(plan.attach).toEqual([`${ROOT}\\docs\\guia.pdf`, `${ROOT}\\captura.png`, 'D:\\Fuera\\util.ts', 'D:\\Fuera']);
   });
 
-  it('escribe las menciones con el formato de Workbench', () => {
+  it('escribe las menciones entre comillas', () => {
     expect(mentionText(['src/main.ts', 'mi carpeta/'])).toBe('@"src/main.ts" @"mi carpeta/"');
   });
 });

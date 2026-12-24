@@ -59,7 +59,7 @@ export function SnippetSettings() {
   return (
     <Card title={tr('Snippets')} description={tr('Plantillas que insertas escribiendo /disparador en el compositor. Solo insertan texto: nunca envían nada. Usa {mark} para colocar el cursor tras expandir.', { mark: CURSOR_MARK })}
       actions={!draft && <button type="button" className="btn" onClick={startNew}><Plus size={13} aria-hidden />{tr('Nuevo snippet')}</button>}>
-      <p className="settings-card-sub text-[12.5px] faint">{tr('Variables al expandir: {branch} rama actual, {file} archivo abierto o último mencionado, {selection} texto seleccionado y {clipboard} portapapeles.',
+      <p className="settings-card-sub text-[12.5px] faint">{tr('Variables al expandir: {branch} rama actual, {file} último archivo mencionado, {selection} texto seleccionado y {clipboard} portapapeles.',
         { branch: '{branch}', file: '{file}', selection: '{selection}', clipboard: '{clipboard}' })}</p>
       {snippets.length > 0 && <div className="snippet-filter">
         <Segmented id={id + '-filter'} label={tr('Mostrar snippets')} value={filter} onChange={setFilter} options={[

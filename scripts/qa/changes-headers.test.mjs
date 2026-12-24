@@ -12,7 +12,7 @@ test('F8: las cabeceras Git crecientes se validan en un proceso con plazo extern
       server: { middlewareMode: true, watch: null, hmr: false },
     });
     try {
-      const { splitTurnDiff, resolveTurnChanges, rawChangePatch } = await server.ssrLoadModule('/src/lib/changes.ts');
+      const { splitTurnDiff, resolveTurnChanges } = await server.ssrLoadModule('/src/lib/changes.ts');
       const binary = '\nBinary files differ\n';
       for (const size of [8, 64, 512, 2048, 65536, 262144]) {
         const path = 'folder b/n'.repeat(size);
@@ -30,7 +30,6 @@ test('F8: las cabeceras Git crecientes se validan en un proceso con plazo extern
           const result = resolveTurnChanges([{ id: 'diff', kind: 'diff', status: 'completed', diff }]);
           assert.equal(result.total.state, 'partial');
           assert.equal(result.changes[0].diff, diff);
-          assert.equal(rawChangePatch(result.full), undefined);
         }
         assert.deepEqual(splitTurnDiff(valid).map(c => c.path), size <= 512 ? [path] : []);
         const quoted = header + '"a/' + octal + '" "b/' + octal + '"' + binary;

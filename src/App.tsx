@@ -4,12 +4,11 @@ import { useStore, type View } from './state/store';
 import { subscribeNotificationOpen, subscribeRunEvents } from './lib/events';
 import { subscribeBotEvents } from './state/bots';
 import { useAppearance } from './hooks/useAppearance';
-import { computeLayout, useLayout, usePanelSizing } from './hooks/useLayout';
+import { useLayout } from './hooks/useLayout';
 import { usePreferences } from './hooks/usePreferences';
 import { TitleBar } from './components/shell/TitleBar';
 import { Sidebar } from './components/sidebar/Sidebar';
 import { Dock } from './components/shell/Dock';
-import { Workbench } from './components/workbench/Workbench';
 import { ChatView } from './components/chat/ChatView';
 import { NewsPage } from './components/distribution/Distribution';
 import { OverlayHosts } from './components/shell/OverlayHosts';
@@ -44,11 +43,6 @@ export default function App() {
   const qaMode = useStore((s) => s.qaMode);
   const analytics = useTelemetryStatus();
   const settingsOpen = useStore((s) => s.settingsOpen);
-  const workbenchOpen = useStore((s) => s.panel.open);
-  const preview = useStore((s) => s.panel.active === 'preview');
-  const collapsed = useStore((s) => s.settings['ui.sidebarCollapsed'] === true);
-  const activitySizing = usePanelSizing(false);
-  const previewSizing = usePanelSizing(true);
   const activityOpen = useActivityCenter((s) => s.open);
   const { effective } = useAppearance();
   // Al cambiar de idioma se vuelve a pintar el árbol (los componentes memorizados se suscriben con useTr).
@@ -60,7 +54,6 @@ export default function App() {
   useEffect(() => { if (collecting && view !== 'stats' && view !== 'news' && view !== 'bots') recordTelemetryFeature(view); }, [view, collecting]);
   useEffect(() => { recordTelemetryLanguage(locale); }, [locale, collecting]);
   useEffect(() => { if (settingsOpen) recordTelemetryFeature('settings'); }, [settingsOpen]);
-  useEffect(() => { if (workbenchOpen) recordTelemetryFeature('workbench'); }, [workbenchOpen]);
   useEffect(() => { if (activityOpen) recordTelemetryFeature('activity'); }, [activityOpen]);
   useEffect(() => {
     let un: (() => void) | undefined;
@@ -112,7 +105,7 @@ export default function App() {
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || event.repeat) return;
       const store = useStore.getState();
-      if (!store.ready || document.querySelector('dialog[open]:not(#workbench)')) return;
+      if (!store.ready || document.querySelector('dialog[open]')) return;
       if (store.settingsOpen) {
         // En la primera apertura, los atajos y Tab esperan al diálogo que carga.
         if (event.key === 'Escape') void store.closeSettings();
@@ -137,20 +130,12 @@ export default function App() {
         event.preventDefault();
         store.closeChatFind();
       } else if (store.navDrawer) store.setNavDrawer(false);
-      else if (store.panel.open) runAction('workbench-close');
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  const activityLayout = computeLayout(layout.vw, collapsed, false, false, activitySizing);
-  const previewLayout = computeLayout(layout.vw, collapsed, false, true, previewSizing);
-  const vars = {
-    '--sidebar-w': layout.sidebarW + 'px',
-    '--activity-panel-width': activityLayout.inlinePanelW + 'px',
-    '--preview-panel-width': previewLayout.inlinePanelW + 'px',
-    '--overlay-panel-width': layout.overlayPanelW + 'px',
-  } as CSSProperties;
+  const vars = { '--sidebar-w': layout.sidebarW + 'px' } as CSSProperties;
 
   return (
     <MotionConfig reducedMotion={effective === 'reduced' ? 'always' : 'user'}>
@@ -164,7 +149,7 @@ export default function App() {
         ) : (
           ready && (
             <LayoutGroup>
-              <div className="app-body relative flex min-h-0 flex-1" data-panel={layout.panelMode}>
+              <div className="app-body relative flex min-h-0 flex-1">
                 <Dock openPalette={() => setPalette(true)} />
                 {/* Estadísticas y Bots ocupan todo el ancho: solo queda el Dock de iconos (1.0.21). */}
                 {view !== 'stats' && view !== 'bots' && <Sidebar rail={layout.rail} compactNav={layout.compactNav} reduced={effective === 'reduced'} />}
@@ -190,11 +175,6 @@ export default function App() {
                     </motion.div>
                   </AnimatePresence>
                 </main>
-                {view === 'chat' && (
-                  <ErrorBoundary area={tr('el panel de detalles')} compact>
-                    <WorkbenchSlot mode={layout.panelMode} open={workbenchOpen} preview={preview} reduced={effective === 'reduced'} />
-                  </ErrorBoundary>
-                )}
               </div>
             </LayoutGroup>
           )
@@ -217,28 +197,6 @@ export default function App() {
 function PreferenceEffects() {
   usePreferences();
   return null;
-}
-
-// El hueco cambia de ancho una sola vez (sin interpolar el layout: el chat refluye en un único
-// cuadro) y el panel entra y sale solo con opacidad y desplazamiento, que resuelve el compositor.
-// Al cerrar, el panel se conserva montado mientras se desvanece sobre el chat ya ampliado.
-function WorkbenchSlot({ mode, open, preview, reduced }: { mode: 'inline' | 'overlay'; open: boolean; preview: boolean; reduced: boolean }) {
-  const [present, setPresent] = useState(open);
-  if (open !== present && (open || reduced || mode === 'overlay')) setPresent(open);
-  useEffect(() => {
-    if (open || !present) return;
-    // Respaldo si no llega `transitionend` (animaciones desactivadas o pestaña oculta).
-    const timer = window.setTimeout(() => setPresent(false), 320);
-    return () => window.clearTimeout(timer);
-  }, [open, present]);
-  return (
-    <div className="workbench-slot" data-mode={mode} data-open={open || undefined} data-preview={preview || undefined}
-      onTransitionEnd={(event) => {
-        if (!open && event.target instanceof HTMLElement && event.target.id === 'workbench' && event.propertyName === 'opacity') setPresent(false);
-      }}>
-      {(open || present && !reduced && mode === 'inline') && <Workbench mode={mode} />}
-    </div>
-  );
 }
 
 function SettingsLayer({ intensity }: { intensity: ReturnType<typeof useAppearance>['effective'] }) {

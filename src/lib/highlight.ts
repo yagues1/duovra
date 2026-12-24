@@ -57,7 +57,3 @@ export function highlight(code: string, lang?: string): string | null {
     return null;
   }
 }
-
-export function escapeHtml(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-}

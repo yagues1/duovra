@@ -2,7 +2,7 @@
  * Command Registry (1.0.11, fases 1 y 5).
  *
  * Tres orígenes, siempre distinguibles:
- *  1. `local`: comandos de Duovra. Reutilizan interfaces existentes (selectores, Workbench, memoria…)
+ *  1. `local`: comandos de Duovra. Reutilizan interfaces existentes (selectores, memoria…)
  *     o métodos oficiales del proveedor (`review/start`, `thread/compact/start`, `turn/interrupt`).
  *  2. `native`: operaciones del proveedor que Duovra conoce y mapea a una capacidad del registro.
  *  3. `custom`: comandos que la CLI comunica. Solo Claude Code los publica (`initialize.commands`).
@@ -67,7 +67,7 @@ export interface CommandSpec {
 // ---------- Comandos de Duovra ----------
 
 export type LocalCommandId =
-  | 'compact' | 'context' | 'plan' | 'build' | 'model' | 'effort' | 'fast' | 'permissions' | 'review' | 'diff'
+  | 'compact' | 'context' | 'plan' | 'build' | 'model' | 'effort' | 'fast' | 'permissions' | 'review'
   | 'fork' | 'resume' | 'new' | 'memory' | 'usage' | 'tasks' | 'status' | 'stop' | 'goal' | 'help';
 
 interface LocalDef {
@@ -93,7 +93,6 @@ const LOCAL_DEFS: LocalDef[] = [
   { id: 'fast', description: () => tr('Elegir la velocidad del próximo mensaje'), immediate: true, when: { idle: true, running: true } },
   { id: 'permissions', description: () => tr('Abrir los permisos'), immediate: true, when: { idle: true, running: true } },
   { id: 'review', description: () => tr('Solicitar una revisión de código'), immediate: true, when: { idle: true, running: false }, capability: 'codeReview', consumesCredits: true, requiresConfirmation: true, action: 'protocol' },
-  { id: 'diff', description: () => tr('Ver los cambios en Workbench'), immediate: true, when: { idle: true, running: true } },
   { id: 'fork', description: () => tr('Bifurcar la conversación'), immediate: true, when: { idle: true, running: false } },
   { id: 'resume', description: () => tr('Recuperar una sesión del agente'), immediate: true, when: { idle: true, running: true } },
   { id: 'new', description: () => tr('Nueva conversación'), immediate: true, when: { idle: true, running: true } },
@@ -278,7 +277,7 @@ export function commandAvailability(cmd: CommandSpec, ctx: Pick<CommandContext, 
   if (id && ctx.hasChat !== undefined) {
     const needsChat = !['new', 'help', 'usage', 'status', 'resume'].includes(id);
     if (needsChat && !ctx.hasChat) return { available: false, reason: 'context' };
-    if ((id === 'new' || id === 'resume' || id === 'diff') && !ctx.hasProject) return { available: false, reason: 'context' };
+    if ((id === 'new' || id === 'resume') && !ctx.hasProject) return { available: false, reason: 'context' };
     if (id === 'fork' && !ctx.hasMessages) return { available: false, reason: 'context' };
     if (id === 'effort' && !ctx.hasEffort) return { available: false, reason: 'context' };
     if (id === 'fast' && !ctx.hasFast) return { available: false, reason: 'context' };

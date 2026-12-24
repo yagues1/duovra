@@ -1,6 +1,6 @@
 import { QuotaNotice } from './QuotaNotice';
 import { AnimatePresence, motion, useIsPresent } from 'motion/react';
-import { ArrowDown, AtSign, FolderPlus, MessageSquarePlus, Upload } from 'lucide-react';
+import { ArrowDown, FolderPlus, MessageSquarePlus, Upload } from 'lucide-react';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps } from 'react';
 import type { Intensity, Message } from '../../lib/types';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
@@ -18,7 +18,6 @@ import { displayTitle } from '../../lib/format';
 import { api } from '../../lib/ipc';
 import { mentionText, overChat, planDrop } from '../../lib/chatDrop';
 import { rootOf, spaceOf } from '../../lib/worktrees';
-import { useWorkbenchDrag } from '../../lib/workbenchDrag';
 import { CliDiagnostics } from './CliDiagnostics';
 import { LoadError, LoadingState } from '../ui/LoadState';
 
@@ -50,7 +49,6 @@ export const ChatView = memo(function ChatView({ intensity }: { intensity: Inten
     if (convId) useStore.getState().saveDraftAttachments(convId, update);
   }, [convId]);
   const [dragging, setDragging] = useState(false);
-  const workbenchDrag = useWorkbenchDrag((st) => st.drag);
   const scroller = useRef<HTMLDivElement>(null);
   const composerInput = useRef<HTMLTextAreaElement>(null);
   const stageRef = useRef<HTMLElement>(null);
@@ -252,23 +250,18 @@ export const ChatView = memo(function ChatView({ intensity }: { intensity: Inten
       <MascotHost key={'mascot:' + conv.id} view={activity} agent={composerAgent ?? conv.lastAgent ?? 'codex'} empty={empty} ready={messages !== undefined} stage={stageRef} input={composerInput} />
 
       <AnimatePresence>
-        {(dragging || !!workbenchDrag?.over) && (
+        {dragging && (
           <motion.div className="drop-overlay" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.16 }}>
             <motion.div className="drop-card surface-popup" initial={{ y: 10, scale: 0.98 }} animate={{ y: 0, scale: 1 }} exit={{ y: 6, scale: 0.98 }} transition={{ type: 'spring', stiffness: 420, damping: 30 }}>
-              {workbenchDrag ? <AtSign size={22} style={{ color: 'var(--accent)' }} aria-hidden /> : <Upload size={22} style={{ color: 'var(--accent)' }} aria-hidden />}
+              <Upload size={22} style={{ color: 'var(--accent)' }} aria-hidden />
               <div className="mt-2 text-[14px] font-medium" style={{ color: 'var(--text-strong)' }}>
-                {workbenchDrag ? tr('Suelta para mencionar {name}', { name: workbenchDrag.name }) : tr('Suelta para añadir al chat')}
+                {tr('Suelta para añadir al chat')}
               </div>
-              <div className="mt-1 text-[12.5px] muted">{workbenchDrag
-                ? tr('Se inserta su @ruta en el mensaje: el agente lo abre con sus herramientas.')
-                : tr('Las imágenes y los documentos se adjuntan; los archivos y carpetas de código del proyecto se mencionan con su @ruta.')}</div>
+              <div className="mt-1 text-[12.5px] muted">{tr('Las imágenes y los documentos se adjuntan; los archivos y carpetas de código del proyecto se mencionan con su @ruta.')}</div>
             </motion.div>
           </motion.div>
         )}
       </AnimatePresence>
-      {workbenchDrag && <div className="workbench-drag-ghost" style={{ left: workbenchDrag.x + 12, top: workbenchDrag.y + 10 }} aria-hidden>
-        <AtSign size={11} /> <span className="truncate">{workbenchDrag.path}</span>
-      </div>}
     </section>
   );
 });

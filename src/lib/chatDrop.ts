@@ -38,12 +38,12 @@ export function planDrop(paths: string[], root: string | null | undefined, isDir
   return plan;
 }
 
-/** Texto de las menciones con el mismo formato que «Insertar @ruta» de Workbench. */
+/** Texto de las menciones con el mismo formato que el menú `@` del compositor. */
 export function mentionText(relative: string[]): string {
   return relative.map((path) => '@' + JSON.stringify(path)).join(' ');
 }
 
-/** El punto (en píxeles CSS) cae sobre la conversación y no sobre otra capa (un diálogo, Workbench…). */
+/** El punto (en píxeles CSS) cae sobre la conversación y no sobre otra capa (un diálogo, un menú…). */
 export function overChat(x: number, y: number): boolean {
   const target = document.elementFromPoint(x, y);
   return !!target?.closest('.chat-stage') && !target.closest('dialog, [role="dialog"]');

@@ -7,7 +7,7 @@ Duovra permite trabajar en varias funcionalidades de un mismo repositorio median
 - Tabla `worktrees` (SQLite, migración aditiva): `id`, `project_id`, `path`, `branch`, `label`, `managed` (creado por Duovra o importado), `base_ref`, `retired`.
 - Columna `conversations.worktree_id`. `NULL` = directorio principal del proyecto: todas las conversaciones anteriores a la 1.0.9 quedan ahí.
 - Una conversación pertenece a un único espacio para siempre. `Db::conversation_root` devuelve su directorio y **nunca recae en otro**: si el worktree se retiró o ya no existe, el envío falla con un motivo claro.
-- «Espacio» en el frontend: id del worktree o, en el principal, id del proyecto (`spaceOf`). Workbench y las menciones `@archivo` usan ese id; el backend lo resuelve con `Db::space_root`.
+- «Espacio» en el frontend: id del worktree o, en el principal, id del proyecto (`spaceOf`). La apertura de archivos y las menciones `@archivo` usan ese id; el backend lo resuelve con `Db::space_root`.
 
 ## Ejecución de los agentes
 
@@ -48,4 +48,4 @@ Retirar un worktree con conversaciones lo deja como referencia retirada: el hist
 
 ## Fases posteriores
 
-La revisión interactiva, los checkpoints y Live Preview pueden colgar del mismo «espacio» (`spaceOf` / `space_root`) sin cambiar este modelo.
+Los checkpoints pueden colgar del mismo «espacio» (`spaceOf` / `space_root`) sin cambiar este modelo.

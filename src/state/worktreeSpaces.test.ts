@@ -26,7 +26,6 @@ function setup(conversations: Conversation[], active: string | null, activeWorkt
     projects: [{ id: 'p1', name: 'Demo', path: 'C:\\demo', createdAt: 1, updatedAt: 1 }],
     worktrees: [worktree], conversations, activeProjectId: 'p1', activeConversationId: active, activeWorktreeId,
     view: 'chat', settingsOpen: false, messages: {}, runs: {}, queues: {}, prefs: {}, settings: {},
-    panel: { open: true, tabs: [{ id: 'file:a', kind: 'file', title: 'a', payload: {} }], active: 'file:a' },
   });
 }
 
@@ -36,7 +35,7 @@ afterEach(() => {
 });
 
 describe('Espacios de trabajo (worktrees)', () => {
-  it('la conversación fija el espacio activo y Workbench no mezcla espacios', async () => {
+  it('la conversación fija el espacio activo y su carpeta', async () => {
     setup([conv('main', null), conv('wt', 'w1')], 'main');
     expect(activeRoot(useStore.getState())).toBe('C:\\demo');
     await useStore.getState().selectConversation('wt');
@@ -44,7 +43,6 @@ describe('Espacios de trabajo (worktrees)', () => {
     expect(s.activeWorktreeId).toBe('w1');
     expect(activeSpace(s)).toBe('w1');
     expect(activeRoot(s)).toBe('C:\\demo.worktrees\\pagos');
-    expect(s.panel.tabs).toEqual([]);
   });
 
   it('una conversación nueva nace en el espacio activo y reutiliza solo provisionales del mismo espacio', async () => {

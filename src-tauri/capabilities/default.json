@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Permisos de la interfaz principal. Se asignan por WebView (no por ventana) para que las WebViews hijas de Live Preview no los hereden.",
+  "description": "Permisos de la interfaz principal. Se asignan por WebView (no por ventana): ninguna otra los hereda.",
   "webviews": ["main"],
   "permissions": [
     "core:default",

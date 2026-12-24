@@ -149,7 +149,7 @@ export interface Integration {
 
 /**
  * Espacio de una conversación: el id de su worktree o, en el directorio principal, el del proyecto.
- * Workbench y las menciones de archivos lo usan para leer siempre del mismo directorio.
+ * El hilo, los adjuntos y las menciones de archivos lo usan para leer siempre del mismo directorio.
  */
 export function spaceOf(conv: { projectId: string; worktreeId?: string | null }): string {
   return conv.worktreeId ?? conv.projectId;

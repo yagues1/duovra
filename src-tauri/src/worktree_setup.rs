@@ -7,8 +7,8 @@
 //!   con pathspecs `glob`), nunca carpetas regenerables (`node_modules`, `target`…), con límites de
 //!   número y tamaño. Origen y destino se validan con las protecciones de [`crate::workspace`]:
 //!   sin saltos de carpeta, sin enlaces ni puntos de montaje en el camino y sin hardlinks hacia fuera.
-//! - Los scripts se ejecutan solo por orden expresa (crear o eliminar desde el diálogo), con el mismo
-//!   lanzador que Live Preview y un árbol de procesos controlado, inyectando `DUOVRA_PORT` y `PORT`.
+//! - Los scripts se ejecutan solo por orden expresa (crear o eliminar desde el diálogo), con un
+//!   árbol de procesos controlado, inyectando `DUOVRA_PORT` y `PORT`.
 
 use crate::workspace::Workspace;
 use anyhow::{bail, Result};
@@ -209,8 +209,44 @@ impl HookReport {
     }
 }
 
-/// Ejecuta `command` en `root` con el lanzador de Live Preview, `DUOVRA_PORT`/`PORT` y un límite de
-/// tiempo. `on_line` recibe cada línea de salida para mostrar el progreso.
+/// Primer y último puerto del intervalo de Duovra: fuera de los puertos efímeros de Windows y macOS
+/// (49152+) y de Linux (32768+), y lejos de los habituales de desarrollo (3000, 5173, 8080…).
+const PORT_BASE: u16 = 20_000;
+const PORT_SPAN: u16 = 10_000;
+
+/// Puerto estable y determinista de un espacio (proyecto o worktree): FNV-1a de 32 bits de su id
+/// sobre el intervalo de Duovra.
+pub fn assigned_port(space: &str) -> u16 {
+    let mut hash: u32 = 0x811c_9dc5;
+    for byte in space.as_bytes() {
+        hash ^= u32::from(*byte);
+        hash = hash.wrapping_mul(0x0100_0193);
+    }
+    PORT_BASE + (hash % u32::from(PORT_SPAN)) as u16
+}
+
+/// Lanzador multiplataforma de los scripts del usuario: `cmd /D /S /C` en Windows y `/bin/sh -c` en un grupo de procesos propio en macOS/Linux.
+fn shell_command(command: &str) -> tokio::process::Command {
+    #[cfg(windows)]
+    {
+        let mut cmd = tokio::process::Command::new("cmd");
+        cmd.arg("/D").arg("/S").arg("/C");
+        // DUO-AUD-0091: `cmd` no interpreta el escapado `\"` de las reglas de argumentos de Windows;
+        // con /S retira solo el primer y el último carácter de comilla y ejecuta el resto literal.
+        cmd.raw_arg(format!("\"{command}\""));
+        cmd
+    }
+    // macOS/Linux: `sh -c` en un grupo de procesos propio (PGID = PID del shell), con el PATH del
+    // shell de inicio de sesión para encontrar `npm`, `pnpm` o `node` (nvm, Homebrew…).
+    #[cfg(unix)]
+    {
+        let mut cmd = tokio::process::Command::new("/bin/sh");
+        cmd.arg("-c").arg(command).process_group(0).env("PATH", crate::detect::child_path());
+        cmd
+    }
+}
+
+/// Ejecuta `command` en `root` con `DUOVRA_PORT`/`PORT` y un límite de tiempo. `on_line` recibe cada línea de salida para mostrar el progreso.
 pub async fn run_hook(root: &Path, command: &str, port: u16, on_line: impl Fn(&str) + Send + Sync + 'static) -> Result<HookReport> {
     let command = clean_command(command);
     if command.is_empty() {
@@ -219,7 +255,7 @@ pub async fn run_hook(root: &Path, command: &str, port: u16, on_line: impl Fn(&s
     if !root.is_dir() {
         bail!("La carpeta del worktree no existe.");
     }
-    let mut cmd = crate::live_preview::server::shell_command(&command);
+    let mut cmd = shell_command(&command);
     cmd.current_dir(root)
         .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped())
         .env("FORCE_COLOR", "0").env("BROWSER", "none")
@@ -235,7 +271,7 @@ pub async fn run_hook(root: &Path, command: &str, port: u16, on_line: impl Fn(&s
             let Some(stream) = stream else { return };
             let mut lines = BufReader::new(stream).lines();
             while let Ok(Some(line)) = lines.next_line().await {
-                let mut line = crate::live_preview::server::strip_ansi(&line);
+                let mut line = crate::util::strip_ansi(&line);
                 if line.len() > 600 {
                     let mut cut = 600;
                     while !line.is_char_boundary(cut) { cut -= 1; }
@@ -266,6 +302,16 @@ pub async fn run_hook(root: &Path, command: &str, port: u16, on_line: impl Fn(&s
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 1.0.27: puerto estable por espacio dentro del intervalo de Duovra.
+    #[test]
+    fn puerto_estable_por_espacio() {
+        assert_eq!(assigned_port(""), 26_261);
+        assert_eq!([assigned_port("a"), assigned_port("proyecto-1"), assigned_port("wt-feat")], [22_220, 28_360, 25_349]);
+        for space in ["a", "b", "proyecto", "0b9f6e2c-1111-4a7e-9a3c-000000000000"] {
+            assert!((PORT_BASE..PORT_BASE + PORT_SPAN).contains(&assigned_port(space)));
+        }
+    }
 
     #[test]
     fn patrones_a_pathspecs() {

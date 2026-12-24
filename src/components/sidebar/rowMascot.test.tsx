@@ -93,7 +93,7 @@ describe('mascota de la conversación en la barra lateral', () => {
     await mount();
     await start();
     await item({ status: 'failed' });
-    expect(pose()).toEqual(['codex', 'command']);
+    expect(pose()).toEqual(['codex', 'thinking']);
     expect(heard()).not.toContain('Error');
   });
 

@@ -3,7 +3,6 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 're
 import { createPortal } from 'react-dom';
 import { botsApi, type BotArtifactContent } from '../../lib/bots/api';
 import { errorText } from '../../lib/ipc';
-import { suspendNativeViews } from '../../lib/nativeOverlay';
 import { tr, useTr } from '../../i18n';
 import { Markdown } from '../chat/Markdown';
 
@@ -149,11 +148,9 @@ export function ArtifactViewer({
   useLayoutEffect(() => {
     const dialog = dialogRef.current!;
     const trigger = document.activeElement;
-    const resume = suspendNativeViews();
     dialog.showModal();
     return () => {
       dialog.close();
-      resume();
       if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus();
     };
   }, []);

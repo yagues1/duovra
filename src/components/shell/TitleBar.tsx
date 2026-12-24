@@ -1,4 +1,4 @@
-import { ArrowRightLeft, ChevronDown, ChevronRight, Folder, FolderPlus, GitBranch, MessageSquare, PanelRight, Check, Settings2 } from 'lucide-react';
+import { ArrowRightLeft, ChevronDown, ChevronRight, Folder, FolderPlus, GitBranch, MessageSquare, Check, Settings2 } from 'lucide-react';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { isListed, useStore } from '../../state/store';
 import { Popover, MenuItem, MenuSeparator, MenuLabel } from '../ui/Popover';
@@ -10,15 +10,13 @@ import { Mascot } from '../mascot/Mascot';
 import duovraMark from '../../assets/duovra-mark.svg';
 import { tr } from '../../i18n';
 import { isMac } from '../../lib/platform';
-import { deskView } from '../workbench/model';
-import { useUnseenChanges } from '../workbench/useDesk';
 
 /** Conversaciones recientes del proyecto que ofrece el desplegable de la cápsula. */
 const RECENT = 8;
 
 /**
  * Barra superior · Propuesta B (1.0.9): marca a la izquierda, una única cápsula central con
- * proyecto y conversación, y Workbench más los controles nativos a la derecha.
+ * proyecto y conversación, y Relevo más los controles nativos a la derecha.
  */
 export function TitleBar() {
   const projects = useStore((s) => s.projects);
@@ -35,9 +33,6 @@ export function TitleBar() {
   const selectProject = useStore((s) => s.selectProject);
   const selectConversation = useStore((s) => s.selectConversation);
   const addProject = useStore((s) => s.addProject);
-  const panel = useStore((s) => s.panel);
-  const togglePanel = useStore((s) => s.togglePanel);
-  const unseen = useUnseenChanges(panel.open && deskView(panel.active, panel.tabs) === 'changes');
   const [open, setOpen] = useState(false);
   const [handoffOpen, setHandoffOpen] = useState(false);
   const capsule = useRef<HTMLButtonElement>(null);
@@ -224,19 +219,6 @@ export function TitleBar() {
             </Popover>
           </>
         )}
-        {view === 'chat' && (
-          <button
-            id="workbench-toggle"
-            className="btn-icon titlebar-workbench"
-            aria-controls={panel.open ? 'workbench' : undefined}
-            aria-label={panel.open ? tr('Ocultar Workbench') : unseen ? tr('Mostrar Workbench, archivos cambiados: {n}', { n: unseen }) : tr('Mostrar Workbench')}
-            aria-expanded={panel.open}
-            onClick={togglePanel}
-          >
-            <PanelRight size={16} strokeWidth={1.6} aria-hidden />
-            {unseen > 0 && !panel.open && <span className="workbench-badge" aria-hidden>{unseen > 99 ? '99+' : unseen}</span>}
-          </button>
-        )}
         {/* macOS dibuja sus propios semáforos (titleBarStyle «Overlay») a la izquierda. */}
         {!isMac() && <WindowControls />}
       </div>
@@ -245,8 +227,8 @@ export function TitleBar() {
 }
 
 /**
- * La cápsula se centra sobre el área útil de la conversación (entre la barra lateral y Workbench en
- * línea), no sobre la ventana. Si el hueco libre a ambos lados de ese centro no alcanza, se coloca en
+ * La cápsula se centra sobre el área útil de la conversación (a la derecha de la barra lateral), no
+ * sobre la ventana. Si el hueco libre a ambos lados de ese centro no alcanza, se coloca en
  * el centro del espacio que dejan la marca y los controles de la derecha. Siempre se recorta con
  * elipsis, nunca se solapa ni desplaza a los demás elementos.
  */

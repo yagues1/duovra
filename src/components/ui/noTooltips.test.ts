@@ -1,7 +1,4 @@
-import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { ChangeRows } from './DiffParts';
-import { ChangeStats } from './ChangeStats';
 
 // Código y estilos de la app como texto (Vite), sin las propias pruebas.
 const CODE = Object.entries(import.meta.glob<string>(['../../**/*.{ts,tsx}', '!../../**/*.test.{ts,tsx}'], { query: '?raw', import: 'default', eager: true }));
@@ -70,42 +67,9 @@ describe('1.0.29 · sin tooltips al pasar el ratón', () => {
 });
 
 describe('1.0.29 · filas de «Archivos del turno» en una sola línea', () => {
-  const changes = [
-    { path: 'C:/repo/scripts/release-notes.mjs', kind: 'update', diff: '@@ -1,2 +1,8 @@\n a\n+b\n', partial: true },
-    { path: 'C:/repo/src/a-very-long-file-name-that-would-otherwise-wrap-onto-two-lines.ts', kind: 'update', diff: '@@ -1 +1 @@\n-a\n+b\n' },
-  ];
-
-  it('cada fila es una sola etiqueta en línea con el nombre y las cifras', () => {
-    const html = renderToStaticMarkup(<ChangeRows changes={changes} root="C:/repo" onSelect={() => {}} />);
-    const rows = html.match(/<button type="button" class="wb-change"[\s\S]*?<\/button>/g) ?? [];
-    expect(rows).toHaveLength(2);
-    for (const row of rows) {
-      expect(row).toMatch(/<span class="workspace-file-label"><strong>[^<]+<\/strong><\/span>/);
-      expect(row).not.toContain('<br');
-    }
-  });
-
-  it('«Estadísticas parciales» es una insignia corta que no aplasta el nombre', () => {
-    const html = renderToStaticMarkup(<ChangeStats info={{ state: 'partial', stats: { added: 8, removed: 2 } }} />);
-    expect(html).toContain('<span class="change-badge"><span aria-hidden="true">Parcial</span><span class="sr-only">Estadísticas parciales</span></span>');
-    expect(html).not.toContain('class="faint">Estadísticas parciales');
-  });
-
-  it('el nombre recorta con elipsis y la insignia y las cifras no encogen', () => {
-    const panel = css('styles/panel.css');
-    const strong = rule(panel, '.wb-change .workspace-file-label > strong');
-    for (const decl of ['min-width: 0', 'overflow: hidden', 'text-overflow: ellipsis', 'white-space: nowrap']) expect(strong).toContain(decl);
-    expect(rule(panel, '.wb-change .workspace-file-label')).toContain('flex-wrap: nowrap');
-    expect(rule(panel, '.wb-change')).toContain('white-space: nowrap');
-    expect(rule(panel, '.change-badge')).toContain('flex-shrink: 0');
-    expect(rule(panel, ':is(.wb-change, .file-line) > :is(.add, .del, .faint, .change-badge)')).toContain('flex-shrink: 0');
-  });
-
-  it('las rutas de Cambios recortan con elipsis al final, sin dirección rtl', () => {
-    const workbench = css('styles/workbench.css');
-    const detail = rule(workbench, '.wf-detail');
-    expect(detail).toContain('text-overflow: ellipsis');
-    expect(detail).not.toContain('direction: rtl');
-    expect(workbench).not.toContain('direction: rtl');
+  it('la insignia y las cifras no encogen', () => {
+    const sheet = css('styles/conversation.css');
+    expect(rule(sheet, '.change-badge')).toContain('flex-shrink: 0');
+    expect(rule(sheet, '.file-line > :is(.add, .del, .faint, .change-badge)')).toContain('flex-shrink: 0');
   });
 });

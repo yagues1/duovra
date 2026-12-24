@@ -3,9 +3,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { AssistantMessage, ChangesSummary, UserBubble } from './Messages';
 import { TimelineEntry } from './TimelineItems';
 import { Markdown } from './Markdown';
-import { FileIdentity, fileIdentity } from '../panel/FileIdentity';
 import { changePath } from '../../lib/changes';
-import { fileTabPath, localLink } from '../../lib/localLinks';
+import { localLink, projectPath } from '../../lib/localLinks';
 import { mergeTimelineItem, sanitizeMessage, sanitizeTimelineItem } from '../../lib/sanitizeItems';
 import { TurnAgent } from '../../lib/turnAgent';
 import { RevealStep } from '../../lib/conversationFind';
@@ -56,11 +55,9 @@ describe('resiliencia ante campos null de Google (replaceAll / render)', () => {
     const userMsg = { ...msg, id: 'u-null', role: 'user', seq: 1 } as unknown as Message;
     expect(() => renderToStaticMarkup(<UserBubble m={userMsg} root="" />)).not.toThrow();
     expect(() => renderToStaticMarkup(<Markdown text={null as unknown as string} basePath={null as unknown as string} />)).not.toThrow();
-    expect(() => renderToStaticMarkup(<FileIdentity path={null as unknown as string} paths={[null as unknown as string]} />)).not.toThrow();
-    expect(() => fileIdentity(null as unknown as string, [null as unknown as string])).not.toThrow();
     expect(() => changePath(null as unknown as string, null as unknown as string)).not.toThrow();
     expect(() => localLink(null as unknown as string, null as unknown as string)).not.toThrow();
-    expect(() => fileTabPath(null as unknown as string, null as unknown as string)).not.toThrow();
+    expect(() => projectPath(null as unknown as string, null as unknown as string)).not.toThrow();
   });
 
   it('sanitiza campos null al cargar desde SQLite y preserva argumentos ACTIVE al llegar DONE vacío', () => {

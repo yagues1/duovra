@@ -6,11 +6,11 @@ import type { Attachment, Message } from '../../lib/types';
 import { visualFile } from '../../lib/visual/types';
 import { fmtBytes } from '../../lib/worktrees';
 import { tr } from '../../i18n';
-import { fileKind } from '../panel/fileKinds';
-import { openFileTab } from './Markdown';
+import { fileKind } from './fileKinds';
+import { openFile } from './Markdown';
 import { MediaStrip, Thumb, useImageSpace, type ThreadImage } from './ToolImages';
 
-/** Documentos que el Workbench no distingue porque no los abre, pero que sí se adjuntan al chat. */
+/** Documentos con icono propio que no son archivos de código. */
 function documentKind(name: string) {
   const ext = extensionOf(name).toLowerCase();
   if (ext === 'pdf') return { Icon: FileText, tone: 'pdf' };
@@ -59,6 +59,6 @@ export function DocumentCard({ attachment: a, info, root }: { attachment: Attach
   </>;
   const opens = a.projectReference || (visualFile(a.path) === 'svg' && relativeTo(a.path, root) !== a.path);
   return opens
-    ? <button type="button" className="doc-card" aria-label={tr('Abrir {name} en Workbench', { name: a.name })} onClick={() => openFileTab(a.path, undefined, !!visualFile(a.path))}>{body}</button>
+    ? <button type="button" className="doc-card" aria-label={tr('Abrir {name} con la aplicación del sistema', { name: a.name })} onClick={() => openFile(a.path)}>{body}</button>
     : <div className="doc-card">{body}</div>;
 }

@@ -17,9 +17,3 @@ export function ChangeStats({ info }: { info: ChangeInfo }) {
     {info.binary && <span className="faint">{tr('Archivo binario')}</span>}
   </>;
 }
-
-export function DiffNotice({ info }: { info: ChangeInfo }) {
-  const text = info.state === 'unavailable' ? undefined : info.state === 'partial' ? tr('Diff parcial: se conservan las ediciones disponibles en su orden original.')
-    : info.binary ? tr('Archivo binario: no hay estadísticas de texto.') : info.state === 'empty' ? tr('Diff disponible sin cambios textuales.') : undefined;
-  return text ? <p className="workspace-note" role="status">{text}</p> : null;
-}

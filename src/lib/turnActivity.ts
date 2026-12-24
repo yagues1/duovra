@@ -53,20 +53,12 @@ export function operationKind(item: TimelineItem): OperationKind | null {
   }
 }
 
-/** Operaciones visibles en la línea de tiempo antes de «Ver más». */
-export const TIMELINE_LIMIT = 50;
-
 /**
- * Operaciones del turno para Workbench · Actividad, sin repeticiones: cada `TodoWrite` crea una revisión
- * del plan y solo cuenta la última (las anteriores viven en «Plan y tareas»); los fallos y rechazos se
- * muestran una vez, en «Errores y rechazos», no también en la línea de tiempo.
+ * Operaciones del turno sin repeticiones: cada `TodoWrite` crea una revisión del plan y solo cuenta la última.
  */
-export function activityOperations(items: readonly TimelineItem[]) {
+export function activityOperations(items: readonly TimelineItem[]): TimelineItem[] {
   const lastPlan = items.findLastIndex((item) => item.kind === 'plan');
-  const operations = items.filter((item, i) => operationKind(item) !== null && (item.kind !== 'plan' || i === lastPlan));
-  const problems = operations.filter(pinned);
-  const timeline = operations.filter((item) => !pinned(item));
-  return { operations, problems, timeline, planRevisions: items.filter((item) => item.kind === 'plan').length - (lastPlan >= 0 ? 1 : 0) };
+  return items.filter((item, i) => operationKind(item) !== null && (item.kind !== 'plan' || i === lastPlan));
 }
 
 /** Un resumen de razonamiento solo se muestra si el proveedor entregó texto legible. */
@@ -80,11 +72,6 @@ export function operationFailed(item: TimelineItem): boolean {
   return item.kind === 'command' && item.status !== 'running' && item.exitCode != null && item.exitCode !== 0;
 }
 
-/** Lo que no debe quedar oculto en la vista contraída. */
-export function pinned(item: TimelineItem): boolean {
-  return operationFailed(item) || item.status === 'declined';
-}
-
 /** Pasos de un grupo y su duración: suma de lo que comunicó el proveedor, `null` si no comunicó ninguna. */
 export function groupSteps(items: readonly TimelineItem[]): { count: number; durationMs: number | null } {
   let count = 0;
@@ -95,20 +82,6 @@ export function groupSteps(items: readonly TimelineItem[]): { count: number; dur
     if (typeof item.durationMs === 'number') durationMs = (durationMs ?? 0) + item.durationMs;
   }
   return { count, durationMs };
-}
-
-/**
- * La línea que explica un fallo sin desplegar su salida: el mensaje de error, la primera que lo nombra o,
- * la última con texto. Un paso rechazado no tiene salida que citar.
- */
-export function failureExcerpt(item: TimelineItem, max = 220): string | null {
-  if (!operationFailed(item)) return null;
-  const source = item.output ?? (typeof item.result === 'string' ? item.result : null);
-  const lines = (typeof source === 'string' ? source : '').split(/\r?\n/).map((line) => line.replace(/\u001b\[[0-9;]*m/g, '').trim()).filter(Boolean);
-  const line = lines.find((text) => /^(\w*(error|exception)|fatal|panic)\b.*:/i.test(text))
-    ?? lines.find((text) => /\b(error|fail(ed|ure)?|fatal|panic|exception|denied|not found)\b/i.test(text)) ?? lines.at(-1);
-  if (!line) return null;
-  return line.length > max ? line.slice(0, max - 1) + '…' : line;
 }
 
 /**
@@ -158,7 +131,7 @@ export function layoutTurn(items: readonly TimelineItem[], live: boolean): TurnL
   const activity: TimelineItem[] = [];
   const segments: TurnSegment[] = [];
   // Fase 6: cada actualización de la lista de tareas (TodoWrite) llega como un elemento nuevo. En el chat solo
-  // se muestra la última; las anteriores siguen contando en la actividad y en Workbench (revisiones).
+  // se muestra la última; las anteriores siguen contando en la actividad.
   const lastPlan = items.findLastIndex((item) => item.kind === 'plan');
   items.forEach((item, i) => {
     if (item.kind === 'plan' && i !== lastPlan) {
@@ -293,17 +266,4 @@ export function groupHeadline(s: ActivitySummary): string {
 /** Resumen de una cápsula de varios pasos: solo los dos datos que más dicen de lo que se hizo. */
 export function groupDetail(s: ActivitySummary): string {
   return groupHeadline({ ...s, reasoning: 0, readFiles: s.files && s.commands ? 0 : s.readFiles }).split(' · ').slice(0, 2).join(', ');
-}
-
-/** Desglose por tipo observado: «3 comandos · 2 lecturas · 1 búsqueda». */
-export function summaryBreakdown(s: ActivitySummary): string[] {
-  const parts: string[] = [];
-  if (s.commands) parts.push(plural(s.commands, tr('{n} comando'), tr('{n} comandos')));
-  if (s.reads) parts.push(plural(s.reads, tr('{n} lectura'), tr('{n} lecturas')));
-  if (s.searches) parts.push(plural(s.searches, tr('{n} búsqueda'), tr('{n} búsquedas')));
-  if (s.web) parts.push(plural(s.web, tr('{n} consulta web'), tr('{n} consultas web')));
-  if (s.tools) parts.push(plural(s.tools, tr('{n} herramienta'), tr('{n} herramientas')));
-  if (s.reasoning) parts.push(plural(s.reasoning, tr('{n} resumen de razonamiento'), tr('{n} resúmenes de razonamiento')));
-  if (s.notes) parts.push(plural(s.notes, tr('{n} nota'), tr('{n} notas')));
-  return parts;
 }

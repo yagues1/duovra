@@ -547,17 +547,16 @@ async fn retirar_con_una_rama_que_dejo_de_ser_borrable_no_modifica_nada() {
     // carpeta y el registro sigue activo. Una retirada solo de carpeta informa del resultado parcial.
     let sim = Sim::new("0080");
     sim.git_project();
-    let servers = crate::live_preview::server::Servers::default();
     let created = crate::commands::create_worktree(&sim.studio, &sim.project, &sim.worktree_request("wt-0080", "qa-0080")).await.unwrap();
     let path = std::path::PathBuf::from(&created.path);
     std::fs::write(path.join("cambio.txt"), "sin integrar\n").unwrap();
     git(&path, &["add", "."]);
     git(&path, &["commit", "-q", "-m", "trabajo sin integrar"]);
-    let err = crate::commands::remove_worktree(&sim.studio, &servers, &created.id, true, true).await.unwrap_err();
+    let err = crate::commands::remove_worktree(&sim.studio, &created.id, true, true).await.unwrap_err();
     assert!(!err.is_empty());
     assert!(path.join("cambio.txt").exists(), "la carpeta no se elimina si la rama no se puede borrar");
     assert!(!sim.studio.db.get_worktree(&created.id).unwrap().retired, "el registro sigue activo");
-    let partial = crate::commands::remove_worktree(&sim.studio, &servers, &created.id, true, false).await.unwrap();
+    let partial = crate::commands::remove_worktree(&sim.studio, &created.id, true, false).await.unwrap();
     assert_eq!(partial["directoryRemoved"], true);
     assert_eq!(partial["branchRemoved"], false);
     assert_eq!(partial["retired"], true);

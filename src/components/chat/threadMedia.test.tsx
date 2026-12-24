@@ -73,10 +73,10 @@ describe('adjuntos de un mensaje', () => {
     expect(byClass('doc-card')[0].textContent).toBe('foto.pngPNG');
   });
 
-  it('solo se abre en el Workbench lo que ya se podía abrir', async () => {
+  it('solo se abren los documentos del proyecto, con la aplicación del sistema', async () => {
     await mount(<><DocumentCard attachment={file('a.ts', { projectReference: true })} root="C:\\p" /><DocumentCard attachment={file('b.ts')} root="C:\\p" /></>);
     expect(byClass('doc-card').map((el) => el.nodeName)).toEqual(['BUTTON', 'DIV']);
-    expect(hasLabel('Abrir a.ts en Workbench')).toBe(true);
+    expect(hasLabel('Abrir a.ts con la aplicación del sistema')).toBe(true);
   });
 
   it('la extensión sale del nombre solo si es una extensión', () => {

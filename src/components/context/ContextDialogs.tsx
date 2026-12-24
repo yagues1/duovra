@@ -1,7 +1,7 @@
 /**
  * Gestor de memoria compartida (1.0.11). Se carga bajo demanda (React.lazy) desde Ajustes → Contexto y
- * memoria o al fijar un mensaje. Diálogo modal nativo: no añade barras laterales ni interfiere con
- * Workbench. La memoria es siempre de una sola conversación.
+ * memoria o al fijar un mensaje. Diálogo modal nativo, sin barras laterales. La memoria es siempre de una
+ * sola conversación.
  */
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Archive, ArchiveRestore, Info, Pencil, Pin, PinOff, Plus, Search, Trash2, X } from 'lucide-react';

@@ -1,7 +1,7 @@
 # Agent Control Center (1.0.11, fase 5)
 
 Nombre funcional de la fase: no añade ningún panel. Todo vive en el compositor (menú `/`, botón principal,
-cápsula de objetivo) y en las interfaces que ya existían (selectores, Workbench, memoria, Session Manager).
+cápsula de objetivo) y en las interfaces que ya existían (selectores, memoria, Session Manager).
 
 ## Menú `/`
 
@@ -25,10 +25,9 @@ cápsula de objetivo) y en las interfaces que ya existían (selectores, Workbenc
 | `/plan`, `/build` | Modo de trabajo de la fase 4 | No |
 | `/model`, `/effort`, `/fast`, `/permissions` | Selectores del compositor | No |
 | `/review` | Revisión nativa (ver abajo) | Sí, tras confirmar |
-| `/diff` | Workbench → cambios Git | No |
 | `/fork` | Bifurcación del Session Manager desde la última respuesta | No |
 | `/resume` | Importar o recuperar una sesión del agente (Session Manager) | No |
-| `/new`, `/memory`, `/usage`, `/tasks`, `/status` | Conversación nueva, memoria compartida, Estadísticas, Actividad de Workbench, Activity Center (fase 6; antes Ajustes → Agentes) | No |
+| `/new`, `/memory`, `/usage`, `/tasks`, `/status` | Conversación nueva, memoria compartida, Estadísticas, Activity Center (las dos últimas; fase 6; antes Ajustes → Agentes) | No |
 | `/stop` | Detener (la misma cancelación) | No |
 | `/goal` | Editor del objetivo de la conversación | No |
 | `/help` | Ayuda dentro del menú | No |
@@ -127,7 +126,7 @@ encolan.
 
 - Codex: `review/start` inline en el hilo de la conversación con `uncommittedChanges`, `baseBranch`,
   `commit` o `custom`. El turno muestra `enteredReviewMode`/`exitedReviewMode` como avisos y la respuesta
-  en el chat; los cambios se consultan en Workbench. El historial guarda «/review · …». No lleva el
+  en el chat; los cambios se consultan en cada paso. El historial guarda «/review · …». No lleva el
   contexto compartido.
 - Claude Code: se prepara `/code-review [rama]` en el compositor como comando del proveedor; nunca se
   añaden `--fix` ni `--comment`. Sin commit ni instrucciones libres: su comando no los admite.

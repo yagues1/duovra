@@ -195,9 +195,35 @@ pub fn terminal_command(program: &std::path::Path, args: &[&str], env: &[(&str, 
     }
 }
 
+/// Texto sin las secuencias de escape ANSI de una terminal.
+pub(crate) fn strip_ansi(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            if chars.peek() == Some(&'[') {
+                chars.next();
+                for c in chars.by_ref() {
+                    if c.is_ascii_alphabetic() {
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+        out.push(c);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quita_los_colores_de_una_linea_de_terminal() {
+        assert_eq!(strip_ansi("\u{1b}[32mhttp://127.0.0.1:8080\u{1b}[0m"), "http://127.0.0.1:8080");
+    }
     #[test]
     fn las_claves_de_ruta_respetan_el_formato_de_cada_sistema() {
         assert_eq!(path_key(r"C:\Users\Ana\Proyecto\"), "c:/users/ana/proyecto");

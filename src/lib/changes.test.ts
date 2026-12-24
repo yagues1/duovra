@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { changeInfo, changeLines, changePath, hasDiffContent, normalizeChange, rawChangePatch, resolveTurnChanges, splitTurnDiff, unifiedInfo } from './changes';
+import { changeInfo, changeLines, changePath, hasDiffContent, normalizeChange, resolveTurnChanges, splitTurnDiff, unifiedInfo } from './changes';
 import type { FileChange, TimelineItem } from './types';
 
 const patch = (path: string) => `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1 +1 @@\n-old\n+new\n`;
@@ -12,18 +12,13 @@ describe('C02 · contrato común de cambios históricos', () => {
     const items = mode === 'absent' ? [individual] : [individual, general(mode === 'complete' ? patch('uno/a.ts') + patch('dos/a.ts') : mode === 'partial' ? patch('uno/a.ts') : '')];
     const result = resolveTurnChanges(items);
     expect(result.changes).toHaveLength(2);
-    expect(result.full.edits).toBe(result.changes);
-    expect(changeInfo(result.full)).toEqual(result.total);
-    expect(changeInfo(JSON.parse(JSON.stringify(result.full)))).toEqual(result.total);
     expect(result.total.stats).toEqual({ added: 2, removed: 2 });
-    expect(changeLines(result.full).filter((l) => l.type === 'add')).toHaveLength(2);
+    expect(result.changes.flatMap(changeLines).filter((l) => l.type === 'add')).toHaveLength(2);
     expect(result.changes.every((c) => changeLines(c).length)).toBe(true);
   });
   it('DX-07: cobertura desconocida se declara parcial y sin falsos ceros', () => {
     const result = resolveTurnChanges([files([{ path: 'a', kind: 'update' }, { path: 'b', kind: 'update' }]), general('')]);
     expect(result.total).toEqual({ state: 'unavailable', stats: undefined });
-    expect(changeInfo(result.full).stats).toBeUndefined();
-    expect(result.full.edits?.map((e) => e.path)).toEqual(['a', 'b']);
   });
   it.each(['a path.png', 'one/same name.png', 'two/same name.png'])('DX-08: binario con espacios %s', (path) => {
     const diff = `diff --git a/${path} b/${path}\nBinary files a/${path} and b/${path} differ\n`;
@@ -59,7 +54,7 @@ describe('C02 · contrato común de cambios históricos', () => {
     const edits=[{path:'a.ts',kind:'update',oldText:'old',newText:'mid'},{path:'a.ts',kind:'update',oldText:'mid',newText:'new'}];
     const result=resolveTurnChanges([files(edits),general(patch('a.ts').replace('+new','+mid'))]);
     expect(result.changes[0].edits).toEqual(edits);
-    expect(changeLines(result.full).filter(l=>l.type==='add').map(l=>l.text)).toEqual(['mid','new']);
+    expect(result.changes.flatMap(changeLines).filter(l=>l.type==='add').map(l=>l.text)).toEqual(['mid','new']);
     expect(result.total).toEqual({state:'partial',stats:{added:2,removed:2}});
   });
   it('DX-07: ediciones con solo parches permanecen ordenadas si no se acredita un neto', () => {
@@ -98,7 +93,6 @@ describe('C02 · contrato común de cambios históricos', () => {
       const result = resolveTurnChanges([general(diff)]);
       expect(result.total).toEqual({ state: 'partial', stats: { added: 1, removed: 1 } });
       expect(result.changes[0].diff).toBe(diff);
-      expect(rawChangePatch(result.full)).toBeUndefined();
     },
   );
   it('F8: acepta comillas escapadas y mezcla de rutas con y sin comillas', () => {
@@ -172,43 +166,37 @@ describe('C02 · contrato común de cambios históricos', () => {
   });
 });
 
-describe('F6-03/F6-04 · precedencia histórica y copia', () => {
+describe('F6-03/F6-04 · precedencia histórica', () => {
   const change = { path: 'a', kind: 'update', oldText: 'old', newText: 'new' };
   const stale = patch('a').replace('+new', '+mid');
   it.each([1, 3])('conserva old→new ante old→mid discrepante (secuencia %s)', (changeSequence) => {
     const result = resolveTurnChanges([{ ...files([change]), changeSequence: 2 }, { ...general(stale), changeSequence }]);
     expect(result.changes).toEqual([change]);
-    expect(changeLines(result.full).filter((line) => line.type === 'add').map((line) => line.text)).toEqual(['new']);
+    expect(result.changes.flatMap(changeLines).filter((line) => line.type === 'add').map((line) => line.text)).toEqual(['new']);
     expect(result.total).toEqual({ state: 'partial', stats: { added: 1, removed: 1 } });
-    expect(rawChangePatch(result.full)).toBeUndefined();
   });
   it('un agregado posterior complementa datos ausentes aunque su posición en la cronología sea anterior', () => {
     const unknown = { ...files([{ path: 'a', kind: 'update' }]), changeSequence: 2 };
     expect(resolveTurnChanges([{ ...general(stale), changeSequence: 1 }, unknown]).total.state).toBe('unavailable');
     const result = resolveTurnChanges([{ ...general(patch('a')), changeSequence: 3 }, unknown]);
     expect(result.total.state).toBe('available');
-    expect(rawChangePatch(result.full)).toBe(patch('a'));
   });
   it('la equivalencia acredita cobertura una sola vez; vacío, ausente y truncado mantienen sus estados', () => {
     const result = resolveTurnChanges([files([change]), general(patch('a'))]);
     expect(result.total).toEqual({ state: 'available', stats: { added: 1, removed: 1 } });
-    expect(rawChangePatch(result.full)).toBe(patch('a'));
     expect(resolveTurnChanges([general('')]).total.state).toBe('empty');
     expect(resolveTurnChanges([files([change]), general('')]).total.state).toBe('partial');
     expect(resolveTurnChanges([files([change])]).total.state).toBe('available');
-    expect(rawChangePatch(resolveTurnChanges([general(patch('a').replace('+new', ''))]).full)).toBeUndefined();
   });
   it('las ediciones sucesivas mantienen sus parches originales, sin un parche combinado', () => {
     const edits = [stale, patch('a').replace('-old', '-mid')].map((diff) => ({ path: 'a', kind: 'update', diff }));
     const result = resolveTurnChanges([files(edits)]);
-    expect(rawChangePatch(result.full)).toBeUndefined();
-    expect(result.full.edits?.[0].edits?.map(rawChangePatch)).toEqual(edits.map((edit) => edit.diff));
+    expect(result.changes[0].edits?.map((edit) => edit.diff)).toEqual(edits.map((edit) => edit.diff));
   });
-  it('un cuerpo textual sin pareja de cabeceras Git solo puede copiarse como resumen', () => {
+  it('un cuerpo textual sin pareja de cabeceras Git se muestra igualmente', () => {
     const diff = patch('a').replace(/^--- .*\n^\+\+\+ .*\n/m, '');
     const result = resolveTurnChanges([general(diff)]);
-    expect(changeLines(result.full).some((line) => line.type === 'add')).toBe(true);
-    expect(rawChangePatch(result.full)).toBeUndefined();
+    expect(result.changes.flatMap(changeLines).some((line) => line.type === 'add')).toBe(true);
   });
   it('conserva el parche ambiguo visible sin adjuntarlo a un homónimo', () => {
     const diff = 'diff --git a/one x b/one y b/two z\nBinary files differ\n';

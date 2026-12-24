@@ -202,7 +202,7 @@ impl ProviderOutcomeKey {
     }
 }
 categories!(Feature { Chat => "chat", Projects => "projects", Context => "context",
-    Activity => "activity", Workbench => "workbench", LivePreview => "live_preview",
+    Activity => "activity",
     Settings => "settings", Plans => "plans", Questions => "questions", Worktrees => "worktrees",
     Worktree => "worktree", Backup => "backup", Restore => "restore", Export => "export",
     Google => "google", GoogleOrchestrator => "google_orchestrator", News => "news",
@@ -226,12 +226,12 @@ categories!(UpdaterStep {
 categories!(Language { Es => "es", En => "en" });
 categories!(ErrorKind {
     CliNotFound => "cli_not_found", CliAuthError => "cli_auth_error", CliNonzeroExit => "cli_nonzero_exit",
-    StreamTimeout => "stream_timeout", GitDiffFail => "git_diff_fail", UpdaterSigFail => "updater_sig_fail",
+    StreamTimeout => "stream_timeout", UpdaterSigFail => "updater_sig_fail",
     UpdaterInstallFail => "updater_install_fail", CliUpdateFail => "cli_update_fail", InternalError => "internal_error",
     Storage => "storage", Provider => "provider", Network => "network", Internal => "internal"
 });
 categories!(Operation { Send => "send", Queue => "queue", Backup => "backup", Restore => "restore",
-    Worktree => "worktree", Preview => "preview", Update => "update", CliUpdate => "cli_update", Export => "export", Other => "other" });
+    Worktree => "worktree", Update => "update", CliUpdate => "cli_update", Export => "export", Other => "other" });
 categories!(Component { Backend => "backend", Webview => "webview", Agents => "agents" });
 
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -418,15 +418,16 @@ fn allowed(metric: &str, key: &str) -> bool {
         "active_installations" => matches!(key, "day" | "month"),
         "unexpected_closes" => key == "unclean",
         "models" => Model::accepts(key),
-        "features" => Feature::accepts(key),
+        // Las claves literales se retiraron en 1.0.38, pero un lote pendiente de otra versión puede traerlas.
+        "features" => Feature::accepts(key) || matches!(key, "workbench" | "live_preview"),
         "activation" => ActivationStep::accepts(key),
         "install_age_bucket" => InstallAgeBucket::accepts(key),
         "cli_combo" => CliCombo::accepts(key),
         "multi_agent" => MultiAgentDay::accepts(key),
         "updater" => UpdaterStep::accepts(key),
         "language" => Language::accepts(key),
-        "errors" => ErrorKind::accepts(key),
-        "failed_operations" => Operation::accepts(key),
+        "errors" => ErrorKind::accepts(key) || key == "git_diff_fail",
+        "failed_operations" => Operation::accepts(key) || key == "preview",
         "ram_mib" | "cpu_percent" => Component::accepts(key),
         _ => false,
     }

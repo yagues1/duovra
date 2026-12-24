@@ -17,9 +17,9 @@
 .m2-micro .m2-fine { display: none; }
 
 /* ── Anfitrión: la mascota grande del chat ──
-   Una sola mascota viva por conversación. En una conversación vacía preside el centro; al trabajar
-   vive en su escenario a la derecha del compositor (o posada en su borde si no hay sitio) y habla con
-   un bocadillo. La posición la calcula `MascotHost` y viaja con un muelle CSS. */
+   Una sola mascota viva por conversación. En una conversación vacía preside el centro; con mensajes se
+   queda en la esquina, en su hueco junto al compositor, y solo habla con su expresión y su luz. La
+   posición la calcula `MascotHost` y viaja con un muelle CSS. */
 .mascot-host {
   position: absolute;
   inset: 0;
@@ -48,35 +48,10 @@
   will-change: transform, opacity;
   pointer-events: none;
   background:
-    radial-gradient(50% 50% at 50% 50%, color-mix(in srgb, var(--mascot-tone) 34%, transparent), transparent 74%),
-    radial-gradient(30% 30% at 50% 50%, color-mix(in srgb, var(--mascot-tone) 26%, transparent), transparent 84%);
+    radial-gradient(34% 34% at 50% 50%, rgb(238 240 236 / .1), transparent 80%),
+    radial-gradient(50% 50% at 50% 50%, color-mix(in srgb, var(--mascot-tone) 20%, transparent), transparent 74%);
   transition: transform .8s cubic-bezier(.34, 1.18, .42, 1), opacity .4s var(--p-ease-out);
 }
-.mascot-bubble {
-  position: absolute;
-  top: 0;
-  right: 0;
-  display: grid;
-  gap: 2px;
-  max-width: 260px;
-  padding: 8px 12px;
-  border: 1px solid color-mix(in srgb, var(--mascot-tone) 34%, transparent);
-  border-radius: 14px 14px 4px 14px;
-  background: var(--glass-sheen), var(--glass-strong);
-  -webkit-backdrop-filter: var(--blur-pane);
-  backdrop-filter: var(--blur-pane);
-  box-shadow: var(--rim-inner), var(--shadow-glass);
-  color: var(--text-secondary);
-  font-size: var(--fs-xs);
-  line-height: 1.45;
-  transform-origin: 100% 100%;
-  will-change: transform, opacity;
-  pointer-events: none;
-  transition: opacity .22s var(--p-ease-out), scale .34s cubic-bezier(.34, 1.4, .5, 1), translate .6s var(--p-ease-out), border-color 240ms var(--p-ease-out), color 240ms var(--p-ease-out);
-}
-.mascot-bubble[data-empty] { opacity: 0; scale: .7; }
-.mascot-bubble strong { color: var(--mascot-tone); font-weight: 600; font-size: var(--fs-sm); transition: color 240ms var(--p-ease-out); }
-.mascot-bubble span { font: 10.5px/1.4 var(--font-mono); color: var(--text-tertiary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mascot-host[data-agent='claude'] { --mascot-tone: var(--agent-claude); }
 .mascot-host[data-agent='codex'] { --mascot-tone: var(--agent-codex); }
 .mascot-host[data-agent='google'] { --mascot-tone: var(--agent-google); }
@@ -87,12 +62,15 @@
 /* Hueco que la mascota ocupa en la conversación vacía (la mascota real flota encima). */
 .mascot-hero-anchor { display: block; margin-inline: auto; }
 
-:is([data-animations='off'], [data-intensity='reduced']) :is(.mascot-host, .mascot-actor, .mascot-floor, .mascot-bubble, .mascot-bubble strong) { transition: none; }
+:is([data-animations='off'], [data-intensity='reduced']) :is(.mascot-host, .mascot-actor, .mascot-floor) { transition: none; }
 @media (prefers-reduced-motion: reduce) {
-  :is(.mascot-host, .mascot-actor, .mascot-floor, .mascot-bubble, .mascot-bubble strong) { transition: none; }
+  :is(.mascot-host, .mascot-actor, .mascot-floor) { transition: none; }
 }
 :root[data-mascots='off'] .mascot-floor { display: none; }
 
-/* 1.0.14: con la mascota visible, el final del chat queda por encima de ella y de su bocadillo, que
-   antes tapaban los botones de la última tarjeta (por ejemplo, «Rechazar» en una autorización). */
-:root:not([data-mascots='off']) .chat-column { padding-bottom: 92px; }
+/* Con mensajes, el compositor cede a su derecha el hueco de la mascota solo si la ventana no lo deja ya libre. */
+.chat-stage:has(> .mascot-host:not([data-empty])) > .composer-wrap {
+  --mascot-slot: 92px;
+  padding-inline-end: max(var(--chat-pad), var(--mascot-slot) - max(0px, (100% - var(--chat-max) - var(--chat-pad) * 2) / 2));
+}
+:root[data-mascots='off'] .chat-stage > .composer-wrap { padding-inline-end: var(--chat-pad); }

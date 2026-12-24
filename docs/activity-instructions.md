@@ -1,7 +1,7 @@
 # Activity Center, tareas y subagentes (1.0.11, fase 6)
 
 Última fase de funcionalidades de la 1.0.11. Reutiliza TurnInsights, los normalizadores de tareas y
-subagentes, la memoria versionada del Context Engine 2.0, el Command Registry y Workbench. No añade paneles
+subagentes, la memoria versionada del Context Engine 2.0 y el Command Registry. No añade paneles
 permanentes, servicios externos, SDK ni llamadas ocultas a modelos.
 
 ## Activity Center
@@ -26,13 +26,13 @@ permanentes, servicios externos, SDK ni llamadas ocultas a modelos.
 - Formatos reutilizados (sin cambios en los normalizadores): Claude Code TodoWrite, TaskCreate/TaskUpdate
   (con dependencias `blockedBy`/`blocks`), tareas en segundo plano (`task_started|updated|progress|notification`)
   y Agent/Task; Codex `turn/plan/updated` (con `explanation`), `collabAgentToolCall` y `subAgentActivity`.
-- Workbench → Actividad: barra solo con total conocido; las listas incrementales (Task tools, segundo
+- Activity Center: barra solo con total conocido; las listas incrementales (Task tools, segundo
   plano) muestran «n tareas comunicadas». Los subagentes activos van primero y abiertos; los terminados,
   contraídos. Estados finales: **Finalizado**, **Cancelado** (confirmado por el proveedor), **Fallido** y
   **Estado final desconocido** cuando el turno terminó sin cierre comunicado (nunca se marca completado).
   Los campos desconocidos no ocupan espacio.
 - Chat: cada TodoWrite era una tarjeta «Plan de trabajo» nueva; ahora solo se muestra la última del turno
-  (las anteriores siguen en la actividad y como revisiones en Workbench).
+  (las anteriores siguen en la actividad).
 - No hay control individual de subagentes: ninguno de los dos proveedores ofrece una operación fiable
   desde el transporte actual.
 
@@ -64,7 +64,7 @@ de las CLI. Duovra no modifica su contenido ni configuración. La interfaz de de
 
 ## Comandos y verificación
 
-`/status` abre Activity Center; `/tasks` abre Actividad del Workbench; `/memory` abre memoria.
+`/status` y `/tasks` abren Activity Center; `/memory` abre memoria.
 Se mantienen los comandos de fase 5. QA de Activity Center:
 `node scripts/qa/activity-webview.mjs <qa>` (perfil aislado, APIs simuladas).
 

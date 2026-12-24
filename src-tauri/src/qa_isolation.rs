@@ -324,15 +324,6 @@ impl Session {
             let key = args["key"].as_str().unwrap_or_default();
             ensure!(setting_allowed(key, &args["value"]), "QA: ajuste no autorizado");
         }
-        // Live Preview (QA nativa 1.0.16): solo la WebView2 hija integrada hacia el servidor loopback del
-        // lanzador; nunca el navegador externo, otra dirección ni el lanzamiento de servidores.
-        if matches!(command, "live_preview_open" | "live_preview_port_open") {
-            ensure!(loopback_preview(args["url"].as_str().unwrap_or_default()), "QA: Live Preview solo en loopback");
-            ensure!(!args["external"].as_bool().unwrap_or(false), "QA: Live Preview externo no autorizado");
-        }
-        if command == "live_preview_capture" {
-            ensure!(args["space"] == PROJECT_ID, "QA: captura fuera del proyecto sintético");
-        }
         if command.starts_with("workspace_") {
             ensure!(args["projectId"] == PROJECT_ID, "QA: consulta fuera del proyecto sintético");
         }
@@ -376,10 +367,7 @@ fn setting_allowed(key: &str, value: &Value) -> bool {
         "appearance.intensity" | "appearance.hue" | "appearance.backdrop" |
         // Preferencias visuales de Ajustes → Apariencia (el recorrido nativo usa el grupo de densidad).
         "ui.density" | "ui.contrast" | "ui.readingSize" | "appearance.mascots" |
-        "links.openInWorkbench" | "composer.fast" | "composer.duringRun" => value.is_null() || value.is_string() || value.is_boolean() || value.is_number(),
-        // Live Preview recuerda dirección y recientes por espacio: solo el servidor loopback del
-        // lanzador y nunca un comando de desarrollo (en QA no se ejecuta ninguno).
-        "ui.livePreview" => value.is_null() || value.as_object().is_some_and(|spaces| spaces.len() <= 8 && spaces.values().all(lp_space)),
+        "composer.fast" | "composer.duringRun" => value.is_null() || value.is_string() || value.is_boolean() || value.is_number(),
         // Borrador del reporte de errores: solo sus campos de texto (nunca captura ni consentimiento).
         "report.draft" => value.is_null() || value.as_object().is_some_and(|o| o.len() <= 8 && o.iter().all(|(k, v)| match k.as_str() {
             "title" | "description" | "steps" | "expected" | "category" | "id" => v.as_str().is_some_and(|s| s.len() <= 4000),
@@ -388,17 +376,6 @@ fn setting_allowed(key: &str, value: &Value) -> bool {
         })),
         _ => false,
     }
-}
-
-/// Configuración de Live Preview de un espacio (`ui.livePreview`), restringida al contrato QA.
-fn lp_space(value: &Value) -> bool {
-    value.as_object().is_some_and(|o| o.iter().all(|(k, v)| match k.as_str() {
-        "url" => v.as_str().is_some_and(|u| u.is_empty() || loopback_preview(u)),
-        "command" => v.as_str().is_some_and(str::is_empty),
-        "viewport" => v.as_object().is_some_and(|vp| vp.len() <= 6 && vp.values().all(|x| x.is_number() || x.is_boolean() || x.as_str().is_some_and(|s| s.len() <= 40))),
-        "recent" => v.as_array().is_some_and(|a| a.len() <= 20 && a.iter().all(|u| u.as_str().is_some_and(loopback_preview))),
-        _ => false,
-    }))
 }
 
 fn allowed(command: &str) -> bool {
@@ -417,18 +394,8 @@ fn allowed(command: &str) -> bool {
         "decide_plan" | "context_status" | "compact_native" | "goal_set" |
         "memory_list" | "memory_save" | "memory_archive" | "memory_delete" | "memory_history" |
         "set_context_prefs" | "usage_summary" | "run_insights" | "insights_usage" |
-        "insights_timeline" | "inspect_attachments" | "check_update" | "live_preview_state" |
-        "live_preview_server" | "live_preview_console" | "live_preview_network" |
-        "live_preview_open" | "live_preview_bounds" | "live_preview_action" | "live_preview_close" |
-        "live_preview_clear" | "live_preview_inspect" | "live_preview_select_relative" |
-        "live_preview_port_open" | "live_preview_focus_main" | "live_preview_capture" |
-        "workspace_list" | "workspace_catalog" | "workspace_read" | "workspace_git_status" | "workspace_git_diff" | "workspace_git_apply")
-}
-
-/// Dirección de Live Preview admitida en la QA aislada: `http://127.0.0.1:<puerto>`, sin credenciales.
-fn loopback_preview(url: &str) -> bool {
-    url.parse::<tauri::Url>().is_ok_and(|u| u.scheme() == "http" && u.host_str() == Some("127.0.0.1")
-        && u.port().is_some() && u.username().is_empty() && u.password().is_none())
+        "insights_timeline" | "inspect_attachments" | "check_update" |
+        "workspace_catalog" | "workspace_git_status")
 }
 
 fn before_activation(command: &str) -> bool {
@@ -551,7 +518,7 @@ fn serve_bridge(listener: std::net::TcpListener, token: &str, allowed: &[&str], 
         let mut reader = BufReader::new(stream);
         let authorized = matches!(read_bounded_line(&mut reader, BRIDGE_AUTH_LINE), Ok(Some(line)) if token_matches(&line, token));
         // Tras autenticarse no hay plazo entre peticiones (el recorrido espera a la interfaz); cada
-        // llamada CDP tiene su propio límite de 20 s en `cdp::call`.
+        // llamada CDP tiene su propio límite de 20 s en `cdp_call`.
         if !authorized || reader.get_ref().set_read_timeout(None).is_err() { continue; }
         if write.write_all(b"{\"ready\":true}\n").is_err() { return; }
         loop {
@@ -569,6 +536,36 @@ fn serve_bridge(listener: std::net::TcpListener, token: &str, allowed: &[&str], 
     }
 }
 
+/// Llama a un método CDP de la WebView2 principal y devuelve su resultado JSON.
+#[cfg(all(windows, feature = "qa-isolation"))]
+async fn cdp_call(webview: &tauri::Webview, method: &str, params: Value) -> Result<Value> {
+    use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
+    use windows::core::HSTRING;
+    let (tx, rx) = tokio::sync::oneshot::channel::<std::result::Result<String, String>>();
+    let (name, params) = (method.to_owned(), params.to_string());
+    webview.with_webview(move |platform| unsafe {
+        // Si la llamada falla, el manejador se descarta y `rx` informa del error.
+        let _ = (|| -> windows::core::Result<()> {
+            let core = platform.controller().CoreWebView2()?;
+            let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |result, json| {
+                let _ = tx.send(result.map(|_| json).map_err(|e| e.message().to_string()));
+                Ok(())
+            }));
+            core.CallDevToolsProtocolMethod(&HSTRING::from(name), &HSTRING::from(params), &handler)
+        })();
+    })?;
+    let json = tokio::time::timeout(std::time::Duration::from_secs(20), rx).await
+        .map_err(|_| anyhow!("La página no respondió a tiempo ({method})."))?
+        .map_err(|_| anyhow!("La vista ya no está disponible."))?
+        .map_err(|e| anyhow!("{method}: {e}"))?;
+    Ok(serde_json::from_str(&json)?)
+}
+
+#[cfg(all(not(windows), feature = "qa-isolation"))]
+async fn cdp_call(_: &tauri::Webview, method: &str, _: Value) -> Result<Value> {
+    bail!("{method}: el puente de QA solo está disponible en Windows.")
+}
+
 /// DUO-AUD-0047: puente CDP de la compilación QA. WebView2 158 embebido no abre el puerto de depuración
 /// remota; este puente usa la API oficial `ICoreWebView2::CallDevToolsProtocolMethod` desde el propio
 /// proceso. Solo escucha en 127.0.0.1, en el puerto que asigna el lanzador, sirve una única conexión
@@ -581,7 +578,7 @@ pub fn start_bridge(window: tauri::WebviewWindow) -> Result<()> {
     let token = session.activation_token.clone();
     std::thread::Builder::new().name("qa-cdp-bridge".into()).spawn(move || {
         serve_bridge(listener, &token, &BRIDGE_METHODS, |method, params|
-            tauri::async_runtime::block_on(crate::live_preview::cdp::call(window.as_ref(), method, params)));
+            tauri::async_runtime::block_on(cdp_call(window.as_ref(), method, params)));
     })?;
     Ok(())
 }
@@ -747,8 +744,7 @@ mod tests {
     #[test]
     fn contrato_qa_impide_mutar_las_fronteras_de_aislamiento() {
         for cmd in ["create_project", "worktree_import", "import_sessions", "add_account", "remove_account", "start_login",
-            "backup_confirm_restore", "submit_report", "install_update", "live_preview_open_external", "live_preview_server_start",
-            "live_preview_detach", "live_preview_save_capture", "live_preview_emulate"] {
+            "backup_confirm_restore", "submit_report", "install_update", "workspace_open_external"] {
             assert!(!allowed(cmd), "{cmd}");
         }
         for cmd in ["bootstrap", "submit_message", "enqueue_message", "respond_approval", "qa_attestation"] { assert!(allowed(cmd)); }
@@ -760,12 +756,6 @@ mod tests {
         for cmd in ["duo_start", "duo_action", "duo_list", "duo_recent", "set_conversation_duo"] { assert!(!allowed(cmd), "{cmd}"); }
         for key in ["duo.architect", "duo.maxCycles", "experimental.duo"] { assert!(!setting_allowed(key, &json!(null)), "{key}"); }
         assert!(setting_allowed("ui.density", &json!("compact")) && !setting_allowed("ui.density", &json!({ "x": 1 })));
-        let lp = |url: &str, command: &str| json!({ "qa-project": { "url": url, "command": command,
-            "viewport": { "mode": "fill", "device": "desktop", "width": 1440, "height": 900, "landscape": false, "scale": "fit" }, "recent": [url] } });
-        assert!(setting_allowed("ui.livePreview", &lp("http://127.0.0.1:5173/", "")));
-        assert!(!setting_allowed("ui.livePreview", &lp("http://127.0.0.1:5173/", "npm run dev")));
-        assert!(!setting_allowed("ui.livePreview", &lp("https://example.com/", "")));
-        assert!(!setting_allowed("ui.livePreview", &json!({ "qa-project": { "url": "", "extra": 1 } })));
         assert!(setting_allowed("report.draft", &json!({ "title": "t", "description": "", "steps": "", "expected": "", "category": "funcional", "id": "x", "attempted": false })));
         assert!(!setting_allowed("report.draft", &json!({ "title": "t", "consent": true })));
         assert!(!setting_allowed("report.draft", &json!({ "title": { "x": 1 } })));
@@ -773,12 +763,6 @@ mod tests {
             assert!(!before_activation(cmd));
         }
         for cmd in ["qa_attestation", "qa_ready", "qa_activate"] { assert!(before_activation(cmd)); }
-        // Live Preview integrado solo hacia el servidor loopback del lanzador.
-        assert!(loopback_preview("http://127.0.0.1:41234/") && loopback_preview("http://127.0.0.1:5173/app?x=1"));
-        for url in ["https://127.0.0.1:41234/", "http://localhost:41234/", "http://127.0.0.1/", "http://a@127.0.0.1:1/",
-            "http://127.0.0.2:41234/", "http://duovra-qa.invalid:80/", "file:///C:/x.html", ""] {
-            assert!(!loopback_preview(url), "{url}");
-        }
         assert!(origin_allowed(&"http://tauri.localhost/index.html".parse().unwrap()));
         for url in ["http://tauri.localhost.invalid", "https://tauri.localhost", "http://tauri.localhost:9333", "http://a@tauri.localhost"] {
             assert!(!origin_allowed(&url.parse().unwrap()));

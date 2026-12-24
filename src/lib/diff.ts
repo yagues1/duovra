@@ -1,5 +1,5 @@
 import { tr } from '../i18n';
-// Diffs unificados para el panel de consulta.
+// Diffs unificados para la conversación.
 // Codex entrega el diff ya calculado; Claude Code entrega texto anterior y nuevo (Edit),
 // así que aquí se calcula un diff por líneas (LCS) con contexto.
 
@@ -174,12 +174,6 @@ export function diffStats(lines: DiffLine[]): { added: number; removed: number }
     else if (l.type === 'del') removed++;
   }
   return { added, removed };
-}
-
-/** Primera línea nueva modificada: se usa para resaltar y desplazar la vista previa. */
-export function firstChangedLine(lines: DiffLine[]): number | null {
-  for (const l of lines) if (l.type === 'add' && l.newNo != null) return l.newNo;
-  return null;
 }
 
 /** Ruta simbólica del diff completo de un turno (no es un archivo). Se muestra traducida. */

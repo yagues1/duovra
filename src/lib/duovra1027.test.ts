@@ -1,5 +1,5 @@
 // Duovra 1.0.27: pegados largos como adjunto, atajos de la cola, snippets por proyecto con variables,
-// puerto por espacio y limpieza de ramas fusionadas por squash/rebase (lógica de la interfaz).
+// y limpieza de ramas fusionadas por squash/rebase (lógica de la interfaz).
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { INLINE_PASTE_MS, isLongPaste, LONG_PASTE_BYTES, pasteTreatment, utf8Bytes } from './attachments';
 import { composerShortcutLabel, matchesComposerShortcut } from './shortcuts';
@@ -8,7 +8,6 @@ import { lastQueued, oldestQueued, promoteProblem, recallDraft } from './queueSh
 import {
   applySnippet, CURSOR_MARK, expandSnippet, filterSnippets, lastMentionedFile, parseSnippets, snippetProblem, snippetsFor, snippetVariables, type Snippet,
 } from './snippets';
-import { assignedPort, PORT_BASE, PORT_SPAN, serverCandidates } from '../components/livepreview/serverCandidates';
 import { cleanupVerdict } from './worktreeCleanup';
 import { parseIncludePatterns, validHookCommand, type RemovalCheck } from './worktrees';
 import type { QueueEntry } from './types';
@@ -158,24 +157,6 @@ describe('variables dinámicas de los snippets', () => {
   it('{file} sin archivo abierto: el último @"ruta" mencionado', () => {
     expect(lastMentionedFile('mira @"src/a.ts" y @"docs/b c.md" ahora')).toBe('docs/b c.md');
     expect(lastMentionedFile('sin menciones ni correo@x.com')).toBeUndefined();
-  });
-});
-
-describe('puerto por espacio en Live Preview', () => {
-  it('mismos valores que assigned_port de Rust y dentro del intervalo', () => {
-    expect([assignedPort(''), assignedPort('a'), assignedPort('proyecto-1'), assignedPort('wt-feat')]).toEqual([26_261, 22_220, 28_360, 25_349]);
-    for (const space of ['x', 'proyecto', '0b9f6e2c-1111-4a7e-9a3c-000000000000', 'ñandú']) {
-      const port = assignedPort(space);
-      expect(port).toBeGreaterThanOrEqual(PORT_BASE);
-      expect(port).toBeLessThan(PORT_BASE + PORT_SPAN);
-    }
-  });
-
-  it('prueba primero el puerto asignado', () => {
-    expect(serverCandidates(['http://localhost:5173'], ['http://127.0.0.1:3000'], 24_000))
-      .toEqual(['http://localhost:24000', 'http://localhost:5173', 'http://127.0.0.1:3000']);
-    expect(serverCandidates(['http://localhost:24000'], [], 24_000)).toEqual(['http://localhost:24000']);
-    expect(serverCandidates([], [])).toEqual([]);
   });
 });
 

@@ -20,11 +20,6 @@ interface Action {
   hidden?: boolean;
 }
 
-const workspace = (view?: 'files' | 'git' | 'preview') => (state: State) => {
-  state.setView('chat');
-  state.openPanel(view);
-};
-
 const hasProject = (state: State) => !!state.activeProjectId;
 const hasChat = (state: State) => !!state.activeConversationId;
 
@@ -56,13 +51,6 @@ const canRotate = (state: State) => {
 // `label` es un getter: se traduce al leerse y sigue el idioma activo.
 export const actions: readonly Action[] = [
   { id: 'new', get label() { return tr('Nueva conversación'); }, shortcut: { combo: 'Ctrl+N' }, available: hasProject, run: (s) => { void s.newConversation(); } },
-  { id: 'workbench-open', get label() { return tr('Abrir Workbench'); }, slash: 'workbench', available: (s) => hasProject(s) && (!s.panel.open || s.view !== 'chat'), run: workspace() },
-  { id: 'workbench-close', get label() { return tr('Cerrar Workbench'); }, available: (s) => s.view === 'chat' && s.panel.open, run: (s) => s.closePanel() },
-  { id: 'workbench-toggle', get label() { return tr('Mostrar u ocultar Workbench'); }, hidden: true, shortcut: { combo: 'Ctrl+J' }, available: hasProject,
-    run: (s) => { if (s.view === 'chat' && s.panel.open) s.closePanel(); else workspace()(s); } },
-  { id: 'files', get label() { return tr('Abrir Vista previa'); }, slash: 'archivos', available: hasProject, run: workspace('files') },
-  { id: 'git', get label() { return tr('Abrir Cambios'); }, slash: 'git', shortcut: { combo: 'Ctrl+Shift+G' }, available: hasProject, run: workspace('git') },
-  { id: 'preview', get label() { return tr('Abrir Live Preview'); }, shortcut: { combo: 'Ctrl+Shift+L' }, available: hasProject, run: workspace('preview') },
   { id: 'find', get label() { return tr('Buscar en la conversación'); }, slash: 'buscar', shortcut: { combo: 'Ctrl+F', chatOnly: true }, available: hasChat, run: (s) => {
     if (s.view === 'chat' && s.chatFind) document.querySelector<HTMLInputElement>('.conversation-search input')?.focus({ preventScroll: true });
     else s.openChatFind();

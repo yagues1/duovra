@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { failureExcerpt, groupSteps, layoutTurn } from '../../lib/turnActivity';
+import { groupSteps, layoutTurn } from '../../lib/turnActivity';
 import type { TimelineItem } from '../../lib/types';
 import { TurnActivity } from './TurnActivity';
 
@@ -23,24 +23,5 @@ describe('cápsula de pasos (1.0.38)', () => {
     expect(text).toContain('2 min 14 s');
     expect(text).not.toContain('orden-a');
     expect(text).toContain('aria-expanded="false"');
-  });
-  it('un fallo se ve sin desplegar, con la línea que lo explica', () => {
-    const text = html([cmd('a'), cmd('b', { status: 'failed', exitCode: 1, output: 'corre 3 pruebas, 1 failed\nAssertionError: expected 1 to be 2\nfin' })]);
-    expect(text).toContain('activity-issue');
-    expect(text).toContain('orden-b');
-    expect(text).toContain('AssertionError: expected 1 to be 2');
-    expect(text).not.toContain('orden-a');
-  });
-  it('un paso rechazado también se destaca, sin inventar una causa', () => {
-    const item = cmd('b', { status: 'declined', exitCode: null, output: '' });
-    expect(failureExcerpt(item)).toBeNull();
-    const text = html([cmd('a'), item]);
-    expect(text).toContain('data-status="declined"');
-    expect(text).toContain('orden-b');
-  });
-  it('no fija más de tres incidencias', () => {
-    const text = html(Array.from({ length: 6 }, (_, i) => cmd(String(i), { status: 'failed', exitCode: 1 })));
-    expect(text.match(/class="activity-issue"/g)).toHaveLength(3);
-    expect(text).toContain('6 incidencias');
   });
 });

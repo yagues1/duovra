@@ -297,7 +297,7 @@
 .notice-link { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
 
 .stage-slot { min-width: 0; }
-/* 1.0.7: la mascota y su bocadillo viven fuera del compositor (MascotHost). Queda un respiro. */
+/* 1.0.7: la mascota vive fuera del compositor (MascotHost). Queda un respiro. */
 .stage-spacer { min-height: 22px; }
 
 /* Reducción progresiva (ancho del compositor, no de la ventana): primero las etiquetas
@@ -659,9 +659,9 @@
 .composer:has(.composer-input:focus)::after { opacity: 1; }
 /* El cristal reserva la capa de contenido por encima del aro y la elevación. */
 .composer > :not(.composer-suggestions) { position: relative; z-index: 2; }
-/* Sin anillo de foco del ratón en el texto: el cristal se eleva. El teclado conserva un indicador. */
+/* Sin anillo de foco del ratón en el texto: el cristal se eleva. El teclado conserva un indicador neutro. */
 .composer-input:focus-visible { outline: none; }
-:root:not([data-focus-input='pointer']) .composer:has(.composer-input:focus-visible) { outline: 1.5px solid rgb(var(--hue) / .42); outline-offset: 3px; }
+:root:not([data-focus-input='pointer']) .composer:has(.composer-input:focus-visible) { outline: 1px solid rgb(238 240 236 / .4); outline-offset: 0; }
 /* Una autorización pendiente mantiene su señal: un filo ámbar en el canto, sin tocar el material. */
 .composer[data-waiting]::before { background: linear-gradient(90deg, transparent 8%, color-mix(in srgb, var(--warning) 70%, transparent) 50%, transparent 92%) top / 100% 1px no-repeat, var(--rim-light); }
 
@@ -689,14 +689,6 @@
 @media (prefers-reduced-motion: reduce) {
   .composer::after, .composer::before { transition: none; }
 }
-
-/* Live Preview (1.0.9): referencias en el compositor y acción junto a servidores locales */
-.lp-refs { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 14px 0; }
-.lp-ref { max-width: min(100%, 360px); }
-.lp-ref[data-kind='element'] > svg { color: var(--accent); }
-.lp-ref[data-kind='console'] > svg { color: var(--danger); }
-.lp-link-action { display: inline-grid; place-items: center; width: 18px; height: 18px; margin-left: 3px; border-radius: 5px; vertical-align: -3px; color: var(--text-tertiary); }
-.lp-link-action:hover { color: var(--accent); background: var(--accent-soft); }
 
 
 /* 1.0.11 · búsqueda, rasgos del modelo y avisos del catálogo */

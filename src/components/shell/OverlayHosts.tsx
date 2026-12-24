@@ -8,9 +8,12 @@ import { closeWorktreeDialog, useWorktreeDialog, WorktreeDialogHost } from '../w
 import { dismissTelemetryNoticeForSession, useTelemetryNoticeVisible } from '../../lib/telemetry';
 import { useActivityCenter } from '../../state/activityCenter';
 import { useContextStore } from '../../state/context';
+import { closeExpanded, useExpanded } from '../../lib/visual/expand';
 import { tr, useTr } from '../../i18n';
 
 const CommandPalette = lazy(() => import('../ui/CommandPalette').then((m) => ({ default: m.CommandPalette })));
+const VisualViewer = lazy(() => import('../visual/VisualViewer'));
+const WidgetViewer = lazy(() => import('../widgets/WidgetViewer'));
 const TelemetryNotice = lazy(() => import('../settings/TelemetryPrivacy').then((m) => ({ default: m.TelemetryNotice })));
 
 /**
@@ -43,6 +46,17 @@ function MessageMenu() {
   return <Guard request={dialog ?? message} close={() => { closeMessageMenu(); useContextStore.getState().close(); }}><MessageMenuHost /></Guard>;
 }
 
+/** Diagramas, HTML, SVG y vistas interactivas ampliados desde el hilo. */
+function ExpandedView() {
+  const current = useExpanded((s) => s.current);
+  return <Guard request={current} close={closeExpanded}>
+    {current && <Suspense fallback={null}>
+      {current.kind === 'visual' ? <VisualViewer source={current.source} title={current.title} close={closeExpanded} />
+        : <WidgetViewer view={current.view} close={closeExpanded} />}
+    </Suspense>}
+  </Guard>;
+}
+
 function ActivityCenter() {
   return <Guard request={useActivityCenter((s) => s.open)} close={() => useActivityCenter.getState().setOpen(false)}><ActivityCenterHost /></Guard>;
 }
@@ -62,6 +76,7 @@ export function OverlayHosts({ ready, notice, palette, closePalette }: { ready: 
     {ready && <>
       <MessageMenu />
       <SessionDialogs />
+      <ExpandedView />
       <Guard request={palette} close={closePalette}>
         {palette && <Suspense fallback={null}><CommandPalette close={closePalette} /></Suspense>}
       </Guard>

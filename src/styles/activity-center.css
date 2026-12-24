@@ -42,8 +42,6 @@
 @keyframes ac-blink { 50% { opacity: .35; } }
 
 /* Tareas: barra de progreso solo con total conocido. */
-.insight-progress { display: flex; align-items: center; gap: 8px; margin: 4px 0 6px; }
-.insight-progress small { font-size: var(--fs-xs); color: var(--text-secondary); font-variant-numeric: tabular-nums; }
 
 @media (prefers-reduced-motion: reduce) {
   .ac-progress[data-indeterminate] .ac-track > span { animation: none; width: 100%; opacity: .25; }

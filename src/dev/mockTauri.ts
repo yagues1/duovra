@@ -1,5 +1,5 @@
 import { artifactImage, attachmentImage, attachmentInfo, imageMessages } from './mockImages';
-import { reviewDiff, reviewFile, reviewGit, reviewMessages } from './mockReview';
+import { reviewGit, reviewMessages } from './mockReview';
 import dailyImages from '../../scripts/qa/daily-images.json';
 // Arnés de desarrollo para revisar la interfaz en un navegador normal (vite dev, sin Tauri).
 // Solo se carga con `import.meta.env.DEV` y fuera de Tauri (ver main.tsx): nunca forma parte de
@@ -14,7 +14,7 @@ import type { StatsQuery } from '../lib/statsOverview';
 import claudeRaw from '../test/fixtures/claude-catalog-2.1.316.json';
 
 const QS = new URLSearchParams(location.search);
-/** Escena del Bloque C: chat con pasos agrupados y las tres vistas de Workbench. */
+/** Escena del Bloque C: chat con pasos agrupados, archivos cambiados y Markdown completo. */
 const REVIEW = QS.get('escena') === 'revision';
 const now = Date.now();
 const P = 'C:\\Users\\Demo\\Proyectos\\Demo';
@@ -313,7 +313,7 @@ function queueStep(cid: string, status: string) {
   }, 300);
 }
 // Escena «cola»: una ejecución larga con diez encargos pendientes de ambos agentes.
-const QUEUE_TEXTS = ['Revisar los cambios del proyecto', 'Añadir pruebas para resta(a, b)', 'Documentar la API pública de math.js', 'Actualizar el README con los nuevos comandos', 'Comprobar el rendimiento del compositor', 'Revisar la accesibilidad del Workbench', 'Preparar las notas de la versión', 'Limpiar dependencias sin uso', 'Comprobar la build de Windows', 'Resumir el estado del proyecto'];
+const QUEUE_TEXTS = ['Revisar los cambios del proyecto', 'Añadir pruebas para resta(a, b)', 'Documentar la API pública de math.js', 'Actualizar el README con los nuevos comandos', 'Comprobar el rendimiento del compositor', 'Revisar la accesibilidad del chat', 'Preparar las notas de la versión', 'Limpiar dependencias sin uso', 'Comprobar la build de Windows', 'Resumir el estado del proyecto'];
 function seedQueue(cid: string, count: number) {
   queueOf(cid).entries = QUEUE_TEXTS.slice(0, count).map((text, i) => ({
     id: 'q' + i, projectId: 'p1', position: i, state: 'pending', detail: null, messageId: null, createdAt: now,
@@ -344,11 +344,6 @@ export function install(native = false) {
         case 'message_attachments_info': return a.messageId === 'im1' ? attachmentInfo() : [];
         case 'message_attachment_read': return attachmentImage(Number(a.index));
         case 'tool_artifact_read': return /^art\d$/.test(String(a.id)) ? artifactImage(String(a.id)) : { dataUrl: 'data:image/png;base64,' + dailyImages.png };
-        case 'live_preview_console': case 'live_preview_network': return [];
-        case 'live_preview_server': return null;
-        case 'live_preview_state': return { space: a.space, alive: true, instance: 'daily-preview', document: 1 };
-        case 'live_preview_bounds': case 'live_preview_inspect': case 'live_preview_close': return null;
-        case 'live_preview_capture': return { path: 'C:/fixture/capture.png', width: 24, height: 16, bytes: 100, kind: 'element', dataUrl: 'data:image/png;base64,' + dailyImages.png };
         case 'distribution_info':
           return { version: '0.1.1', platform: 'Windows (x86_64)', reportingEnabled: false, updaterEnabled: MOCK_UPDATE };
         // Solo para revisar la interfaz (?update=1): simula el canal, no verifica nada.
@@ -620,47 +615,13 @@ export function install(native = false) {
         case 'inspect_attachments':
           return (a.paths as string[]).map((p) => ({ path: p, exists: !p.includes('falta'), isDir: false, size: p.includes('grande') ? 7e6 : 2048 }));
         case 'workspace_open_external': return /\.(exe|bat|cmd|ps1)$/i.test(String(a.path)) ? 'reveal' : 'default';
-        case 'workspace_read':
-          if (REVIEW) return reviewFile(String(a.path));
-          return { path: `${P}\\math.js`, relative: 'math.js', revision: null, size: 120, truncated: false, binary: false, content: 'export function suma(a, b) {\n  return a + b;\n}\n\nexport function resta(a, b) {\n  return a - b;\n}\n' };
-        // 1.0.22: árbol y estado Git mínimos para revisar Archivos y Cambios del Workbench.
-        case 'workspace_list':
         case 'workspace_catalog': {
-          const dir = (a.path as string | undefined) ?? '';
-          const all = cmd === 'workspace_catalog';
           const files = ['src', 'src/App.tsx', 'src/main.ts', 'src/styles.css', 'math.js', 'package.json', 'README.md', 'index.html'];
-          const pick = all ? files : files.filter((f) => (dir ? f.startsWith(dir + '/') && !f.slice(dir.length + 1).includes('/') : !f.includes('/')));
-          return { entries: pick.map((f) => ({ path: f, name: f.split('/').pop()!, directory: f === 'src' })), limited: false };
+          return { entries: files.map((f) => ({ path: f, name: f.split('/').pop()!, directory: f === 'src' })), limited: false };
         }
         case 'workspace_git_status':
           return { repository: true, branch: 'feat/resta', initial: false, limited: false,
-            entries: a.untracked === false ? mockGit.filter((e) => e.worktree !== '?') : a.untracked === true ? mockGit.filter((e) => e.worktree === '?') : mockGit };
-        case 'workspace_git_diff':
-          if (REVIEW) return reviewDiff(String(a.path));
-          return { diff: '@@ -1,3 +1,7 @@\n export function suma(a, b) {\n   return a + b;\n }\n+\n+export function resta(a, b) {\n+  return a - b;\n+}\n', limited: false };
-        // 1.0.28: revisión de rama, commit y push simulados para la vista de Cambios.
-        case 'workspace_git_branch':
-          return { base: 'main', branch: 'feat/resta', limited: false, files: [{ path: 'math.js', index: 'M', worktree: '.' }],
-            commits: [{ sha: 'a1b2c3d4e5f6a7b8c9d0a1b2c3d4e5f6a7b8c9d0', short: 'a1b2c3d', author: 'Demo', time: Math.floor(Date.now() / 1000) - 3600, subject: 'feat: añade resta' }] };
-        case 'workspace_git_commit_diff':
-          return { diff: '--- a/math.js\n+++ b/math.js\n@@ -1,3 +1,7 @@\n export function suma(a, b) {\n   return a + b;\n }\n+\n+export function resta(a, b) {\n+  return a - b;\n+}\n', limited: false };
-        case 'gh_available':
-          return false;
-        case 'workspace_git_apply': {
-          if (a.action === 'commit') {
-            for (const e of [...mockGit]) if (e.index !== '.') { if (e.worktree === '.') mockGit.splice(mockGit.indexOf(e), 1); else e.index = '.'; }
-            return { commit: { committed: true, defaultBranch: null, sha: 'f00ba12' } };
-          }
-          if (a.action === 'push') return { push: { branch: 'feat/resta', remote: 'origin', upstreamCreated: false } };
-          for (const path of a.paths as string[]) {
-            const e = mockGit.find((x) => x.path === path);
-            if (!e) continue;
-            if (a.action === 'stage') { e.index = e.worktree === '?' ? 'A' : 'M'; e.worktree = '.'; }
-            else if (a.action === 'unstage') { e.worktree = e.index === 'A' ? '?' : 'M'; e.index = '.'; }
-            else mockGit.splice(mockGit.indexOf(e), 1);
-          }
-          return {};
-        }
+            entries: a.untracked ? mockGit : mockGit.filter((e) => e.worktree !== '?') };
         default:
           return null;
       }

@@ -81,11 +81,6 @@ export interface FileChange {
   newText?: string | null;
   /** Ediciones históricas ordenadas; nunca se interpretan como un único parche. */
   edits?: FileChange[];
-  /** Parche original del agregado cuando cubre la vista; nunca se genera desde las filas. */
-  rawPatch?: string;
-  coverage?: import('./changes').ChangeInfo;
-  /** Contenedor de archivos resueltos, frente a ediciones sucesivas de un solo archivo. */
-  aggregate?: boolean;
   partial?: boolean;
 }
 

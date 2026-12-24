@@ -1,21 +1,9 @@
-import { mergeGitObservations } from '../components/workbench/useDesk';
 import { afterEach, describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { parseFragment, type DefaultTreeAdapterTypes } from 'parse5';
 import { Markdown } from '../components/chat/Markdown';
-import { WorkspaceGit } from '../components/panel/WorkspaceGit';
 import { normalizeTelemetryStatus, telemetryStateLabel } from './telemetry';
 import { claudeWindows, summarize, quotaReadingLabel } from './quota';
 import { setLocale } from '../i18n';
-
-// Texto visible del marcado, obtenido del árbol DOM de parse5 (sin expresiones regulares sobre HTML).
-const textOf = (markup: string) => {
-  const walk = (nodes: DefaultTreeAdapterTypes.ChildNode[]): string => nodes.map((node) =>
-    node.nodeName === '#text' ? (node as DefaultTreeAdapterTypes.TextNode).value
-      : node.nodeName === 'br' ? '\n'
-        : 'childNodes' in node ? walk(node.childNodes) : '').join('');
-  return walk(parseFragment(markup).childNodes);
-};
 
 afterEach(() => setLocale('es'));
 describe('Fase 5 · contratos de presentación', () => {
@@ -57,20 +45,6 @@ describe('Fase 5 · contratos de presentación', () => {
     expect(telemetryStateLabel(hybrid, 'consent')).toBe('Desactivadas');
     expect(telemetryStateLabel(hybrid, 'automatic')).toBe('Activadas');
   });
-  it('DX-16: A/AM/D/MM, ignorados ausentes, transición 4/996 → 5/995, rutas únicas', () => {
-    const tracked = ['A', 'AM', 'D', 'MM'].map((xy, i) => ({ path: `tracked${i}`, index: xy[0], worktree: xy[1] ?? '.' }));
-    const entries = [...tracked, ...Array.from({ length: 996 }, (_, i) => ({ path: `new${i}`, index: '.', worktree: '?' }))];
-    const render = (limited = false) => textOf(renderToStaticMarkup(<WorkspaceGit projectId="p" result={{ data: { repository: true, branch: 'qa', entries, limited, initial: false }, pending: false }} refresh={() => {}} />));
-    // 1.0.18: el recuento principal es de rutas seguidas; lo sin seguimiento va aparte, nunca sumado.
-    expect(render()).toContain('Estado de Git4');
-    expect(render()).toContain('Sin seguimiento996');
-    entries[4] = { path: 'new0', index: 'A', worktree: '.' };
-    expect(render()).toContain('Estado de Git5');
-    expect(render()).toContain('Sin seguimiento995');
-    expect(render()).not.toContain('1000');
-    expect(render(true)).toContain('Estado de GitAl menos 5');
-    expect(render()).not.toContain('ignored');
-  });
 });
 
 it('F6-07: una imagen dentro de un enlace deja un único control exterior', () => {
@@ -84,19 +58,4 @@ it('F6-07: una imagen dentro de un enlace deja un único control exterior', () =
   expect(render('![Miniatura](./a.png)')).toContain('<button');
   expect(render('![Reservada](../../outside.png)')).not.toContain('<button');
   expect(render('[`Código`](../other.md#L7)').match(/<button\b/g)).toHaveLength(1);
-});
-
-it('F6-06: una observación A. posterior gana a .? y el solapamiento pide reconciliación', () => {
-  const snapshot = (started: number, finished: number, index: string, worktree: string) => ({
-    started, finished, status: { repository: true, branch: 'test', initial: false, limited: false, entries: [{ path: 'note.txt', index, worktree }] },
-  });
-  const untracked = snapshot(1, 2, '.', '?');
-  const staged = snapshot(3, 4, 'A', '.');
-  expect(mergeGitObservations(staged, untracked).data?.entries).toEqual(staged.status.entries);
-  expect(mergeGitObservations(snapshot(1, 2, 'A', '.'), snapshot(3, 4, '.', '?')).data?.entries).toEqual(untracked.status.entries);
-  for (const [trackedEnd, newEnd] of [[4, 3], [3, 4]]) {
-    const merged = mergeGitObservations(snapshot(2, trackedEnd, 'A', '.'), snapshot(1, newEnd, '.', '?'));
-    expect(merged.conflicts).toEqual(['note.txt']);
-    expect(merged.data?.entries).toEqual([]);
-  }
 });

@@ -165,25 +165,6 @@ const BACKEND_EN: Record<string, string> = {
   'Antigravity no informó de su conversación: Duovra no puede reanudar la tarea con el permiso. Cambia el perfil de permisos de Google y vuelve a enviarla.': 'Antigravity did not report its conversation: Duovra cannot resume the task with the permission. Change the Google permission profile and send it again.',
   'Antigravity CLI esperaba una aprobación que no puede pedirse sin terminal.': 'Antigravity CLI was waiting for an approval that cannot be requested without a terminal.',
   'Antigravity CLI ya no espera esta respuesta': 'Antigravity CLI is no longer waiting for this answer',
-  // 1.0.28 · Revisión: rama, commit, push y PR
-  'No hay una rama base con la que comparar (ni la del directorio principal, ni main/master).': 'There is no base branch to compare against (neither the main directory’s branch nor main/master).',
-  'Nombre de rama base no válido.': 'Invalid base branch name.',
-  'Identificador de commit no válido.': 'Invalid commit identifier.',
-  'HEAD está separado: crea o cambia a una rama antes de hacer commit.': 'HEAD is detached: create or switch to a branch before committing.',
-  'La carpeta no pertenece a un repositorio Git.': 'The folder is not part of a Git repository.',
-  'Hay conflictos sin resolver: resuélvelos antes de hacer commit.': 'There are unresolved conflicts: resolve them before committing.',
-  'No hay cambios preparados para el commit.': 'There are no staged changes to commit.',
-  'El push necesita confirmación explícita.': 'Pushing needs explicit confirmation.',
-  'HEAD está separado: no hay una rama que enviar.': 'HEAD is detached: there is no branch to push.',
-  'La rama no tiene upstream y no hay un remoto «origin»: configúralo desde la terminal.': 'The branch has no upstream and there is no “origin” remote: set it up from the terminal.',
-  'Commit y push usan su propia operación.': 'Commit and push use their own operation.',
-  'Escribe un mensaje para el commit.': 'Write a commit message.',
-  'El mensaje del commit contiene caracteres no válidos.': 'The commit message contains invalid characters.',
-  'El mensaje del commit es demasiado largo.': 'The commit message is too long.',
-  'GitHub CLI (gh) no está instalado.': 'GitHub CLI (gh) is not installed.',
-  'GitHub CLI tardó demasiado en responder': 'GitHub CLI took too long to respond',
-  'No se pudo iniciar GitHub CLI': 'GitHub CLI could not be started',
-  'GitHub CLI: no se pudo abrir el PR': 'GitHub CLI: the pull request could not be opened',
   // 1.0.27 · Pegados largos y preparación de worktrees
   'El texto pegado es demasiado grande (máximo 16 MB).': 'The pasted text is too large (16 MB maximum).',
   'El texto pegado está vacío.': 'The pasted text is empty.',
@@ -205,12 +186,6 @@ const BACKEND_EN: Record<string, string> = {
   'La imagen pegada no es válida.': 'The pasted image is not valid.',
   'El portapapeles no contiene una imagen compatible (PNG, JPEG o WebP).': 'The clipboard does not contain a supported image (PNG, JPEG or WebP).',
   // 1.0.14
-  // 1.0.12 (estabilidad)
-  'Hay demasiadas vistas de Live Preview abiertas. Cierra o vuelve a integrar una ventana para abrir otra.': 'Too many Live Preview views are open. Close or re-attach a window to open another.',
-  // 1.0.12 (estabilidad)
-  'Detén el servidor de Live Preview de este espacio antes de eliminarlo.': 'Stop this space’s Live Preview server before deleting it.',
-  'No se pudo asociar el servidor a un grupo de procesos controlado por Duovra.': 'The server could not be attached to a process group controlled by Duovra.',
-  'No se pudo detener el servidor. Vuelve a intentarlo.': 'The server could not be stopped. Try again.',
   // 1.0.12 (estabilidad)
   'La carpeta del worktree no existe o no se puede leer.': 'The worktree folder does not exist or cannot be read.',
   'La salida de Git supera el límite admitido por Duovra.': 'Git output exceeds the limit Duovra accepts.',
@@ -301,7 +276,6 @@ const BACKEND_EN: Record<string, string> = {
   'La ruta no es texto válido': 'The path is not valid text',
   'Nombre de archivo inválido': 'Invalid file name',
   'Nombre de archivo no válido': 'Invalid file name',
-  'El archivo ya no está sin seguimiento. Actualiza Git': 'The file is no longer untracked. Refresh Git',
   // Worktrees (worktrees.rs, db/worktrees.rs)
   'Este proyecto no es un repositorio Git.': 'This project is not a Git repository.',
   'Escribe un nombre para el worktree.': 'Enter a name for the worktree.',
@@ -490,7 +464,6 @@ const BACKEND_PATTERNS: ReadonlyArray<readonly [RegExp, string | ((match: string
   [/^Referencia inválida: ([\s\S]+)$/, 'Invalid reference: $1'],
   [/^No se pudo resolver la referencia: ([\s\S]+)$/, 'The reference could not be resolved: $1'],
   [/^La referencia no es un archivo: ([\s\S]+)$/, 'The reference is not a file: $1'],
-  [/^GitHub CLI: ([\s\S]+)$/, 'GitHub CLI: $1'],
   [/^No se pudo validar la configuración de filtros Git: ([\s\S]+)$/, 'The Git filter configuration could not be validated: $1'],
   [/^La carpeta de la cuenta «([\s\S]+)» ya no está disponible\.$/, 'The folder for the “$1” account is no longer available.'],
   [/^(Codex|Claude Code) no informó una identidad verificable para «([\s\S]+)»\. Revisa el inicio de sesión\.$/, '$1 did not report a verifiable identity for “$2”. Check your sign-in.'],

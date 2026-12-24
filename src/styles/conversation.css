@@ -214,7 +214,6 @@
   background: rgb(238 240 236 / .022);
   box-shadow: inset 0 0 0 1px var(--hairline);
 }
-.activity:has(> .activity-issues) { align-self: stretch; }
 .activity-head {
   display: inline-flex;
   align-self: flex-start;
@@ -249,15 +248,17 @@
   color: var(--agent);
   transition: background-color var(--motion-base) var(--motion-ease), color var(--motion-base) var(--motion-ease);
 }
-.activity[data-failed]:not([data-live]) .activity-ic { background: rgb(243 156 167 / .13); color: var(--danger); }
+/* El turno entero terminó con error: un matiz en el icono y el motivo en una línea; el detalle, dentro. */
+.activity[data-failed] .activity-ic { background: rgb(243 156 167 / .13); color: var(--danger); }
 .activity-pulse { width: 7px; height: 7px; border-radius: 50%; background: var(--agent); animation: activity-pulse 1.4s var(--p-ease-in-out) infinite; }
 @keyframes activity-pulse { 50% { scale: .55; opacity: .5; } }
 .activity-title { display: inline-flex; align-items: baseline; gap: 8px; min-width: 0; overflow: hidden; white-space: nowrap; }
 .activity-title strong { overflow: hidden; color: var(--text-primary); font-weight: 560; text-overflow: ellipsis; }
 .activity-title .live-text { flex: none; color: var(--agent, var(--accent)); }
 .activity-detail { flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--text-tertiary); text-overflow: ellipsis; white-space: nowrap; }
+.activity-failure { flex: 0 1 auto; min-width: 0; overflow: hidden; color: color-mix(in srgb, var(--danger) 72%, var(--text-secondary)); text-overflow: ellipsis; white-space: nowrap; }
+.activity-failure-body { padding: 6px 8px 4px; color: var(--text-secondary); font-size: var(--fs-sm); line-height: 1.5; }
 .activity-meta { flex: none; color: var(--text-tertiary); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.activity-alert { flex: none; color: var(--danger); font-size: var(--fs-xs); font-weight: 560; white-space: nowrap; }
 .activity-images-pill { display: inline-flex; align-items: center; gap: 4px; }
 .activity-chev { flex: none; color: var(--text-faint); transition: transform 220ms var(--p-ease-out); }
 .activity[data-open] > .activity-head > .activity-chev { margin-inline-start: auto; }
@@ -265,25 +266,6 @@
 @container (max-width: 560px) { .activity-head > .activity-detail { display: none; } }
 
 /* Un paso fallido o rechazado sale de la cápsula: qué era, su código y la línea que lo explica. */
-.activity-issues { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
-.activity-issue {
-  --tone: var(--danger);
-  padding: 3px;
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--tone) 7%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tone) 26%, transparent);
-}
-.activity-issue[data-status='declined'] { --tone: var(--warning); }
-.activity-issue .step-title { color: var(--text-strong); }
-.activity-issue-text {
-  margin: -2px 12px 7px 40px;
-  overflow: hidden;
-  color: color-mix(in srgb, var(--tone) 55%, var(--text-strong));
-  font: 12px/1.5 var(--font-mono);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.activity-issue:has([aria-expanded='true']) > .activity-issue-text { display: none; }
 .activity-note { display: flex; gap: 10px; padding: 4px 8px; color: var(--text-tertiary); font-size: var(--fs-sm); }
 .activity-note-ic { flex: none; margin-top: 3px; color: var(--text-faint); }
 .activity-note .md { color: var(--text-primary); font-size: var(--fs-sm); }
@@ -432,7 +414,7 @@
   font-size: 12px;
   text-align: left;
 }
-.diffp-head:hover { background: var(--surface-hover); }
+button.diffp-head:hover { background: var(--surface-hover); }
 .diffp-path { min-width: 0; overflow: hidden; color: var(--text-primary); font: 12px var(--font-mono); text-overflow: ellipsis; white-space: nowrap; }
 .diffp-tag { padding: 1px 6px; border-radius: 6px; font-size: 10.5px; letter-spacing: 0.06em; text-transform: uppercase; }
 .diffp-tag[data-tone='new'] { background: rgb(127 224 166 / 0.1); color: var(--success); }
@@ -444,6 +426,10 @@
 .diffp-body .ln[data-t='del'] { background: rgb(255 138 138 / 0.08); box-shadow: inset 2px 0 0 rgb(255 138 138 / 0.6); color: #ffd0d0; }
 .diffp-body .ln[data-t='hunk'],
 .diffp-body .ln[data-t='more'] { color: var(--text-faint); }
+
+.diffp-more { width: 100%; padding: 6px 12px; border-top: 1px solid var(--hairline); color: var(--text-secondary); font-size: var(--fs-xs); text-align: left; }
+.diffp-more:hover { background: var(--surface-hover); color: var(--text-strong); }
+:is(.diffp-head, .diffp-more):focus-visible { outline-offset: -2px; }
 
 /* Resumen de archivos modificados del turno */
 .changes {
@@ -480,6 +466,18 @@
 .file-line:not([data-static]):hover { background: var(--surface-hover); color: var(--text-strong); }
 .file-line[data-static] { color: var(--text-secondary); cursor: default; }
 .file-line:focus-visible { outline-offset: -2px; }
+.windowed-list .file-line { height: 100%; }
+/* Cada archivo ocupa una sola línea: el nombre se recorta con elipsis y las cifras no encogen. */
+.file-line > :is(.add, .del, .faint, .change-badge) { flex-shrink: 0; white-space: nowrap; }
+.file-line-chev { flex: none; color: var(--text-faint); transition: rotate var(--motion-quick) var(--p-ease-out); }
+.file-line[aria-expanded='true'] { color: var(--text-strong); }
+.file-line[aria-expanded='true'] > .file-line-chev { rotate: 180deg; }
+.change-badge {
+  display: inline-flex; flex-shrink: 0; align-items: center; height: 16px; padding: 0 5px; border-radius: 5px;
+  color: var(--text-tertiary); font: 500 10px var(--font-sans); letter-spacing: .01em; white-space: nowrap;
+  box-shadow: inset 0 0 0 1px var(--hairline);
+}
+.changes-diff { display: flex; flex-direction: column; gap: 6px; padding: 2px 8px 8px; }
 
 /* Autorización: tarjeta ámbar (no depende del matiz) */
 .approval {
@@ -522,8 +520,6 @@
   font-size: 13px;
   line-height: 1.5;
 }
-.turn-error svg { color: var(--danger); }
-.turn-error-title { margin-bottom: 2px; color: #ffe1e7; font-weight: 600; }
 .turn-stopped { display: flex; align-items: center; gap: 8px; color: var(--warning); font-size: 12.5px; }
 
 /* ── Bloques de código ── */

@@ -57,19 +57,8 @@ export type SubmitResult = { mode: 'started'; started: SendResult } | { mode: 'q
 export interface ConversationMatch { conversationId: string; messageId: string; title: string; project: string; snippet: string }
 export interface WorkspaceEntry { path: string; name: string; directory: boolean }
 export interface WorkspaceListing { entries: WorkspaceEntry[]; limited: boolean }
-export interface WorkspaceDocument {
-  path: string; relative: string; revision: string | null; size: number; truncated: boolean; binary: boolean; content: string;
-  image?: string | null;
-}
 export interface GitEntry { path: string; index: string; worktree: string }
 export interface GitStatus { repository: boolean; branch: string; initial: boolean; limited: boolean; entries: GitEntry[] }
-export type GitScope = 'staged' | 'unstaged' | 'untracked' | 'branch';
-export type GitAction = 'stage' | 'unstage' | 'discard';
-/** 1.0.28: revisión de la rama actual frente a su base. */
-export interface BranchCommit { sha: string; short: string; author: string; time: number; subject: string }
-export interface BranchReview { base: string; branch: string | null; files: GitEntry[]; commits: BranchCommit[]; limited: boolean }
-export interface CommitOutcome { committed: boolean; defaultBranch: string | null; sha: string | null }
-export interface PushOutcome { branch: string; remote: string; upstreamCreated: boolean }
 
 export const api = {
   bootstrap: () => invoke<Bootstrap>('bootstrap'),
@@ -181,27 +170,10 @@ export const api = {
     invoke<number>('truncate_conversation', { conversationId, messageId }),
   inspectAttachments: (conversationId: string, paths: string[]) =>
     invoke<import('./attachments').AttachmentMeta[]>('inspect_attachments', { conversationId, paths }),
-  workspaceList: (projectId: string, path = '') => invoke<WorkspaceListing>('workspace_list', { projectId, path }),
   workspaceCatalog: (projectId: string) => invoke<WorkspaceListing>('workspace_catalog', { projectId }),
-  workspaceRead: (projectId: string, path: string, revision?: string) =>
-    invoke<WorkspaceDocument | null>('workspace_read', { projectId, path, revision }),
   /** Abre el archivo fuera de Duovra; devuelve cómo: app asociada, editor de texto o solo su carpeta. */
   openExternal: (projectId: string, path: string) => invoke<'default' | 'editor' | 'reveal'>('workspace_open_external', { projectId, path }),
-  gitStatus: (projectId: string, untracked: boolean | null = false, statusPaths?: string[]) => invoke<GitStatus>('workspace_git_status', { projectId, untracked, statusPaths }),
-  gitDiff: (projectId: string, path: string, scope: GitScope) =>
-    invoke<{ diff: string; limited: boolean }>('workspace_git_diff', { projectId, path, scope }),
-  /** 1.0.22: preparar, quitar del índice o descartar cambios de rutas concretas. */
-  gitApply: (projectId: string, action: GitAction, paths: string[]) => invoke<void>('workspace_git_apply', { projectId, action, paths }),
-  /** 1.0.28: commit de lo preparado. En la rama por defecto devuelve `defaultBranch` sin confirmar salvo autorización. */
-  gitCommit: (projectId: string, message: string, allowDefaultBranch = false) =>
-    invoke<{ commit: CommitOutcome }>('workspace_git_apply', { projectId, action: 'commit', paths: [], options: { message, allowDefaultBranch } }).then((r) => r.commit),
-  /** 1.0.28: push de la rama actual; el backend exige `confirmed`. Nunca forzado. */
-  gitPush: (projectId: string) =>
-    invoke<{ push: PushOutcome }>('workspace_git_apply', { projectId, action: 'push', paths: [], options: { confirmed: true } }).then((r) => r.push),
-  gitBranchReview: (projectId: string) => invoke<BranchReview>('workspace_git_branch', { projectId }),
-  gitCommitDiff: (projectId: string, sha: string) => invoke<{ diff: string; limited: boolean }>('workspace_git_commit_diff', { projectId, sha }),
-  ghAvailable: () => invoke<boolean>('gh_available'),
-  ghPrCreate: (projectId: string) => invoke<void>('workspace_gh_pr', { projectId }),
+  gitStatus: (projectId: string, untracked = false) => invoke<GitStatus>('workspace_git_status', { projectId, untracked }),
   setAttentionBadge: (count: number) => invoke<void>('set_attention_badge', { count }),
   /** Ruta del archivo escrito, o `null` si el usuario cancela el selector. */
   exportConversation: (id: string, options?: ExportOptions) => trackOperation(invoke<string | null>('export_conversation', { id, options: options ?? null }), 'export', 'export'),

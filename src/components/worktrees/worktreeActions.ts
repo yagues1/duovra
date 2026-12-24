@@ -1,5 +1,5 @@
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
-import { api, errorText, type BranchReview } from '../../lib/ipc';
+import { api, errorText } from '../../lib/ipc';
 import { PROVIDERS } from '../../lib/providers';
 import type { AgentId } from '../../lib/types';
 import type { Integration, Worktree } from '../../lib/worktrees';
@@ -171,18 +171,4 @@ export async function reviewWithOtherAgentFlow(worktree: Worktree) {
     branch: info.source ?? worktree.branch, base: info.target, path: worktree.path, files: info.files, commits: info.ahead,
   }));
   useStore.getState().toast(tr('Revisión preparada para {agent}: revisa el borrador y envíalo.', { agent: PROVIDERS[reviewer].short }));
-}
-
-/** Misma acción desde Cambios › Rama, sobre la conversación abierta (si está libre). */
-export function reviewBranchWithOtherAgent(review: BranchReview, path: string) {
-  const state = useStore.getState();
-  const id = state.activeConversationId;
-  if (!id || state.runs[id]) {
-    state.toast(tr('Abre una conversación libre de este espacio para preparar la revisión.'), 'error');
-    return;
-  }
-  const reviewer = reviewerFor(authorOf(id));
-  selectReviewer(id, reviewer);
-  state.injectDraft(id, reviewPrompt({ branch: review.branch, base: review.base, path, files: review.files.map((f) => f.path), commits: review.commits.length }));
-  state.toast(tr('Revisión preparada para {agent}: revisa el borrador y envíalo.', { agent: PROVIDERS[reviewer].short }));
 }

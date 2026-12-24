@@ -84,18 +84,6 @@ export function relativeTo(path: string | null | undefined, root: string | null 
   return foldPath(a, root).startsWith(foldPath(r, root) + '/') ? a.slice(r.length + 1) : safePath;
 }
 
-const EXT_LANG: Record<string, string> = {
-  ts: 'typescript', tsx: 'typescript', js: 'javascript', jsx: 'javascript', mjs: 'javascript', cjs: 'javascript',
-  rs: 'rust', py: 'python', json: 'json', css: 'css', scss: 'scss', html: 'xml', xml: 'xml', svg: 'xml',
-  md: 'markdown', toml: 'ini', ini: 'ini', yml: 'yaml', yaml: 'yaml', sh: 'bash', bash: 'bash',
-  ps1: 'powershell', go: 'go', java: 'java', kt: 'kotlin', cs: 'csharp', cpp: 'cpp', c: 'c', h: 'c', sql: 'sql',
-};
-export function langFromPath(p: string | null | undefined): string | undefined {
-  if (typeof p !== 'string' || !p) return undefined;
-  const ext = p.split('.').pop()?.toLowerCase() ?? '';
-  return EXT_LANG[ext];
-}
-
 export function asText(v: unknown): string {
   if (v == null) return '';
   if (typeof v === 'string') return v;
@@ -108,7 +96,7 @@ export function asText(v: unknown): string {
 
 /**
  * Codex en Windows envuelve los comandos en PowerShell (`powershell.exe -Command '…'`).
- * Para mostrarlos se extrae el comando interior; el original sigue disponible en el panel.
+ * Para mostrarlos se extrae el comando interior; el original se conserva en el paso.
  */
 export function displayCommand(cmd: unknown): string {
   if (typeof cmd !== 'string' || !cmd) return '';

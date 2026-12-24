@@ -1,5 +1,5 @@
-/** Clasificación de enlaces; la autorización real sigue en Workspace::read_if_changed. */
-export function localLink(href: string, basePath = ''): { path: string; line?: number } | undefined {
+/** Clasificación de enlaces; la autorización real sigue en Workspace::external. */
+export function localLink(href: string, basePath = ''): { path: string } | undefined {
   const rawHref = typeof href === 'string' ? href : '';
   const safeBase = typeof basePath === 'string' ? basePath : '';
   if (!rawHref || rawHref.startsWith('#') || /[\u0000-\u001f]/.test(rawHref)) return undefined;
@@ -18,8 +18,7 @@ export function localLink(href: string, basePath = ''): { path: string; line?: n
     if (value.startsWith('//')) return undefined; // enlaces web relativos al protocolo
   }
   if (/[\u0000-\u001f]/.test(value)) return undefined;
-  const mark = /(?::(\d+)(?::\d+)?|#L?(\d+)(?:-L?\d+)?)$/.exec(value);
-  const line = mark ? Number(mark[1] ?? mark[2]) : undefined;
+  const mark = /(?::\d+(?::\d+)?|#L?\d+(?:-L?\d+)?)$/.exec(value);
   if (mark) value = value.slice(0, mark.index);
   // Un fragmento Markdown no forma parte del nombre de archivo.
   value = value.replace(/#[^/\\]*$/, '');
@@ -39,11 +38,11 @@ export function localLink(href: string, basePath = ''): { path: string; line?: n
     else parts.push(part);
   }
   const path = absolute ? value : parts.join('/');
-  return path ? { path, line: Number.isSafeInteger(line) && line! > 0 ? line : undefined } : undefined;
+  return path ? { path } : undefined;
 }
 
-/** Conserva el nombre real; la comparación Windows se limita a la raíz efectiva. */
-export function fileTabPath(path: string, root: string): string {
+/** Ruta relativa a la raíz si está dentro (también con barra inicial); fuera, tal cual, para que el backend la rechace. */
+export function projectPath(path: string, root: string): string {
   const safePath = typeof path === 'string' ? path : '';
   const safeRoot = typeof root === 'string' ? root : '';
   let value = safePath.replaceAll('\\', '/').split('/').filter((part) => part !== '.').join('/');

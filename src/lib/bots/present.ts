@@ -1,7 +1,7 @@
 /** Textos y lecturas de la sección Bots: qué hace cada bot, qué necesita y qué puede tocar. Sin React. */
 import { tr, fmt } from '../../i18n';
 import { trBackend } from '../../i18n/backend';
-import { operationTarget } from '../activityTimeline';
+import { operationTarget } from '../operationTarget';
 import { AGENT_NAME, basename, fmtTime } from '../format';
 import { layoutTurn, operationKind } from '../turnActivity';
 import type { TimelineItem } from '../types';

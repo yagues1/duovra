@@ -13,7 +13,7 @@ html[data-platform='macos'] .titlebar { padding-left: 78px; padding-right: 12px;
   letter-spacing: -.04em;
 }
 .brand img { pointer-events: none; }
-/* 1.0.9 · Propuesta B: marca | cápsula central (proyecto › conversación) | Workbench y ventana. */
+/* 1.0.9 · Propuesta B: marca | cápsula central (proyecto › conversación) | Relevo y ventana. */
 .titlebar-leading { display: flex; flex: none; align-items: center; gap: 8px; height: 100%; }
 .titlebar-center {
   position: absolute;
@@ -84,7 +84,6 @@ html[data-platform='macos'] .titlebar { padding-left: 78px; padding-right: 12px;
   color: var(--text-strong);
 }
 .titlebar-handoff:disabled { opacity: .45; cursor: default; }
-.titlebar-workbench { width: 30px; height: 30px; }
 .win-btn {
   display: grid;
   place-items: center;
@@ -389,7 +388,7 @@ html[data-platform='macos'] .titlebar { padding-left: 78px; padding-right: 12px;
   /* Las etiquetas pequeñas mantienen contraste sobre los puntos más claros de los presets. */
   --text-tertiary: color-mix(in srgb, var(--text-secondary) 96%, var(--surface-sheet));
 }
-.chat-column { display: flex; flex-direction: column; width: 100%; max-width: calc(var(--chat-max) + var(--chat-pad) * 2); gap: var(--chat-gap); margin-inline: auto; padding: 18px var(--chat-pad) 24px; }
+.chat-column { display: flex; flex-direction: column; width: 100%; max-width: calc(var(--chat-max) + var(--chat-pad) * 2); gap: var(--chat-gap); margin-inline: auto; padding: 18px var(--chat-pad) 36px; }
 .empty-thread { display: grid; justify-items: center; text-align: center; margin-top: min(23vh, 200px); }
 .empty-thread :is(h1, .empty-thread-title) { font-size: clamp(24px, 3vw, 34px); line-height: 1.18; letter-spacing: -.035em; color: var(--text-strong); font-weight: 640; }
 .empty-thread p { max-width: 440px; margin-top: 9px; color: var(--text-secondary); font-size: var(--fs-body); }
@@ -403,14 +402,6 @@ html[data-platform='macos'] .titlebar { padding-left: 78px; padding-right: 12px;
   -webkit-backdrop-filter: blur(2px); backdrop-filter: blur(2px);
 }
 .drop-card { display: flex; flex-direction: column; align-items: center; max-width: min(360px, 90%); padding: 20px; text-align: center; }
-/* Arrastre desde Archivos de Workbench (1.0.23): etiqueta que sigue al cursor. */
-.workbench-drag-ghost {
-  position: fixed; z-index: 1000; display: inline-flex; align-items: center; gap: 5px; max-width: 280px; height: 24px; padding: 0 9px;
-  border-radius: var(--p-radius-pill); background: var(--glass-strong, rgb(24 26 30 / .92)); box-shadow: var(--shadow-pop), 0 0 0 1px var(--hairline);
-  color: var(--text-strong); font: 11.5px var(--font-mono); pointer-events: none;
-}
-.workbench-drag-ghost svg { flex: none; color: var(--accent); }
-:root[data-workbench-drag], :root[data-workbench-drag] * { cursor: grabbing !important; user-select: none !important; }
 
 @media (max-width: 640px) {
   .capsule-folder { display: none; }

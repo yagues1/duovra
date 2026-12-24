@@ -339,7 +339,7 @@ impl Studio {
             }
             let p = normalize(path);
             let inside = |base: &str| p == base || p.starts_with(&format!("{base}/"));
-            // Las capturas de Live Preview viven en la caché de Duovra y siguen siendo de este espacio.
+            // Lo pegado en el compositor vive en la caché de Duovra y siguen siendo de este espacio.
             if inside(&root) || cache.as_deref().is_some_and(inside) {
                 AttachmentStatus::Available
             } else {

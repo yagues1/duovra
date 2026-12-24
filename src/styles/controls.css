@@ -13,7 +13,6 @@
   background: var(--surface-control);
   border: 1px solid var(--border);
 }
-.surface-code { background: var(--surface-sunken); }
 .btn-icon, .rail-btn {
   display: inline-grid;
   flex: none;

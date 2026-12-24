@@ -1,12 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { diffLines, diffStats, parseUnified, firstChangedLine } from './diff';
+import { diffLines, diffStats, parseUnified } from './diff';
 
 describe('diffLines', () => {
   it('detecta líneas añadidas y eliminadas con contexto', () => {
     const lines = diffLines('a\nb\nc\nd', 'a\nB\nc\nd\ne');
     expect(diffStats(lines)).toEqual({ added: 2, removed: 1 });
     expect(lines[0]).toMatchObject({ type: 'hunk' });
-    expect(firstChangedLine(lines)).toBe(2);
   });
   it('un archivo nuevo solo tiene líneas añadidas', () => {
     expect(diffStats(diffLines('', 'hola desde Claude'))).toEqual({ added: 1, removed: 0 });
@@ -36,7 +35,6 @@ describe('parseUnified con contenido parecido a cabeceras', () => {
     expect(lines.find((l) => l.type === 'del')).toMatchObject({ text: '--old', oldNo: 1 });
     expect(lines.find((l) => l.type === 'add')).toMatchObject({ text: '+++new', newNo: 1 });
     expect(lines.find((l) => l.type === 'ctx')).toMatchObject({ text: 'unchanged', oldNo: 2, newNo: 2 });
-    expect(firstChangedLine(lines)).toBe(1);
   });
   it('reconoce cabeceras de un segundo archivo tras completar el bloque', () => {
     const lines = parseUnified(`${patch}diff --git a/g b/g\n--- a/g\n+++ b/g\n@@ -3 +3 @@\n-x\n+y\n`);

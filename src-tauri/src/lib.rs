@@ -19,7 +19,6 @@ mod distribution;
 mod export;
 mod grants;
 mod importer;
-mod live_preview;
 mod notify;
 mod provider;
 mod process_tree;
@@ -80,7 +79,6 @@ pub fn run() {
         .manage(cli_updates::CliUpdateCache::default())
         .manage(backup::RestoreSelection::default())
         .manage(notify::Delivered::default())
-        .manage(live_preview::LivePreview::default())
         .manage(grants::AccountDirs::default())
         .manage(grants::Attachments::default())
         .manage(bots::commands::BotFolders::default())
@@ -131,7 +129,6 @@ pub fn run() {
             };
             // El manejador de avisos existe antes de mostrar ninguno: Windows solo informa de los taps registrados.
             notify::register_tap_handler(app.handle());
-            live_preview::prune_all(app.handle());
             let opened_db = open().ok();
             let excluded_setting = opened_db
                 .as_ref()
@@ -154,10 +151,6 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            // Las ventanas independientes de Live Preview no sobreviven a la principal.
-            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
-                live_preview::close_all(window.app_handle());
-            }
             // DUO-SEC-0003: lo que el usuario arrastra a la ventana principal queda autorizado como
             // adjunto antes de que la interfaz reciba el evento (Tauri emite y después llama aquí, en
             // el mismo turno del bucle; la petición IPC de la interfaz llega después).
@@ -326,17 +319,9 @@ pub fn run() {
             commands::steer_run,
             commands::cancel_run,
             commands::respond_approval,
-            commands::workspace_list,
             commands::workspace_catalog,
-            commands::workspace_read,
             commands::workspace_open_external,
             commands::workspace_git_status,
-            commands::workspace_git_diff,
-            commands::workspace_git_apply,
-            commands::workspace_git_branch,
-            commands::workspace_git_commit_diff,
-            commands::gh_available,
-            commands::workspace_gh_pr,
             commands::set_attention_badge,
             commands::inspect_attachments,
             commands::pick_attachments,
@@ -354,47 +339,11 @@ pub fn run() {
             distribution::check_update,
             distribution::download_update,
             distribution::install_update,
-            live_preview::live_preview_open,
-            live_preview::live_preview_bounds,
-            live_preview::live_preview_action,
-            live_preview::live_preview_allow,
-            live_preview::live_preview_close,
-            live_preview::live_preview_state,
-            live_preview::live_preview_console,
-            live_preview::live_preview_network,
-            live_preview::live_preview_clear,
-            live_preview::live_preview_inspect,
-            live_preview::live_preview_select_relative,
-            live_preview::live_preview_capture,
-            live_preview::live_preview_store_region,
-            live_preview::live_preview_save_capture,
-            live_preview::live_preview_emulate,
-            live_preview::live_preview_open_external,
-            live_preview::live_preview_port_open,
-            live_preview::live_preview_detach,
-            live_preview::live_preview_attach,
-            live_preview::live_preview_focus_main,
-            live_preview::live_preview_server,
-            live_preview::live_preview_server_start,
-            live_preview::live_preview_server_stop,
         ]);
         // Defensa en profundidad: además de las capacidades por WebView, solo la interfaz de Duovra
-        // invoca comandos. Las páginas de Live Preview (`lp-*`) no pueden invocar ninguno.
+        // invoca comandos (DUO-SEC-0006).
         move |invoke: tauri::ipc::Invoke| {
-            // DUO-SEC-0006: la barra se autoriza por identidad exacta (registrada y con el origen de
-            // la ventana principal) y por el espacio de su etiqueta, no por prefijos.
-            let view = invoke.message.webview_ref();
-            let space = match invoke.message.payload() {
-                tauri::ipc::InvokeBody::Json(args) => args.get("space").and_then(|s| s.as_str()).map(str::to_owned),
-                _ => None,
-            };
-            let trusted_bar = live_preview::bar_registered(view.label()) && {
-                let origin = |url: tauri::Url| (url.scheme().to_owned(), url.host_str().map(str::to_owned), url.port_or_known_default());
-                let main = view.app_handle().get_webview("main").and_then(|m| m.url().ok()).map(origin);
-                main.is_some() && view.url().ok().map(origin) == main
-            };
-            let allowed = live_preview::ipc_allowed(view.label(), invoke.message.command(), space.as_deref(), trusted_bar);
-            if !allowed {
+            if invoke.message.webview_ref().label() != "main" {
                 invoke.resolver.reject("Comando no permitido desde esta vista.");
                 return true;
             }
@@ -439,9 +388,6 @@ pub fn run() {
                 }
                 if let Some(studio) = app.try_state::<Arc<agents::Studio>>() {
                     studio.shutdown();
-                }
-                if let Some(lp) = app.try_state::<live_preview::LivePreview>() {
-                    lp.servers.shutdown();
                 }
                 // macOS/Linux: ningún grupo de procesos de las CLI sobrevive a Duovra.
                 process_tree::terminate_all();

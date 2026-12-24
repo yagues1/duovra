@@ -96,7 +96,7 @@ export function WorkCard({
   const turn = live && mine.has(live.messageId) ? live : undefined;
   const taskMessages = thread.messages.filter((m) => mine.has(m.id));
   const items = taskMessages.flatMap((m) => (turn?.messageId === m.id ? turn.items : m.items ?? []));
-  const { operations } = activityOperations(items);
+  const operations = activityOperations(items);
   const touched = changedFiles(items, summary.workDir);
   const learned = thread.memories.filter((m) => m.author === 'agent' && !m.archived && m.sourceMessages.some((id) => mine.has(id)));
   const soulUpdated = (thread.soulUpdates ?? []).some((u) => mine.has(u.messageId));

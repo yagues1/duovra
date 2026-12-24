@@ -197,7 +197,7 @@ export async function executeHandoff(conversationId: string, toAgent: AgentId): 
       }
     }
 
-    const git = await api.gitStatus(space, null).catch(() => null);
+    const git = await api.gitStatus(space, true).catch(() => null);
     const summary = buildHandoffSummary({
       fromAgent,
       toAgent,

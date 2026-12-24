@@ -1,6 +1,6 @@
 // Escena `?escena=revision` (Bloque C, 1.0.38): dos turnos con pasos agrupados, un comando que falla, uno
-// rechazado, Markdown completo y varios archivos con su diff, para revisar el chat y las tres vistas de
-// Workbench. Datos inventados: no representa la salida de ningún proveedor.
+// rechazado, Markdown completo y varios archivos con su diff, para revisar el chat.
+// Datos inventados: no representa la salida de ningún proveedor.
 const now = Date.now();
 const P = 'C:\\Users\\Demo\\Proyectos\\Demo';
 const at = (minutes: number) => now - minutes * 60_000;
@@ -163,80 +163,3 @@ export const reviewGit = [
   { path: 'src/moneda.ts', index: '.', worktree: '?' },
   { path: 'assets/taza.svg', index: '.', worktree: '?' },
 ];
-
-const TAZA = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 200" width="240" height="200">
-  <path d="M50 60h110v70a40 40 0 0 1-40 40H90a40 40 0 0 1-40-40z" fill="#d9dcd6"/>
-  <path d="M160 78h14a26 26 0 0 1 0 52h-14" fill="none" stroke="#d9dcd6" stroke-width="12"/>
-  <path d="M84 44c-8-10 8-14 0-26M112 44c-8-10 8-14 0-26" fill="none" stroke="#c6f36b" stroke-width="6" stroke-linecap="round"/>
-</svg>
-`;
-const DOCUMENTO = `# Carrito
-
-Calcula el importe de una compra.
-
-Los precios se redondean a céntimos. Cada línea admite un \`descuento\` entre 0 y 1.
-
-Ejecuta las pruebas con \`npm test\`.
-
-## Uso
-
-\`\`\`ts
-import { total } from './src/carrito';
-
-total([{ producto: 'Taza', precio: 12.5, cantidad: 2, descuento: 0.1 }]); // 22.5
-\`\`\`
-
-## Límites
-
-1. No convierte entre monedas.
-2. Los impuestos se aplican al pagar, no aquí.
-3. Un descuento mayor que 1 daría un importe negativo: valídalo en el formulario.
-
-| Archivo | Para qué |
-| --- | --- |
-| \`src/carrito.ts\` | Líneas, total y resumen |
-| \`src/moneda.ts\` | Redondeo a céntimos |
-`;
-const CODIGO = `import { formato } from './formato';
-import { redondea } from './moneda';
-
-export interface Linea {
-  producto: string;
-  precio: number;
-  cantidad: number;
-  /** Entre 0 y 1. Sin descuento, se omite. */
-  descuento?: number;
-}
-
-const neto = (linea: Linea) => redondea(linea.precio * linea.cantidad * (1 - (linea.descuento ?? 0)));
-
-export function total(lineas: Linea[]) {
-  return redondea(lineas.reduce((suma, linea) => suma + neto(linea), 0));
-}
-
-export function resumen(lineas: Linea[]) {
-  return lineas.map((linea) => ({
-    producto: linea.producto,
-    importe: formato(neto(linea)),
-  }));
-}
-`;
-
-const FILES: Record<string, string> = {
-  'README.md': DOCUMENTO, 'assets/taza.svg': TAZA, 'src/carrito.ts': CODIGO,
-  'src/moneda.ts': MONEDA.split('\n').filter((l) => /^\+[^+]/.test(l)).map((l) => l.slice(1)).join('\n') + '\n',
-};
-
-/** Archivo de la escena, con la forma de `workspace_read`. */
-export function reviewFile(path: string) {
-  const relative = path.replace(P + '\\', '').replaceAll('\\', '/').replace(/^\.\//, '');
-  const content = FILES[relative];
-  if (content == null) throw new Error('El archivo ya no existe.');
-  return { path: `${P}\\${relative.replaceAll('/', '\\')}`, relative, revision: null, size: content.length, truncated: false, binary: false, content };
-}
-
-export function reviewDiff(path: string) {
-  const known: Record<string, string> = { 'src/carrito.ts': CARRITO, 'src/carrito.test.ts': PRUEBAS, 'src/moneda.ts': MONEDA, 'README.md': LEEME };
-  const added = TAZA.trimEnd().split('\n');
-  return { diff: known[path] ?? `--- /dev/null\n+++ b/${path}\n@@ -0,0 +1,${added.length} @@\n${added.map((l) => '+' + l).join('\n')}\n`, limited: false };
-}

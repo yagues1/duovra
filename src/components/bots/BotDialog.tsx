@@ -1,7 +1,6 @@
 import { X } from 'lucide-react';
 import { useId, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { suspendNativeViews } from '../../lib/nativeOverlay';
 import { tr } from '../../i18n';
 
 /** Hoja modal de la sección: título, contenido con desplazamiento y acciones siempre a la vista. */
@@ -13,12 +12,10 @@ export function BotDialog({ title, onClose, onSubmit, footer, width = 560, child
   useLayoutEffect(() => {
     const dialog = ref.current!;
     const trigger = document.activeElement;
-    const resume = suspendNativeViews();
     dialog.showModal();
     dialog.querySelector<HTMLElement>('[data-autofocus]')?.focus();
     return () => {
       dialog.close();
-      resume();
       if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus();
     };
   }, []);

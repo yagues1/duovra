@@ -12,7 +12,6 @@
 @import './news.css';
 @import './telemetry-notice.css';
 @import './shell.css';
-@import './panel.css';
 @import './visual.css';
 @import './conversation.css';
 @import './composer.css';
@@ -23,8 +22,6 @@
 @import './activity-center.css';
 @import './mascot.css';
 @import './graphite.css';
-@import './workbench.css';
-@import './review-desk.css';
 @import './dock.css';
 @import './stats-view.css';
 @import './bots.css';

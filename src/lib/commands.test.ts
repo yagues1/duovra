@@ -25,9 +25,9 @@ const claude = report('claude', CLAUDE_CAPS, [
 ]);
 
 describe('Command Registry', () => {
-  it('declara los 20 comandos de Duovra', () => {
+  it('declara los 19 comandos de Duovra', () => {
     expect(LOCAL_COMMANDS.map((c) => c.name).sort()).toEqual([
-      '/build', '/compact', '/context', '/diff', '/effort', '/fast', '/fork', '/goal', '/help', '/memory', '/model', '/new',
+      '/build', '/compact', '/context', '/effort', '/fast', '/fork', '/goal', '/help', '/memory', '/model', '/new',
       '/permissions', '/plan', '/resume', '/review', '/status', '/stop', '/tasks', '/usage',
     ]);
     // Abrir vistas nunca consume créditos ni pide confirmación.

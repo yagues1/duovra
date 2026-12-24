@@ -35,7 +35,6 @@ function sanitizeChange(raw: unknown): FileChange | null {
     diff: typeof ch.diff === 'string' ? ch.diff : undefined,
     oldText: typeof ch.oldText === 'string' ? ch.oldText : undefined,
     newText: typeof ch.newText === 'string' ? ch.newText : undefined,
-    rawPatch: typeof ch.rawPatch === 'string' ? ch.rawPatch : undefined,
     ...(edits ? { edits } : {}),
   };
 }

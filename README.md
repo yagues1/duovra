@@ -38,17 +38,11 @@ Duovra is a native desktop app built with Tauri, Rust and React, so it starts fa
 
 ### Isolated Git Worktrees
 
-- Give each branch its own worktree, with its own conversations, files, changes and previews.
+- Give each branch its own worktree, with its own conversations, files and changes.
 - Copy `.env*` files, or the patterns listed in `.worktreeinclude`, when a worktree is created.
 - Run setup and teardown commands per project.
-- Each worktree gets its own Live Preview port, so several dev servers can run at once.
+- Each worktree gets its own dev server port, passed to its setup and teardown commands.
 - Clean up worktrees whose branches were already merged, including squash merges and rebases.
-
-### Workbench & Diff Review
-
-- Review local changes, the full branch diff against its base or each commit on its own.
-- Click a diff line, or Shift-click a range, to add a comment to the composer draft.
-- Commit, push and open a pull request from the Changes view.
 
 ### Composer & Project Workflows
 

@@ -75,7 +75,7 @@ function itemActivity(it: TimelineItem): Activity {
 
 /**
  * Actividad actual.
- * - Con un run en curso: autorización pendiente > ítem en curso > texto en streaming > último ítem fallido > pensando.
+ * - Con un run en curso: autorización pendiente > ítem en curso > texto en streaming > pensando.
  * - Sin run: el evento de finalización del turno marca «completada» o «error» durante unos segundos.
  */
 export function deriveActivity(run: RunView | undefined, last: Pick<ActivityFinish, 'status' | 'endedAt'> | undefined, now: number): Activity {
@@ -87,10 +87,7 @@ export function deriveActivity(run: RunView | undefined, last: Pick<ActivityFini
     // El texto en streaming es la respuesta, incluso si contiene un bloque de código.
     const tail = run.items[run.items.length - 1];
     if (tail?.kind === 'text' && tail.status === 'running' && (tail.text ?? '').length > 0) return 'writing';
-    // La última acción falló y el agente aún no ha seguido con otra cosa.
-    const lastAction = run.items.findLast((i) => i.kind !== 'text');
-    if (lastAction?.status === 'failed') return 'error';
-    // Sin ítems todavía: el agente está pensando.
+    // Sin nada en curso, el agente está pensando, también tras un paso fallido: suele corregirlo él mismo.
     return 'thinking';
   }
   if (!last || now < last.endedAt) return 'idle';
@@ -111,7 +108,7 @@ function toolDetail(it: TimelineItem): string | null {
 
 /**
  * Estado general de un turno en curso: única correspondencia entre el evento real y los textos de la
- * cabecera del turno y del compositor (la placa de la mascota añade el detalle). Solo distingue lo
+ * cabecera del turno y del compositor (la cápsula de pasos en curso añade el detalle). Solo distingue lo
  * que los eventos permiten distinguir con seguridad; el resto es «Trabajando».
  */
 export type TurnPhase = 'preparing' | 'stopping' | 'waiting' | 'thinking' | 'writing' | 'working' | 'saving';
@@ -139,8 +136,6 @@ export function activityLabel(run: RunView | undefined, a: Activity): { label: s
   if (run?.persistencePending) return { label: tr('Guardando resultado…'), detail: null };
   if (run?.stopping) return { label: tr('Deteniendo…'), detail: null };
   if (run?.ready === false && !run.approvals.length && !run.items.length) return { label: TURN_LABEL.preparing, detail: null };
-  // Una acción falló pero el turno sigue: no es un error del turno (el agente puede continuar).
-  if (a === 'error' && run) return { label: tr('Una acción ha fallado'), detail: null };
   if (a === 'waiting' && run) {
     const info = run.approvals[0]?.info;
     const detail = info?.command ? displayCommand(info.command) : info?.changes?.length ? basename(info.changes[0].path) : (info?.tool ?? null);

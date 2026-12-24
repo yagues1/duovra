@@ -36,7 +36,7 @@ export type TelemetryStatus = {
   pendingDays: number;
 };
 export type TelemetryFeature =
-  | 'chat' | 'projects' | 'context' | 'activity' | 'workbench' | 'live_preview' | 'settings'
+  | 'chat' | 'projects' | 'context' | 'activity' | 'settings'
   | 'plans' | 'questions' | 'worktrees' | 'worktree' | 'backup' | 'restore' | 'export'
   | 'auto_compact' | 'quota_exhausted' | 'handoff' | 'steer' | 'queue_edit' | 'cli_update';
 /** Las 21 métricas que se agregan en el equipo (descargas de GitHub es externa). */
@@ -232,7 +232,7 @@ export function recordTelemetryFeature(feature: TelemetryFeature) {
   record({ kind: 'feature', feature });
 }
 
-type TelemetryOperation = 'send' | 'queue' | 'backup' | 'restore' | 'worktree' | 'preview' | 'update' | 'cli_update' | 'export' | 'other';
+type TelemetryOperation = 'send' | 'queue' | 'backup' | 'restore' | 'worktree' | 'update' | 'cli_update' | 'export' | 'other';
 type UsageEvent =
   | { kind: 'feature'; feature: TelemetryFeature }
   | { kind: 'language'; locale: 'es' | 'en' }

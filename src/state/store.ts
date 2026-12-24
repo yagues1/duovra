@@ -6,9 +6,7 @@ import { invalidateToolImages } from '../lib/toolImageReads';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { api, errorText, type SendResult } from '../lib/ipc';
 import { normalizeCatalog } from '../lib/catalog';
-import type { VisualSource } from '../lib/visual/types';
 import type { ActivityFinish } from '../lib/activity';
-import type { WidgetView } from '../lib/widgets/view';
 import { confirmBackgroundNavigation } from './backgroundNavigation';
 import { restoreNoticeText } from '../lib/backups';
 import { approvalNoticeKey, finishedKind, isConversationInView, runNoticeKey, type NativeNotice } from '../lib/nativeNotices';
@@ -68,9 +66,9 @@ export interface SendOptions {
 /** Bloques temáticos cortos de Ajustes, en el orden del índice. */
 export type SettingsSection =
   | 'general' | 'providers' | 'models' | 'agents' | 'bots' | 'permissions'
-  | 'preview' | 'usage' | 'shortcuts' | 'data';
+  | 'usage' | 'shortcuts' | 'data';
 export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
-  'general', 'providers', 'models', 'agents', 'bots', 'permissions', 'preview', 'usage', 'shortcuts', 'data',
+  'general', 'providers', 'models', 'agents', 'bots', 'permissions', 'usage', 'shortcuts', 'data',
 ];
 /** Secciones anteriores (0.5.1 – 1.0.20): los enlaces antiguos llevan a su nuevo bloque. */
 const LEGACY_SECTION: Record<string, SettingsSection> = {
@@ -134,12 +132,6 @@ export function asSection(v: unknown): SettingsSection {
   return LEGACY_SECTION[v] ?? 'general';
 }
 
-export type PanelTab = { id: string; title: string } & (
-  | { kind: 'file' | 'diff' | 'terminal' | 'details' | 'gitDiff'; payload: Record<string, unknown> }
-  | { kind: 'visual'; payload: { source: VisualSource; conversationId: string | null; returnTo: string | null } }
-  | { kind: 'widget'; payload: { view: WidgetView; conversationId: string; returnTo: string | null } }
-);
-
 export interface ComposerPrefs {
   agent: AgentId;
   model: string;
@@ -150,15 +142,6 @@ export interface Toast {
   id: number;
   text: string;
   tone: 'info' | 'error';
-}
-
-function closeConversationWidgets(panel: State['panel']): State['panel'] {
-  const active = panel.tabs.find((tab) => tab.id === panel.active);
-  const tabs = panel.tabs.filter((tab) => tab.kind !== 'widget');
-  if (tabs.length === panel.tabs.length) return panel;
-  if (active?.kind !== 'widget') return { ...panel, tabs };
-  const previous = active.payload.returnTo;
-  return { ...panel, tabs, active: previous === null || previous === 'git' || previous === 'outputs' || previous === 'preview' || tabs.some((tab) => tab.id === previous) ? previous : 'files' };
 }
 
 type CatalogState = ModelCatalog | { error: string } | 'loading';
@@ -228,7 +211,6 @@ interface State {
   focusConversationId: string | null;
   openChatFind: (query?: string, messageId?: string) => void;
   closeChatFind: () => void;
-  panel: { open: boolean; tabs: PanelTab[]; active: string | null };
   /** Barra lateral como cajón superpuesto en ventanas estrechas (AUD-002). */
   navDrawer: boolean;
   toasts: Toast[];
@@ -292,12 +274,6 @@ interface State {
   /** Decisión explícita sobre un plan. `agent` elige quién lo implementa (por defecto, quien lo propuso). */
   decidePlan: (plan: PlanInteraction, action: PlanAction, options?: { feedback?: string; agent?: AgentId }) => Promise<boolean>;
   setPlanReply: (reply: State['planReply']) => void;
-  openTab: (tab: PanelTab) => void;
-  openPanel: (view?: 'files' | 'git' | 'preview') => void;
-  closeTab: (id: string) => void;
-  setActiveTab: (id: string | null) => void;
-  closePanel: () => void;
-  togglePanel: () => void;
   setAccounts: (a: Account[]) => void;
   setNavDrawer: (open: boolean) => void;
   handleRunEvent: (ev: RunEvent) => void;
@@ -404,8 +380,6 @@ function purgeConversations(s: State, ids: Set<string>): Partial<State> {
     interactionReads.delete(id);
     pendingSends.delete(id);
   }
-  const tabs = s.panel.tabs.filter((tab) =>
-    (tab.kind !== 'visual' && tab.kind !== 'widget') || !tab.payload.conversationId || !ids.has(tab.payload.conversationId));
   return {
     conversations: s.conversations.filter((c) => !ids.has(c.id)),
     messages: withoutKeys(s.messages, ids), historyErrors: withoutKeys(s.historyErrors, ids), prefs: withoutKeys(s.prefs, ids),
@@ -417,7 +391,6 @@ function purgeConversations(s: State, ids: Set<string>): Partial<State> {
     chatFind: s.chatFind && ids.has(s.chatFind.conversationId) ? null : s.chatFind,
     focusConversationId: s.focusConversationId && ids.has(s.focusConversationId) ? null : s.focusConversationId,
     activityFinish: s.activityFinish && ids.has(s.activityFinish.conversationId) ? undefined : s.activityFinish,
-    panel: { ...s.panel, tabs, active: s.panel.active && s.panel.tabs.some((t) => t.id === s.panel.active) && !tabs.some((t) => t.id === s.panel.active) ? null : s.panel.active },
   };
 }
 
@@ -449,13 +422,13 @@ function focusComposer() {
 
 /**
  * Directorio del espacio activo: el worktree elegido o el directorio principal del proyecto.
- * Workbench, las rutas del chat y las menciones de archivos leen siempre de aquí.
+ * Las rutas del chat y las menciones de archivos leen siempre de aquí.
  */
 export function activeRoot(s: Pick<State, 'activeProjectId' | 'activeWorktreeId' | 'projects' | 'worktrees'>): string | undefined {
   return rootOf(s.activeWorktreeId ?? s.activeProjectId, s.projects, s.worktrees);
 }
 
-/** Espacio activo para Workbench (id del worktree o del proyecto). */
+/** Espacio activo (id del worktree o del proyecto). */
 export function activeSpace(s: Pick<State, 'activeProjectId' | 'activeWorktreeId'>): string | null {
   return s.activeWorktreeId ?? s.activeProjectId;
 }
@@ -630,7 +603,6 @@ export const useStore = create<State>((set, get) => ({
   prefs: {},
   chatFind: null,
   focusConversationId: null,
-  panel: { open: false, tabs: [], active: null },
   navDrawer: false,
   toasts: [],
 
@@ -782,7 +754,7 @@ export const useStore = create<State>((set, get) => ({
     const previous = get().activeConversationId;
     set((s) => ({
       activeProjectId: id, activeWorktreeId: null, view: 'chat', settingsOpen: false, chatFind: null,
-      ...(s.activeProjectId !== id || s.activeWorktreeId ? { activeConversationId: null, activityFinish: undefined, panel: { ...s.panel, tabs: [], active: null } } : {}),
+      ...(s.activeProjectId !== id || s.activeWorktreeId ? { activeConversationId: null, activityFinish: undefined } : {}),
     }));
     void api.setSetting('ui.lastProjectId', id);
     void api.setSetting('ui.lastWorktreeId', null);
@@ -791,7 +763,7 @@ export const useStore = create<State>((set, get) => ({
       .conversations.filter((c) => c.projectId === id && !c.worktreeId && isListed(c))
       .sort((a, b) => b.updatedAt - a.updatedAt)[0];
     if (conv) await get().selectConversation(conv.id);
-    else set((s) => ({ activeConversationId: null, activityFinish: undefined, panel: closeConversationWidgets(s.panel) }));
+    else set({ activeConversationId: null, activityFinish: undefined });
     if (previous !== get().activeConversationId) void discardIfEmpty(previous);
   },
 
@@ -809,9 +781,6 @@ export const useStore = create<State>((set, get) => ({
       prefs: s.prefs[id] && !(conv.started === false && !conv.lastModel && !conv.agentPrefs)
         ? s.prefs
         : { ...s.prefs, [id]: resolvePrefs(conv, s) },
-      // Workbench nunca mezcla espacios: al cambiar de proyecto o de worktree se cierran sus pestañas.
-      ...(s.activeProjectId !== conv.projectId || s.activeWorktreeId !== space ? { panel: { ...s.panel, tabs: [], active: null } }
-        : s.activeConversationId !== id ? { panel: closeConversationWidgets(s.panel) } : {}),
     }));
     void api.setSetting('ui.lastConversationId', id);
     void api.setSetting('ui.lastProjectId', conv.projectId);
@@ -886,7 +855,7 @@ export const useStore = create<State>((set, get) => ({
       if (activeProjectId === id) {
         const next = get().projects[0];
         if (next) await get().selectProject(next.id);
-        else set((s) => ({ activeProjectId: null, activeWorktreeId: null, activeConversationId: null, activityFinish: undefined, panel: { ...s.panel, tabs: [], active: null } }));
+        else set({ activeProjectId: null, activeWorktreeId: null, activeConversationId: null, activityFinish: undefined });
       }
     } catch (e) {
       get().toast(errorText(e), 'error');
@@ -964,11 +933,10 @@ export const useStore = create<State>((set, get) => ({
     if (conv) {
       await get().selectConversation(conv.id);
     } else {
-      set((s) => ({
+      set({
         activeProjectId: projectId, activeWorktreeId: worktreeId, activeConversationId: null, activityFinish: undefined,
         view: 'chat', settingsOpen: false, navDrawer: false, chatFind: null,
-        panel: { ...s.panel, tabs: [], active: null },
-      }));
+      });
       void api.setSetting('ui.lastProjectId', projectId);
       void api.setSetting('ui.lastWorktreeId', worktreeId);
     }
@@ -1023,7 +991,7 @@ export const useStore = create<State>((set, get) => ({
       if (wasActive) {
         const next = get().conversations.find((c) => c.projectId === conv?.projectId && (c.worktreeId ?? null) === (conv?.worktreeId ?? null) && isListed(c));
         if (next) await get().selectConversation(next.id);
-        else set((s) => ({ activeConversationId: null, activityFinish: undefined, panel: closeConversationWidgets(s.panel) }));
+        else set({ activeConversationId: null, activityFinish: undefined });
       }
     } catch (e) {
       get().toast(errorText(e), 'error');
@@ -1683,37 +1651,6 @@ export const useStore = create<State>((set, get) => ({
   },
   closeChatFind() {
     set({ chatFind: null });
-  },
-  openPanel(view) {
-    set((s) => ({ panel: { ...s.panel, open: true, active: view ?? s.panel.active } }));
-  },
-  openTab(tab) {
-    set((s) => {
-      const exists = s.panel.tabs.some((t) => t.id === tab.id);
-      const limited = s.panel.tabs.filter((t) => tab.kind === 'widget' ? t.kind === 'widget' : t.kind !== 'visual' && t.kind !== 'widget');
-      const evict = !exists && tab.kind !== 'visual' && limited.length >= 8 ? limited[0].id : undefined;
-      const tabs = exists ? s.panel.tabs.map((t) => (t.id === tab.id ? tab : t)) : [...s.panel.tabs.filter((t) => t.id !== evict), tab];
-      return { panel: { open: true, tabs, active: tab.id } };
-    });
-  },
-  closeTab(id) {
-    set((s) => {
-      const tabs = s.panel.tabs.filter((t) => t.id !== id);
-      const closed = s.panel.tabs.find((tab) => tab.id === id);
-      const previous = closed?.kind === 'visual' || closed?.kind === 'widget' ? closed.payload.returnTo : undefined;
-      const canReturn = previous === null || previous === 'files' || previous === 'git' || previous === 'preview' || previous === 'outputs' || tabs.some((tab) => tab.id === previous);
-      const active = s.panel.active === id ? canReturn ? previous ?? null : tabs.at(-1)?.id ?? null : s.panel.active;
-      return { panel: { open: s.panel.open, tabs, active } };
-    });
-  },
-  setActiveTab(id) {
-    set((s) => ({ panel: { ...s.panel, active: id } }));
-  },
-  closePanel() {
-    set((s) => ({ panel: { ...s.panel, open: false } }));
-  },
-  togglePanel() {
-    set((s) => ({ panel: { ...s.panel, open: !s.panel.open } }));
   },
   setAccounts(accounts) {
     set({ accounts });

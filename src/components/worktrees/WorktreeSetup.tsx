@@ -99,7 +99,7 @@ const PHASE_TEXT = (phase: WorktreeSetupEvent['phase'] | null) => phase === 'set
 export function HookLog({ phase, lines, running }: { phase: WorktreeSetupEvent['phase'] | null; lines: string[]; running: boolean }) {
   return (
     <div className="wt-hook">
-      {running && <p className="wt-hook-phase" role="status"><Loader2 size={12} aria-hidden className="lp-spin" />{PHASE_TEXT(phase)}</p>}
+      {running && <p className="wt-hook-phase" role="status"><Loader2 size={12} aria-hidden className="animate-spin" />{PHASE_TEXT(phase)}</p>}
       {lines.length > 0 && <pre className="wt-hook-log selectable" aria-label={tr('Salida del comando')}>{lines.slice(-60).join('\n')}</pre>}
     </div>
   );

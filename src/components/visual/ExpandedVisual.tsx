@@ -1,33 +1,24 @@
-import { createContext, useContext, useId, useLayoutEffect, useRef, type ReactNode } from 'react';
+import { useId, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { tr } from '../../i18n';
 
-export const ExpandedVisualState = createContext<((open: boolean) => void) | null>(null);
-
-/** Una sola raíz: promover el diálogo a la capa modal no remonta el artefacto ni sus controles. */
-export function ExpandedVisual({ title, close, children, expanded = true }: {
-  title: string; close: () => void; children: ReactNode; expanded?: boolean;
-}) {
+/** Diálogo modal a ventana casi completa. Al cerrarse devuelve el foco a lo que lo abrió. */
+export function ExpandedVisual({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
-  const setExpanded = useContext(ExpandedVisualState);
   useLayoutEffect(() => {
     const dialog = ref.current!;
-    dialog.close();
-    if (expanded) {
-      dialog.showModal();
-      dialog.querySelector<HTMLElement>('[data-collapse-visual]')?.focus({ preventScroll: true });
-    } else {
-      // open no modal: participa en el flujo con los mismos descendientes y el mismo estado.
-      dialog.setAttribute('open', '');
-    }
-    setExpanded?.(expanded);
-    return () => { dialog.close(); setExpanded?.(false); };
-  }, [expanded, setExpanded]);
-  return <dialog ref={ref} className={expanded ? 'visual-expanded' : 'visual-embedded'}
-    role={expanded ? 'dialog' : 'presentation'} aria-labelledby={expanded ? id : undefined}
-    onCancel={(event) => { if (expanded) { event.preventDefault(); event.stopPropagation(); close(); } }}
-    onClick={(event) => { if (expanded && event.target === event.currentTarget) close(); }}>
-    {expanded && <span id={id} className="sr-only">{tr('{title} · Vista ampliada', { title })}</span>}
+    const trigger = document.activeElement;
+    dialog.showModal();
+    dialog.querySelector<HTMLElement>('[data-close-visual]')?.focus({ preventScroll: true });
+    return () => {
+      dialog.close();
+      if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus({ preventScroll: true });
+    };
+  }, []);
+  return <dialog ref={ref} className="visual-expanded" aria-labelledby={id}
+    onCancel={(event) => { event.preventDefault(); event.stopPropagation(); close(); }}
+    onClick={(event) => { if (event.target === event.currentTarget) close(); }}>
+    <span id={id} className="sr-only">{tr('{title} · Vista ampliada', { title })}</span>
     {children}
   </dialog>;
 }

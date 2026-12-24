@@ -12,3 +12,5 @@ Documentos de planificación, validación y publicación de versiones ya cerrada
 | [release-1.0.12-plan.md](release-1.0.12-plan.md) | Plan de publicación de 1.0.12 |
 | [release-1.0.12-publication.md](release-1.0.12-publication.md) | Estado y recuperación de la publicación de 1.0.12 |
 | [release-1.0.13-publication.md](release-1.0.13-publication.md) | Registro de la publicación de 1.0.13 |
+| [workbench-0.6.0.md](workbench-0.6.0.md) | Guía de uso y QA del Workbench (0.6.0), retirado en 1.0.38 |
+| [live-preview-1.0.9.md](live-preview-1.0.9.md) | Arquitectura de Live Preview (1.0.9), retirado en 1.0.38 |

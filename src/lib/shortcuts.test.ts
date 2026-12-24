@@ -49,7 +49,8 @@ describe('rotación de agentes (Alt+M)', () => {
     expect(nextAgent(undefined, ['claude', 'codex'])).toBe('claude');
     expect(nextAgent('claude', ['claude'])).toBeNull();
     const defaults = shortcutDefaults();
-    expect(defaults).toMatchObject({ 'workbench-toggle': 'Ctrl+J', git: 'Ctrl+Shift+G', preview: 'Ctrl+Shift+L', 'agent-next': 'Alt+M', palette: 'Ctrl+Shift+P' });
+    expect(defaults).toMatchObject({ 'agent-next': 'Alt+M', palette: 'Ctrl+Shift+P' });
+    for (const id of ['workbench-toggle', 'git', 'preview']) expect(defaults).not.toHaveProperty(id);
     expect(Object.values(effectiveBindings(defaults, {})).every(Boolean), 'los atajos predeterminados no chocan entre sí').toBe(true);
   });
 });

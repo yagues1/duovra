@@ -2,7 +2,6 @@ import { memo, useEffect, useLayoutEffect, useRef, useState, type RefObject } fr
 import type { ActivityView } from '../../hooks/useActivity';
 import { TURN_LABEL } from '../../lib/activity';
 import type { AgentId } from '../../lib/types';
-import { useTr } from '../../i18n';
 import { Mascot } from './Mascot';
 import { usableViewport } from '../../lib/viewport';
 import type { Brain } from './engine/brain';
@@ -10,9 +9,10 @@ import { fromActivity, STATES, type MascotState } from './engine/states';
 
 /** Tamaño de la mascota en la conversación vacía (debe coincidir con `.mascot-hero-anchor`). */
 export const HERO_SIZE = 176;
-const STAGE_MAX = 150;
-const STAGE_MIN = 96;
-const PERCH = 84;
+/** En la conversación acompaña desde la esquina: como mucho, el alto del compositor en reposo. */
+const CORNER_MAX = 92;
+/** Aire a cada lado de la mascota en su hueco (`--mascot-slot`, mascot.css). */
+const CORNER_AIR = 10;
 const FLOOR_BASE = Math.round(HERO_SIZE * 1.7);
 /** Fracción del alto del SVG en la que el personaje apoya los pies (y ≈ 108/120). */
 const FEET = .905;
@@ -20,9 +20,9 @@ const FEET = .905;
 /**
  * Anfitrión (1.0.7): una sola mascota viva y grande por conversación.
  * - Conversación vacía: preside el centro, sobre el hueco `[data-mascot-anchor]` del estado vacío.
- * - Con mensajes: vive en un escenario a la derecha del compositor, de pie sobre un suelo de luz del
- *   color del estado, y cuenta lo que hace en un bocadillo. Si no hay sitio (ventana estrecha o
- *   Workbench abierto), se posa en el borde del compositor.
+ * - Con mensajes: se queda en la esquina, en un hueco propio a la derecha del compositor y nunca más alta
+ *   que él, así que no pisa ni el hilo ni la caja de escritura en ningún ancho. Cuenta lo que hace solo con
+ *   su expresión y su luz; el detalle (comando, archivo) está en la cápsula de pasos en curso.
  * La posición y el escalado se escriben en el DOM con transformaciones GPU (sin renders de React ni
  * animaciones de geometría) y viajan con un muelle CSS.
  */
@@ -35,11 +35,9 @@ export const MascotHost = memo(function MascotHost({ view, agent, empty, ready =
   stage: RefObject<HTMLElement | null>;
   input: RefObject<HTMLTextAreaElement | null>;
 }) {
-  const tr = useTr();
   const layer = useRef<HTMLDivElement>(null);
   const actor = useRef<HTMLDivElement>(null);
   const floor = useRef<HTMLDivElement>(null);
-  const bubble = useRef<HTMLDivElement>(null);
   const brain = useRef<Brain | null>(null);
   const [typing, setTyping] = useState(false);
   const [selected, setSelected] = useState(false);
@@ -50,7 +48,6 @@ export const MascotHost = memo(function MascotHost({ view, agent, empty, ready =
     ? fromActivity(view.activity, { phase: view.label === TURN_LABEL.preparing ? 'starting' : undefined, stopping: view.stopping })
     : selected ? 'selected' : typing ? 'typing' : 'idle';
   const tone = STATES[state].tone;
-  const speech = active ? { label: view.label, detail: view.detail } : typing ? { label: tr('Te escucho…'), detail: null } : null;
 
   useEffect(() => {
     if (active) setTyping(false);
@@ -110,15 +107,15 @@ export const MascotHost = memo(function MascotHost({ view, agent, empty, ready =
     const place = () => {
       frame = 0;
       if (!ready || !usableViewport()) return;
-      const el = actor.current, fl = floor.current, bb = bubble.current;
+      const el = actor.current, fl = floor.current;
       const composer = root.querySelector<HTMLElement>('.composer');
-      if (!el || !fl || !bb || !composer) return;
+      if (!el || !fl || !composer) return;
       const sr = root.getBoundingClientRect();
       const cr = composer.getBoundingClientRect();
       if (sr.width <= 0 || cr.width <= 0) return;
       const anchor = empty ? root.querySelector<HTMLElement>('[data-mascot-anchor]') : null;
       if (empty && !anchor) return;
-      let s: number, x: number, y: number, ground = true;
+      let s: number, x: number, y: number;
       if (anchor) {
         const ar = anchor.getBoundingClientRect();
         if (ar.width <= 0 || ar.height <= 0) return;
@@ -127,27 +124,14 @@ export const MascotHost = memo(function MascotHost({ view, agent, empty, ready =
         y = ar.top - sr.top + (ar.height - s) / 2;
       } else {
         const room = sr.right - cr.right;
-        if (room >= STAGE_MIN + 28) {
-          s = Math.min(STAGE_MAX, room - 28);
-          x = cr.right - sr.left + (room - s) / 2;
-          y = cr.bottom - sr.top - s * FEET;
-        } else {
-          // Posada: sobre lo más alto de la pila del compositor (cola o avisos incluidos), nunca
-          // encima de ellos (1.0.9).
-          const top = [...root.querySelectorAll<HTMLElement>('.composer-wrap > .execution-queue, .composer-wrap > .composer-notice')]
-            .reduce((min, item) => Math.min(min, item.getBoundingClientRect().top), cr.top);
-          s = PERCH;
-          x = cr.right - sr.left - s - 18;
-          y = top - sr.top - s * FEET;
-          ground = false;
-        }
+        s = Math.max(40, Math.min(CORNER_MAX, room - CORNER_AIR * 2, cr.height / FEET));
+        x = cr.right - sr.left + (room - s) / 2;
+        y = cr.bottom - sr.top - s * FEET;
       }
       const scale = s / HERO_SIZE;
       el.style.transform = `translate3d(${Math.round(x)}px, ${Math.round(y)}px, 0) scale(${scale.toFixed(4)})`;
-      fl.hidden = !ground;
       fl.style.transform = `translate3d(${Math.round(x + s / 2 - s * .85)}px, ${Math.round(y + s * FEET - 13)}px, 0) scaleX(${((s * 1.7) / FLOOR_BASE).toFixed(4)})`;
-      bb.style.translate = `${-Math.round(sr.width - (x + s * .3))}px calc(${Math.round(y + s * .12)}px - 100%)`;
-      if (!placed.current) reveal(el, fl, bb);
+      if (!placed.current) reveal(el, fl);
     };
     // Primera colocación válida: sin viaje. Se fija la posición con las transiciones anuladas, se
     // fuerza el estilo y solo entonces se muestra; las transiciones vuelven dos fotogramas después.
@@ -177,13 +161,9 @@ export const MascotHost = memo(function MascotHost({ view, agent, empty, ready =
 
   return (
     <div ref={layer} className="mascot-host" data-agent={who} data-tone={tone} data-empty={empty || undefined} aria-hidden>
-      <div ref={floor} className="mascot-floor" style={{ opacity: active ? 1 : state === 'idle' ? .55 : .7 }} />
+      <div ref={floor} className="mascot-floor" style={{ opacity: active ? 1 : .6 }} />
       <div ref={actor} className="mascot-actor">
         <Mascot agent={who} state="idle" override={state} size={HERO_SIZE} brainRef={brain} />
-      </div>
-      <div ref={bubble} className="mascot-bubble" data-empty={speech ? undefined : ''}>
-        {speech && <strong>{speech.label}</strong>}
-        {speech?.detail && <span>{speech.detail}</span>}
       </div>
     </div>
   );

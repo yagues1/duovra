@@ -107,7 +107,6 @@
 .mermaid-sheet img { display: block; max-width: none; }
 
 /* 1.0.16: cabecera común y ampliación sin desmontar widgets, diagramas o documentos. */
-.visual-embedded { position: static; display: block; width: 100%; max-width: none; height: 100%; max-height: none; margin: 0; padding: 0; border: 0; background: transparent; color: inherit; overflow: hidden; }
 .visual-expanded:modal { position: fixed; }
 .visual-title, .visual-tools { flex-shrink: 0; }
 .visual-title h3, .visual-title p { white-space: normal; overflow-wrap: anywhere; }

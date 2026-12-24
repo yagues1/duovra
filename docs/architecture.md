@@ -63,7 +63,7 @@ Pruebas: `agents::context::tests` (Rust).
 
 ## Interfaz de Duovra
 
-La barra lateral, la conversación, el compositor y Workbench consumen los mismos contratos de datos y comandos Tauri. Workbench abre bajo demanda y reutiliza las vistas de archivos, diffs y salidas. El estado visual deriva del turno junto con las autorizaciones que expone cada proveedor.
+La barra lateral, la conversación y el compositor consumen los mismos contratos de datos y comandos Tauri. Los diffs y las salidas se ven dentro de cada paso del chat, y las rutas citadas se abren en la aplicación predeterminada del sistema. El estado visual deriva del turno junto con las autorizaciones que expone cada proveedor.
 
 El campo de luz es una capa decorativa de Canvas 2D. Un worker ejecuta FieldEngine sobre OffscreenCanvas y queda en reposo entre reacciones. Hay fallback al hilo principal y a fondo sólido. El zoom real de WebView2 se conserva, la vista de código mantiene sus bloques de 200 líneas y los estilos se organizan por área sobre los tokens de Duovra. Véase [sistema visual](design-system.md).
 

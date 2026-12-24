@@ -31,9 +31,9 @@ test('DX-08: Git real produce binarios con espacios, octales, homónimos y renom
   }finally{assert.equal(dirname(dir),parent);rmSync(dir,{recursive:true,force:true});await server.close();}
 });
 
-test('F6-04/F6-05: el parche copiable conserva Git real y el destino explícito de cada copia', async () => {
+test('F6-04/F6-05: el diff del turno conserva Git real y el destino explícito de cada copia', async () => {
   const server = await createServer({envDir:false,optimizeDeps:{noDiscovery:true,include:[]},server:{middlewareMode:true,watch:null},appType:'custom'});
-  const {resolveTurnChanges, rawChangePatch, splitTurnDiff} = await server.ssrLoadModule('/src/lib/changes.ts');
+  const {resolveTurnChanges, splitTurnDiff} = await server.ssrLoadModule('/src/lib/changes.ts');
   const parent = realpathSync(tmpdir()), dir = mkdtempSync(join(parent, 'duovra-f6-git-'));
   const git = (args, input) => execFileSync('git', args, {cwd:dir, input, encoding:'utf8', windowsHide:true});
   try {
@@ -63,17 +63,13 @@ test('F6-04/F6-05: el parche copiable conserva Git real y el destino explícito 
       {id:'diff',kind:'diff',status:'completed',diff,changeSequence:2},
     ];
     const result = resolveTurnChanges(events);
-    const copied = rawChangePatch(result.full);
-    assert.equal(copied, diff);
-    assert.match(git(['apply','--stat','--summary','-'], copied), /text file\.txt/);
+    assert.equal(result.turnDiff, diff);
     const byPath = new Map(result.changes.map(c => [c.path, c]));
     assert.match(byPath.get('tail.png').diff, /^diff --git a\/tail\.png b\/tail\.png\n/);
     assert.match(byPath.get(destination).diff, /^copy to large b\/tail\.png$/m);
     assert.match(byPath.get('ñ renamed file.txt').diff, /^rename to /m);
     for (const change of result.changes) {
-      const part = rawChangePatch(change);
-      assert.equal(part, change.diff);
-      git(['apply','--stat','--summary','-'], part);
+      git(['apply','--stat','--summary','-'], change.diff);
     }
     const originalCrlf = diff.replaceAll('\n', '\r\n');
     assert.equal(splitTurnDiff(originalCrlf).map(c=>c.diff).join(''), originalCrlf);

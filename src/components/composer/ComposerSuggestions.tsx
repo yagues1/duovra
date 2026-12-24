@@ -69,7 +69,6 @@ export function useComposerSuggestions({ text, projectId, field, update, suspend
   snippetVars?: (body: string) => Promise<SnippetVars>;
 }) {
   const id = useId();
-  const panelOpen = useStore((s) => s.panel.open);
   const [caret, setCaret] = useState(-1);
   const [focused, setFocused] = useState(false);
   const [dismissed, setDismissed] = useState<string>();
@@ -177,7 +176,7 @@ export function useComposerSuggestions({ text, projectId, field, update, suspend
     }).sort((a, b) => b.score - a.score).slice(0, 24).map(({ file }) => file) : files.slice(0, 24)).map((file) => ({
       id: file.path, label: file.name, detail: file.path, disabled: false,
     }));
-  }, [mode, query, cache, panelOpen, entries, snippetOptions, slash.help]);
+  }, [mode, query, cache, entries, snippetOptions, slash.help]);
   const enabled = options.filter((option) => !option.disabled);
   const option = enabled[chosen % Math.max(1, enabled.length)];
   const optionIndex = option ? options.indexOf(option) : -1;

@@ -95,21 +95,11 @@ pub fn rename_project(studio: S<'_>, id: String, name: String) -> Res<()> {
 }
 
 #[tauri::command]
-pub fn delete_project(studio: S<'_>, lp: tauri::State<'_, crate::live_preview::LivePreview>, id: String) -> Res<()> {
+pub fn delete_project(studio: S<'_>, id: String) -> Res<()> {
     // Solo elimina el proyecto de la aplicación; nunca toca la carpeta del disco.
     let _reservation = studio.reserve_workspace_mutation(&id).map_err(e)?;
-    // DUO-AUD-0041: un servidor de Live Preview en marcha en el proyecto o en sus worktrees quedaría
-    // sin control desde Workbench. Se pide detenerlo antes; nunca se detiene sin que el usuario lo decida.
-    let worktrees = studio.db.list_worktrees().map_err(e)?;
-    let mut spaces: Vec<&str> = worktrees.iter().filter(|w| w.project_id == id).map(|w| w.id.as_str()).collect();
-    spaces.push(&id);
-    if lp.servers.running_in(&spaces) {
-        return Err(LIVE_PREVIEW_RUNNING.into());
-    }
     studio.db.delete_project(&id).map_err(e)
 }
-
-const LIVE_PREVIEW_RUNNING: &str = "Detén el servidor de Live Preview de este espacio antes de eliminarlo.";
 
 // ---------- Conversaciones ----------
 
@@ -544,31 +534,19 @@ pub async fn decide_plan(
     studio.inner().decide_plan(&interaction_id, &action, feedback, request, account_selection).await.map_err(e)
 }
 
-// ---------- Archivos (panel de consulta) ----------
+// ---------- Archivos del espacio ----------
 
-use crate::workspace::{BranchReview, DiffScope, Document, GitAction, GitDiff, GitOptions, GitOutcome, GitStatus, Listing, OpenWith, Workspace};
+use crate::workspace::{GitStatus, Listing, OpenWith, Workspace};
 
-/// Raíz de un espacio de Workbench: el id de un proyecto (directorio principal) o de un worktree.
+/// Raíz de un espacio: el id de un proyecto (directorio principal) o de un worktree.
 fn project_path(studio: &Studio, space_id: &str) -> Res<String> {
     studio.db.space_root(space_id).map_err(e)
-}
-
-#[tauri::command]
-pub async fn workspace_list(studio: S<'_>, project_id: String, path: String) -> Res<Listing> {
-    let root = project_path(&studio, &project_id)?;
-    tauri::async_runtime::spawn_blocking(move || Workspace::open(&root)?.list(&path)).await.map_err(e)?.map_err(e)
 }
 
 #[tauri::command]
 pub async fn workspace_catalog(studio: S<'_>, project_id: String) -> Res<Listing> {
     let root = project_path(&studio, &project_id)?;
     tauri::async_runtime::spawn_blocking(move || Workspace::open(&root)?.catalog()).await.map_err(e)?.map_err(e)
-}
-
-#[tauri::command]
-pub async fn workspace_read(studio: S<'_>, project_id: String, path: String, revision: Option<String>) -> Res<Option<Document>> {
-    let root = project_path(&studio, &project_id)?;
-    tauri::async_runtime::spawn_blocking(move || Workspace::open(&root)?.read_if_changed(&path, revision.as_deref())).await.map_err(e)?.map_err(e)
 }
 
 /// Abre un archivo del espacio fuera de Duovra (1.0.38): con su aplicación, en el editor de texto o, si
@@ -588,67 +566,15 @@ pub async fn workspace_open_external(app: AppHandle, studio: S<'_>, project_id: 
 }
 
 #[tauri::command]
-pub async fn workspace_git_status(studio: S<'_>, project_id: String, untracked: Option<bool>, status_paths: Option<Vec<String>>) -> Res<GitStatus> {
+pub async fn workspace_git_status(studio: S<'_>, project_id: String, untracked: bool) -> Res<GitStatus> {
     let root = project_path(&studio, &project_id)?;
-    Workspace::open(&root).map_err(e)?.git_status_paths(untracked, status_paths.as_deref().unwrap_or_default()).await.map_err(e)
-}
-
-#[tauri::command]
-pub async fn workspace_git_apply(studio: S<'_>, project_id: String, action: GitAction, paths: Vec<String>, options: Option<GitOptions>) -> Res<GitOutcome> {
-    let root = project_path(&studio, &project_id)?;
-    let ws = Workspace::open(&root).map_err(e)?;
-    let options = options.unwrap_or_default();
-    match action {
-        GitAction::Commit => Ok(GitOutcome { commit: Some(ws.git_commit(&options.message, options.allow_default_branch).await.map_err(e)?), push: None }),
-        GitAction::Push => Ok(GitOutcome { commit: None, push: Some(ws.git_push(options.confirmed).await.map_err(e)?) }),
-        _ => ws.git_apply(action, &paths).await.map(|_| GitOutcome::default()).map_err(e),
-    }
-}
-
-/// Revisión de la rama actual frente a su base (1.0.28): archivos y commits propios.
-#[tauri::command]
-pub async fn workspace_git_branch(studio: S<'_>, project_id: String) -> Res<BranchReview> {
-    let root = project_path(&studio, &project_id)?;
-    Workspace::open(&root).map_err(e)?.git_branch_review().await.map_err(e)
-}
-
-#[tauri::command]
-pub async fn workspace_git_commit_diff(studio: S<'_>, project_id: String, sha: String) -> Res<GitDiff> {
-    let root = project_path(&studio, &project_id)?;
-    Workspace::open(&root).map_err(e)?.git_commit_diff(&sha).await.map_err(e)
-}
-
-/// `true` si GitHub CLI (`gh`) está instalado: solo entonces se ofrece «Crear PR» (1.0.28).
-#[tauri::command]
-pub async fn gh_available() -> Res<bool> {
-    Ok(tauri::async_runtime::spawn_blocking(|| crate::detect::gh_executable().is_some()).await.map_err(e)?)
-}
-
-/// Abre el formulario de PR de GitHub en el navegador (`gh pr create --web`). No crea nada por sí
-/// mismo: el usuario revisa y envía el PR en GitHub.
-#[tauri::command]
-pub async fn workspace_gh_pr(studio: S<'_>, project_id: String) -> Res<()> {
-    let root = project_path(&studio, &project_id)?;
-    crate::detect::gh_pr_create_web(std::path::Path::new(&root)).await.map_err(e)
+    Workspace::open(&root).map_err(e)?.git_status(untracked).await.map_err(e)
 }
 
 /// Contador del icono de la aplicación con las sesiones que esperan al usuario (1.0.28).
 #[tauri::command]
 pub fn set_attention_badge(window: tauri::WebviewWindow, count: u32) {
     crate::badge::apply(&window, count);
-}
-
-#[tauri::command]
-pub async fn workspace_git_diff(studio: S<'_>, project_id: String, path: String, scope: DiffScope) -> Res<GitDiff> {
-    let root = project_path(&studio, &project_id)?;
-    let ws = Workspace::open(&root).map_err(|err| {
-        studio.analytics(crate::telemetry::Event::Error { error: crate::telemetry::ErrorKind::GitDiffFail });
-        e(err)
-    })?;
-    ws.git_diff(&path, scope).await.map_err(|err| {
-        studio.analytics(crate::telemetry::Event::Error { error: crate::telemetry::ErrorKind::GitDiffFail });
-        e(err)
-    })
 }
 
 /// Datos reales de los adjuntos para explicar su tratamiento antes de enviar (AUD-005).
@@ -741,7 +667,7 @@ pub(crate) fn clean_pasted_text(text: &str) -> String {
     let unified = text.replace("\r\n", "\n").replace('\r', "\n");
     let mut out = String::with_capacity(unified.len() + 1);
     for line in unified.split('\n') {
-        let line = crate::live_preview::server::strip_ansi(line);
+        let line = crate::util::strip_ansi(line);
         out.extend(line.chars().filter(|c| *c == '\t' || !c.is_control()));
         out.push('\n');
     }
@@ -949,18 +875,15 @@ pub async fn worktree_removal_check(studio: S<'_>, id: String) -> Res<wt::Remova
 
 /// Retira el worktree de Duovra y, solo si se pide y es seguro, elimina su carpeta y su rama.
 #[tauri::command]
-pub async fn worktree_remove(studio: S<'_>, lp: tauri::State<'_, crate::live_preview::LivePreview>, id: String, delete_dir: bool, delete_branch: bool) -> Res<Value> {
-    remove_worktree(&studio, &lp.servers, &id, delete_dir, delete_branch).await
+pub async fn worktree_remove(studio: S<'_>, id: String, delete_dir: bool, delete_branch: bool) -> Res<Value> {
+    remove_worktree(&studio, &id, delete_dir, delete_branch).await
 }
 
 /// Retirada con comprobación de rama previa a cualquier mutación y resultado parcial explícito (DUO-AUD-0080).
-pub(crate) async fn remove_worktree(studio: &Studio, servers: &crate::live_preview::server::Servers, id: &str, delete_dir: bool, delete_branch: bool) -> Res<Value> {
+pub(crate) async fn remove_worktree(studio: &Studio, id: &str, delete_dir: bool, delete_branch: bool) -> Res<Value> {
     let id = id.to_owned();
     let worktree = studio.db.get_worktree(&id).map_err(e)?;
     let _reservation = studio.reserve_workspace_mutation(&worktree.project_id).map_err(e)?;
-    if servers.running_in(&[id.as_str()]) {
-        return Err(LIVE_PREVIEW_RUNNING.into());
-    }
     let usage = studio.db.worktree_usage(&id).map_err(e)?;
     if usage.1 > 0 || usage.2 > 0 {
         return Err("Retira los encargos pendientes y detén las ejecuciones antes de retirar el worktree.".into());
@@ -1044,7 +967,7 @@ pub async fn worktree_setup_config(studio: S<'_>, project_id: String) -> Res<Val
         .map(|main| setup::include_file_patterns(&main)).unwrap_or_default();
     let effective = setup::effective_patterns(&config, &file_patterns);
     Ok(json!({ "config": config, "filePatterns": file_patterns, "effective": effective,
-        "defaults": setup::DEFAULT_INCLUDE, "port": crate::live_preview::server::assigned_port(&project_id) }))
+        "defaults": setup::DEFAULT_INCLUDE, "port": setup::assigned_port(&project_id) }))
 }
 
 fn hook_progress(app: &AppHandle, worktree_id: &str, phase: &'static str) -> impl Fn(&str) + Send + Sync + 'static {
@@ -1070,7 +993,7 @@ pub async fn worktree_prepare(app: AppHandle, studio: S<'_>, id: String, run_set
     let _ = app.emit("worktree-setup", json!({ "worktreeId": id, "phase": "copy", "line": null }));
     let files = setup::candidates(&repo.main, &patterns).await.map_err(e)?;
     let copy = tauri::async_runtime::spawn_blocking(move || setup::copy_files(&main, &target, &files)).await.map_err(e)?;
-    let port = crate::live_preview::server::assigned_port(&id);
+    let port = setup::assigned_port(&id);
     let hook = if run_setup && !config.setup.is_empty() {
         let _ = app.emit("worktree-setup", json!({ "worktreeId": id, "phase": "setup", "line": null }));
         Some(setup::run_hook(std::path::Path::new(&worktree.path), &config.setup, port, hook_progress(&app, &id, "setup")).await.map_err(e)?)
@@ -1089,7 +1012,7 @@ pub async fn worktree_teardown(app: AppHandle, studio: S<'_>, id: String) -> Res
     if worktree_running(&studio, &id) {
         return Err("Hay un agente trabajando en este worktree. Detén la ejecución antes de eliminarlo.".into());
     }
-    let port = crate::live_preview::server::assigned_port(&id);
+    let port = setup::assigned_port(&id);
     setup::run_hook(std::path::Path::new(&worktree.path), &config.teardown, port, hook_progress(&app, &id, "teardown")).await.map(Some).map_err(e)
 }
 

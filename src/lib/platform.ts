@@ -36,12 +36,6 @@ export function applyPlatform() {
   document.documentElement.dataset.platform = platform();
 }
 
-/**
- * Consola, red, inspector y capturas de Live Preview usan el protocolo DevTools integrado en WebView2:
- * solo existen en Windows. En macOS y Linux la vista previa y el servidor de desarrollo sí funcionan.
- */
-export const previewDevTools = () => platform() === 'windows';
-
 /** Carpeta de configuración predeterminada de una CLI, escrita como la conoce el usuario de cada sistema. */
 export const defaultConfigDir = (agent: AgentId) => (platform() === 'windows' ? `%USERPROFILE%\\.${agent}` : `~/.${agent}`);
 

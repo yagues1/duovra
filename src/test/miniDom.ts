@@ -44,6 +44,7 @@ class MiniNode {
 
 class MiniElement extends MiniNode {
   attributes: Record<string, string> = {};
+  dataset: Record<string, string> = {};
   style: Record<string, unknown> = { setProperty: () => undefined, removeProperty: () => undefined };
   value = '';
   type = '';

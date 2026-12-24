@@ -191,6 +191,19 @@ describe('Nexo (Google)', () => {
   });
 });
 
+describe('sin bocadillo: la mascota no escribe nada sobre el chat', () => {
+  it('con un comando, un permiso o al terminar solo cambia su estado', () => {
+    const stage = createRef<HTMLElement>(), input = createRef<HTMLTextAreaElement>();
+    for (const [activity, label, state] of [['tools', 'Ejecutando comandos', 'command'], ['waiting', 'Esperando autorización', 'permission'], ['done', 'Tarea completada', 'done']] as const) {
+      const view: ActivityView = { activity, agent: 'claude', label, detail: 'npm run build', runId: 'r', stopping: false };
+      const html = renderToStaticMarkup(<MascotHost view={view} agent="claude" empty={false} stage={stage} input={input} />);
+      expect(html).not.toContain('bubble');
+      expect(html.replace(/<[^>]*>/g, '')).toBe('');
+      expect(html).toContain(`data-s="${state}"`);
+    }
+  });
+});
+
 describe('continuidad de estado de mascota sin remontaje', () => {
   const stageRef = createRef<HTMLElement>();
   const inputRef = createRef<HTMLTextAreaElement>();

@@ -5,7 +5,6 @@ import { actionAvailable, actions, PALETTE_ID, runAction, shortcutBindings } fro
 import { formatCombo } from '../../lib/shortcuts';
 import { api, type ConversationMatch, errorText } from '../../lib/ipc';
 import { fuzzy } from '../../lib/fuzzy';
-import { suspendNativeViews } from '../../lib/nativeOverlay';
 import { isListed, useStore } from '../../state/store';
 import { conversationTargets, projectTargets, recentConversations, worktreeTargets, type JumpSource, type JumpTarget } from '../../lib/paletteJump';
 import { tr } from '../../i18n';
@@ -25,7 +24,7 @@ type Scope = 'all' | 'chat' | 'project' | 'worktree';
 export function CommandPalette({ close }: { close: () => void }) {
   const state = useStore(useShallow((s) => ({
     projects: s.projects, conversations: s.conversations, worktrees: s.worktrees, worktreeId: s.activeWorktreeId, projectId: s.activeProjectId,
-    conversationId: s.activeConversationId, open: s.panel.open, view: s.view, catalogs: s.catalogs,
+    conversationId: s.activeConversationId, view: s.view, catalogs: s.catalogs,
     prefs: s.activeConversationId ? s.prefs[s.activeConversationId] : undefined,
     running: s.activeConversationId ? !!s.runs[s.activeConversationId] : false,
   })));
@@ -111,13 +110,10 @@ export function CommandPalette({ close }: { close: () => void }) {
     const modal = dialog.current;
     if (!modal) return;
     const focus = document.activeElement;
-    // La vista nativa de Live Preview se oculta antes de pintar la paleta (nunca queda encima).
-    const resume = suspendNativeViews();
     modal.showModal();
     input.current?.focus({ preventScroll: true });
     return () => {
       modal.close();
-      resume();
       if (focus instanceof HTMLElement && focus.isConnected && !modal.contains(focus)) {
         focus.focus({ preventScroll: true });
       } else document.getElementById('workspace-main')?.focus({ preventScroll: true });

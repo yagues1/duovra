@@ -38,17 +38,11 @@ Duovra es una aplicación de escritorio nativa hecha con Tauri, Rust y React: ar
 
 ### Worktrees de Git aislados
 
-- Dale a cada rama su propio worktree, con sus conversaciones, archivos, cambios y vistas previas.
+- Dale a cada rama su propio worktree, con sus conversaciones, archivos y cambios.
 - Copia los archivos `.env*`, o los patrones de `.worktreeinclude`, al crear un worktree.
 - Ejecuta comandos de *setup* y *teardown* por proyecto.
-- Cada worktree tiene su propio puerto de Live Preview, así que varios servidores de desarrollo pueden funcionar a la vez.
+- Cada worktree tiene su propio puerto de desarrollo, que reciben sus comandos de *setup* y *teardown*.
 - Limpia los worktrees cuyas ramas ya están integradas, también con *squash* o *rebase*.
-
-### Workbench y revisión de diffs
-
-- Revisa los cambios locales, el diff completo de la rama frente a su base o cada commit por separado.
-- Haz clic en una línea del diff, o Mayús + clic en un rango, para añadir un comentario al borrador del compositor.
-- Haz commit, push y abre un pull request desde la vista Cambios.
 
 ### Compositor y flujo de trabajo
 

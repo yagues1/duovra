@@ -65,7 +65,7 @@ export function WorkSteps({
 }) {
   const act = useBots((s) => s.act);
   const [showAll, setShowAll] = useState(false);
-  const { operations: all } = activityOperations(items);
+  const all = activityOperations(items);
   const operations = live ? all.filter((item) => item.status !== 'running') : all;
   const steps = humanizeSteps(operations);
   const touched = changedFiles(items, workDir);

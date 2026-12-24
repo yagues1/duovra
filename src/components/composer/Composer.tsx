@@ -13,14 +13,13 @@ import { classifyAttachment, onlyImageNames, pasteTreatment, summarize, utf8Byte
 import { lastQueued, oldestQueued, promoteProblem, recallDraft } from '../../lib/queueShortcuts';
 import { composerShortcutLabel, matchesComposerShortcut } from '../../lib/shortcuts';
 import { lastMentionedFile, snippetVariables, type SnippetVars } from '../../lib/snippets';
-import { activeFile } from '../../lib/activeFile';
 import { MenuItem, MenuLabel, Popover } from '../ui/Popover';
 import { Mascot } from '../mascot/Mascot';
 import { AgentActivity } from '../chat/AgentActivity';
 import type { ActivityView } from '../../hooks/useActivity';
 import { useAgentCatalog } from '../../hooks/useAgentCatalog';
 import { useComposerSuggestions, type SlashMenu } from './ComposerSuggestions';
-import { changeAgent, runAction } from '../../lib/actions';
+import { changeAgent } from '../../lib/actions';
 import { buildCommandRegistry, isImmediate, localId, providerCommandText, type CommandContext, type CommandSpec, type LocalCommandId } from '../../lib/commands';
 import { GoalCapsule } from './GoalCapsule';
 import { ReviewForm, reviewLabel } from './ReviewPopover';
@@ -35,11 +34,7 @@ import { QueueTray } from './QueueTray';
 import { PermissionMenu, shieldFor } from './PermissionMenu';
 import { permissionsFor, permissionSummary, samePermissions } from '../../lib/permissions';
 import { extractClipboardImages, recallPromptStep, sentPromptsOf } from '../../lib/promptHistory';
-import { fmtBytes, rootOf, spaceOf } from '../../lib/worktrees';
-import { useLivePreview } from '../../state/livePreview';
-import { contextText, refAttachments, type PreviewRef } from '../../lib/livePreview';
-import { PreviewNote } from '../livepreview/PreviewNote';
-import { PreviewRefChips } from '../livepreview/PreviewRefChips';
+import { fmtBytes, spaceOf } from '../../lib/worktrees';
 import { alternativeMode, asDuringRun, CANCEL_ARM_MS, effectiveMode, primaryAction, redirectBlock, runModes, type DuringRun } from './primaryAction';
 import { blockReason, SendControl } from './SendControl';
 import { tr, useTr } from '../../i18n';
@@ -177,10 +172,7 @@ export const Composer = memo(function Composer({ conv, attachments, setAttachmen
   const replacementEffort = effort && replacement?.efforts.includes(effort) ? effort : replacement?.defaultEffort ?? null;
   const catalogPending = !catalog || catalog === 'loading' || 'error' in catalog;
   const showEffort = efforts.length > 0 || picker === 'effort' || (catalogPending && effort !== null);
-  // Referencias de Live Preview (elementos, errores, capturas): se añaden al mensaje al enviarlo.
-  const previewRefs = useLivePreview((s) => s.refs[conv.id]) ?? NO_REFS;
-  const hasRefs = previewRefs.length > 0;
-  const hasDraft = text.trim().length > 0 || attachments.length > 0 || hasRefs;
+  const hasDraft = text.trim().length > 0 || attachments.length > 0;
   const replying = !!planReply && !!replyPlan;
   // Lo que se puede hacer con el borrador mientras el agente trabaja.
   const modes = activeRun ? runModes(activeRun, agent, queue) : null;
@@ -191,7 +183,7 @@ export const Composer = memo(function Composer({ conv, attachments, setAttachmen
     if (sendMenu !== null && !sendMenuOpen) setSendMenu(null);
   }, [sendMenu, sendMenuOpen]);
   const canSend = historyLoaded && !!queue && !sending && !persistencePending
-    && !!prefs && canDispatch(prefs, catalog) && (text.trim().length > 0 || attachments.length > 0 || hasRefs || !!armed);
+    && !!prefs && canDispatch(prefs, catalog) && (text.trim().length > 0 || attachments.length > 0 || !!armed);
   const claudeLoggedOut =
     agent === 'claude' && catalog && catalog !== 'loading' && 'models' in catalog &&
     ((catalog as ModelCatalog).account as { tokenSource?: string } | undefined)?.tokenSource === 'none';
@@ -212,7 +204,7 @@ export const Composer = memo(function Composer({ conv, attachments, setAttachmen
   }, [attachments, meta, conv.id]);
   const classified = useMemo(() => attachments.map((p) => classifyAttachment(meta[p]?.unavailable ? undefined : meta[p], p, agent, model)), [attachments, meta, agent, model]);
 
-  const canSteer = !!steerRun && !modes?.steer && !sending && !armed && (text.trim().length > 0 || attachments.length > 0 || hasRefs);
+  const canSteer = !!steerRun && !modes?.steer && !sending && !armed && (text.trim().length > 0 || attachments.length > 0);
   // Modo rápido: solo si el proveedor lo publica para el modelo elegido. Se aplica al próximo
   // mensaje; los encargos ya enviados conservan el modo con el que se capturaron.
   const fastInfo = model?.fast ?? null;
@@ -246,7 +238,6 @@ export const Composer = memo(function Composer({ conv, attachments, setAttachmen
       case 'model': case 'effort': case 'fast': case 'agent': case 'mode': setPicker(id); break;
       case 'permissions': case 'perm': setPicker('perm'); break;
       case 'review': setReviewOpen(true); break;
-      case 'diff': runAction('git'); break;
       case 'fork': {
         const last = [...(state.messages[conv.id] ?? [])].reverse().find((m) => m.role === 'assistant' && m.status === 'done');
         if (last) openSessionDialog({ kind: 'fork', purpose: 'fork', message: last });
@@ -292,7 +283,7 @@ export const Composer = memo(function Composer({ conv, attachments, setAttachmen
     const space = spaceOf(conv);
     const vars: SnippetVars = {};
     if (needed.includes('selection')) { vars.selection = lastSelection.current; lastSelection.current = ''; }
-    if (needed.includes('file')) vars.file = activeFile(space) ?? lastMentionedFile(ta.current?.value ?? text) ?? '';
+    if (needed.includes('file')) vars.file = lastMentionedFile(ta.current?.value ?? text) ?? '';
     if (needed.includes('branch')) {
       const worktree = useStore.getState().worktrees.find((w) => w.id === space);
       vars.branch = worktree?.branch ?? (await api.gitStatus(space).catch(() => null))?.branch ?? '';
@@ -341,7 +332,7 @@ export const Composer = memo(function Composer({ conv, attachments, setAttachmen
       await cancel(conv.id);
       return;
     }
-    if (attachments.length || hasRefs) {
+    if (attachments.length) {
       useStore.getState().toast(tr('Los comandos no admiten adjuntos. Quítalos o envía un mensaje normal.'), 'error');
       return;
     }
@@ -378,13 +369,10 @@ export const Composer = memo(function Composer({ conv, attachments, setAttachmen
     lastSubmit.current = Date.now();
     setSending(true);
     try {
-      const refs = previewRefs;
-      const { outText, outAttachments } = withPreviewContext(conv, text, attachments, refs);
       const ok = action === 'steer' && steerRun
-        ? await steer(steerRun, outText, outAttachments)
-        : await send(conv.id, outText, outAttachments, action === 'interrupt' ? { interrupt: true } : undefined);
+        ? await steer(steerRun, text, attachments)
+        : await send(conv.id, text, attachments, action === 'interrupt' ? { interrupt: true } : undefined);
       if (!ok) return;
-      for (const ref of refs) useLivePreview.getState().removeRef(conv.id, ref.id);
       clearSentDraft(text);
       if (attachments.length) setAttachments((paths) => paths.filter((path) => !attachments.includes(path)));
       if (document.activeElement === document.body) ta.current?.focus({ preventScroll: true });
@@ -653,8 +641,6 @@ export const Composer = memo(function Composer({ conv, attachments, setAttachmen
           menuId={reviewId} role="dialog" ariaLabel={tr('Revisión de código')} className="composer-popup goal-pop">
           {reviewOpen && <ReviewForm agent={agent} onCancel={() => { setReviewOpen(false); focusInput(); }} onStart={(t) => void startReview(t)} />}
         </Popover>
-        <PreviewNote conv={conv} />
-        {hasRefs && <PreviewRefChips conversationId={conv.id} refs={previewRefs} />}
         <AnimatePresence initial={false}>
           {attachments.length > 0 && (
             <motion.div
@@ -1002,23 +988,6 @@ function fileBase64(file: Blob): Promise<string> {
 }
 
 const TREATMENT_ICON = { inline: ImageIcon, reference: FileText, binary: FileText, unsupported: CircleSlash };
-
-const NO_REFS: PreviewRef[] = [];
-
-/** Añade al mensaje el contexto de Live Preview y sus capturas como adjuntos de imagen. */
-function withPreviewContext(conv: Conversation, text: string, attachments: string[], refs: PreviewRef[]) {
-  if (!refs.length) return { outText: text, outAttachments: attachments };
-  const s = useStore.getState();
-  const space = spaceOf(conv);
-  const worktree = s.worktrees.find((w) => w.id === space);
-  const project = s.projects.find((p) => p.id === conv.projectId);
-  const label = worktree ? `${project?.name ?? ''} › ${worktree.label}` : project?.name ?? '';
-  const extra = contextText(refs, { label, root: rootOf(space, s.projects, s.worktrees) });
-  const images = refAttachments(refs).filter((path) => !attachments.includes(path));
-  return { outText: text.trim() ? `${text}
-
-${extra}` : extra, outAttachments: [...attachments, ...images] };
-}
 
 function AttachmentChip({ c, onRemove }: { c: Classified; onRemove: () => void }) {
   const Icon = c.short.startsWith('Carpeta') ? Folder : TREATMENT_ICON[c.treatment];

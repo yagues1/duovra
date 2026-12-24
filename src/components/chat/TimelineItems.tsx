@@ -2,6 +2,7 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   Check,
   ChevronRight,
+  ExternalLink,
   FilePen,
   FilePlus2,
   FileMinus2,
@@ -10,7 +11,6 @@ import {
   Globe,
   Info,
   ListChecks,
-  PanelRightOpen,
   Search,
   Sparkles,
   SquareTerminal,
@@ -22,42 +22,20 @@ import {
 } from 'lucide-react';
 import { memo, useContext, useMemo, useState, type ReactNode } from 'react';
 import type { FileChange, TimelineItem } from '../../lib/types';
-import { openVisualTab } from '../../lib/visual/tabs';
+import { expandVisual } from '../../lib/visual/expand';
 import { toolVisuals } from '../../lib/visual/tool';
 import { VISUAL_LABEL } from '../../lib/visual/types';
 import { asText, basename, displayCommand, fmtDuration, relativeTo } from '../../lib/format';
 import { safeStr } from '../../lib/sanitizeItems';
 import { TURN_DIFF_PATH, type DiffLine } from '../../lib/diff';
 import { changeInfo, changeLines, resolveTurnChanges } from '../../lib/changes';
-import { ChangeStats, turnDiffTitle } from '../panel/ChangeStats';
+import { ChangeStats, turnDiffTitle } from './ChangeStats';
 import { activeRoot, useStore } from '../../state/store';
 import { RevealStep } from '../../lib/conversationFind';
 import { TurnAgent } from '../../lib/turnAgent';
-import { openFileTab, Markdown } from './Markdown';
+import { openFile, Markdown } from './Markdown';
 import { tr, useTr } from '../../i18n';
 import { trBackend } from '../../i18n/backend';
-
-export { changeLines } from '../../lib/changes';
-
-export function openDiffTab(ch: FileChange) {
-  const s = useStore.getState();
-  const root = activeRoot(s);
-  s.openTab({ id: `diff:${ch.path}:${(ch.diff ?? ch.newText ?? '').length}`, kind: 'diff', title: ch.path === TURN_DIFF_PATH ? turnDiffTitle(changeInfo(ch)) : basename(ch.path), payload: { change: ch, root } });
-}
-
-export function openTerminalTab(item: TimelineItem) {
-  const state = useStore.getState();
-  const conversationId = state.activeConversationId;
-  const live = conversationId ? state.runs[conversationId] : undefined;
-  const messageId = live?.items.includes(item) ? live.messageId :
-    conversationId ? state.messages[conversationId]?.find((message) => message.items?.includes(item))?.id : undefined;
-  state.openTab({
-    id: `term:${conversationId}:${messageId}:${item.id}`,
-    kind: 'terminal',
-    title: displayCommand(item.command).slice(0, 28) || 'Comando',
-    payload: { item, conversationId, messageId },
-  });
-}
 
 /**
  * Fila ligera de actividad (diseño Hilo): icono teñido por el agente, título, datos y, si tiene
@@ -72,7 +50,7 @@ export function Step({
   status,
   children,
   onOpen,
-  openLabel = tr('Abrir en el panel'),
+  openLabel,
   defaultOpen = false,
 }: {
   icon: ReactNode;
@@ -82,6 +60,7 @@ export function Step({
   status: TimelineItem['status'];
   children?: ReactNode;
   onOpen?: () => void;
+  /** Obligatoria con `onOpen`: qué abre el botón. */
   openLabel?: string;
   defaultOpen?: boolean;
 }) {
@@ -111,7 +90,7 @@ export function Step({
         </button>
         {onOpen && (
           <button className="step-open" onClick={onOpen} aria-label={openLabel}>
-            <PanelRightOpen size={13} />
+            <ExternalLink size={13} aria-hidden />
           </button>
         )}
       </div>
@@ -263,28 +242,42 @@ export function reasoningTitle(item: TimelineItem, agent: string | null): string
   return (item.isSummary ?? agent === 'codex') ? tr('Resumen del razonamiento') : tr('Razonamiento');
 }
 
-/** Vista previa de un diff dentro de la conversación (las primeras líneas; el resto, en el panel). */
-function DiffPreview({ ch, root, max = 14 }: { ch: FileChange; root?: string; max?: number }) {
-  const lines = useMemo(() => changeLines(ch), [ch]);
-  const info = changeInfo(ch);
-  const shown = lines.filter((l) => l.type !== 'meta').slice(0, max);
-  const rest = lines.filter((l) => l.type !== 'meta').length - shown.length;
+/** Tope de líneas en el hilo: un diff mayor se consulta en el archivo o en Git, sin bloquear la ventana. */
+const DIFF_LIMIT = 2000;
+
+/** Diff dentro de la conversación: las primeras líneas y, a petición, todas. La cabecera abre el archivo. */
+export function DiffPreview({ ch, root, max = 14 }: { ch: FileChange; root?: string; max?: number }) {
+  const [full, setFull] = useState(false);
+  const lines = useMemo(() => changeLines(ch).filter((l) => l.type !== 'meta'), [ch]);
+  const shown = lines.slice(0, full ? DIFF_LIMIT : max);
+  const rest = lines.length - shown.length;
+  const turn = ch.path === TURN_DIFF_PATH;
+  const head = <>
+    <span className="diffp-path">{turn ? turnDiffTitle(changeInfo(ch)) : relativeTo(ch.path, root)}</span>
+    {ch.kind === 'add' && <span className="diffp-tag" data-tone="new">{tr('nuevo')}</span>}
+    {ch.kind === 'delete' && <span className="diffp-tag" data-tone="del">{tr('eliminado')}</span>}
+    <ChangeStats info={changeInfo(ch)} />
+  </>;
   return (
     <div className="diffp">
-      <button className="diffp-head" onClick={() => openDiffTab(ch)}>
-        <span className="diffp-path">{relativeTo(ch.path, root)}</span>
-        {ch.kind === 'add' && <span className="diffp-tag" data-tone="new">{tr('nuevo')}</span>}
-        {ch.kind === 'delete' && <span className="diffp-tag" data-tone="del">{tr('eliminado')}</span>}
-        <ChangeStats info={info} />
-        <PanelRightOpen size={12} className="diffp-open" />
-      </button>
+      {turn || ch.kind === 'delete' ? <div className="diffp-head">{head}</div> : (
+        <button type="button" className="diffp-head" aria-label={tr('Abrir {name} en el editor del sistema', { name: basename(ch.path) })} onClick={() => openFile(ch.path)}>
+          {head}
+          <ExternalLink size={12} className="diffp-open" aria-hidden />
+        </button>
+      )}
       {shown.length > 0 && (
         <pre className="diffp-body selectable">
           {shown.map((l, i) => (
             <span key={i} className="ln" data-t={l.type}>{lineText(l)}</span>
           ))}
-          {rest > 0 && <span className="ln" data-t="more">… {tr('{n} líneas más', { n: rest })}</span>}
+          {full && rest > 0 && <span className="ln" data-t="more">… {tr('{n} líneas más', { n: rest })}</span>}
         </pre>
+      )}
+      {(full ? lines.length > max : rest > 0) && (
+        <button type="button" className="diffp-more" aria-expanded={full} onClick={() => setFull((value) => !value)}>
+          {full ? tr('Mostrar menos') : rest === 1 ? tr('Mostrar 1 línea más') : tr('Mostrar {n} líneas más', { n: rest })}
+        </button>
       )}
     </div>
   );
@@ -338,8 +331,6 @@ export const TimelineEntry = memo(function TimelineEntry({ item, live = false }:
           </>}
           meta={fmtDuration(item.durationMs) || undefined}
           status={failed && item.status !== 'running' ? 'failed' : item.status}
-          onOpen={() => openTerminalTab(item)}
-          openLabel={tr('Abrir la salida en el panel')}
         >
           {(item.description || commandAction(item)) && <pre className="step-pre selectable mb-2">{displayCommand(item.command)}</pre>}
           {out ? <pre className="step-pre selectable" data-tone={failed ? 'err' : undefined}>{reveal ? out : tail(out)}</pre> : <div className="step-empty">{item.status === 'running' ? tr('Esperando salida…') : tr('Sin salida.')}</div>}
@@ -397,14 +388,14 @@ export const TimelineEntry = memo(function TimelineEntry({ item, live = false }:
           title={<span className={item.status === 'running' ? 'live-text' : undefined}>{title}</span>}
           extra={<ExecutorTag item={item} />}
           status={item.status}
-          onOpen={path ? () => openFileTab(path) : undefined}
-          openLabel={tr('Abrir el archivo en el panel')}
+          onOpen={path ? () => openFile(path) : undefined}
+          openLabel={path && tr('Abrir {name} en el editor del sistema', { name: basename(path) })}
         >
           {hasDetail ? (
             <>
               {item.input != null && <pre className="step-pre selectable mb-2">{reveal ? asText(item.input) : tail(asText(item.input), 3000)}</pre>}
               {visuals.length > 0 && <div className="visual-tool-actions">{visuals.map((source, i) => (
-                <button key={i} type="button" className="btn" onClick={() => openVisualTab(source, VISUAL_LABEL[source.kind] + ' · ' + (item.tool ?? tr('Herramienta')))}>
+                <button key={i} type="button" className="btn" onClick={() => expandVisual(source, VISUAL_LABEL[source.kind] + ' · ' + (item.tool ?? tr('Herramienta')))}>
                   {tr('Vista previa {kind}', { kind: VISUAL_LABEL[source.kind] })}
                 </button>
               ))}</div>}

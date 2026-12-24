@@ -1,21 +1,22 @@
 import { AnimatePresence, motion } from 'motion/react';
-import { BookMarked, Check, ChevronDown, CircleAlert, Copy, FileText, Layers, Pencil, ShieldAlert, Square, Files } from 'lucide-react';
+import { BookMarked, Check, ChevronDown, Copy, FileText, Layers, Pencil, ShieldAlert, Square, Files } from 'lucide-react';
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import type { Approval, Message, RunView, TimelineItem } from '../../lib/types';
-import { AGENT_NAME, basename, displayCommand, effortLabel, fmtDuration, fmtTime, fmtTokens, relativeTo } from '../../lib/format';
+import type { AgentId, Approval, Message, RunView, TimelineItem } from '../../lib/types';
+import { AGENT_NAME, displayCommand, effortLabel, fmtDuration, fmtTime, fmtTokens, relativeTo } from '../../lib/format';
 import { TURN_DIFF_PATH } from '../../lib/diff';
 import { changeInfo, hasDiffContent, resolveTurnChanges } from '../../lib/changes';
-import { ChangeStats, hasCompleteDiff, turnDiffTitle } from '../panel/ChangeStats';
-import { WindowedList } from '../panel/WindowedList';
+import { ChangeStats, hasCompleteDiff, turnDiffTitle } from './ChangeStats';
+import { WindowedList } from './WindowedList';
 import { restingPose, turnPhase, TURN_LABEL } from '../../lib/activity';
 import { activeRoot, useStore } from '../../state/store';
 import { Mascot } from '../mascot/Mascot';
 import { Markdown } from './Markdown';
 import { MessageAttachments } from './MessageAttachments';
-import { openDiffTab } from './TimelineItems';
+import { DiffPreview } from './TimelineItems';
 import { TurnActivity } from './TurnActivity';
 import { layoutTurn } from '../../lib/turnActivity';
 import { findId } from '../../lib/conversationFind';
+import { modelName } from '../../lib/modelNames';
 import { modPressed } from '../../lib/platform';
 import { SPRING } from '../../lib/motion';
 import { tr, useTr } from '../../i18n';
@@ -153,20 +154,29 @@ function MessageEditor({ m, initial, close }: { m: Message; initial: string; clo
 
 export { collectChanges } from '../../lib/changes';
 
+/** Líneas a la vista al desplegar un archivo del resumen y al desplegarlos todos. */
+const ROW_LINES = 120;
+const ALL_LINES = 40;
+
 export function ChangesSummary({ items }: { items: TimelineItem[] }) {
   const root = useStore(activeRoot);
   const [expanded, setExpanded] = useState(false);
-  const { changes, total, full } = useMemo(() => resolveTurnChanges(items, root), [items, root]);
+  /** Ruta desplegada bajo la lista, o `true` para el turno entero. */
+  const [open, setOpen] = useState<string | true | null>(null);
+  const { changes, total } = useMemo(() => resolveTurnChanges(items, root), [items, root]);
   if (!changes.length) return null;
   const fileCount = changes.filter((change) => change.path !== TURN_DIFF_PATH).length;
   const visible = expanded ? changes : changes.slice(0, 5);
-  const openable = changes.some(hasDiffContent);
+  const openable = changes.filter(hasDiffContent);
+  const shown = open === true ? openable : openable.filter((change) => change.path === open);
   return <div className="changes">
     <div className="changes-head">
       <Files size={13} className="changes-ic" aria-hidden />
       <span className="changes-title">{fileCount ? fileCount === 1 ? tr('1 archivo modificado') : tr('{n} archivos modificados', { n: fileCount }) : tr('Cambios del turno')}</span>
       <ChangeStats info={total} />
-      {openable && <button type="button" className="changes-all" onClick={() => openDiffTab(full)}>{hasCompleteDiff(total) ? tr('Ver diff completo') : tr('Ver diff disponible')}</button>}
+      {openable.length > 1 && <button type="button" className="changes-all" aria-expanded={open === true} onClick={() => setOpen(open === true ? null : true)}>
+        {open === true ? tr('Ocultar diff') : hasCompleteDiff(total) ? tr('Ver diff completo') : tr('Ver diff disponible')}
+      </button>}
     </div>
     <div className="changes-list">
       <WindowedList items={visible} rowHeight={30} label={tr('Archivos del turno')} render={(c) => {
@@ -177,7 +187,9 @@ export function ChangesSummary({ items }: { items: TimelineItem[] }) {
         </>;
         // Sin texto que mostrar (binario o sin ninguna fuente de diff): fila discreta, sin acción.
         return hasDiffContent(c)
-          ? <button key={c.path} type="button" className="file-line" onClick={() => openDiffTab(c)}>{label}</button>
+          ? <button key={c.path} type="button" className="file-line" aria-expanded={open === c.path} onClick={() => setOpen(open === c.path ? null : c.path)}>
+              {label}<ChevronDown size={12} className="file-line-chev" aria-hidden />
+            </button>
           : <div key={c.path} className="file-line" data-static="">{label}</div>;
       }} />
     </div>
@@ -185,6 +197,9 @@ export function ChangesSummary({ items }: { items: TimelineItem[] }) {
       {expanded ? tr('Mostrar menos') : tr('Mostrar los {n} archivos restantes', { n: changes.length - 5 })}
       <ChevronDown size={12} aria-hidden style={{ transform: expanded ? 'rotate(180deg)' : undefined }} />
     </button>}
+    {shown.length > 0 && <div className="changes-diff">
+      {shown.map((change) => <DiffPreview key={change.path} ch={change} root={root} max={open === true ? ALL_LINES : ROW_LINES} />)}
+    </div>}
   </div>;
 }
 
@@ -224,6 +239,7 @@ function ApprovalBatch({ approvals, conversationId }: { approvals: Approval[]; c
 
 function ApprovalCard({ a, conversationId }: { a: Approval; conversationId: string }) {
   const respond = useStore((s) => s.respondApproval);
+  const root = useStore(activeRoot);
   const [busy, setBusy] = useState(false);
   const info = a.info;
   const title =
@@ -254,13 +270,8 @@ function ApprovalCard({ a, conversationId }: { a: Approval; conversationId: stri
       </div>
       {info.command && <pre className="approval-cmd selectable">{displayCommand(info.command)}</pre>}
       {info.changes && info.changes.length > 0 && (
-        <div className="mt-2 flex flex-col gap-1">
-          {info.changes.map((c, i) => (
-            <button key={i} className="file-line" onClick={() => openDiffTab(c)}>
-              <FileText size={12} className="faint" />
-              <span className="min-w-0 flex-1 truncate text-left font-mono text-[12px]">{c.path}</span>
-            </button>
-          ))}
+        <div className="mt-2 flex flex-col gap-1.5">
+          {info.changes.map((c, i) => <DiffPreview key={i} ch={c} root={root} max={info.changes!.length > 1 ? 8 : 14} />)}
         </div>
       )}
       {!info.command && !info.changes?.length && info.input != null && (
@@ -299,9 +310,11 @@ const ERROR_ACTION_LABEL: Record<ErrorAction, () => string> = {
   limits: () => tr('Consultar límites'),
 };
 
+const turnError = (m: Message) => normalizeError(m.error ?? tr('El agente terminó con un error.'), m.agent ?? undefined);
+
 /** Error normalizado (fase 5): mensaje útil, acciones según el caso y el original en los detalles. */
 function ErrorBody({ m }: { m: Message }) {
-  const e = normalizeError(m.error ?? tr('El agente terminó con un error.'), m.agent ?? undefined);
+  const e = turnError(m);
   const act = (a: ErrorAction) => {
     const s = useStore.getState();
     const cid = m.conversationId;
@@ -407,6 +420,17 @@ function AnswerCopy({ text }: { text: string }) {
   );
 }
 
+/**
+ * Nombre formal del modelo que respondió. El pedido solo se añade si era otro: un alias («opus») que el
+ * proveedor concreta en su versión («Opus 5.6») no es un cambio de modelo.
+ */
+function turnModel(agent: AgentId, requested: string | null | undefined, used: string | null | undefined): string | null {
+  if (!used) return requested ? modelName(agent, requested) : null;
+  const name = modelName(agent, used);
+  const asked = requested ? modelName(agent, requested) : name;
+  return name === asked || name.startsWith(asked + ' ') ? name : `${asked} → ${name}`;
+}
+
 export const AssistantMessage = memo(function AssistantMessage({ m, run }: { m: Message; run?: RunView }) {
   useTr();
   const live = !!run && !run.persistencePending;
@@ -420,17 +444,16 @@ export const AssistantMessage = memo(function AssistantMessage({ m, run }: { m: 
     return layout;
   }, [items, live, m.status, m.error]);
   const agent = m.agent ?? 'codex';
-  const requested = (m.usage as { requestedModel?: string } | null)?.requestedModel;
-  const model = run?.resolvedModel ?? m.model;
-  const showModel = run
-    ? model && model !== m.model ? `${m.model} → ${model}` : m.model
-    : requested ? `${requested} → ${m.model}` : m.model;
+  const showModel = turnModel(agent, run ? m.model : (m.usage as { requestedModel?: string } | null)?.requestedModel, run?.resolvedModel ?? m.model);
   const status = run?.persistencePending ? 'saving' : live ? 'running' : m.status;
   // Solo la respuesta final, con su texto original. Las conversaciones sin elementos (anteriores a la
   // actividad estructurada) solo guardan el texto del mensaje, que es su respuesta.
   const copyText = live ? null
     : typeof turn.answer?.text === 'string' && turn.answer.text.trim() ? turn.answer.text
       : !items.length && typeof m.content === 'string' && m.content.trim() && m.content.trim() !== (typeof m.error === 'string' ? m.error.trim() : undefined) ? m.content : null;
+  const lastGroup = turn.segments.findLastIndex((segment) => segment.kind === 'group');
+  // El motivo de un turno fallido va en su última cápsula o, si no llegó a dar ningún paso, en una propia.
+  const failure = status === 'failed' ? { summary: trBackend(turnError(m).summary), body: <ErrorBody m={m} /> } : undefined;
   const enter = useEnter(m.createdAt);
   const phase = run ? turnPhase(run) : null;
   return (
@@ -466,7 +489,7 @@ export const AssistantMessage = memo(function AssistantMessage({ m, run }: { m: 
         )}
         {turn.segments.map((segment, index) => segment.kind === 'group' ? (
           <TurnActivity key={segment.key} items={segment.items} messageId={m.id} message={m} turnLive={live}
-            run={live && index === turn.segments.length - 1 ? run : undefined} />
+            run={live && index === turn.segments.length - 1 ? run : undefined} failure={index === lastGroup ? failure : undefined} />
         ) : segment.kind === 'decision' ? (
           <DecisionSegment key={segment.key} item={segment.item} message={m} live={live} />
         ) : segment.item.questions?.length ? (
@@ -503,15 +526,7 @@ export const AssistantMessage = memo(function AssistantMessage({ m, run }: { m: 
           </div>
         )}
 
-        {status === 'failed' && (
-          <div className="turn-error selectable" role="alert">
-            <CircleAlert size={15} className="mt-px shrink-0" />
-            <div className="min-w-0">
-              <div className="turn-error-title">{tr('La ejecución falló')}</div>
-              <ErrorBody m={m} />
-            </div>
-          </div>
-        )}
+        {failure && lastGroup < 0 && <TurnActivity items={[]} messageId={m.id} failure={failure} />}
         {(status === 'interrupted' || status === 'cancelled') && (
           <div className="turn-stopped" data-find-id={findId(m.id, 'error')}>
             <Square size={10} fill="currentColor" />
@@ -529,8 +544,3 @@ export const AssistantMessage = memo(function AssistantMessage({ m, run }: { m: 
     </motion.article>
   );
 });
-
-
-export function fileNameOf(p: string) {
-  return basename(p);
-}

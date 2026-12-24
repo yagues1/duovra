@@ -13,7 +13,6 @@
 .bots > *, .bots-none { border-radius: var(--pane-radius); }
 .bots-none { display: grid; flex: 1; place-items: center; min-height: 0; overflow: auto; }
 .bots-trio { display: flex; align-items: flex-end; justify-content: center; gap: 12px; margin-bottom: 14px; }
-.bots [data-workbench] { display: none; }
 .bots h1, .bots h2, .bots h3, .bots p, .bots ul, .bots-none h1, .bots-none p { margin: 0; padding: 0; }
 .bots ul { list-style: none; }
 

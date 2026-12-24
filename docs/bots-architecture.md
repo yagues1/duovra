@@ -394,7 +394,7 @@ El creador muestra la mascota en grande, tres filas de muestras y «Sorpréndeme
 | Unidad | Turno con toda su actividad | Mensaje breve y una tarjeta por tarea |
 | Actividad | Visible en la cronología | Una línea viva; el detalle se despliega |
 | Compositor | Agente, modelo, esfuerzo, permisos, modo | Texto y adjuntos. Lo demás vive en el inspector |
-| Panel derecho | Workbench | Inspector del bot |
+| Panel derecho | Ninguno | Inspector del bot |
 
 - Graphite Glass, con los tokens, radios y separación actuales. El color del bot solo tiñe su mascota y su burbuja; la lima sigue siendo el acento.
 - Permisos, preguntas y errores nunca quedan plegados.

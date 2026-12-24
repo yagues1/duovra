@@ -194,10 +194,6 @@ export function changeInfo(original: FileChange): ChangeInfo {
     const parts = change.edits.map(changeInfo);
     const known = parts.filter((p) => p.stats);
     info = { state: known.length ? 'partial' : 'unavailable', stats: known.length ? known.reduce((a, p) => ({ added: a.added + p.stats!.added, removed: a.removed + p.stats!.removed }), { added: 0, removed: 0 }) : undefined };
-    if (change.aggregate) {
-      const binary = parts.some((p) => p.binary);
-      info = { ...info, state: parts.every((p) => p.state === 'unavailable') ? 'unavailable' : parts.some((p) => p.state === 'unavailable' || p.state === 'partial') || binary && known.length > 0 ? 'partial' : parts.every((p) => p.state === 'empty') ? 'empty' : 'available', ...(binary && !known.length ? { binary: true } : {}) };
-    }
   } else if (change.diff != null) info = unifiedInfo(change.diff);
   else if (change.oldText != null && change.newText != null || change.kind === 'add' && change.newText != null || change.kind === 'delete' && change.oldText != null) {
     const lines = changeLines(change);
@@ -208,7 +204,6 @@ export function changeInfo(original: FileChange): ChangeInfo {
   // Una escritura completa sin el contenido anterior (Google `write_to_file`, historial previo a
   // 1.0.24) muestra sus líneas en el diff (`changeLines`) pero sin recuento: no se inventan −0
   // (contrato C02). Un archivo nuevo llega como `add` y sí tiene recuento completo.
-  if (change.aggregate && change.coverage) info = change.coverage;
   if (change.partial) info = { ...info, state: 'partial' };
   infos.set(original, info);
   return info;
@@ -222,7 +217,7 @@ export function hasDiffContent(change: FileChange): boolean {
   const info = changeInfo(change);
   if (info.state === 'unavailable') return false;
   if (info.binary && !info.stats) return false;
-  return info.state !== 'empty' || !!rawChangePatch(change);
+  return info.state !== 'empty' || !change.partial && canCopyPatch(change.diff);
 }
 
 /** Recuento lineal sin construir miles de filas durante la apertura del resumen. */
@@ -266,7 +261,7 @@ export function changeLines(original: FileChange): DiffLine[] {
   return lines;
 }
 
-interface TurnChanges { changes: FileChange[]; total: ChangeInfo; turnDiff?: string; full: FileChange }
+interface TurnChanges { changes: FileChange[]; total: ChangeInfo; turnDiff?: string }
 function reliableNet(patch: FileChange, edits: FileChange[]): boolean {
   if (edits.length === 1 && edits[0].diff === patch.diff) return true;
   if (edits.length === 1 && edits[0].diff != null) {
@@ -317,7 +312,6 @@ export function resolveTurnChanges(items: TimelineItem[], root?: string): TurnCh
   }
   const changes: FileChange[] = [];
   const consumed = new Set<string>();
-  const selected = new Set<string>();
   let discrepancy = false;
   for (const [key, list] of byPath) {
     let patchKey = patchGroups.has(key) ? key : undefined;
@@ -335,7 +329,6 @@ export function resolveTurnChanges(items: TimelineItem[], root?: string): TurnCh
       aggregate?.changeSequence != null && aggregate.changeSequence >= eventOrder.get(edit)!);
     if (patch && complete && (reliableNet(patch, list) || notOlder && list.every((c) => changeInfo(c).state === 'unavailable'))) {
       changes.push({ ...patch, path: list[0].path });
-      selected.add(patch.diff!);
     } else {
       discrepancy ||= turnDiff != null;
       changes.push(list.length === 1 ? list[0] : { path: list[0].path, kind: list[0].kind, edits: list });
@@ -343,7 +336,6 @@ export function resolveTurnChanges(items: TimelineItem[], root?: string): TurnCh
   }
   for (const [key, list] of patchGroups) if (!consumed.has(key)) {
     changes.push(list.length === 1 ? list[0] : { path: list[0].path, kind: 'update', edits: list });
-    if (list.length === 1) selected.add(list[0].diff!);
   }
   const blocks = turnDiff == null ? [] : patchBlocks(turnDiff);
   const attributed = new Set(patches.map((patch) => patch.diff));
@@ -368,14 +360,7 @@ export function resolveTurnChanges(items: TimelineItem[], root?: string): TurnCh
     if (!unresolved && changes.length === 1 && changes[0].path === TURN_DIFF_PATH && general.stats) total = general;
     else if (general.state === 'partial' && !blocks.every((block) => ['available', 'empty'].includes(unifiedInfo(block).state)) && total.state !== 'unavailable') total = { ...total, state: 'partial' };
   }
-  const completePatch = turnDiff && !discrepancy && blocks.every((block) => selected.has(block) || unassigned.includes(block)) && canCopyPatch(turnDiff) ? turnDiff : undefined;
-  const full: FileChange = {
-    path: TURN_DIFF_PATH, kind: 'update', edits: changes, aggregate: true, coverage: total, partial: total.state === 'partial',
-    rawPatch: completePatch ?? (changes.length === 1 ? rawChangePatch(changes[0]) : undefined),
-  };
-  // El contenedor general comparte exactamente el contrato y las estadísticas del resumen.
-  infos.set(full, total);
-  const result = { changes, total, turnDiff, full };
+  const result = { changes, total, turnDiff };
   turns.set(items, { root, result });
   return result;
 }
@@ -407,11 +392,6 @@ function canCopyPatch(diff: string | null | undefined): diff is string {
       : part.state === 'empty' ? block.startsWith('diff --git ')
         : block.endsWith('\n') && /^--- .+\r?\n\+\+\+ .+\r?$/m.test(block) && /^@@ /m.test(block);
   });
-}
-
-export function rawChangePatch(change: FileChange): string | undefined {
-  if (change.rawPatch) return change.rawPatch;
-  return !change.partial && canCopyPatch(change.diff) ? change.diff : undefined;
 }
 
 export const collectChanges = (items: TimelineItem[], root?: string) => resolveTurnChanges(items, root).changes;
