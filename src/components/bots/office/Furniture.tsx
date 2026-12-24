@@ -284,7 +284,7 @@ function Pouf({ item }: { item: Item }) {
   return <><Drum x={item.w / 2} y={0.4} r={0.3} r2={0.33} h={item.h * 0.55} m={m} /><Drum x={item.w / 2} y={0.4} z={item.h * 0.55} r={0.33} r2={0.29} h={item.h * 0.45} m={m} /></>;
 }
 
-function Bar({ item }: { item: Item }) {
+function Bar({ item, busy }: { item: Item; busy: boolean }) {
   const { w, d, h } = item;
   const slats = Math.floor(w / 0.16);
   return (
@@ -294,7 +294,7 @@ function Bar({ item }: { item: Item }) {
       <Line from={[0.1, d - 0.05, h - 0.09]} to={[w - 0.1, d - 0.05, h - 0.09]} stroke="#ffcf8f" width={1.6} opacity={0.85} />
       <path d={path([[0.08, d - 0.05, h - 0.1], [w - 0.08, d - 0.05, h - 0.1], [w - 0.08, d - 0.05, h - 0.42], [0.08, d - 0.05, h - 0.42]])} fill="url(#of-down)" opacity=".5" />
       <Block z={h - 0.06} w={w} d={d} h={0.06} m={GRAPHITE} />
-      <Espresso x={0.3} y={0.12} z={h} />
+      <Espresso x={0.3} y={0.12} z={h} busy={busy} />
       {[0, 1, 2, 3].map((i) => <Drum key={i} x={1.36} y={0.26} z={h + i * 0.055} r={0.055} r2={0.065} h={0.06} m={tint(i % 2 ? '#cdb99b' : '#d6cdbd', 0.4)} />)}
       <Mug x={1.56} y={0.4} z={h} color="#b0694c" />
       <Pastries x={w - 1.2} y={0.33} z={h} />
@@ -364,31 +364,37 @@ function Planter({ item }: { item: Item }) {
 
 /* ── Luz ── */
 
-function FloorLamp({ item }: { item: Item }) {
+/** Las lámparas se tocan: encendida, a media luz y apagada. */
+const DIM = [1, 0.4, 0] as const;
+const level = (dial: number) => DIM[dial % DIM.length];
+
+function FloorLamp({ item, dial }: { item: Item; dial: number }) {
   const { w, h } = item;
-  const c = w / 2, z = h - 0.42;
+  const c = w / 2, z = h - 0.42, on = level(dial);
   const shade = project(c, c, z), top = project(c, c, h);
   return (
     <>
       <Drum x={c} y={c} r={0.16} h={0.03} m={METAL} />
       <Line from={[c, c, 0.03]} to={[c, c, z + 0.1]} stroke="#1d1f22" width={2} />
-      <Halo x={c} y={c} z={z + 0.16} r={0.95} flat={false} opacity={0.75} />
-      <path d={`M${shade.x - 15} ${shade.y}L${top.x - 9} ${top.y}A9 4 0 0 1 ${top.x + 9} ${top.y}L${shade.x + 15} ${shade.y}A15 6.6 0 0 1 ${shade.x - 15} ${shade.y}Z`} fill="url(#of-shade)" />
-      <ellipse cx={top.x} cy={top.y} rx="9" ry="3.8" fill="#fff0d2" opacity=".75" />
+      <g className="of-light" style={{ opacity: on }}><Halo x={c} y={c} z={z + 0.16} r={0.95} flat={false} opacity={0.75} /></g>
+      <g className="of-use"><path d={`M${shade.x - 15} ${shade.y}L${top.x - 9} ${top.y}A9 4 0 0 1 ${top.x + 9} ${top.y}L${shade.x + 15} ${shade.y}A15 6.6 0 0 1 ${shade.x - 15} ${shade.y}Z`} fill="url(#of-shade)" />
+      <path className="of-light" style={{ opacity: (1 - on) * 0.62 }} d={`M${shade.x - 15} ${shade.y}L${top.x - 9} ${top.y}A9 4 0 0 1 ${top.x + 9} ${top.y}L${shade.x + 15} ${shade.y}A15 6.6 0 0 1 ${shade.x - 15} ${shade.y}Z`} fill="#3a332c" />
+      <ellipse className="of-light" cx={top.x} cy={top.y} rx="9" ry="3.8" fill="#fff0d2" style={{ opacity: 0.12 + on * 0.63 }} /></g>
     </>
   );
 }
 
-function Pendant({ item }: { item: Item }) {
+function Pendant({ item, dial }: { item: Item; dial: number }) {
+  const on = level(dial);
   const c = item.w / 2, z = item.z ?? 1.7;
   const p = project(c, c, z);
   const wide = 10 + item.w * 14;
   return (
     <>
       <Line from={[c, c, z + 0.3]} to={[c, c, z + item.h]} stroke="#0c0d0e" width={1.1} opacity={0.9} />
-      <path d={`M${p.x - wide} ${p.y}L${p.x - wide * 2} ${p.y + 40}A${wide * 2} ${wide * 0.86} 0 0 0 ${p.x + wide * 2} ${p.y + 40}L${p.x + wide} ${p.y}Z`} fill="url(#of-down)" opacity=".34" />
-      <ellipse cx={p.x} cy={p.y} rx={wide} ry={wide * 0.44} fill="#ffdca6" />
-      <path d={`M${p.x - wide} ${p.y}C${p.x - wide} ${p.y - 9} ${p.x - 5} ${p.y - 9} ${p.x - 3} ${p.y - 14}H${p.x + 3}C${p.x + 5} ${p.y - 9} ${p.x + wide} ${p.y - 9} ${p.x + wide} ${p.y}A${wide} ${wide * 0.44} 0 0 0 ${p.x - wide} ${p.y}Z`} fill="url(#of-metal)" />
+      <path className="of-light" d={`M${p.x - wide} ${p.y}L${p.x - wide * 2} ${p.y + 40}A${wide * 2} ${wide * 0.86} 0 0 0 ${p.x + wide * 2} ${p.y + 40}L${p.x + wide} ${p.y}Z`} fill="url(#of-down)" style={{ opacity: on * 0.34 }} />
+      <g className="of-use"><ellipse cx={p.x} cy={p.y} rx={wide} ry={wide * 0.44} fill="#3b342c" /><ellipse className="of-light" cx={p.x} cy={p.y} rx={wide} ry={wide * 0.44} fill="#ffdca6" style={{ opacity: on }} />
+      <path d={`M${p.x - wide} ${p.y}C${p.x - wide} ${p.y - 9} ${p.x - 5} ${p.y - 9} ${p.x - 3} ${p.y - 14}H${p.x + 3}C${p.x + 5} ${p.y - 9} ${p.x + wide} ${p.y - 9} ${p.x + wide} ${p.y}A${wide} ${wide * 0.44} 0 0 0 ${p.x - wide} ${p.y}Z`} fill="url(#of-metal)" /></g>
     </>
   );
 }
@@ -470,7 +476,7 @@ function Screen({ item, lit }: { item: Item; lit: boolean }) {
   );
 }
 
-function Board({ item }: { item: Item }) {
+function Board({ item, dial }: { item: Item; dial: number }) {
   const { w, h } = item, z = item.z ?? 0.6, y = 0.085;
   const p = (u: number, v: number): Vec3 => [u * w, y, z + v * h];
   const quad = (u: number, v: number, du: number, dv: number) => path([p(u, v), p(u + du, v), p(u + du, v + dv), p(u, v + dv)]);
@@ -492,7 +498,7 @@ function Board({ item }: { item: Item }) {
   return (
     <>
       <Block z={z} w={w} d={0.08} h={h} m={METAL} />
-      <path d={quad(0.02, 0.05, 0.96, 0.9)} fill="url(#of-board)" />
+      <path className="of-use" d={quad(0.02, 0.05, 0.96, 0.9)} fill="url(#of-board)" />
       {/* Título y, debajo, un proceso de tres pasos que vuelve a empezar */}
       {ink([[0.07, 0.86], [0.27, 0.86]], dark, 2)}{ink([[0.07, 0.79], [0.18, 0.79]], accent, 1.3)}
       {box(0.07, 0.5, accent)}{box(0.25, 0.5, '#4f7f95')}{box(0.43, 0.5, '#b58333')}
@@ -502,6 +508,8 @@ function Board({ item }: { item: Item }) {
       {[0.27, 0.19, 0.11].map((v, i) => <g key={v}>{i < 2 ? ink([[0.07, v], [0.08, v - 0.022], [0.1, v + 0.028]], '#5f8a63', 1.5) : <path d={quad(0.072, v - 0.022, 0.022, 0.045)} fill="none" stroke={dark} strokeWidth=".9" />}{ink([[0.125, v], [0.36 - i * 0.05, v]], '#8b8172', 1.2)}</g>)}
       {ink([[0.605, 0.1], [0.605, 0.9]], '#8b8172', 0.7)}
       {[note(0.64, 0.68, '#e0b663'), note(0.75, 0.695, '#d58d73'), note(0.86, 0.67, '#93b7a1'), note(0.64, 0.42, '#8fb0c6'), note(0.75, 0.435, '#e0b663'), note(0.86, 0.41, mix(accent, '#e7dccb', 0.35)), note(0.64, 0.16, '#93b7a1'), note(0.75, 0.175, '#c3a0bb')]}
+      {/* El hueco libre: cada toque pega ahí una nota de otro color. */}
+      {dial > 0 && <g key={dial} className="of-note">{note(0.86, 0.165, ['#e0b663', '#8fb0c6', '#d58d73', '#93b7a1'][dial % 4])}</g>}
       <Block x={w * 0.3} y={0.08} z={z - 0.02} w={w * 0.4} d={0.08} h={0.03} m={METAL} />
       {[['#b0694c', 0.36], ['#4f7f95', 0.42], ['#3a3d42', 0.48]].map(([c, u]) => <Line key={c} from={[w * (u as number), 0.13, z + 0.02]} to={[w * (u as number) + 0.13, 0.13, z + 0.02]} stroke={c as string} width={1.8} />)}
     </>
@@ -551,11 +559,14 @@ function Door({ item }: { item: Item }) {
   );
 }
 
-type Draw = (item: Item, power: Power, crew: readonly Crew[]) => ReactNode;
+interface Touch { hands: boolean; dial: number; busy: boolean }
+type Draw = (item: Item, power: Power, crew: readonly Crew[], touch: Touch) => ReactNode;
+/** Lo que responde a un clic. La zona sensible de cada uno es su `.of-use`. */
+const USABLE: ReadonlySet<ItemKind> = new Set<ItemKind>(['lamp', 'pendant', 'bar', 'board']);
 const DRAW: Record<ItemKind, Draw> = {
   desk: (item, power) => <Desk item={item} power={power} />,
   backrest: (item) => <Backrest item={item} />,
-  laptop: (item, power, crew) => <Laptop item={item} power={power} crew={crew} />,
+  laptop: (item, power, crew, { hands }) => <Laptop item={item} power={power} crew={crew} hands={hands} />,
   chair: (item) => <Chair item={item} />,
   table: (item, power) => <Table item={item} lit={power !== 'off'} />,
   stool: (item) => <Stool item={item} />,
@@ -563,17 +574,17 @@ const DRAW: Record<ItemKind, Draw> = {
   sofa: (item) => <Sofa item={item} long={item.w} />,
   armchair: (item) => <Sofa item={item} long={item.face === 'x' ? item.d : item.w} />,
   coffee: (item) => <Coffee item={item} />,
-  bar: (item) => <Bar item={item} />,
+  bar: (item, _power, _crew, { busy }) => <Bar item={item} busy={busy} />,
   barback: (item) => <BarBack item={item} />,
   plant: (item) => <Plant item={item} />,
   planter: (item) => <Planter item={item} />,
-  lamp: (item) => <FloorLamp item={item} />,
-  pendant: (item) => <Pendant item={item} />,
+  lamp: (item, _power, _crew, { dial }) => <FloorLamp item={item} dial={dial} />,
+  pendant: (item, _power, _crew, { dial }) => <Pendant item={item} dial={dial} />,
   shelf: (item) => <Shelf item={item} />,
   glass: (item) => <Glass item={item} />,
   rail: (item) => <Glass item={item} />,
   screen: (item, power) => <Screen item={item} lit={power !== 'off'} />,
-  board: (item) => <Board item={item} />,
+  board: (item, _power, _crew, { dial }) => <Board item={item} dial={dial} />,
   credenza: (item) => <Credenza item={item} />,
   arcade: (item, power, crew) => <Arcade item={item} power={power} crew={crew} />,
   pingpong: (item, power, crew) => <PingPong item={item} power={power} crew={crew} />,
@@ -589,8 +600,28 @@ const DRAW: Record<ItemKind, Draw> = {
   door: (item) => <Door item={item} />,
 };
 
-/** Un mueble en su sitio. Solo se vuelve a dibujar si cambia el plano, si se enciende o apaga o si cambia quien lo usa. */
-export const Furniture = memo(function Furniture({ item, layer, power, crew = '' }: { item: Item; layer: number; power: Power; /** Quienes lo usan, como los escribe `crewKey`. */ crew?: string }) {
-  const p = project(item.x, item.y);
-  return <svg className="of-item" data-kind={item.kind} data-power={power === 'off' ? undefined : power} style={{ left: p.x, top: p.y, zIndex: layer }} aria-hidden="true">{DRAW[item.kind](item, power, readCrew(crew))}</svg>;
+interface FurnitureProps {
+  item: Item;
+  layer: number;
+  power: Power;
+  /** Quienes lo usan, como los escribe `crewKey`. */
+  crew?: string;
+  /** Portátil: su dueño tiene las manos en el teclado. */
+  hands?: boolean;
+  /** Veces que se ha tocado. */
+  dial?: number;
+  /** Cafetera: preparando uno. */
+  busy?: boolean;
+  onUse?: (item: Item) => void;
+}
+
+/** Un mueble en su sitio. Solo se vuelve a dibujar si cambia el plano, si se enciende o apaga, si lo tocan o si cambia quien lo usa. */
+export const Furniture = memo(function Furniture({ item, layer, power, crew = '', hands = true, dial = 0, busy = false, onUse }: FurnitureProps) {
+  const p = project(item.x, item.y), lamp = item.kind === 'lamp' || item.kind === 'pendant';
+  return (
+    <svg className="of-item" data-kind={item.kind} data-power={power === 'off' ? undefined : power} data-dial={(lamp ? dial % DIM.length : dial) || undefined} data-busy={busy ? '' : undefined}
+      style={{ left: p.x, top: p.y, zIndex: layer }} aria-hidden="true" onClick={onUse && USABLE.has(item.kind) ? () => onUse(item) : undefined}>
+      {DRAW[item.kind](item, power, readCrew(crew), { hands, dial, busy })}
+    </svg>
+  );
 });

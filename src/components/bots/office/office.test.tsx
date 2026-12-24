@@ -226,7 +226,7 @@ describe('mascota en tres cuartos', () => {
   /** Cientos de dibujos por caso: con el equipo cargado, los 5 s de serie no bastan. */
   const MANY = 30_000;
   type Look = Parameters<typeof OfficeBuddy>[0];
-  const POSES: Look['pose'][] = ['rest', 'walk', 'type', 'think', 'ask', 'fail', 'present', 'joystick', 'pad', 'paddle', 'board', 'cup', 'book', 'chat'];
+  const POSES: Look['pose'][] = ['rest', 'walk', 'type', 'scan', 'think', 'await', 'ask', 'fail', 'present', 'joystick', 'pad', 'paddle', 'board', 'cup', 'book', 'chat', 'cheer', 'oops', 'sip', 'stretch', 'peek', 'hello', 'nod'];
   const draw = (shape: Look['avatar']['shape'], facing: Look['facing'], pose: Look['pose'], detail: Look['avatar']['detail'] = 'none') =>
     renderToStaticMarkup(<OfficeBuddy avatar={{ v: 1, shape, color: 'jade', detail }} size={70} mood="idle" facing={facing} pose={pose} />);
   /** Lo dibujado, sin la orientación ni el reflejo. */
@@ -243,7 +243,7 @@ describe('mascota en tres cuartos', () => {
   it('los brazos llevan el relleno del cuerpo; los del Búho son sus alas', () => {
     for (const shape of BUDDY_SHAPES) for (const pose of POSES) for (const facing of ['se', 'ne'] as const) {
       // Al teclear de frente los pone enteros el portátil: aquí saldrían dobles.
-      if (pose === 'type' && facing === 'se') { expect(draw(shape, facing, pose), shape).not.toContain('data-arm'); continue; }
+      if ((pose === 'type' || pose === 'scan') && facing === 'se') { expect(draw(shape, facing, pose), shape).not.toContain('data-arm'); continue; }
       const limbs = [...draw(shape, facing, pose).matchAll(/<g data-arm="\w+"[^>]*>(?:<g transform[^>]*><g data-prop.*?<\/g><\/g>)?<path d="[^"]+" fill="([^"]+)"/g)].map((m) => m[1]);
       expect(limbs.length, `${shape} ${facing} ${pose}`).toBeGreaterThan(0);
       for (const fill of limbs) expect(fill, `${shape} ${facing} ${pose}`).toMatch(shape === 'egg' ? /^#0D6E7A$/ : /-body\)$/);

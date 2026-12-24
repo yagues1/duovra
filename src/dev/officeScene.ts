@@ -2,9 +2,12 @@
 // `?bots=oficina-grande` (14 bots y 3 salas, varios trabajando y uno pidiendo permiso),
 // `?bots=oficina-descanso` (12 bots libres, para ver en marcha la Sala de Juegos y la Cafetería) y
 // `?bots=oficina-mesa-briefing` (o `strategy`, `atelier`: 9 bots en la misma mesa, con puestos enfrentados).
+// `?bots=oficina-fases` pone a la vez a quien piensa, lee, edita y espera un comando, con otro sin cuota, otro pidiendo permiso
+// y una sala con pizarra; desde la página, `dispatchEvent(new CustomEvent('duovra-qa', { detail }))` repite un `bot-event`.
 // Con el nombre de una especie al final (`oficina-grande-arch`), todos son de esa especie, cada uno de un color.
 import { BUDDY_SHAPES } from '../lib/bots/buddy';
 import { ROOM_KINDS, hash } from '../lib/bots/office/plan';
+import { emitFixture } from '../lib/tauriTransport';
 
 type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -40,11 +43,11 @@ export function officeScene(scene: string, demo: Demo) {
   if (staged) return;
   staged = true;
   const { bots, tasks, rooms, lives, teamRuns, bot, busy, read, edit } = demo;
-  const large = scene.startsWith('oficina-grande'), free = scene.startsWith('oficina-descanso');
+  const large = scene.startsWith('oficina-grande'), free = scene.startsWith('oficina-descanso'), phases = scene.startsWith('oficina-fases');
   const kind = ROOM_KINDS.find((k) => scene.startsWith(`oficina-mesa-${k}`)), only = BUDDY_SHAPES.find((s) => scene.endsWith(`-${s}`));
   const leader = only ? { mode: 'team', leaderAppearance: { v: 1, shape: only, color: 'mustard', detail: 'none' } } : { mode: 'team', leader: null };
   const now = Date.now();
-  bots.splice(0, bots.length, ...TEAM.slice(0, large ? 14 : free ? 12 : kind ? 10 : 5).map(([id, name, role, shape, color, detail], i) => bot(id, name, role, only ?? shape, color, detail, { createdAt: now - 9e8 + i * 1000 })));
+  bots.splice(0, bots.length, ...TEAM.slice(0, large ? 14 : free ? 12 : kind ? 10 : phases ? 9 : 5).map(([id, name, role, shape, color, detail], i) => bot(id, name, role, only ?? shape, color, detail, { createdAt: now - 9e8 + i * 1000 })));
   tasks.length = rooms.length = 0;
   for (const id of Object.keys(lives)) delete lives[id];
 
@@ -59,6 +62,29 @@ export function officeScene(scene: string, demo: Demo) {
 
   if (free) {
     room('room-producto', 'Producto', ['lia', 'nilo', 'uma']);
+    return;
+  }
+  if (phases) {
+    const doing = (id: string, kind: string, extra: Row = {}) => ({ id: `paso-${id}`, kind, status: 'running', ...extra });
+    busy('lia', 'Decide qué librería encaja mejor.', [read('docs/licencias.md'), doing('lia', 'reasoning', { text: '' })]);
+    busy('nilo', 'Encuentra dónde se usa el parser antiguo.', [doing('nilo', 'tool', { tool: 'Grep', input: { pattern: 'parseLegacy' } })]);
+    busy('uma', 'Reescribe la guía de inicio.', [doing('uma', 'file_change', { changes: [{ path: 'docs/guia.md', kind: 'update', diff: '' }] })]);
+    busy('tobi', 'Pasa las pruebas y arregla lo que falle.', [doing('tobi', 'command', { command: 'npm test' })]);
+    busy('sara', 'Revisa las dependencias.', [read('package.json')], { state: 'waiting', waitReason: 'permission' }, {
+      approvals: { 'ap-fases': { agent: 'claude', kind: 'command', tool: 'Bash', command: 'npm audit --omit=dev', cwd: 'C:\\Users\\Demo\\Proyectos\\Demo', options: ['accept', 'acceptForSession', 'decline'] } },
+    });
+    busy('otto', 'Resume la semana.', []);
+    Object.assign(tasks.at(-1)!, { state: 'waiting', waitReason: 'quota', resumeAt: null });
+    delete lives.otto;
+    let id = 'room-pizarra-0';
+    for (let i = 1; ROOM_KINDS[hash(id) % ROOM_KINDS.length] !== 'strategy'; i++) id = `room-pizarra-${i}`;
+    room(id, 'Producto', ['bruno', 'vera'], leader);
+    const draft = busy('bruno', 'Redacta la nota.', [doing('bruno', 'file_change', { changes: [{ path: 'entregas/nota.md', kind: 'update', diff: '' }] })], { source: `room:${id}:team:run-${id}:turn:1` }, { roomId: id });
+    team(id, 'bruno', 'Prepara el anuncio', 'Redacta la nota', [], draft.id);
+    addEventListener('duovra-qa', (event) => {
+      const detail = (event as CustomEvent<Row>).detail;
+      if (detail.teamTo) { Object.assign(teamRuns[id], { currentBotId: detail.teamTo }); emitFixture('bot-event', { type: 'roomChanged', roomId: id }); } else emitFixture('bot-event', detail);
+    });
     return;
   }
   if (kind) {

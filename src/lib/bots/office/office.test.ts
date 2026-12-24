@@ -10,7 +10,7 @@ import { behind, botBox, botLayer, depthSort, itemLayer, overlaps, project, type
 import { liveStations, midway, officeState, route, seatResting, spotFor, type RoomRun } from './placement';
 import { ROOM_KINDS, bodyBoxes, planOffice, type Item, type OfficePlan, type RestSpot, type Spot } from './plan';
 import { placeCard, type Rect } from './popover';
-import { effortOf, faceAt, poseOf, powerOf } from './pose';
+import { faceAt, poseOf, powerOf } from './pose';
 import { CLEAR, WORK_AREA, deskDecor, seatsAlong, tableDecor } from './tabletop';
 
 const people = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `b${i}`, color: 'lagoon' as BuddyColor }));
@@ -307,10 +307,8 @@ describe('del estado al gesto', () => {
   const step = (kind: string, status = 'running') => ({ id: kind, kind, status }) as unknown as BotLive['items'][number];
   const at = (task: Partial<BotTask> | null, turn?: Partial<BotLive>) => officeState({ bots: [summary('a', task)], rooms: [], live: turn ? { a: live(turn) } : {} }).places[0];
 
-  it('teclea al escribir o usar herramientas y se para a pensar cuando razona', () => {
-    expect([effortOf(undefined), effortOf(live()), effortOf(live({ items: [step('reasoning')] }))]).toEqual(['thinking', 'thinking', 'thinking']);
-    expect([effortOf(live({ items: [step('reasoning', 'done'), step('text')] })), effortOf(live({ items: [step('command'), step('reasoning', 'done')] }))]).toEqual(['typing', 'typing']);
-    const typing = at({}, { items: [step('command')] }), thinking = at({}, { items: [step('reasoning')] });
+  it('teclea al escribir y se para a pensar cuando razona', () => {
+    const typing = at({}, { items: [step('file_change')] }), thinking = at({}, { items: [step('reasoning')] });
     expect([poseOf(typing), powerOf(typing)]).toEqual(['type', 'on']);
     expect([poseOf(thinking), powerOf(thinking)]).toEqual(['think', 'think']);
   });

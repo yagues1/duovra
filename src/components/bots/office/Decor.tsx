@@ -1,5 +1,5 @@
 /** Lo que viste cada estancia: paredes, barra y rincones. Son dibujos quietos; lo único que se mueve es el vapor de la cafetera. */
-import type { ReactNode } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import { at, path, project, type Vec3 } from '../../../lib/bots/office/iso';
 import type { Item } from '../../../lib/bots/office/plan';
 import { CLAY_POT, GRAPHITE, LEAVES, LINEN, METAL, OAK, PALE_OAK, WALNUT, mix, tint } from './materials';
@@ -105,17 +105,17 @@ export function Menu({ item }: { item: Item }) {
 /* ── Cafetería ── */
 
 /** Cafetera espresso de dos grupos, con tazas a calentar encima y un hilo de vapor. */
-export function Espresso({ x, y, z }: { x: number; y: number; z: number }) {
+export function Espresso({ x, y, z, busy }: { x: number; y: number; z: number; /** Preparando uno: chorro, piloto y una bocanada de vapor. */ busy?: boolean }) {
   const w = 0.82, steel = tint('#b4b0a8', 0.45), front = y + 0.4, cup = project(x + 0.26, front - 0.06, z + 0.2);
   return (
-    <g transform={`translate(${project(x, y).x} ${project(x, y).y})`}>
+    <g className="of-use" transform={`translate(${project(x, y).x} ${project(x, y).y})`}>
       <Sheet x={-0.03} y={-0.02} z={z + 0.001} w={w + 0.1} d={0.5} fill="#0d0a09" opacity={0.35} />
       <Block z={z} w={w} d={0.42} h={0.07} m={METAL} />
       <Sheet x={0.05} y={0.2} z={z + 0.071} w={w - 0.1} d={0.19} fill="#55585e" />
       <Block z={z + 0.07} w={w} d={0.18} h={0.2} m={steel} />
       <Block z={z + 0.27} w={w} d={0.4} h={0.17} m={tint('#9a5a46', 0.35)} />
       <Pane axis="y" at={0.402} from={0.04} z={z + 0.29} len={w - 0.08} h={0.05} fill="#1b1c1f" />
-      <Disc x={w * 0.5} y={0.403} z={z + 0.385} r={0.03} fill="#efe6d4" />
+      <Disc x={w * 0.5} y={0.403} z={z + 0.385} r={0.03} fill={busy ? '#ffb75c' : '#efe6d4'} />
       {[0.26, 0.58].map((gx) => (
         <g key={gx}>
           <Drum x={gx} y={0.32} z={z + 0.21} r={0.05} h={0.06} m={GRAPHITE} />
@@ -126,6 +126,12 @@ export function Espresso({ x, y, z }: { x: number; y: number; z: number }) {
       <Line from={[w - 0.05, 0.36, z + 0.27]} to={[w - 0.02, 0.42, z + 0.1]} stroke="#c9cdd2" width={1.3} />
       {[0.16, 0.3, 0.44].map((cx, i) => <Drum key={cx} x={cx} y={0.14 + (i % 2) * 0.1} z={z + 0.44} r={0.045} r2={0.055} h={0.07} m={tint(['#d6cdbd', '#cfc6b6', '#5b6d78'][i], 0.4)} />)}
       <path className="of-vapor" d={`M${(cup.x - project(x, y).x).toFixed(1)} ${(cup.y - project(x, y).y).toFixed(1)}c-2.4 -3 2.4 -5 0 -8.4s1.8 -4.6 .2 -7.4m4.4 13c-1.8 -2.4 1.8 -4 0 -6.6`} fill="none" stroke="#fff4de" strokeWidth="1.1" strokeLinecap="round" opacity=".34" />
+      {busy && (
+        <g transform={`translate(${(cup.x - project(x, y).x).toFixed(1)} ${(cup.y - project(x, y).y).toFixed(1)})`}>
+          <path className="of-pour" d="M0 -3V5" stroke="#4a2f20" strokeWidth="1.3" strokeLinecap="round" />
+          {[[-7, 0], [1, 1], [8, 2]].map(([dx, i]) => <path key={i} className="of-puff" style={{ '--i': i } as CSSProperties} d={`M${dx} -12c-3 -4 3 -6 0 -10.4s2.2 -5.4 .2 -9`} fill="none" stroke="#fff4de" strokeWidth="1.7" strokeLinecap="round" opacity=".6" />)}
+        </g>
+      )}
     </g>
   );
 }

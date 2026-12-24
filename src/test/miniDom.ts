@@ -52,6 +52,8 @@ class MiniElement extends MiniNode {
   scrollTop = 0;
   scrollHeight = 0;
   clientHeight = 0;
+  offsetWidth = 0;
+  offsetHeight = 0;
   constructor(tag: string) { super(1, tag.toUpperCase()); }
   get tagName() { return this.nodeName; }
   get children() { return this.childNodes.filter((node) => node instanceof MiniElement); }
@@ -64,6 +66,7 @@ class MiniElement extends MiniNode {
   setAttribute(name: string, value: unknown) { this.attributes[name] = String(value); }
   removeAttribute(name: string) { delete this.attributes[name]; }
   getAttribute(name: string) { return this.attributes[name] ?? null; }
+  toggleAttribute(name: string, on = !this.hasAttribute(name)) { if (on) this.setAttribute(name, ''); else this.removeAttribute(name); return on; }
   hasAttribute(name: string) { return name in this.attributes; }
   getBoundingClientRect() { return { x: 0, y: 0, top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 }; }
   matches() { return false; }

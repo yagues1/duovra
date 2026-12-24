@@ -100,7 +100,7 @@ export function Monitor({ x, y, z, w, h, power, chart }: { x: number; y: number;
  * Portátil de quien se sienta ahí, orientado hacia su dueño. La tapa gira sobre la bisagra del fondo: en esta
  * proyección, cerrarla equivale a inclinar y aplastar su propio plano (`--fold`), así que basta con `transform`.
  */
-export function Laptop({ item, power, crew }: GearProps) {
+export function Laptop({ item, power, crew, hands }: GearProps & { /** Su dueño teclea: sin eso, sus brazos los pone la mascota. */ hands: boolean }) {
   const { w, d, look = 'sw' } = item, z = item.z ?? 0.58, f = AHEAD[look];
   const away = isBack(look), open = power !== 'off';
   const deep = f.x ? w : d, across = f.x ? d : w, cx = w / 2, cy = d / 2;
@@ -132,7 +132,7 @@ export function Laptop({ item, power, crew }: GearProps) {
       <polygon points={quad([p(0.1, 0.42, base), p(0.9, 0.42, base), p(0.9, 0.9, base), p(0.1, 0.9, base)])} fill="#2a2d33" />
       <polygon points={quad([p(0.34, 0.1, base), p(0.66, 0.1, base), p(0.66, 0.34, base), p(0.34, 0.34, base)])} fill="#7b8189" />
       {/* Por encima de la mesa y por detrás de la tapa. De espaldas los pone la propia mascota. */}
-      {open && !away && who && seat && <Reaching who={who}>{(paint) => { const reach = arms(); return (['far', 'near'] as const).map((side, i) => <g key={side} className="of-key" data-hand={side} style={nth(i)}><Arm who={who} seat={seat} face={look} reach={reach[side]} paint={paint} joined={side === 'far'} /></g>); }}</Reaching>}
+      {open && hands && !away && who && seat && <Reaching who={who}>{(paint) => { const reach = arms(); return (['far', 'near'] as const).map((side, i) => <g key={side} className="of-key" data-hand={side} style={nth(i)}><Arm who={who} seat={seat} face={look} reach={reach[side]} paint={paint} joined={side === 'far'} /></g>); }}</Reaching>}
       <g transform={`matrix(${[u.x, u.y, up.x, up.y, hinge.x, hinge.y].map((n) => n.toFixed(4)).join(' ')})`}>
         <g className="of-lid" style={fold}>
           <rect width="1" height="1" rx=".07" fill="#7d838c" />

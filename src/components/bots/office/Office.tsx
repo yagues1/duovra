@@ -4,13 +4,15 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 import type { BotRoom, BotSummary } from '../../../lib/bots/api';
 import { leaderAvatar } from '../../../lib/bots/buddy';
 import { activityLine } from '../../../lib/bots/office/activity';
+import { blockOf, outcomeOf, stepLine } from '../../../lib/bots/office/phase';
+import { cueOf, type Actor } from '../../../lib/bots/office/director';
 import { SLAB, coreBounds, planBounds, spotsOf, type Area } from '../../../lib/bots/office/camera';
 import { depthSort, itemLayer, path, project, type Vec3 } from '../../../lib/bots/office/iso';
-import { isAttentionSignal, isGathered, liveStations, officeState, seatResting, spotFor, type RoomStatus } from '../../../lib/bots/office/placement';
-import { bodyBoxes, planOffice, type RestSpot, type RoomPlan } from '../../../lib/bots/office/plan';
-import { faceAt, poseOf, powerOf, type Pose, type Power } from '../../../lib/bots/office/pose';
+import { clearTag, errandFor, handoffOf, isAttentionSignal, isGathered, liveStations, officeState, seatResting, spotFor, type RoomStatus } from '../../../lib/bots/office/placement';
+import { bodyBoxes, planOffice, type Item, type RestSpot, type RoomPlan, type Spot } from '../../../lib/bots/office/plan';
+import { faceAt, onKeys, poseOf, powerOf, type Pose, type Power } from '../../../lib/bots/office/pose';
 import { placeCard, type Rect } from '../../../lib/bots/office/popover';
-import { headerStatusLine, leaderDisplayName } from '../../../lib/bots/present';
+import { LEADER_ID, headerStatusLine, leaderDisplayName } from '../../../lib/bots/present';
 import { useBots } from '../../../state/bots';
 import { tr, useTr } from '../../../i18n';
 import { Popover } from '../../ui/Popover';
@@ -18,10 +20,11 @@ import type { BuddyMood } from '../Buddy';
 import { Furniture } from './Furniture';
 import { crewKey } from './Gear';
 import { ACCENT } from './materials';
-import { OfficeBot } from './OfficeBot';
+import { OfficeBot, signText } from './OfficeBot';
 import { BotCard, RoomCard } from './OfficePopover';
 import { OfficeDefs, OfficeShell } from './Shell';
 import { useCamera } from './useCamera';
+import { useDirector } from './useDirector';
 import { useRoomRuns } from './useRoomRuns';
 
 /** Cuánto dura el gesto de «hecho» al terminar un turno. */
@@ -31,6 +34,13 @@ const CARD_WIDTH = 272;
 
 /** Lo que hace el Líder en la cabecera según su turno. En reposo depende de si su equipo está reunido. */
 const LEADER_AT: Partial<Record<BuddyMood, { pose: Pose; power: Power }>> = { working: { pose: 'type', power: 'on' }, waiting: { pose: 'ask', power: 'ask' }, error: { pose: 'fail', power: 'fail' } };
+
+const leadId = (roomId: string) => `lead:${roomId}`;
+/** Estado del Líder en pocas palabras. «Te necesita», solo si alguien de su equipo espera de verdad una respuesta. */
+const leaderLine = ({ tone, needs }: RoomStatus) => (
+  needs ? signText('attention') : tone === 'quota' ? signText('quota') : tone === 'error' ? signText('error')
+    : tone === 'waiting' ? tr('En pausa') : tone === 'working' ? tr('Coordinando al equipo') : tr('Libre')
+);
 
 type Card = { kind: 'bot' | 'room'; id: string; anchor: HTMLElement; point?: { x: number; y: number } };
 
@@ -94,28 +104,75 @@ export function Office({ onPickBot, onPickRoom, onBack }: { onPickBot: (id: stri
   }), []);
   // Con todo en pausa duermen donde estén: nadie juega.
   const stations = useMemo(() => (globalPaused ? new Set<string>() : liveStations(Object.fromEntries(Object.entries(rest).filter(([id]) => !walkers.has(id))))), [rest, globalPaused, walkers]);
+  const [director, acts] = useDirector(still);
   const pastimeOf = (id: string) => (rest[id] && stations.has(rest[id].station) ? rest[id].activity : null);
   const placeOf = new Map(state.places.map((p) => [p.botId, p]));
   const summaryOf = new Map(bots.map((b) => [b.bot.id, b]));
 
   // Qué muebles se están usando, con quién y para qué: su monitor, su portátil o el juego que comparten.
-  const inUse = new Map<string, { power: Power; crew: string }>();
+  const inUse = new Map<string, { power: Power; crew: string; hands: boolean }>();
   const leaders = new Map(plan.rooms.flatMap((room) => {
     const data = rooms.find((r) => r.id === room.id), status = state.rooms.find((r) => r.id === room.id);
     if (!data || data.mode !== 'team' || !status) return [];
     const avatar = leaderAvatar(data), at = LEADER_AT[status.leaderMood], met = isGathered(status.tone);
-    const { pose, power } = at ?? (met ? { pose: 'type', power: 'watch' } as const : { pose: 'rest', power: 'off' } as const);
-    inUse.set(room.lead.laptop!, { power, crew: crewKey(avatar) });
-    return [[room.id, { data, status, avatar, pose }] as const];
+    // Mientras otro tiene el encargo, el Líder no teclea: sigue la sesión desde su sitio.
+    const run = runs[room.id], follows = status.leaderMood === 'working' && run?.teamRun?.state === 'running' && !run.leaderBusy && run.teamRun.currentBotId !== LEADER_ID;
+    const { pose, power } = (follows ? null : at) ?? (met ? { pose: 'type', power: 'watch' } as const : { pose: 'rest', power: 'off' } as const);
+    const mood: BuddyMood = globalPaused && status.tone === 'idle' ? 'paused' : follows ? 'idle' : status.leaderMood, act = acts[leadId(room.id)];
+    inUse.set(room.lead.laptop!, { power, crew: crewKey(avatar), hands: !act && onKeys(pose) });
+    return [[room.id, { data, status, avatar, act, cue: cueOf(act, { pose, facing: room.lead.face, mood, ack: false }) }] as const];
   }));
+  const homes = new Map<string, Spot>(state.places.map((place) => [place.botId, spotFor(plan, place, rooms, rest)]));
+  const signs = state.places.filter((place) => place.signal).map((place) => homes.get(place.botId)!);
   for (const place of state.places) {
-    if (walkers.has(place.botId)) continue;
-    const spot = spotFor(plan, place, rooms, rest);
+    const act = acts[place.botId], out = !!act?.to || act?.kind === 'back';
+    // De recado, su pantalla sigue encendida: el turno no se ha parado.
+    if (walkers.has(place.botId) && !out) continue;
+    const spot = homes.get(place.botId)!;
     const item = spot.laptop ?? (spot === plan.desks[place.botId] ? `desk:${place.botId}` : null);
-    if (item) inUse.set(item, { power: powerOf(place), crew: crewKey(summaryOf.get(place.botId)!.bot.avatar) });
+    if (item) inUse.set(item, { power: powerOf(place), crew: crewKey(summaryOf.get(place.botId)!.bot.avatar), hands: !act && onKeys(poseOf(place)) });
   }
   const seatedAt = new Map(Object.entries(rest).map(([id, spot]) => [spot.id, id]));
   const crewOf = (station: string) => plan.rest.filter((s) => s.station === station && seatedAt.has(s.id) && !walkers.has(seatedAt.get(s.id)!)).map((s) => crewKey(summaryOf.get(seatedAt.get(s.id)!)!.bot.avatar)).join(',');
+
+  /** Con un jugador distraído, la partida de mesa espera: su mano no puede estar en dos sitios. */
+  const held = new Set(Object.entries(rest).filter(([id, spot]) => spot.activity === 'board' && acts[id]).map(([, spot]) => spot.station));
+
+  // El director sabe quién hay, dónde y si está para gestos. Nada de lo que hace vuelve al estado de los bots.
+  const cast: Actor[] = [
+    ...state.places.map((place) => ({ id: place.botId, spot: homes.get(place.botId)!, free: !place.signal && !globalPaused, working: place.phase !== null, walking: walkers.has(place.botId), block: blockOf(live[place.botId]) })),
+    ...[...leaders].map(([id, { status }]) => ({ id: leadId(id), spot: plan.rooms.find((r) => r.id === id)!.lead, free: !globalPaused && (status.tone === 'idle' || status.tone === 'working'), working: false, walking: false, block: null })),
+  ];
+  useEffect(() => {
+    director.sync(cast, { errand: (id) => { const place = placeOf.get(id); return place ? errandFor(plan, place, homes.get(id)!, new Set(cast.map((one) => one.spot))) : null; } });
+  });
+  const seenLive = useRef(live);
+  useEffect(() => {
+    const before = seenLive.current;
+    seenLive.current = live;
+    for (const [id, turn] of Object.entries(live)) {
+      const outcome = outcomeOf(before[id], turn);
+      if (outcome) director.play(id, outcome);
+    }
+  }, [director, live]);
+  const seenRuns = useRef(runs);
+  useEffect(() => {
+    const before = seenRuns.current;
+    seenRuns.current = runs;
+    for (const [room, run] of Object.entries(runs)) {
+      const pair = handoffOf(before[room], run)?.map((id) => (id === LEADER_ID ? leadId(room) : id));
+      if (pair) director.relay(pair[0], pair[1]);
+    }
+  }, [director, runs]);
+
+  /** Lámparas y pizarras que se han tocado: por dónde va cada una. No se guarda. */
+  const [dials, setDials] = useState<Readonly<Record<string, number>>>({});
+  const touch = useCallback((item: Item) => {
+    if (camera.dragged()) return;
+    if (item.kind === 'bar') director.play(item.id, 'brew');
+    else setDials((prev) => ({ ...prev, [item.id]: (prev[item.id] ?? 0) + 1 }));
+    director.glance({ x: item.x + item.w / 2, y: item.y + item.d / 2 });
+  }, [camera, director]);
 
   // El gesto de «hecho» se apaga solo.
   const [, tick] = useState(0);
@@ -128,11 +185,26 @@ export function Office({ onPickBot, onPickRoom, onBack }: { onPickBot: (id: stri
   }, [latest]);
 
   const pickBot = useCallback((id: string, anchor: HTMLElement) => {
-    if (!camera.dragged()) setCard((prev) => (prev?.kind === 'bot' && prev.id === id ? null : { kind: 'bot', id, anchor }));
-  }, [camera]);
+    if (camera.dragged()) return;
+    director.play(id, 'hello');
+    setCard((prev) => (prev?.kind === 'bot' && prev.id === id ? null : { kind: 'bot', id, anchor }));
+  }, [camera, director]);
   const pickRoom = (id: string, anchor: HTMLElement, point?: { x: number; y: number }) => {
     if (!camera.dragged()) setCard((prev) => (prev?.kind === 'room' && prev.id === id ? null : { kind: 'room', id, anchor, point }));
   };
+
+  /** Doble clic: a la sala en la que está o, si no, a su chat. */
+  const go = { bot: onPickBot, room: onPickRoom, places: placeOf };
+  const latestGo = useRef(go);
+  useEffect(() => { latestGo.current = go; });
+  const openBot = useCallback((id: string) => {
+    if (camera.dragged()) return;
+    close();
+    const { bot, room, places } = latestGo.current, place = places.get(id);
+    if (id.startsWith('lead:')) room(id.slice(5));
+    else if (place?.zone === 'room' && place.roomId) room(place.roomId);
+    else bot(id);
+  }, [camera, close]);
 
   // «Te necesitan»: va de uno en uno, con la cámara, a quien espera al usuario.
   const next = useRef(0);
@@ -190,30 +262,35 @@ export function Office({ onPickBot, onPickRoom, onBack }: { onPickBot: (id: stri
           <RoomFloors plans={plan.rooms} status={state.rooms} open={card?.kind === 'room' ? card.id : null} onPick={pickRoom} />
           {sorted.map((item, i) => (
             <Furniture key={item.id} item={item} layer={itemLayer(i)}
-              power={item.station ? (stations.has(item.station) ? 'on' : 'off')
+              hands={inUse.get(item.id)?.hands} dial={dials[item.id]} busy={!!acts[item.id]} onUse={touch}
+              power={item.station ? (stations.has(item.station) && !held.has(item.station) ? 'on' : 'off')
                 : item.kind === 'screen' || item.kind === 'table' ? (state.rooms.some((r) => r.id === item.roomId && r.tone === 'working') ? 'on' : 'off')
                   : inUse.get(item.id)?.power ?? 'off'}
-              crew={item.station ? (stations.has(item.station) ? crewOf(item.station) : '') : inUse.get(item.id)?.crew} />
+              crew={item.station ? (stations.has(item.station) && !held.has(item.station) ? crewOf(item.station) : '') : inUse.get(item.id)?.crew} />
           ))}
           {plan.rooms.map((room) => {
             const leader = leaders.get(room.id);
             if (!leader) return null;
-            const { data, status, avatar, pose } = leader, name = leaderDisplayName(data);
+            const { data, status, avatar, act, cue } = leader, name = leaderDisplayName(data);
             return (
-              <OfficeBot key={`lead:${room.id}`} id={`lead:${room.id}`} name={name} label={tr('{name}, al frente de {room}', { name, room: data.name })} avatar={avatar}
-                mood={globalPaused && status.tone === 'idle' ? 'paused' : status.leaderMood} signal={null} ack={false} spot={room.lead} pose={pose} facing={room.lead.face} sorted={sorted} still={still}
-                open={card?.kind === 'room' && card.id === room.id} onPick={(_, anchor) => pickRoom(room.id, anchor)} />
+              <OfficeBot key={leadId(room.id)} id={leadId(room.id)} name={name} label={tr('{name}, al frente de {room}', { name, room: data.name })} avatar={avatar}
+                {...cue} signal={null} spot={room.lead} sorted={sorted} still={still} gesture={act?.kind} turn={act?.n}
+                role={tr('Al frente de {room}', { room: data.name })} status={leaderLine(status)}
+                open={card?.kind === 'room' && card.id === room.id} onPick={(id, anchor) => { if (!camera.dragged()) director.play(id, 'hello'); pickRoom(room.id, anchor); }} onOpen={openBot} />
             );
           })}
           {state.places.map((place) => {
             const found = summaryOf.get(place.botId)!;
             const activity = pastimeOf(place.botId);
             const line = headerStatusLine(found, live[place.botId]) ?? (globalPaused ? tr('En pausa') : activity ? activityLine(activity) : tr('Libre'));
-            const spot = spotFor(plan, place, rooms, rest);
+            const act = acts[place.botId], home = homes.get(place.botId)!;
+            const aside = place.phase ? clearTag(act?.to ?? home, signs) : undefined;
+            const cue = cueOf(act, { pose: poseOf(place, activity), facing: faceAt(home, place), mood: place.mood, ack: Date.now() - (lastAckAt[place.botId] ?? 0) < ACK_MS });
             return (
-              <OfficeBot key={place.botId} id={place.botId} name={found.bot.name} label={`${found.bot.name}. ${line}`} avatar={found.bot.avatar} mood={place.mood} signal={place.signal}
-                ack={Date.now() - (lastAckAt[place.botId] ?? 0) < ACK_MS} spot={spot} pose={poseOf(place, activity)} facing={faceAt(spot, place)} sorted={sorted} still={still} onWalk={onWalk}
-                open={card?.kind === 'bot' && card.id === place.botId} onPick={pickBot} />
+              <OfficeBot key={place.botId} id={place.botId} name={found.bot.name} label={`${found.bot.name}. ${line}`} avatar={found.bot.avatar} {...cue} signal={place.signal}
+                spot={act?.to ?? home} sorted={sorted} still={still} onWalk={onWalk} phase={place.phase} aside={aside?.to} under={aside?.under} gesture={act?.kind} turn={act?.n}
+                role={found.bot.role || undefined} status={place.phase ? tr('Trabajando') : line} step={place.phase ? stepLine(live[place.botId]) : undefined}
+                open={card?.kind === 'bot' && card.id === place.botId} onPick={pickBot} onOpen={openBot} />
             );
           })}
           {plan.rooms.map((room) => {
@@ -258,7 +335,8 @@ export function Office({ onPickBot, onPickRoom, onBack }: { onPickBot: (id: stri
 
       <Popover open={!!(cardBot || cardRoom)} onClose={close} anchor={card?.anchor ?? null} point={card?.point} place={place} width={CARD_WIDTH} role="dialog" className="of-pop"
         ariaLabel={cardBot?.bot.name ?? cardRoom?.name}>
-        {cardBot && <BotCard key={cardBot.bot.id} summary={cardBot} place={placeOf.get(cardBot.bot.id)!} activity={pastimeOf(cardBot.bot.id)} room={rooms.find((r) => r.id === placeOf.get(cardBot.bot.id)!.roomId)} onChat={() => onPickBot(cardBot.bot.id)} onClose={close} />}
+        {cardBot && <BotCard key={cardBot.bot.id} summary={cardBot} place={placeOf.get(cardBot.bot.id)!} activity={pastimeOf(cardBot.bot.id)} room={rooms.find((r) => r.id === placeOf.get(cardBot.bot.id)!.roomId)} onChat={() => onPickBot(cardBot.bot.id)} onClose={close}
+          onCoffee={still || globalPaused || placeOf.get(cardBot.bot.id)!.signal || walkers.has(cardBot.bot.id) ? undefined : () => director.play(cardBot.bot.id, 'treat')} />}
         {cardRoom && <RoomCard key={cardRoom.id} room={cardRoom} run={runs[cardRoom.id]} bots={bots} onOpen={() => onPickRoom(cardRoom.id)} onClose={close} />}
       </Popover>
     </section>

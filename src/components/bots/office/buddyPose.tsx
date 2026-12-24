@@ -111,17 +111,21 @@ function front(pose: Pose, b: Build): Arms {
   switch (pose) {
     case 'walk': return { near: { by: [nx - 1, ny + 4], to: [nx + 2.4, 50.4] }, far: { by: [edge + 1.6, b.y + 3.4], to: [edge + 2, 47.8] } };
     // Los pone enteros el portátil (`typingReach`), por encima de la mesa: aquí no se dibuja ninguno, o saldrían dobles.
-    case 'type': return {};
+    case 'type': case 'scan': return {};
+    // A la espera: brazos cruzados sobre la barriga.
+    case 'await': return { near: { by: [nx - 0.4, ny + 6.4], to: [cx + 1, 46.6] }, far: { by: [edge + 3, b.y + 5.4], to: [cx - 1.4, 49.4] } };
     // Una mano cruzada sobre la barriga y la otra en la barbilla, por fuera de la mejilla.
     case 'think': return { near: { by: [nx + 0.6, ny + 6.6], to: [cx, 49.4] }, far: { by: [Math.max(edge, 32 + b.jaw) + 6, b.y + 6], to: [32 + b.jaw + 2, 38.4] } };
-    case 'ask': return { near: rest, far: { by: [raised + 0.4, 39], to: [raised, 28.6] } };
-    case 'fail': return { near: b.tail ? { by: [32 - b.head - 4, 38], to: [32 - b.head - 3.4, 27.6] } : { by: [32 - b.head - 4.4, 40.4], to: [32 - b.head - 3, 30] }, far: idle };
+    case 'ask': case 'hello': return { near: rest, far: { by: [raised + 0.4, 39], to: [raised, 28.6] } };
+    case 'cheer': return { near: { by: [32 - b.head - 4.6, 38], to: [32 - b.head - 3.4, 25.6] }, far: { by: [raised + 1, 38], to: [raised, 25.6] } };
+    case 'stretch': return { near: { by: [32 - b.head - 3, 42], to: [32 - b.head - 7, 31.4] }, far: { by: [raised, 41], to: [raised + 3.4, 31.4] } };
+    case 'fail': case 'oops': return { near: b.tail ? { by: [32 - b.head - 4, 38], to: [32 - b.head - 3.4, 27.6] } : { by: [32 - b.head - 4.4, 40.4], to: [32 - b.head - 3, 30] }, far: idle };
     case 'present': { const by: XY = [edge + 4, b.y + 2], to: XY = [Math.max(edge + 8, 32 + b.head + 2), 37]; return { near: rest, far: { by, to }, prop: { node: Marker(angle(by, to)), at: to, with: 'far' } }; }
     case 'joystick': return { near: { by: [nx + 1, ny + 6], to: [cx + 1, 47] }, far: { by: [edge + 2.6, b.y + 5], to: [edge + 2.6, 43.6] } };
     case 'pad': return { near: { by: [nx, ny + 7.4], to: [cx - 6.2, 50] }, far: { by: [edge + 3.4, b.y + 4], to: [cx + 6.6, 44.6] }, prop: { node: Pad, at: [cx, 47], turn: -24 }, grips: [[cx - 6.4, 49.8], [cx + 6.8, 44.6]] };
     case 'paddle': { const to: XY = [Math.max(edge + 4.4, 32 + b.head - 2), 43]; return { near: rest, far: { by: [edge + 3.6, b.y + 8], to }, prop: { node: Paddle, at: to, with: 'far' } }; }
     case 'board': return { near: { by: [nx - 0.6, ny + 5], to: [cx - 5, 50.4] }, far: { by: [edge + 2, b.y + 4], to: [edge + 1.4, 48] } };
-    case 'cup': { const to: XY = [cx - 1.6, 47.6]; return { near: { by: [nx + 0.6, ny + 6.4], to, over: true }, far: idle, prop: { node: Cup, at: [to[0] + 3, to[1] - 0.8], with: 'near' }, sip: [34.8, b.mouth + 9.6] }; }
+    case 'cup': case 'sip': { const to: XY = [cx - 1.6, 47.6]; return { near: { by: [nx + 0.6, ny + 6.4], to, over: true }, far: idle, prop: { node: Cup, at: [to[0] + 3, to[1] - 0.8], with: 'near' }, sip: [34.8, b.mouth + 9.6] }; }
     case 'book': return { near: { by: [nx, ny + 7.4], to: [cx - 6.4, 49.2] }, far: { by: [edge + 3.4, b.y + 4], to: [cx + 7.6, 45] }, prop: { node: Book, at: [cx, 45.8], turn: -13 }, grips: [[cx - 7, 49], [cx + 7.6, 45.4]] };
     case 'chat': return { near: rest, far: { by: [edge + 5, b.y + 6], to: [edge + 5.4, 40.6] } };
     default: return { near: rest, far: idle };
@@ -144,16 +148,20 @@ function rear(pose: Pose, b: Build, hands?: Hands<XY>): Arms {
   switch (pose) {
     case 'walk': return { near: { by: [nx + 2, ny + 4], to: [nx + 3.6, 49.4] }, far: { by: [32 - b.hip - 2, b.y + 3.6], to: [32 - b.hip - 1.6, 47.6] } };
     // Cada mano, en su mitad del teclado de verdad. Sin teclado delante, los brazos descansan.
-    case 'type': return hands ? { near: stretch([nx, ny], hands.near), far: { by: [hands.far[0] - 5, hands.far[1] + 4], to: hands.far }, out: true } : { near: rest, far: hidden };
+    case 'type': case 'scan': return hands ? { near: stretch([nx, ny], hands.near), far: { by: [hands.far[0] - 5, hands.far[1] + 4], to: hands.far }, out: true } : { near: rest, far: hidden };
     case 'think': return both({ by: [Math.max(edge, 32 + b.jaw) + 6, ny + 5], to: [32 + b.jaw + 3, 38.6] });
-    case 'ask': return { near: { by: [raised + 0.4, 40], to: [raised, 28.6] }, far: hidden };
-    case 'fail': return { near: { by: [32 + b.head + 4.4, 41], to: [32 + b.head + 3, 31.4] }, far: hidden };
+    // A la espera: la mano en la cadera, con el codo hacia fuera.
+    case 'await': return { near: { by: [Math.max(edge, nx) + 6.4, ny + 5.4], to: [edge - 0.4, 49] }, far: hidden };
+    case 'ask': case 'hello': return { near: { by: [raised + 0.4, 40], to: [raised, 28.6] }, far: hidden };
+    case 'cheer': return { near: { by: [raised + 1, 39], to: [raised, 25.6] }, far: { by: [32 - b.head - 4.6, 38], to: [32 - b.head - 3.4, 25.6] } };
+    case 'stretch': return { near: { by: [raised, 42], to: [raised + 3.4, 31.4] }, far: { by: [32 - b.head - 3, 41], to: [32 - b.head - 7, 31.4] } };
+    case 'fail': case 'oops': return { near: { by: [32 + b.head + 4.4, 41], to: [32 + b.head + 3, 31.4] }, far: hidden };
     case 'present': { const by: XY = [edge + 6, ny - 0.6], to: XY = [Math.max(32 + b.head + 4, edge + 7), 32]; return { near: { by, to }, far: hidden, prop: { node: Marker(angle(by, to)), at: to, with: 'near' } }; }
     case 'joystick': return { near: { by: [edge + 5, ny + 3], to: [edge + 9.4, 36.4] }, far: { by: [edge, 40], to: [Math.max(edge + 7, 32 + b.head + 1), 32] } };
     case 'pad': return both({ by: [edge + 1.6 - b.tuck, ny + 9 + low], to: [cx + 8.6 - b.tuck, 49 + low - b.tuck * 0.4] }, { node: Pad, at: [cx + 3 + low * 0.5 - b.tuck * 0.8, 44.6 - low * 0.6], turn: 20 });
     case 'paddle': { const to: XY = [Math.max(edge + 4.4, 32 + b.head - 3), 45]; return { near: { by: [nx + 4, ny + 6], to }, far: hidden, prop: { node: Paddle, at: to, with: 'near' } }; }
     case 'board': return { near: { by: [edge + 2, ny + 5.4], to: [edge + 7.6, 44.8] }, far: hidden };
-    case 'cup': { const to: XY = [edge + 4.6, 45.6]; return { near: { by: [nx + 4, ny + 5.6], to }, prop: { node: Cup, at: [to[0] - 0.8 + low * 0.2, to[1] - 2.4 - low * 0.8], with: 'near' }, sip: [32 + Math.max(b.jaw, 16) + 3.4, b.mouth + 7.6] }; }
+    case 'cup': case 'sip': { const to: XY = [edge + 4.6, 45.6]; return { near: { by: [nx + 4, ny + 5.6], to }, prop: { node: Cup, at: [to[0] - 0.8 + low * 0.2, to[1] - 2.4 - low * 0.8], with: 'near' }, sip: [32 + Math.max(b.jaw, 16) + 3.4, b.mouth + 7.6] }; }
     case 'book': return both({ by: [edge + 2.6, ny + 8 + low], to: [cx + 7.4, 48.4 + low] }, { node: OpenBook, at: [cx + 1.6, 42.6 - low * 0.6], turn: 12 });
     case 'chat': return { near: { by: [edge + 6, ny + 4], to: [edge + 7, 40] }, far: hidden };
     default: return { near: rest, far: hidden };

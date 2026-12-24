@@ -24,8 +24,9 @@ const leadOf = (mood: BuddyMood) => (EYES_TURN.dx + EYES_TURN.k * gazeOf(mood) -
 
 /** Al levantar el brazo de ese lado, la cola del Gatito cae un poco: así no se funden. */
 const TAIL_DROOP = 16;
+const DROOPS: readonly Pose[] = ['fail', 'oops', 'cheer', 'stretch'];
 
-const LEAN: Partial<Record<Pose, string>> = { walk: 'translate(1 0) rotate(4 32 54)', fail: 'translate(0 1) rotate(4 32 54)', think: 'rotate(-2.5 32 54)', joystick: 'rotate(3 32 54)', ask: 'rotate(-2 32 54)' };
+const LEAN: Partial<Record<Pose, string>> = { walk: 'translate(1 0) rotate(4 32 54)', fail: 'translate(0 1) rotate(4 32 54)', think: 'rotate(-4 32 54)', scan: 'rotate(4 32 54)', await: 'rotate(-3 32 54)', oops: 'translate(0 .6) rotate(3 32 54)', hello: 'rotate(-2 32 54)', joystick: 'rotate(3 32 54)', ask: 'rotate(-2 32 54)' };
 
 /** De una pieza no hay cuello: la bufanda sube hasta justo debajo de la cara, donde la barbilla la pisa. */
 const NECK: Partial<Record<BuddyShape, BuddyGeometry['scarf']>> = { pebble: { y: 36.6, half: 17.8 }, egg: { y: 36, half: 17 }, wave: { y: 35.8, half: 16.8 } };
@@ -84,7 +85,7 @@ export const OfficeBuddy = memo(function OfficeBuddy({ avatar, size, mood, facin
             ) : (
               <>
                 {/* `waiting` pasa la cola del Gatito al otro lado: de tres cuartos sale por detrás, no por donde mira. */}
-                <g transform={EARS}><BehindLayer {...part} mood="waiting" droop={pose === 'fail' ? TAIL_DROOP : undefined} /></g>
+                <g transform={EARS}><BehindLayer {...part} mood="waiting" droop={DROOPS.includes(pose) ? TAIL_DROOP : undefined} /></g>
                 <TorsoLayer {...part} turn={CHEST} />
                 <NeckDetail {...accessory} turn={{ by: KNOT, piece: 'end' }} />
                 {arms.front}

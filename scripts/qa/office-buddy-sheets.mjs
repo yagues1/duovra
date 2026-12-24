@@ -2,6 +2,7 @@
 // Hojas de contacto del <Buddy> de la Oficina, pintadas con los componentes reales y sin arrancar la aplicación:
 //   hoja-1-vistas.png  8 especies × 4 orientaciones × (6 accesorios + 5 expresiones), con el <Buddy> frontal de referencia.
 //   hoja-2-poses.png   8 especies × 4 orientaciones × 14 posturas, con lo que llevan en la mano.
+//   hoja-3-gestos.png  8 especies × 4 orientaciones × fases del turno y gestos de un momento.
 // Cada celda lleva su propio prefijo de IDs: sin él, todos los SVG de la página usarían los degradados del primero.
 // node scripts/qa/office-buddy-sheets.mjs [carpeta] [--lupa=egg,wave] [--guias]
 //   --lupa: además, esas especies en grande, y `lupa-<especie>.png` con la cara de cerca en cada expresión.
@@ -32,6 +33,7 @@ const { createElement, renderToStaticMarkup, Buddy, OfficeBuddy, BUDDY_SHAPES, B
 
 const VIEWS = ['se', 'sw', 'nw', 'ne'];
 const POSES = ['rest', 'walk', 'type', 'think', 'ask', 'fail', 'present', 'joystick', 'pad', 'paddle', 'board', 'cup', 'book', 'chat'];
+const GESTURES = ['think', 'scan', 'await', 'cheer', 'oops', 'sip', 'stretch', 'peek', 'hello', 'nod'];
 const COLOR = { circle: 'lagoon', capsule: 'bone', arch: 'coral', pebble: 'mustard', egg: 'jade', clover: 'plum', triangle: 'olive', wave: 'indigo' };
 /** En la hoja de poses, cada especie con un accesorio distinto: la bufanda, en las tres que más lo ponen a prueba. */
 const WEARS = { circle: 'cheeks', capsule: 'none', arch: 'antenna', pebble: 'tuft', egg: 'none', clover: 'cheeks', triangle: 'none', wave: 'cheeks' };
@@ -49,7 +51,7 @@ function sheet(kind, shapes, size) {
       const bot = (detail, mood, pose, cap) => cell(draw(OfficeBuddy, { avatar: look(shape, detail), size, mood, facing, pose }), i ? '' : cap);
       const line = kind === 'vistas'
         ? [cell(i ? '' : draw(Buddy, { avatar: look(shape, 'none'), size }), i ? '' : 'frontal'), ...BUDDY_DETAILS.map((d) => bot(d, 'idle', 'rest', d)), ...MOODS.map(([mood, pose]) => bot(WEARS[shape], mood, pose, mood))]
-        : POSES.map((pose) => bot(WEARS[shape], { type: 'working', think: 'working', ask: 'waiting', fail: 'error', walk: 'walking' }[pose] ?? 'idle', pose, pose));
+        : (kind === 'gestos' ? GESTURES : POSES).map((pose) => bot(WEARS[shape], { type: 'working', think: 'working', scan: 'working', await: 'working', oops: 'error', ask: 'waiting', fail: 'error', walk: 'walking' }[pose] ?? 'idle', pose, pose));
       return `<div class="row"><b>${facing}</b>${line.join('')}</div>`;
     });
     return `<section><h2>${shape}</h2>${rows.join('')}</section>`;
@@ -99,7 +101,7 @@ function trace() {
 
 const browser = await launchBrowser();
 try {
-  const jobs = [['vistas', BUDDY_SHAPES, 72, 'hoja-1-vistas'], ['poses', BUDDY_SHAPES, 72, 'hoja-2-poses'], ...zoomed.flatMap((shape) => [['vistas', [shape], 120, `lupa-vistas-${shape}`], ['poses', [shape], 120, `lupa-poses-${shape}`], ['cara', [shape], 220, `lupa-${shape}`], ...(guides ? [['cara', [shape], 220, `lupa-${shape}-guias`]] : [])])];
+  const jobs = [['vistas', BUDDY_SHAPES, 72, 'hoja-1-vistas'], ['poses', BUDDY_SHAPES, 72, 'hoja-2-poses'], ['gestos', BUDDY_SHAPES, 72, 'hoja-3-gestos'], ...zoomed.flatMap((shape) => [['vistas', [shape], 120, `lupa-vistas-${shape}`], ['poses', [shape], 120, `lupa-poses-${shape}`], ['cara', [shape], 220, `lupa-${shape}`], ...(guides ? [['cara', [shape], 220, `lupa-${shape}-guias`]] : [])])];
   await Promise.all(jobs.map(async ([kind, shapes, size, name]) => {
     const page = await browser.newPage({ deviceScaleFactor: shapes.length > 1 ? 1.5 : 1 });
     await page.setContent(kind === 'cara' ? faces(shapes[0], size) : sheet(kind, shapes, size));

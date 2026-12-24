@@ -1,4 +1,4 @@
-import { ArrowRight, MessageSquare, Square } from 'lucide-react';
+import { ArrowRight, Coffee, MessageSquare, Square } from 'lucide-react';
 import { useEffect, useState, type CSSProperties } from 'react';
 import { botsApi, type Bot, type BotRoom, type BotRoomThread, type BotSummary } from '../../../lib/bots/api';
 import { BUDDY_COLORS, leaderAvatar } from '../../../lib/bots/buddy';
@@ -15,7 +15,7 @@ import { Approval } from '../WorkCard';
 const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
 
 /** Ficha rápida de un bot: qué hace y lo que se puede hacer con él sin salir de la Oficina. */
-export function BotCard({ summary, place, activity = null, room, onChat, onClose }: { summary: BotSummary; place: Place; activity?: Activity | null; room?: BotRoom; onChat: () => void; onClose: () => void }) {
+export function BotCard({ summary, place, activity = null, room, onChat, onCoffee, onClose }: { /** Si ahora puede tomárselo. */ onCoffee?: () => void; summary: BotSummary; place: Place; activity?: Activity | null; room?: BotRoom; onChat: () => void; onClose: () => void }) {
   const { bot, task, queued } = summary;
   const live = useBots((s) => s.live[bot.id]);
   const globalPaused = useBots((s) => s.globalPaused);
@@ -40,6 +40,7 @@ export function BotCard({ summary, place, activity = null, room, onChat, onClose
           <strong>{bot.name}</strong>
           {bot.role && <small>{bot.role}</small>}
         </div>
+        {onCoffee && <button type="button" className="of-card-coffee" aria-label={tr('Pasarle un café')} onClick={() => { onClose(); onCoffee(); }}><Coffee size={13} aria-hidden /> {tr('Café')}</button>}
       </header>
       <p className="of-card-status" data-tone={tone}><span aria-hidden />{status}</p>
       {doing && doing !== status && <p className="of-card-note">{doing}</p>}
