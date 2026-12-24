@@ -3,7 +3,9 @@
 //   hoja-1-vistas.png  8 especies × 4 orientaciones × (6 accesorios + 5 expresiones), con el <Buddy> frontal de referencia.
 //   hoja-2-poses.png   8 especies × 4 orientaciones × 14 posturas, con lo que llevan en la mano.
 // Cada celda lleva su propio prefijo de IDs: sin él, todos los SVG de la página usarían los degradados del primero.
-// node scripts/qa/office-buddy-sheets.mjs [carpeta] [--lupa=egg,wave]   (--lupa: además, esas especies en grande)
+// node scripts/qa/office-buddy-sheets.mjs [carpeta] [--lupa=egg,wave] [--guias]
+//   --lupa: además, esas especies en grande, y `lupa-<especie>.png` con la cara de cerca en cada expresión.
+//   --guias: `lupa-<especie>-guias.png`, la misma lupa con el eje de los ojos trazado y el desvío medido de nariz y boca.
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -13,6 +15,7 @@ import { launchBrowser } from './_browser.mjs';
 const args = process.argv.slice(2);
 const out = resolve(args.find((a) => !a.startsWith('--')) ?? 'output/qa/1038-bloque-b3');
 const zoomed = args.find((a) => a.startsWith('--lupa='))?.slice(7).split(',') ?? [];
+const guides = args.includes('--guias');
 const tmp = resolve('output/office-sheets');
 mkdirSync(out, { recursive: true });
 mkdirSync(tmp, { recursive: true });
@@ -58,12 +61,49 @@ function sheet(kind, shapes, size) {
     .buddy{overflow:visible;display:block}</style>${shapes.map(block).join('')}`;
 }
 
+/** La cara de cerca: el <Buddy> frontal en cada expresión y, debajo, sus dos vistas de tres cuartos. */
+function faces(shape, size) {
+  const moods = [['idle', 'rest'], ...MOODS];
+  const avatar = look(shape, 'none');
+  const row = (label, bot) => `<div class="row"><b>${label}</b>${moods.map(([mood, pose]) => cell(bot(mood, pose), mood === 'idle' ? 'none' : mood)).join('')}</div>`;
+  return `<!doctype html><style>
+    body{margin:0;padding:10px;background:#4b3c30;color:#eadfce;font:13px system-ui;display:inline-block}
+    .row{display:flex;align-items:center}.row b{width:52px}
+    figure{margin:0 6px 8px;display:grid;justify-items:center}figcaption{height:18px;opacity:.8}
+    .buddy{display:block}</style>${row('frontal', (mood) => draw(Buddy, { avatar, size, mood }))}${['se', 'sw'].map((facing) => row(facing, (mood, pose) => draw(OfficeBuddy, { avatar, size, mood, facing, pose }))).join('')}`;
+}
+
+/** Traza el eje de los ojos en cada figura y escribe cuánto se apartan de él la nariz y la boca, en unidades del lienzo de 64. */
+function trace() {
+  const worst = { nariz: 0, boca: 0 };
+  for (const svg of document.querySelectorAll('svg.buddy')) {
+    const space = svg.querySelector('[data-part="eyes"]');
+    const inverse = space.getScreenCTM().inverse();
+    const mid = (nodes) => {
+      const xs = nodes.map((el) => { const b = el.getBBox(); return new DOMPoint(b.x + b.width / 2, b.y + b.height / 2).matrixTransform(inverse.multiply(el.getScreenCTM())).x; });
+      return xs.reduce((a, b) => a + b, 0) / xs.length;
+    };
+    const axis = mid([...svg.querySelectorAll('[data-eye]')]);
+    const line = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    line.setAttribute('d', `M${axis} 8 V48`);
+    line.setAttribute('style', 'stroke:#00e5ff;stroke-width:.3;fill:none');
+    space.append(line);
+    const nose = [...svg.querySelectorAll('[data-nose] > *')];
+    if (!nose.length) continue;
+    const off = { nariz: mid(nose) - axis, boca: mid([...svg.querySelectorAll('[data-mouth]')]) - axis };
+    for (const key in off) worst[key] = Math.max(worst[key], Math.abs(off[key]));
+    svg.nextElementSibling.textContent += ` · nariz ${off.nariz.toFixed(2)} · boca ${off.boca.toFixed(2)}`;
+  }
+  return worst;
+}
+
 const browser = await launchBrowser();
 try {
-  const jobs = [['vistas', BUDDY_SHAPES, 72, 'hoja-1-vistas'], ['poses', BUDDY_SHAPES, 72, 'hoja-2-poses'], ...zoomed.flatMap((shape) => [['vistas', [shape], 120, `lupa-vistas-${shape}`], ['poses', [shape], 120, `lupa-poses-${shape}`]])];
+  const jobs = [['vistas', BUDDY_SHAPES, 72, 'hoja-1-vistas'], ['poses', BUDDY_SHAPES, 72, 'hoja-2-poses'], ...zoomed.flatMap((shape) => [['vistas', [shape], 120, `lupa-vistas-${shape}`], ['poses', [shape], 120, `lupa-poses-${shape}`], ['cara', [shape], 220, `lupa-${shape}`], ...(guides ? [['cara', [shape], 220, `lupa-${shape}-guias`]] : [])])];
   await Promise.all(jobs.map(async ([kind, shapes, size, name]) => {
     const page = await browser.newPage({ deviceScaleFactor: shapes.length > 1 ? 1.5 : 1 });
-    await page.setContent(sheet(kind, shapes, size));
+    await page.setContent(kind === 'cara' ? faces(shapes[0], size) : sheet(kind, shapes, size));
+    if (name.endsWith('-guias')) console.log(name, 'desvío máximo', JSON.stringify(await page.evaluate(trace)));
     const box = await page.locator('body').boundingBox();
     await page.setViewportSize({ width: Math.ceil(box.width), height: Math.ceil(box.height) });
     await page.screenshot({ path: resolve(out, `${name}.png`) });

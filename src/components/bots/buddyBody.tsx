@@ -4,10 +4,21 @@ import type { BuddyDetail, BuddyGeometry, BuddyShape } from '../../lib/bots/budd
 import type { BuddyMood } from './Buddy';
 import { Form, INK, Limb, Mirror, fmt, type Paint } from './buddyPaint';
 
-interface PartProps { shape: BuddyShape; detail: BuddyDetail; geo: BuddyGeometry; paint: Paint; mood: BuddyMood; bust: boolean; /** Giro de la cara y de lo que va en el pecho, en la vista de tres cuartos. */ turn?: string; /** Ajuste del pico dentro de la cara, para que siga a los ojos en tres cuartos. */ beak?: string; /** Grados que cae la cola del Gatito desde su base. */ droop?: number }
+interface PartProps { shape: BuddyShape; detail: BuddyDetail; geo: BuddyGeometry; paint: Paint; mood: BuddyMood; bust: boolean; /** Giro de la cara y de lo que va en el pecho, en la vista de tres cuartos. */ turn?: string; /** Cuánto adelanta, dentro de la cara girada, el eje de ojos y boca: la nariz y el centro de la máscara van con él. */ lead?: number; /** Grados que cae la cola del Gatito desde su base. */ droop?: number }
 
 /** Lo que va en la cara delantera del personaje: en tres cuartos se corre hacia donde mira. */
 const Turned = ({ by, children }: { by?: string; children: ReactNode }) => (by ? <g transform={by}>{children}</g> : children);
+
+/** Nariz, pico u hocico: en tres cuartos, sobre el mismo eje que los ojos y la boca. */
+const Nose = ({ lead, children }: { lead?: number; children: ReactNode }) => (lead === undefined ? children : <g data-nose="" transform={`translate(${fmt(lead, 2)} 0)`}>{children}</g>);
+
+/** Lleva el centro de una máscara a ese eje: el adelanto es entero en x = 32 y se apaga hacia los bordes, que no se salen de la cabeza. */
+const leadPlate = (d: string, lead?: number) => {
+  if (lead === undefined) return d;
+  const pair = /(-?[\d.]+) (-?[\d.]+)/g;
+  const half = Math.max(...[...d.matchAll(pair)].map(([, x]) => Math.abs(Number(x) - 32)));
+  return d.replace(pair, (_, x: string, y: string) => `${fmt(Number(x) + lead * (1 - ((Number(x) - 32) / half) ** 2), 2)} ${y}`);
+};
 
 const PLUSH = '#F9D3C6';
 export const BEAK = '#F5AE3D';
@@ -161,7 +172,7 @@ export function TorsoLayer({ shape, detail, geo, paint, mood, turn }: PartProps)
 }
 
 /** Cabeza y rostro. Mochi, Búho y Espíritu solo aportan aquí la lámina de la cara. */
-export function HeadLayer({ shape, geo, paint, turn, beak }: PartProps) {
+export function HeadLayer({ shape, geo, paint, turn, lead }: PartProps) {
   const { tone, lod } = paint;
   const fine = lod !== 'micro';
   const single = shape === 'pebble' || shape === 'egg' || shape === 'wave';
@@ -170,25 +181,27 @@ export function HeadLayer({ shape, geo, paint, turn, beak }: PartProps) {
       case 'capsule':
         return (
           <>
-            <Plate paint={paint} d="M18.4 26.8 C18.4 20.8 23.6 18.8 28 20.4 C30.6 21.4 33.4 21.4 36 20.4 C40.4 18.8 45.6 20.8 45.6 26.8 C45.6 34 40 38.2 32 38.2 C24 38.2 18.4 34 18.4 26.8 Z" />
-            {fine && <ellipse cx="32" cy="32.8" rx="5.6" ry="4.2" fill="#fff" opacity="0.7" />}
-            {fine && <path d="M29.9 29.9 C29.9 28.9 34.1 28.9 34.1 29.9 C34.1 31 32.9 31.9 32 31.9 C31.1 31.9 29.9 31 29.9 29.9 Z" fill={INK} />}
+            <Plate paint={paint} d={leadPlate('M18.4 26.8 C18.4 20.8 23.6 18.8 28 20.4 C30.6 21.4 33.4 21.4 36 20.4 C40.4 18.8 45.6 20.8 45.6 26.8 C45.6 34 40 38.2 32 38.2 C24 38.2 18.4 34 18.4 26.8 Z', lead)} />
+            <Nose lead={lead}>
+              {fine && <ellipse cx="32" cy="32.8" rx="5.6" ry="4.2" fill="#fff" opacity="0.7" />}
+              {fine && <path d="M29.9 29.9 C29.9 28.9 34.1 28.9 34.1 29.9 C34.1 31 32.9 31.9 32 31.9 C31.1 31.9 29.9 31 29.9 29.9 Z" fill={INK} />}
+            </Nose>
           </>
         );
       case 'arch':
         return (
           <>
             {fine && <path d="M32 15.4 V18.6 M28.4 16 L29 18.6 M35.6 16 L35 18.6" fill="none" stroke={tone.deep} strokeOpacity="0.5" strokeWidth="1.3" strokeLinecap="round" />}
-            <Plate paint={paint} d="M19.4 28.6 C19.4 22.6 24.6 19.8 28.4 20.8 C30.2 21.3 31.2 22.6 32 24.2 C32.8 22.6 33.8 21.3 35.6 20.8 C39.4 19.8 44.6 22.6 44.6 28.6 C44.6 34.8 39.4 38.2 32 38.2 C24.6 38.2 19.4 34.8 19.4 28.6 Z" />
-            {fine && <path d="M30.6 30.6 H33.4 L32 32.2 Z" fill="#E88791" stroke="#E88791" strokeWidth="0.8" strokeLinejoin="round" />}
+            <Plate paint={paint} d={leadPlate('M19.4 28.6 C19.4 22.6 24.6 19.8 28.4 20.8 C30.2 21.3 31.2 22.6 32 24.2 C32.8 22.6 33.8 21.3 35.6 20.8 C39.4 19.8 44.6 22.6 44.6 28.6 C44.6 34.8 39.4 38.2 32 38.2 C24.6 38.2 19.4 34.8 19.4 28.6 Z', lead)} />
+            <Nose lead={lead}>{fine && <path d="M30.6 30.6 H33.4 L32 32.2 Z" fill="#E88791" stroke="#E88791" strokeWidth="0.8" strokeLinejoin="round" />}</Nose>
           </>
         );
       case 'pebble': return <Plate paint={paint} cy={30.4} rx={12.8} ry={9.2} />;
       case 'egg':
         return (
           <>
-            <Plate paint={paint} d={geo.head} />
-            <path transform={beak} d="M32 28.8 C33.6 28.8 34.6 29.7 34.2 30.8 C33.8 32 32.7 33 32 33.6 C31.3 33 30.2 32 29.8 30.8 C29.4 29.7 30.4 28.8 32 28.8 Z" fill={BEAK} stroke="#A8620F" strokeOpacity="0.6" strokeWidth="0.6" />
+            <Plate paint={paint} d={leadPlate(geo.head, lead)} />
+            <Nose lead={lead}><path d="M32 28.8 C33.6 28.8 34.6 29.7 34.2 30.8 C33.8 32 32.7 33 32 33.6 C31.3 33 30.2 32 29.8 30.8 C29.4 29.7 30.4 28.8 32 28.8 Z" fill={BEAK} stroke="#A8620F" strokeOpacity="0.6" strokeWidth="0.6" /></Nose>
           </>
         );
       case 'clover':

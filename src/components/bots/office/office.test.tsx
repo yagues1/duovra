@@ -241,4 +241,36 @@ describe('mascota en tres cuartos', () => {
       expect(back, shape).toBeLessThan(0);
     }
   });
+
+  /** Centro horizontal de cada rasgo, con los giros de la cabeza aplicados (la inclinación del cuerpo los mueve juntos). */
+  const features = (html: string) => {
+    const at: Record<string, number[]> = {};
+    const stack: { k: number; dx: number; nose: boolean }[] = [{ k: 1, dx: 0, nose: false }];
+    for (const [tag, close, name, attrs] of html.slice(html.indexOf('<g data-head="">')).matchAll(/<(\/?)(\w+)([^>]*)>/g)) {
+      if (close) { if (name === 'g' && stack.length > 1) stack.pop(); continue; }
+      const top = stack[stack.length - 1];
+      const by = /transform="(?:matrix\(([\d.]+) 0 0 1 |translate\()(-?[\d.]+)/.exec(attrs);
+      const here = by ? { ...top, k: top.k * Number(by[1] ?? 1), dx: top.dx + top.k * Number(by[2]) } : top;
+      if (name === 'g') { stack.push({ ...here, nose: here.nose || attrs.includes('data-nose') }); continue; }
+      const d = / d="([^"]+)"/.exec(attrs)?.[1].replace(/H(-?[\d.]+)/g, 'L$1 0');
+      const xs = d ? [...d.matchAll(/(-?[\d.]+) -?[\d.]+/g)].map((m) => Number(m[1])) : [Number(/ cx="([\d.]+)"/.exec(attrs)?.[1])];
+      const x = here.k * (Math.min(...xs) + Math.max(...xs)) / 2 + here.dx;
+      if (tag.includes('data-eye')) (at.eyes ??= []).push(x);
+      if (tag.includes('data-mouth')) (at.mouth ??= []).push(x);
+      if (here.nose) (at.nose ??= []).push(x);
+      if (tag.includes('-face)')) (at.notch ??= []).push(here.k * xs[0] + here.dx);
+    }
+    return Object.fromEntries(Object.entries(at).map(([key, xs]) => [key, xs.reduce((a, b) => a + b, 0) / xs.length]));
+  };
+
+  it.each(['egg', 'arch', 'capsule'] as const)('%s: ojos, nariz y boca comparten eje en todas las expresiones y posturas', (shape) => {
+    for (const facing of ['se', 'sw'] as const) for (const mood of ['idle', 'working', 'waiting', 'error', 'walking', 'paused'] as const) for (const pose of POSES) for (const ack of [false, true]) {
+      const { eyes, nose, mouth, notch } = features(renderToStaticMarkup(<OfficeBuddy avatar={{ v: 1, shape, color: 'jade', detail: 'none' }} size={70} mood={mood} facing={facing} pose={pose} ack={ack} />));
+      const where = `${facing} ${mood} ${pose}`;
+      expect(Math.abs(mouth - eyes), `boca ${where}`).toBeLessThan(0.05);
+      expect(Math.abs(nose - mouth), `nariz ${where}`).toBeLessThan(0.05);
+      // La «V» de la máscara del Búho cae sobre el pico.
+      if (shape === 'egg') expect(Math.abs(notch - nose), `máscara ${where}`).toBeLessThan(0.05);
+    }
+  }, MANY);
 });

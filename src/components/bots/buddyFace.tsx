@@ -29,7 +29,7 @@ const LOOKS: Record<Exclude<BuddyMood, 'paused'>, Look> = {
   error: { rx: 2.1, ry: 2.35, dx: 0, dy: 0.4, brows: [1.2, -0.9, 3.9], mouth: curve(1.8, -1.1, 5) },
 };
 
-/** Cuánto se corren los ojos a los lados en cada expresión. */
+/** Cuánto se corren a los lados los ojos y la boca en cada expresión. */
 export const gazeOf = (mood: BuddyMood): number => (mood === 'paused' ? 0 : LOOKS[mood].dx);
 
 export function EyesLayer({ mood, ack, geo, lod }: { mood: BuddyMood; ack?: boolean; geo: BuddyGeometry; lod: BuddyLod }) {

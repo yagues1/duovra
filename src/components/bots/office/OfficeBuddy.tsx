@@ -15,9 +15,11 @@ const turnBy = (dx: number, k: number, dy = 0) => `matrix(${k} 0 0 1 ${(32 * (1 
 const FACE_TURN = { dx: 4.7, k: 0.87 }, EYES_TURN = { dx: 5.9, k: 0.86 };
 const FACE = turnBy(FACE_TURN.dx, FACE_TURN.k), EYES = turnBy(EYES_TURN.dx, EYES_TURN.k), CHEST = turnBy(3.4, 0.86), EARS = turnBy(-0.9, 0.93);
 
-/** El pico del Búho sobresale de la cara: va en el punto medio de los ojos y este poco más hacia donde mira. Su altura no cambia. */
-const BEAK_LEAD = 0.6;
-const beakBy = (mood: BuddyMood) => `translate(${((EYES_TURN.dx + EYES_TURN.k * gazeOf(mood) + BEAK_LEAD - FACE_TURN.dx) / FACE_TURN.k).toFixed(2)} 0)`;
+/**
+ * El eje de la cara es el de los ojos y la boca, que se acercan más que la máscara: esto es lo que la nariz y el centro
+ * de la máscara, dibujados dentro de `FACE`, tienen que adelantar para caer justo en él. Vale para todas las especies.
+ */
+const leadOf = (mood: BuddyMood) => (EYES_TURN.dx + EYES_TURN.k * gazeOf(mood) - FACE_TURN.dx) / FACE_TURN.k;
 
 /** Al levantar el brazo de ese lado, la cola del Gatito cae un poco: así no se funden. */
 const TAIL_DROOP = 16;
@@ -88,7 +90,7 @@ export const OfficeBuddy = memo(function OfficeBuddy({ avatar, size, mood, facin
                 <NeckDetail {...accessory} turn={{ by: KNOT, piece: 'wrap' }} />
                 {arms.held}
                 <g data-head="">
-                  <HeadLayer {...part} turn={FACE} beak={beakBy(mood)} />
+                  <HeadLayer {...part} turn={FACE} lead={leadOf(mood)} />
                   <g transform={EYES}><EyesLayer mood={mood} ack={ack} geo={geo} lod="large" /></g>
                   <FrontDetail {...accessory} />
                 </g>
