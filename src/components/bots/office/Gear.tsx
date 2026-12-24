@@ -1,15 +1,36 @@
 /** Lo que se enciende o se mueve cuando alguien lo usa: pantallas de trabajo, portátiles y juegos. */
-import type { CSSProperties } from 'react';
-import { BUDDY_TONES, type BuddyColor } from '../../../lib/bots/buddy';
-import { AHEAD, isBack } from '../../../lib/bots/office/facing';
+import { useId, type CSSProperties, type ReactNode } from 'react';
+import { BUDDY_TONES, buddyShape, type Avatar, type BuddyColor, type BuddyShape } from '../../../lib/bots/buddy';
+import { AHEAD, isBack, isLeft } from '../../../lib/bots/office/facing';
 import { project, type Point, type Vec3 } from '../../../lib/bots/office/iso';
 import type { Item } from '../../../lib/bots/office/plan';
 import type { Power } from '../../../lib/bots/office/pose';
+import { BuddyDefs, buddyPaint } from '../Buddy';
+import type { Paint } from '../buddyPaint';
+import { Limb, type XY } from './buddyLimb';
+import { farShoulder, typingElbows } from './buddyPose';
 import { METAL, PALE_OAK, WALNUT, mix, tint } from './materials';
+import { BUDDY_SIZE, bodyPoint } from './OfficeBot';
 import { Block, Disc, Drum, Halo, Line, Pane, Plane, Sheet } from './solids';
 
-/** `crew`: colores de quienes lo están usando, por orden de sitio. */
-export interface GearProps { item: Item; power: Power; crew: readonly BuddyColor[] }
+/** Lo que un mueble necesita saber de quien lo usa. Viaja como texto para no redibujar el mueble en cada cambio. */
+export type Crew = { color: BuddyColor; shape: BuddyShape };
+export const crewKey = ({ color, shape }: Avatar) => `${color}:${shape}`;
+export const readCrew = (key: string): Crew[] => (key ? key.split(',').map((one) => { const [color, shape] = one.split(':'); return { color, shape } as Crew; }) : []);
+
+/** `crew`: quienes lo están usando, por orden de sitio. */
+export interface GearProps { item: Item; power: Power; crew: readonly Crew[] }
+
+/** La parte de los brazos que pasa por encima de un mueble: el mismo brazo (o ala) y la misma pintura que la mascota. */
+function Reaching({ who, children }: { who: Crew; children: (paint: Paint) => ReactNode }) {
+  const pid = 'og' + useId().replace(/\W/g, ''), paint = buddyPaint({ v: 1, detail: 'none', ...who }, 'large', pid);
+  return <><defs><BuddyDefs pid={pid} paint={paint} detail="none" color={who.color} metal={false} grounded={false} /></defs>{children(paint)}</>;
+}
+/** Se dibuja a la escala de la mascota: `from` y `to` son puntos de la escena. */
+function Forearm({ who, from, to, paint, sag }: { who: Crew; from: XY; to: XY; paint: Paint; sag: number }) {
+  const k = BUDDY_SIZE / 64, end: XY = [(to[0] - from[0]) / k, (to[1] - from[1]) / k];
+  return <g transform={`translate(${from[0].toFixed(2)} ${from[1].toFixed(2)}) scale(${k})`}><Limb shape={who.shape} reach={{ from: [0, 0], by: [end[0] / 2, end[1] / 2 + sag], to: end }} paint={paint} joined /></g>;
+}
 const px = (value: number) => `${value.toFixed(2)}px`;
 const nth = (i: number) => ({ '--i': i }) as CSSProperties;
 
@@ -98,12 +119,12 @@ export function Laptop({ item, power, crew }: GearProps) {
   // Tapa cerrada en función de la abierta: `shut = a·u + b·up`.
   const det = u.x * up.y - u.y * up.x, a = (shut.x * up.y - shut.y * up.x) / det, b = (u.x * shut.y - u.y * shut.x) / det;
   const fold = { '--fold': `skewX(${((Math.atan(a / b) * 180) / Math.PI).toFixed(2)}deg) scaleY(${b.toFixed(4)})` } as CSSProperties;
-  const tone = BUDDY_TONES[crew[0] ?? 'bone'];
-  const hand = (s: number, i: number) => {
-    const from = project(...p(s + (s - 0.5) * 0.5, -0.42, 0.02)), to = project(...p(s, 0.4, 0.07));
-    const arm = `M${from.x.toFixed(1)} ${from.y.toFixed(1)}L${to.x.toFixed(1)} ${to.y.toFixed(1)}`;
-    return <g key={i} className="of-key" style={nth(i)}><path d={arm} stroke={tone.deep} strokeWidth="6.2" strokeLinecap="round" /><path d={arm} stroke={tone.base} strokeWidth="4.8" strokeLinecap="round" /><circle cx={to.x} cy={to.y} r="2.9" fill={tone.light} stroke={tone.deep} strokeOpacity=".6" strokeWidth=".8" /></g>;
-  };
+  const who = crew[0], tone = BUDDY_TONES[who?.color ?? 'bone'];
+  /** De los codos de la mascota al teclado. El brazo cercano cae a la izquierda o a la derecha según hacia dónde mire. */
+  const hands = who && item.sit && (['far', 'near'] as const).map((side, i) => {
+    const key = project(...p((side === 'near') === isLeft(look) ? 0.74 : 0.26, 0.4, 0.07));
+    return { i, from: bodyPoint(item.sit!, look, typingElbows(who.shape, buddyShape(who.shape))[side]), to: [key.x, key.y] as XY };
+  });
   return (
     <g className="of-laptop" data-open={open || undefined}>
       {open && <Halo x={cx + f.x * 0.02} y={cy + f.y * 0.02} z={z} r={0.42} tone={cast(power)} opacity={0.7} />}
@@ -112,7 +133,7 @@ export function Laptop({ item, power, crew }: GearProps) {
       <polygon points={quad([p(0.1, 0.42, base), p(0.9, 0.42, base), p(0.9, 0.9, base), p(0.1, 0.9, base)])} fill="#2a2d33" />
       <polygon points={quad([p(0.34, 0.1, base), p(0.66, 0.1, base), p(0.66, 0.34, base), p(0.34, 0.34, base)])} fill="#7b8189" />
       {/* De frente a la escena, sus manos llegan al teclado por encima de la mesa. De espaldas las pone la propia mascota. */}
-      {open && !away && crew.length > 0 && <g fill="none">{[0.24, 0.76].map(hand)}</g>}
+      {open && !away && hands && <Reaching who={who}>{(paint) => hands.map(({ i, from, to }) => <g key={i} className="of-key" style={nth(i)}><Forearm who={who} from={from} to={to} paint={paint} sag={1.6} /></g>)}</Reaching>}
       <g transform={`matrix(${[u.x, u.y, up.x, up.y, hinge.x, hinge.y].map((n) => n.toFixed(4)).join(' ')})`}>
         <g className="of-lid" style={fold}>
           <rect width="1" height="1" rx=".07" fill="#7d838c" />
@@ -218,7 +239,7 @@ export function GameConsole({ item, power, crew }: GearProps) {
             <rect y="78" width="100" height="22" fill="#7d9474" /><rect y="78" width="100" height="4" fill="#a9c295" />
             <g className="of-track">{[0, 1, 2, 3, 4].map((i) => <rect key={i} x={6 + i * 20} y="88" width="9" height="4" rx="2" fill="#5d7356" />)}</g>
             {[0, 1].map((i) => <g key={i} className="of-obstacle" style={nth(i)}>{i ? <rect x="91" y="68" width="6" height="10" rx="1.5" fill="#a45f45" /> : <circle cx="94" cy="46" r="4" fill="#ffca47" stroke="#8a5a0e" />}</g>)}
-            {[0, 1].map((i) => { const c = BUDDY_TONES[crew[i] ?? (i ? 'coral' : 'bone')]; return <g key={i} className="of-hero" style={nth(i)}><rect x={16 + i * 19} y="60" width="10" height="18" rx="4" fill={c.base} stroke="#14262c" strokeWidth="1.4" /><rect x={20 + i * 19} y="64" width="5" height="5" rx="2" fill="#fdf8f1" /></g>; })}
+            {[0, 1].map((i) => { const c = BUDDY_TONES[crew[i]?.color ?? (i ? 'coral' : 'bone')]; return <g key={i} className="of-hero" style={nth(i)}><rect x={16 + i * 19} y="60" width="10" height="18" rx="4" fill={c.base} stroke="#14262c" strokeWidth="1.4" /><rect x={20 + i * 19} y="64" width="5" height="5" rx="2" fill="#fdf8f1" /></g>; })}
           </>
         ) : <Work power="off" />}
       </Plane>
@@ -240,8 +261,7 @@ export function BoardGame({ item, power, crew }: GearProps) {
   const pawn = (a: number, b: number, c: string) => <Drum key={`${a}${b}`} x={cx + (a - 2.5) * cell} y={cy + (b - 2.5) * cell} z={z} r={0.038} r2={0.02} h={0.13} m={tint(c, 0.4)} />;
   const shift = (from: [number, number], to: [number, number]) => { const p = at(...from), q = at(...to); return `translate(${px(q.x - p.x)}, ${px(q.y - p.y)})`; };
   const A: [[number, number], [number, number]] = [[1, 2], [2, 3]], B: typeof A = [[4, 3], [3, 1]];
-  const tone = BUDDY_TONES[crew[0] ?? 'bone'];
-  const grip = at(...A[0]), seat = project(cx - 0.96, cy, 0.16), sleeve = { x: seat.x + 9, y: seat.y - 17 };
+  const who = crew[0], grip = at(...A[0]), sleeve = who && bodyPoint([cx - 0.96, cy, 0.16], 'se', farShoulder(who.shape, buddyShape(who.shape)));
   return (
     <>
       <Drum x={cx} y={cy} r={0.28} r2={0.09} h={0.06} m={METAL} />
@@ -253,10 +273,9 @@ export function BoardGame({ item, power, crew }: GearProps) {
       <g className={lit ? 'of-move-b' : undefined} style={{ '--to': shift(...B) } as CSSProperties}><g>{pawn(...B[0], '#b0694c')}</g></g>
       <g className={lit ? 'of-move-a' : undefined} style={{ '--to': shift(...A) } as CSSProperties}><g>{pawn(...A[0], '#f0e6d2')}</g></g>
       {/* La mano de quien se sienta al fondo llega por encima de la mesa; la del otro la pone su propia mascota. */}
-      {lit && (
-        <g className="of-reach" style={{ '--to': shift(...A), transformOrigin: `${px(sleeve.x)} ${px(sleeve.y)}` } as CSSProperties} fill="none" strokeLinecap="round">
-          {[[tone.deep, 6.2], [tone.base, 4.8]].map(([c, width]) => <path key={c} d={`M${sleeve.x} ${sleeve.y}L${grip.x} ${grip.y - 6}`} stroke={c as string} strokeWidth={width} />)}
-          <circle cx={grip.x} cy={grip.y - 6} r="3" fill={tone.light} stroke={tone.deep} strokeOpacity=".6" strokeWidth=".8" />
+      {lit && who && (
+        <g className="of-reach" style={{ '--to': shift(...A), transformOrigin: `${px(sleeve[0])} ${px(sleeve[1])}` } as CSSProperties}>
+          <Reaching who={who}>{(paint) => <Forearm who={who} from={sleeve} to={[grip.x, grip.y - 7]} paint={paint} sag={-1.5} />}</Reaching>
         </g>
       )}
     </>

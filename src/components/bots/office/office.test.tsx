@@ -16,6 +16,8 @@ const { officeState } = await import('../../../lib/bots/office/placement');
 const { BotCard, RoomCard } = await import('./OfficePopover');
 const { Office } = await import('./Office');
 const { along } = await import('./OfficeBot');
+const { OfficeBuddy } = await import('./OfficeBuddy');
+const { BUDDY_SHAPES, BUDDY_DETAILS } = await import('../../../lib/bots/buddy');
 
 type Bot = import('../../../lib/bots/api').Bot;
 type BotLive = import('../../../lib/bots/api').BotLive;
@@ -204,4 +206,39 @@ it('con todo en pausa nadie juega ni tiene nada entre manos', () => {
     expect(html).toContain('data-pose="rest"');
     expect(html).not.toMatch(/data-power|data-prop|data-pose="(?!rest)|of-ball/);
   } finally { Object.assign(useBots.getInitialState(), { bots: [], globalPaused: false }); }
+});
+
+describe('mascota en tres cuartos', () => {
+  /** Cientos de dibujos por caso: con el equipo cargado, los 5 s de serie no bastan. */
+  const MANY = 30_000;
+  type Look = Parameters<typeof OfficeBuddy>[0];
+  const POSES: Look['pose'][] = ['rest', 'walk', 'type', 'think', 'ask', 'fail', 'present', 'joystick', 'pad', 'paddle', 'board', 'cup', 'book', 'chat'];
+  const draw = (shape: Look['avatar']['shape'], facing: Look['facing'], pose: Look['pose'], detail: Look['avatar']['detail'] = 'none') =>
+    renderToStaticMarkup(<OfficeBuddy avatar={{ v: 1, shape, color: 'jade', detail }} size={70} mood="idle" facing={facing} pose={pose} />);
+  /** Lo dibujado, sin la orientación ni el reflejo. */
+  const inside = (html: string) => html.replace(/^<svg[^>]*>/, '').replace('<g transform="translate(64 0) scale(-1 1)"><ellipse data-part="shadow"', '<g><ellipse data-part="shadow"');
+
+  it.each(BUDDY_SHAPES)('%s: las vistas a izquierda y derecha son el mismo dibujo reflejado, sin valores rotos', (shape) => {
+    for (const pose of POSES) for (const detail of BUDDY_DETAILS) for (const [right, left] of [['se', 'sw'], ['ne', 'nw']] as const) {
+      const html = draw(shape, right, pose, detail);
+      expect(html).not.toMatch(/NaN|undefined|Infinity/);
+      expect(inside(draw(shape, left, pose, detail))).toBe(inside(html));
+    }
+  }, MANY);
+
+  it('los brazos llevan el relleno del cuerpo; los del Búho son sus alas', () => {
+    for (const shape of BUDDY_SHAPES) for (const pose of POSES) for (const facing of ['se', 'ne'] as const) {
+      const limbs = [...draw(shape, facing, pose).matchAll(/<g data-arm="\w+"[^>]*>(?:<g transform[^>]*><g data-prop.*?<\/g><\/g>)?<path d="[^"]+" fill="([^"]+)"/g)].map((m) => m[1]);
+      expect(limbs.length, `${shape} ${facing} ${pose}`).toBeGreaterThan(0);
+      for (const fill of limbs) expect(fill, `${shape} ${facing} ${pose}`).toMatch(shape === 'egg' ? /^#0D6E7A$/ : /-body\)$/);
+    }
+  }, MANY);
+
+  it.each(['pad', 'cup', 'book'] as const)('%s: de frente va delante del torso; de espaldas, el cuerpo lo tapa', (pose) => {
+    for (const shape of BUDDY_SHAPES) {
+      const [front, back] = (['se', 'ne'] as const).map((facing) => { const html = draw(shape, facing, pose, 'cheeks'); return html.indexOf(`data-prop="${pose}"`) - html.indexOf('data-part="body"'); });
+      expect(front, shape).toBeGreaterThan(0);
+      expect(back, shape).toBeLessThan(0);
+    }
+  });
 });

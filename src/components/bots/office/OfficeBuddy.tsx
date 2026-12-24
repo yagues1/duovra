@@ -1,5 +1,5 @@
 import { memo, useId } from 'react';
-import { buddyShape, type Avatar } from '../../../lib/bots/buddy';
+import { BUDDY_SHAPES, buddyShape, type Avatar, type BuddyGeometry, type BuddyShape } from '../../../lib/bots/buddy';
 import { isBack, isLeft, type Facing } from '../../../lib/bots/office/facing';
 import type { Pose } from '../../../lib/bots/office/pose';
 import { BuddyDefs, buddyPaint, type BuddyMood } from '../Buddy';
@@ -16,6 +16,15 @@ const FACE = turnBy(4.7, 0.87), EYES = turnBy(5.9, 0.86), CHEST = turnBy(3.4, 0.
 
 const LEAN: Partial<Record<Pose, string>> = { walk: 'translate(1 0) rotate(4 32 54)', fail: 'translate(0 1) rotate(4 32 54)', think: 'rotate(-2.5 32 54)', joystick: 'rotate(3 32 54)', ask: 'rotate(-2 32 54)' };
 
+/** De una pieza no hay cuello: la bufanda sube hasta justo debajo de la cara, donde la barbilla la pisa. */
+const NECK: Partial<Record<BuddyShape, BuddyGeometry['scarf']>> = { pebble: { y: 36.6, half: 17.8 }, egg: { y: 36, half: 17 }, wave: { y: 35.8, half: 16.8 } };
+/** En el Trébol las orejitas se apoyan en el hueco entre pétalos, algo mayores para no quedar hundidas bajo el de arriba. */
+const PERKED = { x: 20, y: 14.2, rot: -34, k: 1.06 };
+/** La misma silueta que en el resto de la aplicación, con esos dos ajustes de colocación. */
+const FIT = Object.fromEntries(BUDDY_SHAPES.map((shape) => { const geo = buddyShape(shape); return [shape, { ...geo, scarf: NECK[shape] ?? geo.scarf, ears: shape === 'clover' ? PERKED : geo.ears }]; })) as Record<BuddyShape, BuddyGeometry>;
+/** Cuánto se corre el nudo de la bufanda hacia donde mira. */
+const KNOT = 2.6;
+
 interface OfficeBuddyProps { avatar: Avatar; size: number; mood: BuddyMood; facing: Facing; pose: Pose; ack?: boolean }
 
 /**
@@ -25,13 +34,13 @@ interface OfficeBuddyProps { avatar: Avatar; size: number; mood: BuddyMood; faci
 export const OfficeBuddy = memo(function OfficeBuddy({ avatar, size, mood, facing, pose, ack }: OfficeBuddyProps) {
   const pid = 'ob' + useId().replace(/\W/g, '');
   const { shape, detail, color } = avatar;
-  const geo = buddyShape(shape);
+  const geo = FIT[shape] ?? FIT.circle;
   const paint = buddyPaint(avatar, 'large', pid);
   const back = isBack(facing);
   const part = { shape, detail, geo, paint, mood, bust: false };
   const accessory = { detail, geo, paint, color, id: pid };
   const view = { avatar, geo, paint };
-  const arms = posedArms(pose, back, geo, paint);
+  const arms = posedArms(pose, back, avatar, geo, paint);
   // El pie del lado de la cámara queda un poco más abajo.
   const feet = geo.feet && ([['left', -1], ['right', 1]] as const).map(([side, s]) => (
     <g key={side} data-foot={side}>
@@ -55,17 +64,21 @@ export const OfficeBuddy = memo(function OfficeBuddy({ avatar, size, mood, facin
                 <Cheek {...view} />
                 <BackEars {...view} />
                 <BackTorso {...view} />
-                <BackScarf avatar={avatar} geo={geo} id={pid} />
-                <BackTail {...view} />
+                <BackScarf avatar={avatar} geo={geo} id={pid} piece="end" />
                 {arms.front}
+                <BackScarf avatar={avatar} geo={geo} id={pid} piece="wrap" />
+                <BackTail {...view} />
                 <g data-head=""><BackHead {...view} /><FrontDetail {...accessory} /></g>
               </>
             ) : (
               <>
-                <g transform={EARS}><BehindLayer {...part} /></g>
+                {/* `waiting` pasa la cola del Gatito al otro lado: de tres cuartos sale por detrás, no por donde mira. */}
+                <g transform={EARS}><BehindLayer {...part} mood="waiting" /></g>
                 <TorsoLayer {...part} turn={CHEST} />
-                <NeckDetail {...accessory} />
+                <NeckDetail {...accessory} turn={{ by: KNOT, piece: 'end' }} />
                 {arms.front}
+                <NeckDetail {...accessory} turn={{ by: KNOT, piece: 'wrap' }} />
+                {arms.held}
                 <g data-head="">
                   <HeadLayer {...part} turn={FACE} />
                   <g transform={EYES}><EyesLayer mood={mood} ack={ack} geo={geo} lod="large" /></g>

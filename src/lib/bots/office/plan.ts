@@ -12,7 +12,7 @@
  */
 import type { BuddyColor } from '../buddy';
 import type { Facing } from './facing';
-import type { Box, Point } from './iso';
+import type { Box, Point, Vec3 } from './iso';
 
 export type RoomKind = 'briefing' | 'strategy' | 'atelier';
 export const ROOM_KINDS: readonly RoomKind[] = ['briefing', 'strategy', 'atelier'];
@@ -43,6 +43,8 @@ export interface Item extends Box {
   face?: 'x' | 'y';
   /** Portátil: hacia dónde mira quien lo usa. */
   look?: Facing;
+  /** Portátil: dónde se sienta, desde su propia esquina. */
+  sit?: Vec3;
 }
 
 export interface Spot extends Point {
@@ -220,7 +222,7 @@ function layRoom(room: PlanRoom, x: number, y: number, w: number, kind: RoomKind
     }[seat.face];
     const name = seat === lead ? 'laptop:lead' : `laptop:${i}`;
     seat.laptop = id(name);
-    add('laptop', name, { ...box, z: 0.58, h: 0.3 }, { look: seat.face });
+    add('laptop', name, { ...box, z: 0.58, h: 0.3 }, { look: seat.face, sit: [seat.x - box.x, seat.y - box.y, seat.z] });
   });
 
   // Pared del fondo: lo que da carácter a cada sala. El sitio de quien lleva el turno queda a su derecha.

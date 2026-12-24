@@ -16,6 +16,7 @@ import { tr, useTr } from '../../../i18n';
 import { Popover } from '../../ui/Popover';
 import type { BuddyMood } from '../Buddy';
 import { Furniture } from './Furniture';
+import { crewKey } from './Gear';
 import { ACCENT } from './materials';
 import { OfficeBot } from './OfficeBot';
 import { BotCard, RoomCard } from './OfficePopover';
@@ -104,17 +105,17 @@ export function Office({ onPickBot, onPickRoom, onBack }: { onPickBot: (id: stri
     if (!data || data.mode !== 'team' || !status) return [];
     const avatar = leaderAvatar(data), at = LEADER_AT[status.leaderMood], met = status.tone === 'working' || status.tone === 'waiting';
     const { pose, power } = at ?? (met ? { pose: 'type', power: 'watch' } as const : { pose: 'rest', power: 'off' } as const);
-    inUse.set(room.lead.laptop!, { power, crew: avatar.color });
+    inUse.set(room.lead.laptop!, { power, crew: crewKey(avatar) });
     return [[room.id, { data, status, avatar, pose }] as const];
   }));
   for (const place of state.places) {
     if (walkers.has(place.botId)) continue;
     const spot = spotFor(plan, place, rooms, rest);
     const item = spot.laptop ?? (spot === plan.desks[place.botId] ? `desk:${place.botId}` : null);
-    if (item) inUse.set(item, { power: powerOf(place), crew: summaryOf.get(place.botId)!.bot.avatar.color });
+    if (item) inUse.set(item, { power: powerOf(place), crew: crewKey(summaryOf.get(place.botId)!.bot.avatar) });
   }
   const seatedAt = new Map(Object.entries(rest).map(([id, spot]) => [spot.id, id]));
-  const crewOf = (station: string) => plan.rest.filter((s) => s.station === station && seatedAt.has(s.id) && !walkers.has(seatedAt.get(s.id)!)).map((s) => summaryOf.get(seatedAt.get(s.id)!)!.bot.avatar.color).join(',');
+  const crewOf = (station: string) => plan.rest.filter((s) => s.station === station && seatedAt.has(s.id) && !walkers.has(seatedAt.get(s.id)!)).map((s) => crewKey(summaryOf.get(seatedAt.get(s.id)!)!.bot.avatar)).join(',');
 
   // El gesto de «hecho» se apaga solo.
   const [, tick] = useState(0);

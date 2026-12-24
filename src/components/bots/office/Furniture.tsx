@@ -1,10 +1,10 @@
 /** Muebles de la Oficina. Cada uno se dibuja en coordenadas propias, con el origen en su esquina del fondo. */
 import { memo, type ReactNode } from 'react';
-import { BUDDY_COLORS, type BuddyColor } from '../../../lib/bots/buddy';
+import { BUDDY_COLORS } from '../../../lib/bots/buddy';
 import { at, path, project, type Vec3 } from '../../../lib/bots/office/iso';
 import type { Item, ItemKind } from '../../../lib/bots/office/plan';
 import type { Power } from '../../../lib/bots/office/pose';
-import { Arcade, BoardGame, GameConsole, Laptop, Monitor, PingPong } from './Gear';
+import { Arcade, BoardGame, GameConsole, Laptop, Monitor, PingPong, readCrew, type Crew } from './Gear';
 import { ACCENT, CLAY_POT, GRAPHITE, LEAVES, LINEN, METAL, OAK, PALE_OAK, STONE_POT, WALNUT, mix, tint, type Material } from './materials';
 import { Block, Disc, Drum, Halo, Line, Pane, Sheet, Slab, type Solid } from './solids';
 
@@ -514,7 +514,7 @@ function Door({ item }: { item: Item }) {
   );
 }
 
-type Draw = (item: Item, power: Power, crew: readonly BuddyColor[]) => ReactNode;
+type Draw = (item: Item, power: Power, crew: readonly Crew[]) => ReactNode;
 const DRAW: Record<ItemKind, Draw> = {
   desk: (item, power) => <Desk item={item} power={power} />,
   backrest: (item) => <Backrest item={item} />,
@@ -547,7 +547,7 @@ const DRAW: Record<ItemKind, Draw> = {
 };
 
 /** Un mueble en su sitio. Solo se vuelve a dibujar si cambia el plano, si se enciende o apaga o si cambia quien lo usa. */
-export const Furniture = memo(function Furniture({ item, layer, power, crew = '' }: { item: Item; layer: number; power: Power; /** Colores de quienes lo usan, separados por comas. */ crew?: string }) {
+export const Furniture = memo(function Furniture({ item, layer, power, crew = '' }: { item: Item; layer: number; power: Power; /** Quienes lo usan, como los escribe `crewKey`. */ crew?: string }) {
   const p = project(item.x, item.y);
-  return <svg className="of-item" data-kind={item.kind} data-power={power === 'off' ? undefined : power} style={{ left: p.x, top: p.y, zIndex: layer }} aria-hidden="true">{DRAW[item.kind](item, power, crew ? crew.split(',') as BuddyColor[] : [])}</svg>;
+  return <svg className="of-item" data-kind={item.kind} data-power={power === 'off' ? undefined : power} style={{ left: p.x, top: p.y, zIndex: layer }} aria-hidden="true">{DRAW[item.kind](item, power, readCrew(crew))}</svg>;
 });

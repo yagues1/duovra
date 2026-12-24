@@ -13,7 +13,7 @@ import { launchBrowser, own, workers } from './_browser.mjs';
 
 const args = process.argv.slice(2);
 const opt = (name) => args.find((a) => a.startsWith(`--${name}=`))?.split('=')[1];
-const out = resolve(args.find((a) => !a.startsWith('--')) ?? 'output/qa/1038-bloque-b2');
+const out = resolve(args.find((a) => !a.startsWith('--')) ?? 'output/qa/1038-bloque-b3');
 mkdirSync(out, { recursive: true });
 const port = Number(opt('puerto') ?? 14746), origin = `http://127.0.0.1:${port}`;
 process.env.NODE_ENV = 'development';

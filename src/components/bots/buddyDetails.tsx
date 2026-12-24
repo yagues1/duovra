@@ -43,8 +43,8 @@ export function DetailDefs({ detail, color, paint, id }: { detail: BuddyDetail; 
 /** Vuelta de la bufanda alrededor del cuello, de semiancho `h`. */
 export const scarfWrap = (h: number) => `M${fmt(-h)} -2.2 C${fmt(-h - 1.9)} 0 ${fmt(-h - 1.5)} 3 ${fmt(-h + 1.6)} 4 C${fmt(-h * 0.45)} 6.5 ${fmt(h * 0.45)} 6.5 ${fmt(h - 1.6)} 4 C${fmt(h + 1.5)} 3 ${fmt(h + 1.9)} 0 ${fmt(h)} -2.2 C${fmt(h * 0.5)} 1 ${fmt(-h * 0.5)} 1 ${fmt(-h)} -2.2 Z`;
 
-/** Bufanda: punta que asoma detrás, vuelta que abraza el cuello, nudo y punta delantera. */
-function Scarf({ geo, color, id, lod, back }: { geo: BuddyGeometry; color: BuddyColor; id: string; lod: BuddyLod; back?: boolean }) {
+/** Bufanda: punta que asoma detrás, vuelta que abraza el cuello, nudo y punta delantera. `turn` corre el nudo hacia donde mira. */
+function Scarf({ geo, color, id, lod, back, turn }: { geo: BuddyGeometry; color: BuddyColor; id: string; lod: BuddyLod; back?: boolean; turn?: { by: number; piece: 'end' | 'wrap' } }) {
   const wool = buddyScarfPalette(color);
   const { y, half: h } = geo.scarf;
   const cloth = { fill: `url(#${id}-scarf)`, stroke: wool.fold, strokeOpacity: 0.7, strokeWidth: 0.8, strokeLinejoin: 'round' as const };
@@ -58,10 +58,8 @@ function Scarf({ geo, color, id, lod, back }: { geo: BuddyGeometry; color: Buddy
       </g>
     );
   }
-  return (
-    <g data-part="detail" data-layer="front" transform={at}>
-      {/* Sombra que proyecta sobre el cuerpo. */}
-      {fine && <path d={`M${fmt(-h + 1.4)} 3.4 C${fmt(-h * 0.4)} 8 ${fmt(h * 0.4)} 8 ${fmt(h - 1.4)} 3.4 Z M3.4 5 C3 9 3.2 12 3.8 14.8 L9.8 14 C9.6 10.6 9 8 8 5 Z`} fill="#0b0a14" opacity="0.22" />}
+  const end = (
+    <>
       <path d="M2.4 4 C1.8 7.6 2 10.8 2.6 13.8 L8.4 13 C8.2 9.8 7.8 7 6.8 4 Z" {...cloth} />
       {fine && (
         <>
@@ -69,6 +67,10 @@ function Scarf({ geo, color, id, lod, back }: { geo: BuddyGeometry; color: Buddy
           <path d="M3.4 13.9 V15.2 M5.5 13.6 V14.9 M7.6 13.3 V14.6" stroke={wool.top} strokeWidth="1" strokeLinecap="round" />
         </>
       )}
+    </>
+  );
+  const wrap = (
+    <>
       <path d={scarfWrap(h)} {...cloth} />
       {fine && (
         <>
@@ -76,8 +78,26 @@ function Scarf({ geo, color, id, lod, back }: { geo: BuddyGeometry; color: Buddy
           <path d={`M${fmt(-h + 1.4)} 2.4 C${fmt(-h * 0.5)} 4.7 ${fmt(-h * 0.1)} 5 1 4.9`} fill="none" stroke={wool.fold} strokeWidth="0.8" strokeOpacity="0.45" strokeLinecap="round" />
         </>
       )}
+    </>
+  );
+  const knot = (
+    <>
       <path d="M1.6 2.4 C2.8 1.2 6.4 1 7.6 2.2 C8.6 3.4 8.4 5.4 7.2 6.2 C5.6 7 3 6.9 1.8 5.9 C0.8 5 0.8 3.2 1.6 2.4 Z" {...cloth} />
       {fine && <path d="M2.8 3 C3.8 2.4 5.2 2.3 6.2 2.6" fill="none" stroke={wool.light} strokeWidth="0.8" strokeOpacity="0.8" strokeLinecap="round" />}
+    </>
+  );
+  if (turn) {
+    // En tres cuartos va en dos capas, con los brazos entre medias: la punta cuelga por detrás de ellos y la vuelta les pisa el hombro.
+    const shift = `translate(${fmt(32 + turn.by)} ${fmt(y)})`;
+    return turn.piece === 'end' ? <g data-part="detail" transform={shift}>{end}</g> : <><g data-part="detail" transform={at}>{wrap}</g><g data-part="detail" transform={shift}>{knot}</g></>;
+  }
+  return (
+    <g data-part="detail" data-layer="front" transform={at}>
+      {/* Sombra que proyecta sobre el cuerpo. */}
+      {fine && <path d={`M${fmt(-h + 1.4)} 3.4 C${fmt(-h * 0.4)} 8 ${fmt(h * 0.4)} 8 ${fmt(h - 1.4)} 3.4 Z M3.4 5 C3 9 3.2 12 3.8 14.8 L9.8 14 C9.6 10.6 9 8 8 5 Z`} fill="#0b0a14" opacity="0.22" />}
+      {end}
+      {wrap}
+      {knot}
     </g>
   );
 }
@@ -97,7 +117,7 @@ export function BackDetail({ detail, geo, paint, color, id }: DetailProps) {
 }
 
 /** Bufanda, entre el torso y la cabeza: la barbilla la pisa. */
-export const NeckDetail = ({ detail, geo, paint, color, id }: DetailProps) => detail === 'cheeks' ? <Scarf geo={geo} color={color} id={id} lod={paint.lod} /> : null;
+export const NeckDetail = ({ detail, geo, paint, color, id, turn }: DetailProps & { turn?: { by: number; piece: 'end' | 'wrap' } }) => detail === 'cheeks' ? <Scarf geo={geo} color={color} id={id} lod={paint.lod} turn={turn} /> : null;
 
 /** Lo que va por delante o sobre la coronilla. */
 export function FrontDetail({ detail, geo, paint }: DetailProps) {

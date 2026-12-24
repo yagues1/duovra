@@ -2,8 +2,8 @@ import { CircleHelp, ShieldAlert, TriangleAlert } from 'lucide-react';
 import { memo, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { tr } from '../../../i18n';
 import { BUDDY_COLORS, type Avatar } from '../../../lib/bots/buddy';
-import { facingTo, type Facing } from '../../../lib/bots/office/facing';
-import { botLayer, project, type Box, type Point } from '../../../lib/bots/office/iso';
+import { facingTo, isLeft, type Facing } from '../../../lib/bots/office/facing';
+import { botLayer, project, type Box, type Point, type Vec3 } from '../../../lib/bots/office/iso';
 import { midway, route, type Signal } from '../../../lib/bots/office/placement';
 import type { Spot } from '../../../lib/bots/office/plan';
 import type { Pose } from '../../../lib/bots/office/pose';
@@ -14,6 +14,11 @@ import { OfficeBuddy } from './OfficeBuddy';
 export const BUDDY_SIZE = 70;
 /** Dónde apoya los pies dentro de su lienzo de 64. */
 const FEET = 57 / 64;
+/** Punto del dibujo de una mascota (en su lienzo de 64) llevado a la escena, si está en `seat` mirando a `face`. */
+export function bodyPoint(seat: Vec3, face: Facing, [x, y]: readonly [number, number]): [number, number] {
+  const p = project(...seat), k = BUDDY_SIZE / 64;
+  return [p.x + (isLeft(face) ? 32 - x : x - 32) * k, p.y + (y - FEET * 64) * k];
+}
 /** Baldosas por segundo, y lo máximo que dura un paseo por larga que sea la oficina. */
 const SPEED = 3.6;
 const LONGEST_MS = 3200;
