@@ -1260,6 +1260,7 @@ async fn bloque_c_room_files_lista_entregables_reales_de_run_dir_y_artefactos_co
                 path: "entregas/nota-directa.md".into(),
                 size: 64,
                 modified_at: crate::util::now_ms() - 10_000,
+                run_id: None,
             }],
         )
         .unwrap();
@@ -1327,4 +1328,83 @@ fn bloque_c_actualizar_nombre_y_apariencia_del_lider_persiste_y_valida() {
     let mut bad_avatar = team(&[&lia, &nilo], &[], true);
     bad_avatar.leader_appearance = Some(json!({ "shape": "hexagon", "color": "lagoon", "detail": "none" }));
     assert!(rooms::validate_room_config(&sim.studio, bad_avatar, |_| true).is_err());
+}
+
+fn out_of_quota() -> Value {
+    json!({ "subtype": "error_during_execution", "errors": ["Claude AI usage limit reached"] })
+}
+
+fn five_hours(sim: &Sim, used: i64, resets_at: i64) {
+    sim.studio.db.set_setting("quota.claude", &json!({ "default": { "windows": { "five_hour": { "usedPercent": used, "resetsAt": resets_at } } } })).unwrap();
+}
+
+async fn paused_for(sim: &Sim, room: &str, reason: &str) -> BotRoomTeamRun {
+    let run = sim.until(&format!("encargo en pausa por {reason}"), WAIT, |s| {
+        s.studio.db.active_room_team_run(room).unwrap().filter(|r| r.state == "paused" && r.pause_reason.as_deref() == Some(reason))
+    }).await;
+    leader_idle(sim, room).await;
+    run
+}
+
+#[tokio::test]
+async fn sin_cuota_el_encargo_espera_sin_repetir_avisos_ni_bloquear_menciones_ni_perder_el_resultado() {
+    let sim = Sim::new("bot-team-quota");
+    let log = claude(&sim, &script(&[
+        dispatch("Nilo", "Escribe el informe."),
+        out_of_quota(),
+        says("Hola, soy Uma."),
+        says("INFORME_LISTO"),
+        out_of_quota(),
+        deliver("Aquí tienes el informe."),
+    ]));
+    let (nilo, uma) = (specialist(&sim, "Nilo", "Redacción"), specialist(&sim, "Uma", "Pruebas"));
+    let room = room_of(&sim, team(&[&nilo, &uma], &[], true));
+    let later = crate::util::now_ms() / 1000 + 3_600;
+    let notices = |s: &Sim| s.studio.db.list_bot_room_messages(&room, 50).unwrap().into_iter().filter(|m| m.sender_kind == "system").count();
+
+    // La lectura guardada aún no refleja el agotamiento: su hora sería de otra cosa.
+    five_hours(&sim, 40, later);
+    rooms::send_message(&sim.studio, &room, "quiero un informe", &[], None).unwrap();
+    let run = paused_for(&sim, &room, "quota").await;
+    let task = settled(&sim, &nilo, "waiting").await;
+    assert_eq!((task.wait_reason.as_deref(), task.resume_at, run.pause_detail.as_deref()), (Some("quota"), None, None));
+    assert_eq!(notices(&sim), 1);
+
+    // Continuar sin cuota vuelve a esperar sin gastar un turno ni repetir el aviso; ahora sí se sabe la hora.
+    five_hours(&sim, 100, later);
+    supervisor::proceed(&sim.studio, &nilo).unwrap();
+    paused_for(&sim, &room, "quota").await;
+    assert_eq!(settled(&sim, &nilo, "waiting").await.resume_at, Some(later * 1000));
+    assert_eq!((notices(&sim), records(&log).len()), (1, 2));
+
+    // El encargo en pausa no deja sin respuesta a quien se menciona.
+    five_hours(&sim, 10, later);
+    rooms::send_message(&sim.studio, &room, "@Uma saluda", &[], None).unwrap();
+    sim.until("respuesta de Uma", WAIT, |s| (bot_says(s, &room).len() == 1).then_some(())).await;
+    settled(&sim, &uma, "done").await;
+
+    // Con cuota, Nilo entrega; el Líder se queda sin ella antes de leer el resultado.
+    supervisor::proceed(&sim.studio, &nilo).unwrap();
+    let run = sim.until("Líder sin cuota", WAIT, |s| {
+        s.studio.db.active_room_team_run(&room).unwrap().filter(|r| r.state == "paused" && r.current_bot_id == "leader")
+    }).await;
+    assert_eq!((run.pause_reason.as_deref(), run.bot_attempts.get(&nilo)), (Some("quota"), Some(&1)));
+    leader_idle(&sim, &room).await;
+    rooms::send_message(&sim.studio, &room, "sigue", &[], None).unwrap();
+    let run = team_run_in(&sim, &room, "done").await;
+    assert_eq!(run.bot_attempts.get(&nilo), Some(&1), "quedarse sin cuota no renueva los intentos");
+    assert!(text(&log, 6).contains("INFORME_LISTO"), "el Líder recibe el resultado que no llegó a leer: {}", text(&log, 6));
+}
+
+#[tokio::test]
+async fn el_lider_que_agota_sus_pasos_espera_al_usuario_sin_perder_el_encargo() {
+    let sim = Sim::new("bot-team-leader-steps");
+    let log = claude(&sim, &script(&[dispatch("Nilo", "Escribe el informe."), says("INFORME_LISTO"), super::step_cap(), deliver("Listo.")]));
+    let (nilo, uma) = (specialist(&sim, "Nilo", "Redacción"), specialist(&sim, "Uma", "Pruebas"));
+    let room = room_of(&sim, team(&[&nilo, &uma], &[], true));
+    rooms::send_message(&sim.studio, &room, "quiero un informe", &[], None).unwrap();
+    paused_for(&sim, &room, "retry_limit").await;
+    rooms::send_message(&sim.studio, &room, "sigue", &[], None).unwrap();
+    team_run_in(&sim, &room, "done").await;
+    assert_eq!(records(&log).len(), 4);
 }

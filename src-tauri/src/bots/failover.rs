@@ -11,6 +11,8 @@ pub enum Failure {
     Network,
     Model,
     Permission,
+    /// El turno agotó los pasos que Duovra le concede: no es un error, queda trabajo por hacer.
+    StepCap,
     Other,
 }
 
@@ -23,7 +25,7 @@ impl Failure {
             Failure::Network => "network",
             Failure::Model => "model",
             Failure::Permission => "permission",
-            Failure::Other => "other",
+            Failure::StepCap | Failure::Other => "other",
         }
     }
 }
@@ -31,6 +33,9 @@ impl Failure {
 pub fn classify(error: &str, quota_signal: bool) -> Failure {
     if quota_signal {
         return Failure::Quota { certain: true };
+    }
+    if error == super::STEP_CAP_REACHED {
+        return Failure::StepCap;
     }
     // El diagnóstico de Duovra antepone una frase en español al detalle original: se miran los dos.
     let text = error.to_lowercase();
@@ -62,6 +67,8 @@ pub enum Step {
     Offer,
     /// Esperar a que se renueve la cuota.
     WaitQuota,
+    /// Pausa por límite: sigue cuando el usuario lo decida.
+    Limit,
     /// Parar y dejar la tarea para revisar.
     Review,
 }
@@ -71,6 +78,7 @@ pub fn decide(failure: Failure, had_effects: bool, retried: bool, has_next: bool
     let quota = matches!(failure, Failure::Quota { .. });
     match failure {
         Failure::Overloaded | Failure::Network if !retried => return Step::Retry,
+        Failure::StepCap => return Step::Limit,
         Failure::Quota { .. } | Failure::Model | Failure::Overloaded => {}
         _ => return Step::Review,
     }
@@ -132,6 +140,8 @@ mod tests {
         assert_eq!(classify("API Error: Overloaded", false), Failure::Overloaded);
         assert_eq!(classify("Please run /login", false), Failure::Auth);
         assert_eq!(classify("algo raro", false), Failure::Other);
+        assert_eq!(classify(crate::bots::STEP_CAP_REACHED, false), Failure::StepCap);
+        assert_eq!(decide(Failure::StepCap, true, false, true, "auto"), Step::Limit, "otro modelo no lo arregla");
     }
 
     #[test]

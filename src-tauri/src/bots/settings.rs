@@ -5,7 +5,7 @@
 
 use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{json, Value};
 use std::path::Path;
 
 use crate::db::Db;
@@ -30,52 +30,64 @@ pub const DEFAULT_DELEGATION_DEPTH: i64 = 4;
 pub const TEAM_SPECIALIST_DEFAULT_EFFORT: &str = "medium";
 pub const TEAM_LEADER_DEFAULT_EFFORT: &str = "low";
 
-/// Esfuerzo predeterminado para un especialista de equipo cuando el usuario no especificó otro.
-pub fn default_team_specialist_effort(agent: &str, model: &str, explicit: Option<&str>) -> Option<String> {
+/// Primer esfuerzo de `wanted` que admite el modelo según el catálogo (`None` si aún no se ha leído).
+/// Un modelo sin niveles, o que ya los lleva en el nombre, no recibe ninguno: la CLI rechazaría el turno.
+fn supported_effort(agent: &str, model: &str, wanted: &[&str], catalog: Option<&[Value]>) -> Option<String> {
+    let google = agent == "google";
+    if google && crate::agents::google::is_orchestrator(model) {
+        return None;
+    }
+    match catalog.and_then(|models| models.iter().find(|m| m["id"] == model)) {
+        Some(found) => {
+            let offered = found["efforts"].as_array();
+            wanted.iter().find(|e| offered.is_some_and(|list| list.iter().any(|o| o == *e))).map(|e| (*e).to_owned())
+        }
+        None if google && ["low", "medium", "high", "xhigh", "max"].iter().any(|e| model.ends_with(&format!("-{e}"))) => None,
+        None => wanted.first().map(|e| (*e).to_owned()),
+    }
+}
+
+/// Esfuerzo de un especialista de equipo: el suyo o, si no eligió ninguno, `medium` cuando el modelo lo admite.
+pub fn default_team_specialist_effort(agent: &str, model: &str, explicit: Option<&str>, catalog: Option<&[Value]>) -> Option<String> {
     if let Some(effort) = explicit.map(str::trim).filter(|s| !s.is_empty()) {
         return Some(effort.to_owned());
     }
-    if agent == "google" && crate::agents::google::is_orchestrator(model) {
-        return None;
-    }
-    Some(TEAM_SPECIALIST_DEFAULT_EFFORT.to_owned())
+    supported_effort(agent, model, &[TEAM_SPECIALIST_DEFAULT_EFFORT], catalog)
 }
 
-/// Modelo y esfuerzo ligeros para el Líder de una sala cuando no se configuró un modelo explícito.
-pub fn light_leader_model(agent: &str, model: &str, explicit_effort: Option<&str>) -> crate::db::bots::BotModel {
+/// Modelo y esfuerzo ligeros para el Líder de una sala cuando no se configuró un modelo explícito. Si la
+/// cuenta no ofrece la variante ligera, se queda con el modelo predeterminado.
+pub fn light_leader_model(agent: &str, model: &str, explicit_effort: Option<&str>, catalog: Option<&[Value]>) -> crate::db::bots::BotModel {
     let trimmed = model.trim();
     let lower = trimmed.to_ascii_lowercase();
-    let light_model = match agent {
+    let light = match agent {
         "claude"
             if matches!(lower.as_str(), "default" | "opus" | "opusplan" | "fable")
                 || lower.starts_with("claude-opus-")
                 || lower.starts_with("claude-fable-") =>
         {
-            "sonnet".to_owned()
+            Some("sonnet")
         }
-        "codex" if lower.starts_with("gpt-6-astra") => "gpt-6-sol".to_owned(),
-        "codex" if lower.starts_with("gpt-6.2-astra") => "gpt-6.1-terra".to_owned(),
+        "codex" if lower.starts_with("gpt-6-astra") => Some("gpt-6-sol"),
+        "codex" if lower.starts_with("gpt-6.2-astra") => Some("gpt-6.1-terra"),
         "google"
             if lower.starts_with("gemini-4-carbon")
                 || lower.starts_with("gemini-4-argon")
                 || crate::agents::google::is_orchestrator(trimmed) =>
         {
-            "gemini-4-hydrogen".to_owned()
+            Some("gemini-4-hydrogen")
         }
-        _ => trimmed.to_owned(),
+        _ => None,
     };
-    let effort = if agent == "google" && crate::agents::google::is_orchestrator(&light_model) {
-        None
-    } else {
-        match explicit_effort.map(str::trim).filter(|s| !s.is_empty()) {
-            Some(e @ ("low" | "medium")) => Some(e.to_owned()),
-            _ => Some(TEAM_LEADER_DEFAULT_EFFORT.to_owned()),
-        }
+    let light = light.filter(|id| catalog.is_none_or(|models| models.iter().any(|m| m["id"] == *id))).unwrap_or(trimmed);
+    let wanted: &[&str] = match explicit_effort.map(str::trim) {
+        Some("medium") => &["medium", "low"],
+        _ => &[TEAM_LEADER_DEFAULT_EFFORT, "medium"],
     };
     crate::db::bots::BotModel {
         agent: agent.to_owned(),
-        model: light_model,
-        effort,
+        model: light.to_owned(),
+        effort: supported_effort(agent, light, wanted, catalog),
         account_id: None,
     }
 }
@@ -394,13 +406,34 @@ mod tests {
         };
         save(&db, google_cfg.clone()).unwrap();
         assert_eq!(load(&db), google_cfg);
-        assert_eq!(default_team_specialist_effort("claude", "sonnet", None).as_deref(), Some("medium"));
-        assert_eq!(default_team_specialist_effort("claude", "sonnet", Some("high")).as_deref(), Some("high"));
-        assert_eq!(default_team_specialist_effort("google", "gemini-pro-orchestrator-neon", None), None);
-        let light = light_leader_model("claude", "claude-opus-5-6", None);
+        assert_eq!(default_team_specialist_effort("claude", "sonnet", None, None).as_deref(), Some("medium"));
+        assert_eq!(default_team_specialist_effort("claude", "sonnet", Some("high"), None).as_deref(), Some("high"));
+        assert_eq!(default_team_specialist_effort("google", "gemini-pro-orchestrator-neon", None, None), None);
+        let light = light_leader_model("claude", "claude-opus-5-6", None, None);
         assert_eq!((light.model.as_str(), light.effort.as_deref()), ("sonnet", Some("low")));
-        let light_google = light_leader_model("google", "gemini-4-carbon", Some("high"));
+        let light_google = light_leader_model("google", "gemini-4-carbon", Some("high"), None);
         assert_eq!((light_google.model.as_str(), light_google.effort.as_deref()), ("gemini-4-hydrogen", Some("low")));
+    }
+
+    #[test]
+    fn el_catalogo_decide_el_modelo_ligero_y_el_esfuerzo_por_defecto() {
+        let catalog = [json!({"id":"gemini-4-carbon","efforts":["low","medium","high"]}), json!({"id":"gemini-4-hydrogen","efforts":["medium","high"]}),
+            json!({"id":"claude-opus-5-5","efforts":["low","high"]}), json!({"id":"fijo","efforts":[]})];
+        let effort = |model: &str, explicit: Option<&str>| default_team_specialist_effort("google", model, explicit, Some(&catalog));
+        assert_eq!(effort("gemini-4-hydrogen", None).as_deref(), Some("medium"));
+        assert_eq!(effort("claude-opus-5-5", None), None, "no se pide un nivel que el modelo no tiene");
+        assert_eq!(effort("fijo", None), None);
+        assert_eq!(effort("claude-opus-5-5", Some("high")).as_deref(), Some("high"));
+        assert_eq!(default_team_specialist_effort("google", "gemini-4-neon-high", None, None), None, "el nivel ya va en el nombre");
+
+        let leader = |agent: &str, model: &str, catalog: &[Value]| {
+            let m = light_leader_model(agent, model, None, Some(catalog));
+            (m.model, m.effort)
+        };
+        assert_eq!(leader("google", "gemini-4-carbon", &catalog), ("gemini-4-hydrogen".into(), Some("medium".into())));
+        // Una cuenta sin la variante ligera no deja al Líder sin poder contestar.
+        let codex = [json!({"id":"gpt-6-astra","efforts":["low","high"]})];
+        assert_eq!(leader("codex", "gpt-6-astra", &codex), ("gpt-6-astra".into(), Some("low".into())));
     }
 
     #[test]

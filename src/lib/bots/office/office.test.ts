@@ -271,6 +271,28 @@ describe('del estado al sitio', () => {
     expect(counts.needsYou).toBe(3);
   });
 
+  it('un permiso vivo manda sobre la tarea que esperaba cuota', () => {
+    const bots = [summary('a', { state: 'waiting', waitReason: 'quota', resumeAt: null })];
+    const asking = officeState({ bots, rooms: [], live: { a: live({ approvals: { p: {} as never } }) } });
+    expect([asking.places[0].signal, asking.counts.needsYou]).toEqual(['permission', 1]);
+    const working = officeState({ bots, rooms: [], live: { a: live() } });
+    expect([working.places[0].signal, working.counts.working]).toEqual([null, 1]);
+  });
+
+  it('una sala en pausa por cuota sigue reunida sin pedir nada al usuario', () => {
+    const rooms = [room('s', ['a', 'b'])];
+    const paused = (pauseReason: string): RoomRun => ({ teamRun: { state: 'paused', pauseReason, currentBotId: 'a' } as RoomRun['teamRun'], leaderBusy: false, leaderMood: 'paused' });
+    const at = (pauseReason: string, needy = false) => officeState({
+      bots: [summary('a', { source: 'room:s:team:r:turn:1', state: 'waiting', waitReason: 'quota', resumeAt: null }), summary('b')],
+      rooms, live: needy ? { b: live({ roomId: 's', approvals: { p: {} as never } }) } : {}, runs: { s: paused(pauseReason) },
+    });
+    const quota = at('quota');
+    expect([quota.rooms[0].tone, quota.counts.needsYou, quota.counts.teams]).toEqual(['quota', 0, 1]);
+    expect(quota.places.map((p) => p.zone)).toEqual(['room', 'room']);
+    expect(at('question').rooms[0].tone).toBe('waiting');
+    expect(at('quota', true).rooms[0].tone).toBe('waiting');
+  });
+
   it('con todo en pausa, quien no tiene encargo duerme en la zona común', () => {
     expect(officeState({ bots: [summary('a')], rooms: [], live: {}, globalPaused: true }).places[0]).toMatchObject({ zone: 'lounge', mood: 'paused' });
   });

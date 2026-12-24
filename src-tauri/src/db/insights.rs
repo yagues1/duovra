@@ -57,27 +57,23 @@ pub(super) fn migrate(conn: &Connection) -> Result<()> {
 
 const GOOGLE_DELTA_MIGRATION_KEY: &str = "migrations.googleDeltaUsageV1";
 
-fn non_neg_num(v: &Value) -> Option<i64> {
-    v.as_i64().filter(|n| *n >= 0)
+/// Métricas de un turno guardado: las de Estadísticas o, si nunca llegaron, las del mensaje.
+fn stored_metrics(metrics: &str, usage: &str) -> Option<Value> {
+    [metrics, usage].into_iter().find_map(|raw| {
+        serde_json::from_str::<Value>(raw).ok().filter(|v| v.as_object().is_some_and(|o| !o.is_empty()))
+    })
 }
 
-/// Migración idempotente (marcada en `settings`, sin subir `SCHEMA_VERSION`) que sanea las filas
-/// multi-turno previas de Google donde `agy` informó totales acumulados de sesión en lugar del delta
-/// de cada turno. Actualiza `run_insights.metrics` (y sus columnas generadas) y `messages.usage`.
+/// Migración idempotente (marcada en `settings`, sin subir `SCHEMA_VERSION`) que sanea los turnos de Google
+/// anteriores a la 1.0.39: `agy` informa del acumulado de la sesión y se guardó como si fuera del turno.
+/// Solo reescribe lo que ya tenía métricas, en `run_insights.metrics` (y sus columnas generadas) y en
+/// `messages.usage`. Cada fila tratada lleva `sessionTotal`, así que repetirla no vuelve a restar.
 fn recalculate_google_delta_usage(conn: &Connection) -> Result<()> {
+    use crate::agents::google::{apply_session_delta, is_live_reading, SessionBaseline};
     let done: Option<String> = conn
         .query_row("SELECT value FROM settings WHERE key=?1", [GOOGLE_DELTA_MIGRATION_KEY], |r| r.get(0))
         .optional()?;
     if done.as_deref() == Some("true") {
-        return Ok(());
-    }
-    let has_google: bool = conn
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM messages WHERE role = 'assistant' AND agent = 'google')",
-            [],
-            |r| r.get(0),
-        )?;
-    if !has_google {
         return Ok(());
     }
     conn.execute_batch("SAVEPOINT google_delta_usage_v1;")?;
@@ -93,38 +89,35 @@ fn recalculate_google_delta_usage(conn: &Connection) -> Result<()> {
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         drop(stmt);
+        // Un perfil sin Google queda intacto: los turnos que lleguen después ya nacen con `sessionTotal`.
+        if rows.is_empty() {
+            return Ok(());
+        }
 
-        let mut prev_by_session: std::collections::HashMap<(String, String), Value> = std::collections::HashMap::new();
-        for (msg_id, conv_id, raw_msg_usage, raw_insight_metrics) in rows {
-            let parsed_insight = serde_json::from_str::<Value>(&raw_insight_metrics)
-                .ok()
-                .filter(|v| v.as_object().is_some_and(|o| !o.is_empty()));
-            let parsed_msg = serde_json::from_str::<Value>(&raw_msg_usage)
-                .ok()
-                .filter(|v| v.as_object().is_some_and(|o| !o.is_empty()));
-            let Some(mut metrics) = parsed_insight.or(parsed_msg) else { continue };
-            let Some(sid) = metrics["sessionId"].as_str().filter(|s| !s.is_empty()).map(str::to_owned) else {
-                continue;
-            };
-            if non_neg_num(&metrics["inputTokens"]).is_none() {
-                continue;
+        let mut sessions: std::collections::HashMap<(String, String), SessionBaseline> = std::collections::HashMap::new();
+        for (msg_id, conv_id, raw_usage, raw_metrics) in rows {
+            let Some(mut metrics) = stored_metrics(&raw_metrics, &raw_usage) else { continue };
+            let session = metrics["sessionId"].as_str().filter(|s| !s.is_empty()).map(|sid| (conv_id, sid.to_owned()));
+            if metrics.get("sessionTotal").is_none() {
+                repair_legacy_agy_counters(&mut metrics);
+                if is_live_reading(&metrics) {
+                    // Turno cortado: ya es solo lo suyo. Cuenta para la línea base de los siguientes.
+                    metrics["sessionTotal"] = Value::Null;
+                } else {
+                    let before = session.as_ref().and_then(|key| sessions.get(key)).cloned().unwrap_or_default();
+                    let completed = metrics["partial"] != true;
+                    apply_session_delta(&mut metrics, &before, completed);
+                }
+                let encoded = metrics.to_string();
+                conn.execute("UPDATE run_insights SET metrics=?2 WHERE message_id=?1 AND metrics<>'{}'", params![msg_id, encoded])?;
+                conn.execute(
+                    "UPDATE messages SET usage=?2 WHERE id=?1 AND json_valid(usage) AND json_type(usage)='object' AND usage<>'{}'",
+                    params![msg_id, encoded],
+                )?;
             }
-            let key = (conv_id, sid);
-            // Fila ya migrada o creada con contabilidad delta: actualiza la línea base sin volver a restar.
-            if metrics["sessionTotal"].is_object() {
-                prev_by_session.insert(key, metrics["sessionTotal"].clone());
-                continue;
+            if let Some(key) = session {
+                sessions.entry(key).or_default().push(&metrics);
             }
-            // Corrige filas heredadas donde `cache_is_additive` restó `cache_read` de `input_tokens` frescos.
-            if let Some(prev) = prev_by_session.get(&key) {
-                repair_legacy_inclusive_agy_row(&mut metrics, prev);
-            }
-            let prev = prev_by_session.get(&key).cloned();
-            let _ = crate::agents::google::apply_session_delta(&mut metrics, prev.as_ref());
-            prev_by_session.insert(key, metrics["sessionTotal"].clone());
-            let encoded = metrics.to_string();
-            conn.execute("UPDATE run_insights SET metrics=?2 WHERE message_id=?1", params![msg_id, encoded])?;
-            conn.execute("UPDATE messages SET usage=?2 WHERE id=?1", params![msg_id, encoded])?;
         }
         conn.execute(
             "INSERT OR REPLACE INTO settings(key, value) VALUES(?1, 'true')",
@@ -144,47 +137,20 @@ fn recalculate_google_delta_usage(conn: &Connection) -> Result<()> {
     }
 }
 
-/// Si una fila pre-1.0.39 tiene `turns`/`input`/`output` crecientes pero `freshInputTokens` menor que
-/// el turno previo porque `cache_is_additive` restó `cachedInputTokens` de unos `input_tokens` ya
-/// frescos, reconstruye su total acumulado real antes de calcular el delta.
-fn repair_legacy_inclusive_agy_row(metrics: &mut Value, prev: &Value) {
-    let num = |v: &Value, k: &str| non_neg_num(&v[k]);
-    let (Some(cur_in), Some(cur_fresh), Some(cur_cached)) = (
-        num(metrics, "inputTokens"),
-        num(metrics, "freshInputTokens"),
-        num(metrics, "cachedInputTokens"),
-    ) else { return };
-    let cur_write = num(metrics, "cacheWriteInputTokens").unwrap_or(0);
-    let (Some(prev_in), Some(prev_fresh)) = (num(prev, "inputTokens"), num(prev, "freshInputTokens")) else {
-        return;
-    };
-    let prev_cached = num(prev, "cachedInputTokens").unwrap_or(0);
-    let turns_ok = match (num(metrics, "turns"), num(prev, "turns")) {
-        (Some(c), Some(p)) => c >= p,
-        _ => true,
-    };
-    let out_ok = match (num(metrics, "outputTokens"), num(prev, "outputTokens")) {
-        (Some(c), Some(p)) => c >= p,
-        _ => true,
-    };
-    if turns_ok
-        && out_ok
-        && cur_in >= prev_in
-        && cur_cached > prev_cached
-        && cur_fresh < prev_fresh
-        && cur_in >= prev_fresh
-        && cur_fresh.saturating_add(cur_cached).saturating_add(cur_write) == cur_in
-    {
-        if let Some(full_input) = cur_in.checked_add(cur_cached).and_then(|v| v.checked_add(cur_write)) {
-            metrics["freshInputTokens"] = json!(cur_in);
-            metrics["inputTokens"] = json!(full_input);
-            if let Some(out) = num(metrics, "outputTokens") {
-                if let Some(comp) = full_input.checked_add(out) {
-                    let prev_tot = num(metrics, "totalTokens").unwrap_or(0);
-                    metrics["totalTokens"] = json!(prev_tot.max(comp));
-                }
-            }
-        }
+/// Deja los contadores heredados con el formato actual. `agy` publica `input_tokens` sin la caché y
+/// `total_tokens` como esa entrada más la salida: si una fila con caché cumple `total == entrada + salida`,
+/// se guardó la entrada fresca como si ya incluyera la caché. El total pasa a contarla, como en los demás.
+fn repair_legacy_agy_counters(metrics: &mut Value) {
+    let num = |key: &str| metrics[key].as_i64().filter(|n| *n >= 0);
+    let (Some(input), Some(output)) = (num("inputTokens"), num("outputTokens")) else { return };
+    let cache = num("cachedInputTokens").unwrap_or(0) + num("cacheWriteInputTokens").unwrap_or(0);
+    let (fresh, total) = (num("freshInputTokens"), num("totalTokens"));
+    if cache > 0 && total == Some(input + output) && fresh.is_none_or(|f| f + cache == input) {
+        metrics["freshInputTokens"] = json!(input);
+        metrics["inputTokens"] = json!(input + cache);
+        metrics["totalTokens"] = json!(input + cache + output);
+    } else if cache > 0 && fresh.is_some_and(|f| total == Some(f + output)) {
+        metrics["totalTokens"] = json!(input + output);
     }
 }
 
@@ -314,6 +280,21 @@ impl Db {
                AND EXISTS(SELECT 1 FROM messages WHERE id=?1 AND status='running')",
             params![id, usage.to_string()],
         )? != 0)
+    }
+
+    /// Métricas de los turnos de Google anteriores a `id` en la misma sesión nativa, en orden.
+    pub fn google_session_metrics(&self, id: &str, session: &str) -> Result<Vec<Value>> {
+        let conn = self.conn.lock();
+        let mut stmt = conn.prepare(
+            "SELECT r.metrics,m.usage FROM messages current
+             JOIN messages m ON m.conversation_id=current.conversation_id AND m.seq<current.seq
+             JOIN run_insights r ON r.message_id=m.id
+             WHERE current.id=?1 AND m.agent='google' AND m.role='assistant'
+             ORDER BY m.seq",
+        )?;
+        let rows = stmt.query_map([id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows.iter().filter_map(|(metrics, usage)| stored_metrics(metrics, usage)).filter(|m| m["sessionId"] == session).collect())
     }
 
     pub fn previous_metrics(&self, id: &str, agent: &str) -> Result<Option<Value>> {
@@ -613,7 +594,7 @@ mod tests {
         let rows = [
             ("g1", 1, json!({"accountingVersion":1,"source":"google","sessionId":"s1","inputTokens":15000,"freshInputTokens":15000,"cachedInputTokens":0,"cacheWriteInputTokens":0,"outputTokens":200,"reasoningTokens":20,"totalTokens":15200,"turns":1,"partial":false})),
             ("g2", 2, json!({"accountingVersion":1,"source":"google","sessionId":"s1","inputTokens":18000,"freshInputTokens":4000,"cachedInputTokens":14000,"cacheWriteInputTokens":0,"outputTokens":500,"reasoningTokens":60,"totalTokens":18500,"turns":2,"partial":false})),
-            ("g3", 3, json!({"accountingVersion":1,"source":"google","sessionId":"s1","inputTokens":56000,"freshInputTokens":21000,"cachedInputTokens":35000,"cacheWriteInputTokens":0,"outputTokens":900,"reasoningTokens":110,"totalTokens":56900,"turns":3,"partial":false})),
+            ("g3", 3, json!({"accountingVersion":1,"source":"google","sessionId":"s1","inputTokens":56000,"freshInputTokens":21000,"cachedInputTokens":35000,"cacheWriteInputTokens":0,"outputTokens":900,"reasoningTokens":110,"totalTokens":21900,"turns":3,"partial":false})),
             ("g4", 4, json!({"accountingVersion":1,"source":"google","sessionId":"s1","inputTokens":3000,"freshInputTokens":3000,"cachedInputTokens":0,"cacheWriteInputTokens":0,"outputTokens":100,"reasoningTokens":10,"totalTokens":3100,"turns":1,"partial":false})),
         ];
         {
@@ -660,5 +641,65 @@ mod tests {
             crate::db::migrate(&conn).unwrap();
         }
         assert_eq!(db.get_message("g3").unwrap().usage["inputTokens"], 24_000);
+    }
+
+    /// Filas con la forma de las reales: turnos cortados, `fresh` ausente, `messages.usage` nulo y sin sesión.
+    #[test]
+    fn migracion_google_delta_respeta_turnos_cortados_y_formatos_heredados() {
+        let db = Db::open_memory().unwrap();
+        let p = db.create_project("p", "P", "C:/qa").unwrap();
+        let c = db.create_conversation("c", &p.id, None).unwrap();
+        let row = |sid: Value, input: i64, fresh: Value, cached: i64, output: i64, total: i64, turns: Value| json!({
+            "accountingVersion":1,"source":"google","sessionId":sid,"inputTokens":input,"freshInputTokens":fresh,"cachedInputTokens":cached,
+            "cacheWriteInputTokens":0,"outputTokens":output,"totalTokens":total,"durationMs":if turns.is_null() { Value::Null } else { json!(9_000) },
+            "partial":turns.is_null(),"turns":turns });
+        // (id, métricas, uso del mensaje)
+        let first = row(json!("s"), 1_000, Value::Null, 4_000, 100, 1_100, json!(1)); // primera de su sesión, caché aparte
+        let live = row(json!("s"), 5_500, json!(500), 5_000, 20, 520, Value::Null);
+        let third = row(json!("s"), 12_000, json!(2_000), 10_000, 200, 2_200, json!(3));
+        let lone = row(Value::Null, 300, Value::Null, 900, 10, 310, json!(1));
+        let rows = [("a", first.to_string(), first.to_string()), ("b", live.to_string(), "null".into()),
+            ("c3", third.to_string(), third.to_string()), ("d", "{}".into(), lone.to_string())];
+        let get = |id: &str| {
+            let raw: (String, String) = db.conn.lock().query_row(
+                "SELECT r.metrics,m.usage FROM run_insights r JOIN messages m ON m.id=r.message_id WHERE m.id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+            (serde_json::from_str::<Value>(&raw.0).unwrap(), serde_json::from_str::<Value>(&raw.1).unwrap())
+        };
+        {
+            let conn = db.conn.lock();
+            let marked: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM settings WHERE key=?1)", [GOOGLE_DELTA_MIGRATION_KEY], |r| r.get(0)).unwrap();
+            assert!(!marked, "una base sin turnos de Google queda intacta");
+            for (seq, (id, metrics, usage)) in rows.iter().enumerate() {
+                conn.execute("INSERT INTO messages(id,conversation_id,seq,role,agent,model,status,content,usage,created_at)
+                    VALUES(?1,?2,?3,'assistant','google','gemini-4-neon','done','ok',?4,?3)", params![id, c.id, seq as i64 + 1, usage]).unwrap();
+                conn.execute("UPDATE run_insights SET metrics=?2 WHERE message_id=?1", params![id, metrics]).unwrap();
+            }
+        }
+        let migrate = || {
+            let conn = db.conn.lock();
+            conn.execute("DELETE FROM settings WHERE key=?1", [GOOGLE_DELTA_MIGRATION_KEY]).unwrap();
+            crate::db::migrate(&conn).unwrap();
+        };
+        migrate();
+        let seen: Vec<_> = rows.iter().map(|(id, ..)| get(id)).collect();
+        let tokens = |m: &Value| ["inputTokens", "freshInputTokens", "cachedInputTokens", "outputTokens", "totalTokens"].map(|k| m[k].as_i64().unwrap());
+        assert_eq!(tokens(&seen[0].0), [5_000, 1_000, 4_000, 100, 5_100]);
+        assert_eq!(seen[0].0["durationMs"], 9_000);
+        assert_eq!(tokens(&seen[1].0), [5_500, 500, 5_000, 20, 5_520], "un turno cortado ya es solo lo suyo");
+        assert!(seen[1].1.is_null(), "no se inventa el uso de un mensaje que no lo tenía");
+        assert_eq!(tokens(&seen[2].0), [1_500, 500, 1_000, 80, 1_580], "descuenta el acumulado anterior y el turno cortado");
+        assert_eq!((seen[2].0["turns"].as_i64(), seen[2].0["durationMs"].is_null()), (Some(1), true));
+        assert_eq!(seen[2].0, seen[2].1);
+        assert_eq!(seen[3].0, json!({}), "Estadísticas no gana una fila que no tenía");
+        assert_eq!(tokens(&seen[3].1), [1_200, 300, 900, 10, 1_210]);
+        migrate();
+        assert_eq!(rows.iter().map(|(id, ..)| get(id)).collect::<Vec<_>>(), seen, "repetirla no cambia nada");
+        // El turno siguiente parte del último acumulado de su sesión.
+        db.conn.lock().execute("INSERT INTO messages(id,conversation_id,seq,role,agent,model,status,content,created_at)
+            VALUES('next',?1,9,'assistant','google','gemini-4-neon','running','',9)", [&c.id]).unwrap();
+        let earlier = db.google_session_metrics("next", "s").unwrap();
+        assert_eq!(earlier.len(), 3);
+        assert_eq!(earlier[2]["sessionTotal"]["inputTokens"], 12_000);
+        assert!(db.google_session_metrics("next", "otra").unwrap().is_empty());
     }
 }

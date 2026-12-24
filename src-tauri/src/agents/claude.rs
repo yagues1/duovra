@@ -1397,7 +1397,11 @@ impl StreamParser {
                 .or_else(|| msg["errors"].as_array().map(|e| e.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join("\n")))
                 .filter(|s| !s.trim().is_empty())
                 .unwrap_or_default();
-            run.state.lock().error = Some(super::provider_diagnostic(&text, "Claude Code no pudo completar el turno. Revisa la ejecución antes de reintentar."));
+            run.state.lock().error = Some(if msg["subtype"] == "error_max_turns" && run.bot.is_some() {
+                crate::bots::STEP_CAP_REACHED.to_owned()
+            } else {
+                super::provider_diagnostic(&text, "Claude Code no pudo completar el turno. Revisa la ejecución antes de reintentar.")
+            });
         }
     }
 }

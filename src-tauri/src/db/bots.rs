@@ -716,6 +716,9 @@ pub struct BotRoomArtifact {
     pub path: String,
     pub size: i64,
     pub modified_at: i64,
+    /// Encargo en cuya carpeta compartida está, si no es la del bot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

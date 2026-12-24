@@ -181,7 +181,9 @@ pub fn quota_reading(agent: &str, stored: &Value, account: &str, model: &str, no
         }
         _ => return None,
     };
-    windows.into_iter().max_by(|a, b| a.used_percent.total_cmp(&b.used_percent))
+    // Con varias igual de gastadas manda la que más tarda en renovarse (o la que no dice cuándo).
+    let renewal = |q: &Quota| q.resets_at.unwrap_or(i64::MAX);
+    windows.into_iter().max_by(|a, b| a.used_percent.total_cmp(&b.used_percent).then(renewal(a).cmp(&renewal(b))))
 }
 
 #[cfg(test)]
@@ -230,6 +232,10 @@ pub(crate) mod tests {
         let read = |model| quota_reading("claude", &stored, "default", model, now).unwrap().used_percent;
         assert_eq!((read("haiku"), read("claude-opus-5-5")), (40.0, 95.0));
         assert_eq!(quota_reading("claude", &stored, "otra", "haiku", now), None);
+        let spent = json!({ "default": { "windows": {
+            "five_hour": { "usedPercent": 100, "resetsAt": now / 1000 + 60 }, "seven_day": { "usedPercent": 100, "resetsAt": now / 1000 + 9_000 },
+        } } });
+        assert_eq!(quota_reading("claude", &spent, "default", "haiku", now).unwrap().resets_at, Some(now + 9_000_000), "hasta que no se renuevan las dos no hay cuota");
         let codex = json!({ "default": { "data": { "rateLimits": { "primary": { "usedPercent": 86, "resetsAt": now / 1000 + 60 }, "secondary": null } } } });
         let quota = quota_reading("codex", &codex, "default", "gpt-6-luna", now).unwrap();
         assert_eq!(quota.resets_at, Some(now + 60_000));

@@ -6,7 +6,7 @@ import { leaderAvatar } from '../../../lib/bots/buddy';
 import { activityLine } from '../../../lib/bots/office/activity';
 import { SLAB, coreBounds, planBounds, spotsOf, type Area } from '../../../lib/bots/office/camera';
 import { depthSort, itemLayer, path, project, type Vec3 } from '../../../lib/bots/office/iso';
-import { isAttentionSignal, liveStations, officeState, seatResting, spotFor, type RoomStatus } from '../../../lib/bots/office/placement';
+import { isAttentionSignal, isGathered, liveStations, officeState, seatResting, spotFor, type RoomStatus } from '../../../lib/bots/office/placement';
 import { bodyBoxes, planOffice, type RestSpot, type RoomPlan } from '../../../lib/bots/office/plan';
 import { faceAt, poseOf, powerOf, type Pose, type Power } from '../../../lib/bots/office/pose';
 import { placeCard, type Rect } from '../../../lib/bots/office/popover';
@@ -103,7 +103,7 @@ export function Office({ onPickBot, onPickRoom, onBack }: { onPickBot: (id: stri
   const leaders = new Map(plan.rooms.flatMap((room) => {
     const data = rooms.find((r) => r.id === room.id), status = state.rooms.find((r) => r.id === room.id);
     if (!data || data.mode !== 'team' || !status) return [];
-    const avatar = leaderAvatar(data), at = LEADER_AT[status.leaderMood], met = status.tone === 'working' || status.tone === 'waiting';
+    const avatar = leaderAvatar(data), at = LEADER_AT[status.leaderMood], met = isGathered(status.tone);
     const { pose, power } = at ?? (met ? { pose: 'type', power: 'watch' } as const : { pose: 'rest', power: 'off' } as const);
     inUse.set(room.lead.laptop!, { power, crew: crewKey(avatar) });
     return [[room.id, { data, status, avatar, pose }] as const];

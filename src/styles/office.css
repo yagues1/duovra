@@ -326,6 +326,7 @@
 .of-room-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .of-room-btn i { flex: none; width: 6px; height: 6px; border-radius: 2px; background: color-mix(in srgb, var(--accent-room) 82%, white); }
 .of-room[data-tone='waiting'] .of-room-btn i { border-radius: 50%; background: var(--warning); }
+.of-room[data-tone='quota'] .of-room-btn i { border-radius: 50%; background: var(--text-tertiary); }
 .of-room[data-tone='error'] .of-room-btn i { border-radius: 50%; background: var(--danger); }
 .of-room-btn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 [data-stick] { transition: opacity 140ms var(--motion-ease); }

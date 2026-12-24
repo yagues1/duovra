@@ -182,6 +182,8 @@ export interface BotRoomArtifact {
   path: string;
   size: number;
   modifiedAt: number;
+  /** Encargo en cuya carpeta compartida está, si no es la del bot. */
+  runId?: string;
 }
 export interface BotRoomFile {
   key: string;

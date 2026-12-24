@@ -335,7 +335,7 @@ Una línea bajo los tres niveles, según el proveedor del modelo principal. Si u
 
 **Detector de bucles (`limits::looping`).** Si tres turnos seguidos de la misma tarea tropiezan con la misma acción fallida o rechazada y el mismo resultado, o dan la misma respuesta sin hacer nada, la tarea se detiene con un error y «Reintentar». Las duraciones y las horas no cuentan, y un resultado distinto (de tres pruebas rotas a dos) es avanzar.
 
-**Continuar.** Si un bot tiene límites y los agota, la tarea queda en `waiting` con `wait_reason='limit'` y su tarjeta ofrece «Continuar» en un clic, que concede **otro tramo igual**. Cada tramo se guarda en `bot_tasks` (`grants`, `grant_started_at`, `grant_turn`), así que sobrevive a un reinicio y no altera los límites del bot. El límite diario y la cuota siguen mandando.
+**Continuar.** Si un bot tiene límites y los agota, la tarea queda en `waiting` con `wait_reason='limit'` y su tarjeta ofrece «Continuar» en un clic, que concede **otro tramo igual**. Cada tramo se guarda en `bot_tasks` (`grants`, `grant_started_at`, `grant_turn`), así que sobrevive a un reinicio y no altera los límites del bot. El límite diario y la cuota siguen mandando. Con Claude Code, agotar los pasos de un turno (`--max-turns`) también es una pausa por límite, no un error; si le ocurre al Líder de un equipo, el encargo queda en pausa hasta que el usuario responda.
 
 Los minutos cuentan tiempo de trabajo, no la espera de un permiso. Si se agotan a mitad de un turno, el turno termina y la tarea se pausa después, para no dejar archivos a medias. Si la CLI no informa de cuota, lo dice y aplica solo los límites propios.
 

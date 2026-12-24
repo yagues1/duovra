@@ -105,6 +105,8 @@ const BACKEND_EN: Record<string, string> = {
   'Detén al Líder antes de empezar de cero.': 'Stop the Leader before starting fresh.',
   'El Líder todavía está respondiendo.': 'The Leader is still replying.',
   'El Líder no pudo terminar su turno.': 'The Leader could not finish its turn.',
+  'El Líder se ha pausado al llegar al máximo de pasos de su turno sin tomar una decisión. Responde para que siga o detén el encargo.': 'The Leader paused after reaching its maximum steps for this turn without making a decision. Reply so it can continue, or stop the request.',
+  'El turno llegó al máximo de pasos seguidos. Lo hecho hasta aquí se conserva.': 'The turn reached its maximum number of consecutive steps. The work done so far is kept.',
   'El Líder intentó encargar un trabajo, pero el encargo llegó incompleto. Responde para indicar cómo seguir o detén el encargo.': 'The Leader tried to dispatch work, but the request arrived incomplete. Reply with how to proceed or stop the request.',
   'Elige el modelo del Líder en Ajustes → Bots o en la ficha de la sala.': 'Choose the Leader’s model in Settings → Bots or in the room details.',
   'La propuesta llegó incompleta.': 'The proposal arrived incomplete.',

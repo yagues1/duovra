@@ -225,6 +225,18 @@ pub fn quota_of(studio: &Studio, model: &BotModel) -> Result<Option<limits::Quot
     Ok(limits::quota_reading(&model.agent, &stored, key.as_deref().unwrap_or("default"), real.as_deref().unwrap_or(&model.model), now_ms()))
 }
 
+/// Cuándo se renueva la cuota de un modelo que la agotó. `None` si la última lectura no lo refleja: su hora
+/// sería la de otra ventana que no es la que lo tiene parado.
+pub(super) fn quota_renewal(studio: &Studio, model: &BotModel) -> Option<i64> {
+    quota_of(studio, model).ok().flatten().filter(|q| q.used_percent >= 99.0)?.resets_at
+}
+
+/// Último catálogo leído del proveedor de ese modelo.
+pub(super) fn known_models(studio: &Studio, model: &BotModel) -> Option<Vec<Value>> {
+    let target = target_of(studio, model).ok()?;
+    crate::agents::capabilities::known_models(studio, &model.agent, target.config_dir.as_deref())
+}
+
 /// Comprueba los límites y lanza un turno de una tarea en estado `running`. Con `gate` tomado.
 fn turn(studio: &Arc<Studio>, bot_id: &str, task_id: &str, reason: &str) -> Result<()> {
     let bot = studio.db.get_bot(bot_id)?;
@@ -261,7 +273,7 @@ fn turn(studio: &Arc<Studio>, bot_id: &str, task_id: &str, reason: &str) -> Resu
             let meta_before = home::snapshot_meta_files(work.as_ref());
             let (prompt, attachments) = prompt(&task, reason, &helped(studio, &task)?, runs.last().map_or(0, |r| r.started_at));
             let effort = if team_run.is_some() {
-                settings::default_team_specialist_effort(&model.agent, &model.model, model.effort.as_deref())
+                settings::default_team_specialist_effort(&model.agent, &model.model, model.effort.as_deref(), known_models(studio, model).as_deref())
             } else {
                 model.effort.clone()
             };
@@ -509,14 +521,14 @@ fn settle_turn(studio: &Arc<Studio>, end: &Finished) -> Result<()> {
                 let resume_at = bot
                     .models
                     .get(task.model_position as usize)
-                    .and_then(|m| quota_of(studio, m).ok().flatten())
-                    .and_then(|q| q.resets_at);
+                    .and_then(|m| quota_renewal(studio, m));
                 let res = set(studio, &task, TaskChange { state: "waiting", wait_reason: Some("quota"), resume_at, error: Some(error), ..Default::default() });
                 if res.is_ok() && requester_of(studio, &task).is_none() {
                     rooms::pause_team_run_quota_locked(studio, &task, &bot, resume_at);
                 }
                 res
             }
+            failover::Step::Limit => set(studio, &task, TaskChange { state: "waiting", wait_reason: Some("limit"), ..Default::default() }),
             failover::Step::Review => set(studio, &task, TaskChange { state: "review", error: Some(error), ..Default::default() }),
         };
         settle_failed(studio, &task.id, &bot, error);
@@ -631,12 +643,12 @@ fn settle_turn(studio: &Arc<Studio>, end: &Finished) -> Result<()> {
             let room_arts: Vec<BotRoomArtifact> = if !detected_artifacts.is_empty() {
                 detected_artifacts
                     .iter()
-                    .map(|(p, s, m)| BotRoomArtifact { bot_id: bot.id.clone(), path: p.clone(), size: *s as i64, modified_at: *m })
+                    .map(|(p, s, m)| BotRoomArtifact { bot_id: bot.id.clone(), path: p.clone(), size: *s as i64, modified_at: *m, run_id: None })
                     .collect()
             } else {
                 task_artifacts
                     .iter()
-                    .map(|a| BotRoomArtifact { bot_id: bot.id.clone(), path: a.path.clone(), size: a.size, modified_at: a.modified_at })
+                    .map(|a| BotRoomArtifact { bot_id: bot.id.clone(), path: a.path.clone(), size: a.size, modified_at: a.modified_at, run_id: None })
                     .collect()
             };
             let asked_user = fresh_task.wait_reason.as_deref() == Some("question");

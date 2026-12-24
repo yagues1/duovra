@@ -483,7 +483,6 @@ export function BotRoomThread({
             const msg = entry.message;
             const author = msg.botId ? botById.get(msg.botId) : undefined;
             const closes = !!msg.taskId && messages.findLastIndex((m) => m.taskId === msg.taskId) === idx;
-            const msgRoomRef = msg.senderKind === 'system' && teamRun?.runDir ? { roomId: room.id, runId: teamRun.id } : undefined;
             return (
               <div key={msg.id} className="room-entry">
                 <RoomBubble
@@ -491,7 +490,6 @@ export function BotRoomThread({
                   bot={author}
                   turnBreak={at > 0 && msg.senderKind === 'user'}
                   work={!isTeamRoom && author && closes ? work(author, msg.taskId) : null}
-                  roomRef={msgRoomRef}
                   onJumpToBot={onJumpToBot}
                   onOpenArtifact={openArtifact}
                 />
@@ -692,7 +690,6 @@ function RoomBubble({
   bot,
   turnBreak,
   work,
-  roomRef,
   onJumpToBot,
   onOpenArtifact,
 }: {
@@ -700,7 +697,6 @@ function RoomBubble({
   bot?: Bot;
   turnBreak: boolean;
   work: ReactNode;
-  roomRef?: { roomId: string; runId: string };
   onJumpToBot: (botId: string) => void;
   onOpenArtifact: (botId: string, path: string, roomRef?: { roomId: string; runId: string }) => void;
 }) {
@@ -727,7 +723,7 @@ function RoomBubble({
                   key={`${art.botId}-${art.path}`}
                   type="button"
                   className="del-artifact-chip"
-                  onClick={() => onOpenArtifact(art.botId, art.path, roomRef)}
+                  onClick={() => onOpenArtifact(art.botId, art.path, art.runId ? { roomId: message.roomId, runId: art.runId } : undefined)}
                 >
                   {artifactIcon(art.path)}
                   <span>{name}</span>

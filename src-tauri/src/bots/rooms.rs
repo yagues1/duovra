@@ -18,7 +18,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use super::leader::{self, LeaderDecision, LeaderFile, LEADER, MAX_BOT_ATTEMPTS};
-use super::{commands, home, policy, protocol, supervisor};
+use super::{commands, failover, home, policy, protocol, supervisor};
 use crate::agents::Studio;
 use crate::db::bots::{
     Bot, BotRoom, BotRoomArtifact, BotRoomConfigInput, BotRoomMessage, BotRoomTeamRun, BotRoomTeamTurn, BotTask,
@@ -26,6 +26,9 @@ use crate::db::bots::{
 };
 use crate::db::memory::Memory;
 use crate::util::now_ms;
+
+/// Aviso cuando el Líder agota los pasos de su turno sin llegar a decidir.
+const LEADER_STEP_CAP: &str = "El Líder se ha pausado al llegar al máximo de pasos de su turno sin tomar una decisión. Responde para que siga o detén el encargo.";
 
 pub const MIN_ROOM_MEMBERS: usize = 2;
 pub const MAX_ROOM_MEMBERS: usize = 5;
@@ -828,7 +831,8 @@ fn answer_run(
                 completed_at: now_ms(),
             });
         } else {
-            if run.pause_reason.as_deref() != Some("question") {
+            // Quedarse sin cuota no gasta intentos ni margen: no hay nada que renovar.
+            if !matches!(run.pause_reason.as_deref(), Some("question" | "quota")) {
                 // El usuario decide seguir tras un límite: renueva los intentos por bot y el margen si hacía falta.
                 if run.handoff_count >= run.max_handoffs {
                     run.max_handoffs += room.max_handoffs.max(DEFAULT_MAX_HANDOFFS);
@@ -924,6 +928,7 @@ pub(crate) fn quota_pause_deliverables(
     actor_name: &str,
     run_dir: Option<&str>,
     artifact_bot_id: &str,
+    run_id: &str,
 ) -> (String, Vec<BotRoomArtifact>) {
     let deliverables = run_dir
         .filter(|d| Path::new(d).is_dir())
@@ -943,6 +948,7 @@ pub(crate) fn quota_pause_deliverables(
             path: path.clone(),
             size: *size as i64,
             modified_at: *modified_at,
+            run_id: Some(run_id.to_owned()),
         })
         .collect();
     let notice = format!(
@@ -966,8 +972,15 @@ fn pause_run_for_quota_locked(
     if save(studio, run).is_err() {
         return;
     }
-    let (notice, artifacts) = quota_pause_deliverables(actor_name, run.run_dir.as_deref(), artifact_bot_id);
-    let _ = studio.db.add_bot_room_message(&run.room_id, "system", None, task_id, &notice, &[], &artifacts);
+    let (notice, artifacts) = quota_pause_deliverables(actor_name, run.run_dir.as_deref(), artifact_bot_id, &run.id);
+    // Continuar cuando aún no hay cuota vuelve a pausar: el aviso ya está a la vista.
+    let last = studio.db.list_bot_room_messages(&run.room_id, 1).ok().and_then(|mut m| m.pop());
+    let told = last.is_some_and(|m| {
+        m.sender_kind == "system" && m.content == notice && m.task_id.as_deref() == task_id && m.created_at >= run.created_at
+    });
+    if !told {
+        let _ = studio.db.add_bot_room_message(&run.room_id, "system", None, task_id, &notice, &[], &artifacts);
+    }
     studio.bots.emit_global(
         studio,
         json!({
@@ -1372,6 +1385,7 @@ pub(super) fn on_leader_settled(
     status: &str,
     content: &str,
     error: Option<&str>,
+    quota_signal: bool,
 ) {
     let _gate = studio.bots.gate.lock();
     let Ok(Some(key)) = studio.db.team_draft_of_conversation(conversation_id) else { return };
@@ -1384,7 +1398,7 @@ pub(super) fn on_leader_settled(
     if let Ok(Some(run)) = studio.db.active_room_team_run(&key) {
         if run.current_bot_id == LEADER && run.state == "running" {
             let id = run.id.clone();
-            if let Err(err) = settle_leader(studio, run, message_id, status, content, error) {
+            if let Err(err) = settle_leader(studio, run, message_id, status, content, error, quota_signal) {
                 fail_team_run_locked(studio, &key, &id, &format!("{TURN_NOT_STARTED} {}", supervisor::reason_of(&err)));
             }
         }
@@ -1399,16 +1413,20 @@ fn settle_leader(
     status: &str,
     content: &str,
     error: Option<&str>,
+    quota_signal: bool,
 ) -> Result<()> {
     match status {
         "done" => {}
         "failed" if has_work(&run) => {
-            if error.is_some_and(crate::agents::is_quota_error_text) {
+            let failure = failover::classify(error.unwrap_or_default(), quota_signal);
+            if failure == failover::Failure::StepCap {
+                return pause_with_notice(studio, &mut run, "retry_limit", LEADER_STEP_CAP);
+            }
+            if matches!(failure, failover::Failure::Quota { .. }) {
                 let room = studio.db.get_bot_room(&run.room_id).ok();
                 let resume_at = leader::model_of(studio, room.as_ref())
                     .ok()
-                    .and_then(|m| supervisor::quota_of(studio, &m).ok().flatten())
-                    .and_then(|q| q.resets_at);
+                    .and_then(|m| supervisor::quota_renewal(studio, &m));
                 let artifact_bot_id = run
                     .turns
                     .iter()
@@ -1562,7 +1580,8 @@ pub async fn stop_team_run(studio: &Arc<Studio>, room_id: &str) -> Result<()> {
     supervisor::cancel_runs(studio, runs_to_cancel).await
 }
 
-/// Comprueba si algún bot tiene ya una tarea pendiente o en curso para esta sala.
+/// Comprueba si algún bot tiene ya una tarea pendiente o en curso para esta sala. El turno de un encargo en
+/// pausa por cuota no cuenta: puede tardar días en seguir y nadie recibiría las menciones directas.
 fn room_has_pending_task(studio: &Studio, room_id: &str) -> Result<bool> {
     let room = studio.db.get_bot_room(room_id)?;
     let prefix = format!("room:{room_id}");
@@ -1570,6 +1589,7 @@ fn room_has_pending_task(studio: &Studio, room_id: &str) -> Result<bool> {
         for task in studio.db.list_bot_tasks(bot_id, 1)? {
             if matches!(task.state.as_str(), "queued" | "running" | "waiting")
                 && (task.source == prefix || task.source.starts_with(&format!("{prefix}:")))
+                && !(task.wait_reason.as_deref() == Some("quota") && team_run_of_source(&task.source).is_some())
             {
                 return Ok(true);
             }
@@ -1863,7 +1883,7 @@ mod tests {
         std::fs::write(dir.join("fuentes/clon.rs"), "fn main() {}").unwrap();
         std::fs::write(dir.join("borrador.txt"), "temp").unwrap();
 
-        let (notice, artifacts) = quota_pause_deliverables("Analista", Some(&dir.to_string_lossy()), "b1");
+        let (notice, artifacts) = quota_pause_deliverables("Analista", Some(&dir.to_string_lossy()), "b1", "r1");
         assert!(notice.contains("Analista se ha quedado sin cuota"));
         assert!(notice.contains("entregas/resumen.md"));
         assert!(!notice.contains("fuentes/clon.rs"));
@@ -1875,7 +1895,7 @@ mod tests {
         // Sin entregas aún: mensaje claro sin lista vacía.
         let empty = std::env::temp_dir().join(format!("duovra-quota-vacio-{}", crate::util::new_id()));
         std::fs::create_dir_all(&empty).unwrap();
-        let (notice_empty, arts_empty) = quota_pause_deliverables("Analista", Some(&empty.to_string_lossy()), "b1");
+        let (notice_empty, arts_empty) = quota_pause_deliverables("Analista", Some(&empty.to_string_lossy()), "b1", "r1");
         assert!(notice_empty.contains("Reanuda o cambia de modelo"));
         assert!(arts_empty.is_empty());
 

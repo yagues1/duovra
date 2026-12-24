@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use super::{commands, home, leader, policy, protocol, rooms, settings, Launch};
+use super::{commands, home, leader, policy, protocol, rooms, settings, supervisor, Launch};
 use crate::agents::Studio;
 use crate::db::bots::{
     Bot, BotInput, BotLimits, BotModel, BotRoom, BotRoomConfigInput, TeamChange,
@@ -381,7 +381,7 @@ pub fn apply(studio: &Arc<Studio>, room: Option<&str>, message_id: &str, model: 
     let quota_stop_percent = if defaults.quota_stop_enabled { defaults.quota_stop_percent } else { 0 };
     // Los especialistas creados para un equipo arrancan con esfuerzo `medium` si no se especificó otro.
     let specialist_model = BotModel {
-        effort: settings::default_team_specialist_effort(&model.agent, &model.model, model.effort.as_deref()),
+        effort: settings::default_team_specialist_effort(&model.agent, &model.model, model.effort.as_deref(), supervisor::known_models(studio, model).as_deref()),
         ..model.clone()
     };
     let mut created = vec![];

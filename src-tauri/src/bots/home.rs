@@ -207,6 +207,11 @@ fn is_excluded_work_dir(name: &str) -> bool {
         )
 }
 
+/// ¿Está en la carpeta de entregas? Un modelo puede haberla creado como `Entregas/`.
+fn in_deliverables(relative: &str) -> bool {
+    relative.split_once('/').is_some_and(|(top, _)| top.eq_ignore_ascii_case("entregas"))
+}
+
 /// Índice compacto de archivos disponibles en `dir`: `(ruta_relativa, tamaño_bytes)`.
 /// Recorre `entregas/` primero para que nunca quede fuera del límite y excluye carpetas pesadas/clones
 /// (`fuentes/`, `.git/`, `node_modules/`, `vendor/`, `target/`). Ordena `entregas/` primero, luego raíz
@@ -214,6 +219,7 @@ fn is_excluded_work_dir(name: &str) -> bool {
 pub fn list_compact(dir: &Path) -> Vec<(String, u64)> {
     let mut found = vec![];
     let mut visited = HashSet::new();
+    let lead = dir.join("entregas").is_dir();
     let mut walk = |start: PathBuf, skip_entregas: bool| {
         if !start.is_dir() {
             return;
@@ -230,7 +236,7 @@ pub fn list_compact(dir: &Path) -> Vec<(String, u64)> {
                 }
                 let name = entry.file_name().to_string_lossy().into_owned();
                 if kind.is_dir() {
-                    if is_excluded_work_dir(&name) || (skip_entregas && cur == dir && name.eq_ignore_ascii_case("entregas")) {
+                    if is_excluded_work_dir(&name) || (skip_entregas && cur == dir && lead && name.eq_ignore_ascii_case("entregas")) {
                         continue;
                     }
                     pending.push(entry.path());
@@ -252,7 +258,7 @@ pub fn list_compact(dir: &Path) -> Vec<(String, u64)> {
     };
     walk(dir.join("entregas"), false);
     walk(dir.to_path_buf(), true);
-    let rank = |rel: &str| if rel.starts_with("entregas/") { 0u8 } else if rel.starts_with("recibidos/") { 2u8 } else { 1u8 };
+    let rank = |rel: &str| if in_deliverables(rel) { 0u8 } else if rel.starts_with("recibidos/") { 2u8 } else { 1u8 };
     found.sort_by(|a, b| rank(&a.0).cmp(&rank(&b.0)).then_with(|| a.0.cmp(&b.0)));
     found.truncate(60);
     found
@@ -272,6 +278,7 @@ fn is_internal_run_dump(relative: &str) -> bool {
 pub fn list_run_deliverables(run_dir: &Path) -> Vec<(String, u64, i64)> {
     let mut found = vec![];
     let mut visited = HashSet::new();
+    let lead = run_dir.join("entregas").is_dir();
     let mut walk = |start: PathBuf, skip_entregas: bool| {
         if !start.is_dir() {
             return;
@@ -291,7 +298,7 @@ pub fn list_run_deliverables(run_dir: &Path) -> Vec<(String, u64, i64)> {
                     if is_excluded_work_dir(&name)
                         || name.eq_ignore_ascii_case("recibidos")
                         || name.eq_ignore_ascii_case("inbox")
-                        || (skip_entregas && dir == run_dir && name.eq_ignore_ascii_case("entregas"))
+                        || (skip_entregas && dir == run_dir && lead && name.eq_ignore_ascii_case("entregas"))
                     {
                         continue;
                     }
@@ -323,8 +330,8 @@ pub fn list_run_deliverables(run_dir: &Path) -> Vec<(String, u64, i64)> {
     walk(run_dir.join("entregas"), false);
     walk(run_dir.to_path_buf(), true);
     found.sort_by(|a, b| {
-        let a_ent = a.0.starts_with("entregas/");
-        let b_ent = b.0.starts_with("entregas/");
+        let a_ent = in_deliverables(&a.0);
+        let b_ent = in_deliverables(&b.0);
         b_ent.cmp(&a_ent).then_with(|| b.2.cmp(&a.2)).then_with(|| a.0.cmp(&b.0))
     });
     found
@@ -334,7 +341,7 @@ pub fn list_run_deliverables(run_dir: &Path) -> Vec<(String, u64, i64)> {
 pub fn list_entregas_deliverables(run_dir: &Path) -> Vec<(String, u64, i64)> {
     list_run_deliverables(run_dir)
         .into_iter()
-        .filter(|(rel, _, _)| rel.starts_with("entregas/"))
+        .filter(|(rel, _, _)| in_deliverables(rel))
         .collect()
 }
 
@@ -486,6 +493,7 @@ pub fn artifact_kind(path: &str) -> Option<&'static str> {
 /// (`fuentes/`, `.git/`, `node_modules/`, `vendor/`, `target/`).
 pub fn snapshot_work(work: &Path) -> HashMap<String, (u64, i64)> {
     let mut out = HashMap::new();
+    let lead = work.join("entregas").is_dir();
     let mut walk = |start: PathBuf, skip_entregas: bool| {
         if !start.is_dir() || out.len() >= 3_000 {
             return;
@@ -502,7 +510,7 @@ pub fn snapshot_work(work: &Path) -> HashMap<String, (u64, i64)> {
                     if is_excluded_work_dir(&name)
                         || name.eq_ignore_ascii_case("recibidos")
                         || name.eq_ignore_ascii_case("inbox")
-                        || (skip_entregas && dir == work && name.eq_ignore_ascii_case("entregas"))
+                        || (skip_entregas && dir == work && lead && name.eq_ignore_ascii_case("entregas"))
                     {
                         continue;
                     }
@@ -591,8 +599,8 @@ pub fn detect_artifacts(work: &Path, before: &HashMap<String, (u64, i64)>, items
     }
 
     found.sort_by(|a, b| {
-        let a_ent = a.0.starts_with("entregas/");
-        let b_ent = b.0.starts_with("entregas/");
+        let a_ent = in_deliverables(&a.0);
+        let b_ent = in_deliverables(&b.0);
         b_ent.cmp(&a_ent).then_with(|| b.2.cmp(&a.2)).then_with(|| a.0.cmp(&b.0))
     });
     found.truncate(MAX_TURN_ARTIFACTS);
@@ -901,6 +909,21 @@ mod tests {
 
         let entregas = list_entregas_deliverables(&dir);
         assert_eq!(entregas.iter().map(|(p, ..)| p.as_str()).collect::<Vec<_>>(), vec!["entregas/final.md"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn la_carpeta_de_entregas_se_reconoce_aunque_lleve_mayusculas() {
+        let dir = std::env::temp_dir().join(format!("duovra-home-case-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("Entregas")).unwrap();
+        std::fs::write(dir.join("Entregas/final.md"), "# Final").unwrap();
+        std::fs::write(dir.join("borrador.md"), "borrador").unwrap();
+        // En Windows se lista como `entregas/`; donde las mayúsculas cuentan, con su nombre real.
+        let only = |paths: Vec<String>| assert_eq!(paths.iter().map(|p| p.to_ascii_lowercase()).collect::<Vec<_>>(), ["entregas/final.md"]);
+        only(list_entregas_deliverables(&dir).into_iter().map(|(p, ..)| p).collect());
+        only(list_compact(&dir).into_iter().take(1).map(|(p, _)| p).collect());
+        only(snapshot_work(&dir).into_keys().filter(|p| in_deliverables(p)).collect());
+        assert!(!in_deliverables("entregas.md") && !in_deliverables("otras/entregas/a.md"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

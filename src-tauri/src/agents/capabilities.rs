@@ -162,12 +162,17 @@ pub async fn catalog(studio: &Arc<Studio>, agent: &str, refresh: bool, target: s
 /// Resolución anunciada por el último catálogo confirmado (`opus` → `claude-opus-5-5`).
 /// Es lo que comunicó el proveedor al listar modelos, no prueba del modelo usado en el turno.
 pub fn catalog_resolution(studio: &Studio, agent: &str, config_dir: Option<&str>, model: &str) -> Option<String> {
+    let models = known_models(studio, agent, config_dir)?;
+    let found = models.iter().find(|m| m["id"] == model)?;
+    found["exact"].as_str().filter(|exact| *exact != model).map(str::to_owned)
+}
+
+/// Modelos del último catálogo confirmado, sin consultar al proveedor. `None` si aún no se ha leído.
+pub fn known_models(studio: &Studio, agent: &str, config_dir: Option<&str>) -> Option<Vec<Value>> {
     let exe = studio.executable(agent).ok()?;
     let key = format!("{agent}\u{1f}{}\u{1f}{}", binary_fingerprint(&exe), config_dir.unwrap_or_default());
     let entries = studio.registry.entries.lock();
-    let entry = entries.get(&key)?;
-    let found = entry.catalog["models"].as_array()?.iter().find(|m| m["id"] == model)?;
-    found["exact"].as_str().filter(|exact| *exact != model).map(str::to_owned)
+    entries.get(&key)?.catalog["models"].as_array().filter(|m| !m.is_empty()).cloned()
 }
 
 // ---------- Informe completo (Ajustes) ----------

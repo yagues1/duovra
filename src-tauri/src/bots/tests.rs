@@ -12,7 +12,8 @@ use tauri::Listener;
 
 const WAIT: Duration = Duration::from_secs(30);
 
-/// Claude simulado: cada proceso registra lo que recibe y contesta con `REPLY(turno)`.
+/// Claude simulado: cada proceso registra lo que recibe y contesta con `REPLY(turno)`. Si no es un texto, son
+/// los campos de un `result` de error.
 fn claude(sim: &Sim, reply: &str) -> PathBuf {
     let log = sim.marker("claude.ndjson");
     sim.agent("claude", &format!(r#"{CLAUDE_PRELUDE}
@@ -27,7 +28,13 @@ createInterface({{ input: process.stdin }}).on('line', async (line) => {{
   if (m.type !== 'user') return;
   appendFileSync(LOG, JSON.stringify({{ argv: process.argv.slice(2), cwd: process.cwd(), text: m.message.content[0].text, hooks }}) + '\n');
   const turn = readFileSync(LOG, 'utf8').trim().split('\n').length;
-  init('s-' + turn); start('m-' + turn); block(0); delta(0, REPLY(turn));
+  const reply = REPLY(turn);
+  init('s-' + turn);
+  if (typeof reply !== 'string') {{
+    out({{ type: 'result', is_error: true, session_id: 's-' + turn, usage: {{ input_tokens: 1, output_tokens: 1 }}, ...reply }});
+    process.exit(0);
+  }}
+  start('m-' + turn); block(0); delta(0, reply);
   await sleep(50);
   result('s-' + turn);
   process.exit(0);
@@ -202,6 +209,27 @@ async fn al_agotar_los_turnos_continuar_concede_otro_tramo_en_un_clic() {
     supervisor::proceed(&sim.studio, &id).unwrap();
     let task = settled(&sim, &id, "waiting").await;
     assert_eq!((task.wait_reason.as_deref(), records(&log).len()), (Some("day"), 5));
+}
+
+/// Resultado de Claude Code al agotar `--max-turns`.
+fn step_cap() -> Value {
+    json!({ "subtype": "error_max_turns", "num_turns": 24, "errors": ["Reached maximum number of turns (24)"] })
+}
+
+#[tokio::test]
+async fn agotar_los_pasos_de_un_turno_pausa_la_tarea_y_continuar_la_retoma() {
+    let sim = Sim::new("bot-step-cap");
+    let log = claude(&sim, &teams::script(&[step_cap(), json!(format!("Terminado.{}", close("done")))]));
+    let id = bot(&sim, only("claude"));
+    supervisor::send(&sim.studio, &id, "encargo largo", &[]).unwrap();
+    let task = settled(&sim, &id, "waiting").await;
+    assert_eq!((task.wait_reason.as_deref(), task.error.as_deref(), task.model_position), (Some("limit"), None, 0), "no es un fallo ni gasta el respaldo");
+    let conversation = sim.studio.db.get_bot(&id).unwrap().conversation_id.unwrap();
+    assert_eq!(sim.studio.db.list_messages(&conversation).unwrap()[1].error.as_deref(), Some(STEP_CAP_REACHED));
+    supervisor::proceed(&sim.studio, &id).unwrap();
+    settled(&sim, &id, "done").await;
+    let second = records(&log)[1]["text"].as_str().unwrap().to_owned();
+    assert!(second.contains("no lo repitas") && second.contains("encargo largo"), "{second}");
 }
 
 #[tokio::test]

@@ -366,11 +366,8 @@ pub fn model_of(studio: &Studio, room: Option<&BotRoom>) -> Result<BotModel> {
     if defaults.default_model.trim().is_empty() {
         bail!("Elige el modelo del Líder en Ajustes → Bots o en la ficha de la sala.");
     }
-    Ok(settings::light_leader_model(
-        &defaults.default_agent,
-        &defaults.default_model,
-        defaults.default_effort.as_deref(),
-    ))
+    let base = BotModel { agent: defaults.default_agent, model: defaults.default_model, effort: defaults.default_effort, account_id: None };
+    Ok(settings::light_leader_model(&base.agent, &base.model, base.effort.as_deref(), supervisor::known_models(studio, &base).as_deref()))
 }
 
 /// Empieza un turno del Líder de `key` (una sala o `NEW_TEAM`) con `text`. Con `gate` tomado.

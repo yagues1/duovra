@@ -323,6 +323,8 @@ describe('presentación de Bots', () => {
       expect(botMood(makeSummary({ bot, task: t }))).toBe('paused');
     }
     expect(inspectorStatus(makeSummary({ bot, task: quotaNoTime }))).toEqual({ tone: 'waiting', label: 'Sin cuota' });
+    const asking: ApprovalInfo = { agent: 'claude', kind: 'command', command: 'npm test', reason: null, options: ['accept', 'decline'] };
+    expect(inspectorStatus(makeSummary({ bot, task: quotaNoTime }), { runId: 'r', messageId: 'm', items: [], approvals: { a: asking } })).toEqual({ tone: 'waiting', label: 'Esperando' });
     expect(botsNeedingYou({ bots: [makeSummary({ bot, task: quotaNoTime }), makeSummary({ bot, task: quotaTimed }), makeSummary({ bot, task: dayTask })], live: {} })).toBe(0);
 
     // Permiso, pregunta y oferta explícita de respaldo sí entran en `needs`.
@@ -2724,11 +2726,15 @@ describe('Bloque C: rediseño del inspector de sala, archivos reales y limpieza 
     expect(roomInspectorStatus({ room, roomThread: { teamRun: pausedRun, messages: [] } })).toEqual({ tone: 'waiting', label: 'Esperando' });
     expect(renderStatus({ room, messages: [], delegations: [], live: {}, teamRun: pausedRun })).toContain('<span class="bi-status" data-tone="waiting">');
     const approval: ApprovalInfo = { agent: 'claude', kind: 'command', command: 'npm test', reason: null, options: ['accept', 'decline'] };
-    expect(roomInspectorStatus({
-      room,
-      roomThread: { teamRun: baseRun, messages: [] },
-      liveMap: { autor: { runId: 'r1', messageId: 'm1', roomId: room.id, items: [], approvals: { ap1: approval } } },
-    })).toEqual({ tone: 'waiting', label: 'Esperando' });
+    const quotaRun: BotRoomTeamRun = { ...baseRun, state: 'paused', pauseReason: 'quota' };
+    expect(roomInspectorStatus({ room, roomThread: { teamRun: quotaRun, messages: [] } })).toEqual({ tone: 'waiting', label: 'Sin cuota' });
+    for (const teamRun of [baseRun, quotaRun]) {
+      expect(roomInspectorStatus({
+        room,
+        roomThread: { teamRun, messages: [] },
+        liveMap: { autor: { runId: 'r1', messageId: 'm1', roomId: room.id, items: [], approvals: { ap1: approval } } },
+      })).toEqual({ tone: 'waiting', label: 'Esperando' });
+    }
 
     // Error (error) por encargo fallido o fallo del Líder
     const failedRun: BotRoomTeamRun = { ...baseRun, state: 'failed', error: 'Error de red', finishedAt: 200 };

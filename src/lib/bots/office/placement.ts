@@ -36,7 +36,10 @@ export interface Place {
   signal: Signal | null;
 }
 
-export type RoomTone = 'idle' | 'working' | 'waiting' | 'error';
+/** `quota`: encargo en pausa hasta que haya cuota; no espera nada del usuario. */
+export type RoomTone = 'idle' | 'working' | 'waiting' | 'quota' | 'error';
+/** El equipo sigue reunido: trabaja o tiene algo a medias. */
+export const isGathered = (tone: RoomTone): boolean => tone === 'working' || tone === 'waiting' || tone === 'quota';
 export interface RoomStatus { id: string; tone: RoomTone; leaderMood: BuddyMood; needs: string | null }
 
 export interface OfficeState {
@@ -60,7 +63,8 @@ export function officeState({ bots, rooms, live, runs = {}, globalPaused = false
     const moment = botMoment(summary, turn);
     const mood = botMood(summary, turn);
     const roomId = turn ? turn.roomId ?? null : roomOfTask(summary.task);
-    const quotaWaiting = summary.task?.state === 'waiting' && summary.task.waitReason === 'quota';
+    // Con un turno vivo manda lo que pasa en él: la tarea guardada puede ir un paso por detrás.
+    const quotaWaiting = moment === 'waiting' && summary.task?.waitReason === 'quota';
     const signal: Signal | null = mood === 'error' ? 'error'
       : quotaWaiting ? 'quota'
         : moment !== 'needs' ? null
@@ -73,13 +77,15 @@ export function officeState({ bots, rooms, live, runs = {}, globalPaused = false
     const run = runs[room.id];
     const needs = roomNeeds(room, bots, live);
     const state = run?.teamRun?.state;
-    const tone: RoomTone = needs || state === 'paused' || here.some((o) => o.signal === 'permission' || o.signal === 'attention') ? 'waiting'
+    const outOfQuota = state === 'paused' && run?.teamRun?.pauseReason === 'quota';
+    const tone: RoomTone = needs || (state === 'paused' && !outOfQuota) || here.some((o) => o.signal === 'permission' || o.signal === 'attention') ? 'waiting'
       : run?.leaderMood === 'error' || here.some((o) => o.signal === 'error') ? 'error'
-        : here.length || run?.leaderBusy || state === 'running' ? 'working' : 'idle';
+        : outOfQuota ? 'quota'
+          : here.length || run?.leaderBusy || state === 'running' ? 'working' : 'idle';
     return { id: room.id, tone, needs, leaderMood: needs ? 'waiting' : run?.leaderMood ?? (tone === 'working' ? 'working' : 'idle') };
   });
   // Un fallo ya parado no convoca a nadie; un encargo en marcha o a la espera, sí.
-  const gathered = status.filter((s) => s.tone === 'working' || s.tone === 'waiting').map((s) => rooms.find((r) => r.id === s.id)!);
+  const gathered = status.filter((s) => isGathered(s.tone)).map((s) => rooms.find((r) => r.id === s.id)!);
 
   const places = own.map((o): Place => {
     const base = { botId: o.botId, mood: o.mood, signal: o.signal, active: o.moment === 'working' || o.signal === 'permission', effort: o.moment === 'working' ? effortOf(live[o.botId]) : null };
@@ -102,7 +108,7 @@ export function officeState({ bots, rooms, live, runs = {}, globalPaused = false
     counts: {
       working: own.filter((o) => o.moment === 'working').length,
       needsYou: own.filter((o) => isAttentionSignal(o.signal)).length,
-      teams: status.filter((s) => s.tone === 'working' || s.tone === 'waiting').length,
+      teams: status.filter((s) => isGathered(s.tone)).length,
       resting: places.filter((p) => p.zone === 'lounge').length,
     },
   };

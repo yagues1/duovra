@@ -63,7 +63,7 @@ export function isolationLine(agent: BotAgent, level: PermissionLevel): string {
   }
   if (agent === 'google') {
     return level === 'ask' ? tr('Antigravity restringe por categoría (escritura, comandos, MCP y acceso fuera de su carpeta), sin revisión síncrona por comando. Lo bloqueado por el perfil te pide permiso para reanudar el turno.')
-      : level === 'workspace' ? tr('Edita archivos en su espacio y accede a carpetas conectadas; bloquea comandos y MCP por política y te pide permiso para reanudar si los necesita. Antigravity no tiene hook síncrono por comando ni guarda por ruta.')
+      : level === 'workspace' ? tr('Edita archivos en su espacio y accede a carpetas conectadas, salvo si alguna es de solo lectura: entonces pide permiso antes. Bloquea comandos y MCP por política y te pide permiso para reanudar si los necesita. Antigravity no tiene hook síncrono por comando ni guarda por ruta.')
         : tr('Trabaja en modo automático con las capacidades activas del bot. Aviso: Antigravity CLI no ofrece hook síncrono por comando, por lo que no puede filtrar comandos peligrosos uno a uno antes de ejecutarse.');
   }
   return level === 'ask' ? tr('Pide permiso antes de casi todos los comandos. El sandbox bloquea escribir fuera de sus carpetas.')
@@ -751,7 +751,7 @@ export function inspectorStatus(summary: BotSummary, live?: BotLive): {
   const moment = botMoment(summary, live);
   if (mood === 'error') return { tone: 'error', label: tr('Requiere atención') };
   if (moment === 'working') return { tone: 'working', label: tr('Trabajando') };
-  if (summary.task?.state === 'waiting' && summary.task.waitReason === 'quota') return { tone: 'waiting', label: tr('Sin cuota') };
+  if (moment === 'waiting' && summary.task?.waitReason === 'quota') return { tone: 'waiting', label: tr('Sin cuota') };
   if (moment === 'needs' || moment === 'waiting') return { tone: 'waiting', label: tr('Esperando') };
   return { tone: 'online', label: tr('Online') };
 }
@@ -797,7 +797,7 @@ export function roomInspectorStatus({
   );
 
   if (needs || teamRun?.state === 'paused') {
-    return { tone: 'waiting', label: tr('Esperando') };
+    return { tone: 'waiting', label: !needs && teamRun?.pauseReason === 'quota' ? tr('Sin cuota') : tr('Esperando') };
   }
   if (leaderLive || teamRun?.state === 'running' || roomBusyLive) {
     return { tone: 'working', label: tr('Trabajando') };

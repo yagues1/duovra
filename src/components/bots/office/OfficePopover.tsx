@@ -78,7 +78,7 @@ export function RoomCard({ room, run, bots, onOpen, onClose }: { room: BotRoom; 
     botById: byId, summary: bots.find((b) => b.bot.id === teamRun?.currentBotId), nameOf,
   });
   const line = needs ? tr('{name} pide permiso', { name: nameOf(needs) }) : bar?.status ?? status.label;
-  const tone = needs ? 'waiting' : bar ? (bar.tone === 'running' ? 'working' : bar.tone) : status.tone;
+  const tone = needs ? 'waiting' : bar ? (bar.tone === 'running' ? 'working' : bar.quota ? 'quota' : bar.tone) : status.tone;
   const active = teamRun && (teamRun.state === 'running' || teamRun.state === 'paused');
   const steps = active ? teamRun.turns.filter((t) => t.action === 'result').length : 0;
   return (

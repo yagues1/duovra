@@ -400,6 +400,9 @@ fn protected_paths(studio: &Studio) -> Result<Vec<String>> {
 pub const DEFAULT_BOT_CLAUDE_MAX_TURNS: u32 = 24;
 pub const DEFAULT_LEADER_CLAUDE_MAX_TURNS: u32 = 8;
 
+/// Error de un turno que agotó sus pasos internos. La tarea se pausa por límite, no falla.
+pub const STEP_CAP_REACHED: &str = "El turno llegó al máximo de pasos seguidos. Lo hecho hasta aquí se conserva.";
+
 pub(super) fn claude_max_turns(studio: &Studio, is_leader: bool) -> Option<u32> {
     let key = if is_leader { "bots.leaderMaxTurns" } else { "bots.claudeMaxTurns" };
     let default = if is_leader { DEFAULT_LEADER_CLAUDE_MAX_TURNS } else { DEFAULT_BOT_CLAUDE_MAX_TURNS };
@@ -547,7 +550,7 @@ pub fn finished(studio: &Arc<Studio>, run: &Run, status: &str, message: &Message
         let (studio, conversation, status, message_id) = (studio.clone(), run.conversation_id.clone(), status.to_owned(), message.id.clone());
         let (content, error) = (message.content.clone(), message.error.clone());
         tauri::async_runtime::spawn(async move {
-            rooms::on_leader_settled(&studio, &conversation, &message_id, &status, &content, error.as_deref());
+            rooms::on_leader_settled(&studio, &conversation, &message_id, &status, &content, error.as_deref(), quota_signal);
         });
         return;
     }
