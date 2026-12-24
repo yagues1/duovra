@@ -7,7 +7,7 @@ import {
   type BotsStorageInfo,
   type PermissionLevel,
 } from '../../lib/bots/api';
-import { LEVELS, levelName, levelSummary } from '../../lib/bots/present';
+import { LEVELS, levelName } from '../../lib/bots/present';
 import { AGENT_NAME, effortLabel } from '../../lib/format';
 import { errorText } from '../../lib/ipc';
 import { useBots } from '../../state/bots';
@@ -16,6 +16,8 @@ import { tr, useTr } from '../../i18n';
 import { Advanced, formatModelName, Stepper, useBotModels } from '../bots/fields';
 import { Card, Field, Segmented, Select, Switch } from '../ui/Controls';
 import { LoadError, LoadingState } from '../ui/LoadState';
+import { Row } from './parts';
+import { setting } from './settingsIndex';
 
 function fmtBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 1024) return `${Math.max(0, Math.round(bytes))} B`;
@@ -72,26 +74,25 @@ export function BotsSettingsSection() {
       {!settings.ready && settings.error === null && <LoadingState label={tr('Cargando los ajustes de Bots…')} />}
       {settings.ready && <BotsSettingsForm />}
 
-      <Card title={tr('Archivos de los bots')}>
-        <Field
-          label={storage
-            ? tr('{size} en {files} archivos ({bots} bots).', {
-                size: fmtBytes(storage.bytes),
-                files: storage.fileCount,
-                bots: storage.botCount,
-              })
-            : tr('Calculando espacio ocupado en disco…')}
-          hint={tr('No se incluyen en las copias de seguridad: cópialos aparte.')}
-        >
+      <Card title={setting('botsFiles').group}>
+        <Row id="botsFiles" label={storage
+          ? tr('{size} en {files} archivos ({bots} bots).', { size: fmtBytes(storage.bytes), files: storage.fileCount, bots: storage.botCount })
+          : tr('Calculando espacio ocupado en disco…')}>
           <button type="button" className="btn" disabled={openingFolder} onClick={() => void openFolder()}>
             <FolderOpen size={13} aria-hidden /> {tr('Abrir carpeta')}
           </button>
-        </Field>
-        {storage && <p className="bots-storage-path mono-path selectable">{storage.path}</p>}
+        </Row>
+        {storage && <p className="setting-note mono-path selectable">{storage.path}</p>}
       </Card>
     </>
   );
 }
+
+const LEVEL_HINT: Record<PermissionLevel, () => string> = {
+  ask: () => tr('Pide permiso antes de cambiar archivos o lanzar comandos.'),
+  workspace: () => tr('Trabaja en su carpeta y consulta lo externo o arriesgado.'),
+  autonomous: () => tr('No te interrumpe; solo bloquea acciones catastróficas.'),
+};
 
 /** Controles sobre los ajustes ya leídos. Solo se montan entonces: guardar parte de los predeterminados los pisaría. */
 export function BotsSettingsForm() {
@@ -105,7 +106,8 @@ export function BotsSettingsForm() {
 
   const update = (patch: Partial<BotGlobalSettings>) => {
     const next: BotGlobalSettings = { ...globalSettings, ...patch };
-    void saveGlobalSettings(next);
+    // Estos ajustes no pasan por `setSetting`: se confirman aquí con el mismo aviso discreto.
+    void saveGlobalSettings(next).then((ok) => { if (ok) useStore.setState((s) => ({ savedPulse: s.savedPulse + 1 })); });
   };
 
   const agentModels = list[globalSettings.defaultAgent] ?? [];
@@ -132,8 +134,8 @@ export function BotsSettingsForm() {
 
   return (
     <>
-      <Card title={tr('Al crear un bot')}>
-        <Field label={tr('Proveedor')}>
+      <Card title={setting('botsAgent').group}>
+        <Row id="botsAgent">
           <Segmented
             id={`bs-agent-${uid}`}
             label={tr('Proveedor')}
@@ -145,9 +147,9 @@ export function BotsSettingsForm() {
             }}
             options={BOT_AGENTS.map((a) => ({ value: a, label: AGENT_NAME[a] }))}
           />
-        </Field>
+        </Row>
 
-        <Field label={tr('Modelo')} hint={agentModels.length ? undefined : tr('Sin catálogo de modelos disponible todavía.')}>
+        <Row id="botsModel" hint={agentModels.length ? undefined : tr('Sin catálogo de modelos disponible todavía.')}>
           <Select
             label={tr('Modelo predeterminado para Bots')}
             value={globalSettings.defaultModel}
@@ -160,9 +162,9 @@ export function BotsSettingsForm() {
             }}
             options={modelOptions}
           />
-        </Field>
+        </Row>
 
-        <Field label={tr('Permisos')} hint={levelSummary(globalSettings.defaultPermission)}>
+        <Row id="botsPermission" hint={LEVEL_HINT[globalSettings.defaultPermission]()}>
           <Segmented<PermissionLevel>
             id={`bs-perm-${uid}`}
             label={tr('Permisos')}
@@ -170,11 +172,11 @@ export function BotsSettingsForm() {
             onChange={(defaultPermission) => update({ defaultPermission })}
             options={LEVELS.map((value) => ({ value, label: levelName(value) }))}
           />
-        </Field>
+        </Row>
       </Card>
 
-      <Card title={tr('Uso')}>
-        <Field label={tr('Corte de cuota para bots')} hint={tr('Se paran al llegar a ese uso y te guardan el resto.')}>
+      <Card title={setting('botsQuota').group}>
+        <Row id="botsQuota">
           <div className="bots-quota">
             {globalSettings.quotaStopEnabled && (
               <Stepper
@@ -192,23 +194,23 @@ export function BotsSettingsForm() {
               onChange={(quotaStopEnabled) => update({ quotaStopEnabled })}
             />
           </div>
-        </Field>
+        </Row>
 
-        <Field label={tr('Pausar rutinas programadas')} hint={tr('Tus mensajes siguen funcionando.')}>
+        <Row id="botsRoutines">
           <Switch
             label={tr('Pausar rutinas programadas')}
             checked={globalSettings.routinesPaused}
             onChange={(routinesPaused) => update({ routinesPaused })}
           />
-        </Field>
+        </Row>
 
-        <Field label={tr('Avisos de Bots')} hint={tr('Nunca muestran mensajes ni respuestas.')}>
+        <Row id="botsNotices">
           <Switch
             label={tr('Avisos de Bots')}
             checked={globalSettings.notificationsEnabled}
             onChange={(notificationsEnabled) => update({ notificationsEnabled })}
           />
-        </Field>
+        </Row>
 
         {globalSettings.notificationsEnabled && (
           <Advanced label={tr('Qué avisar')} note={noticeNote}>
@@ -220,7 +222,7 @@ export function BotsSettingsForm() {
           </Advanced>
         )}
 
-        <Advanced>
+        <div data-setting="botsAdvanced"><Advanced>
           {!!selectedModelInfo?.efforts.length && (
             <Field label={tr('Razonamiento inicial')}>
               <Select
@@ -243,7 +245,7 @@ export function BotsSettingsForm() {
             max={6}
             onChange={(maxDelegationDepth) => update({ maxDelegationDepth })}
           />
-        </Advanced>
+        </Advanced></div>
       </Card>
     </>
   );

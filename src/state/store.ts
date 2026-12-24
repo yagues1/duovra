@@ -65,16 +65,16 @@ export interface SendOptions {
 
 /** Bloques temáticos cortos de Ajustes, en el orden del índice. */
 export type SettingsSection =
-  | 'general' | 'providers' | 'models' | 'agents' | 'bots' | 'permissions'
-  | 'usage' | 'shortcuts' | 'data';
+  | 'general' | 'appearance' | 'shortcuts' | 'providers' | 'permissions' | 'context'
+  | 'agents' | 'bots' | 'usage' | 'data' | 'about';
 export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
-  'general', 'providers', 'models', 'agents', 'bots', 'permissions', 'usage', 'shortcuts', 'data',
+  'general', 'appearance', 'shortcuts', 'providers', 'permissions', 'context', 'agents', 'bots', 'usage', 'data', 'about',
 ];
-/** Secciones anteriores (0.5.1 – 1.0.20): los enlaces antiguos llevan a su nuevo bloque. */
+/** Secciones anteriores (0.5.1 – 1.0.37): los enlaces antiguos llevan a su nuevo bloque. */
 const LEGACY_SECTION: Record<string, SettingsSection> = {
-  appearance: 'general', background: 'general', experimental: 'general',
-  updates: 'data', accounts: 'providers', duo: 'agents',
-  conversations: 'agents', workflow: 'agents', context: 'models',
+  background: 'appearance', experimental: 'appearance',
+  updates: 'about', accounts: 'providers', models: 'providers', duo: 'agents',
+  conversations: 'agents', workflow: 'agents',
 };
 
 /**
@@ -673,7 +673,7 @@ export const useStore = create<State>((set, get) => ({
     if (view === 'settings') {
       // Abrir Ajustes no toca la vista: la conversación y su desplazamiento siguen detrás.
       const navigate = () => set({ settingsOpen: true, settingsSection: nextSection, navDrawer: false });
-      const leaving = get().settingsOpen && nextSection !== 'general' && confirmBackgroundNavigation();
+      const leaving = get().settingsOpen && nextSection !== 'appearance' && confirmBackgroundNavigation();
       if (leaving) void leaving.then((accepted) => { if (accepted) navigate(); });
       else navigate();
       return;
@@ -1938,7 +1938,7 @@ function notifyNativeOutOfView(state: State, notice: NativeNotice) {
 }
 
 /**
- * Avisos al terminar una tarea (Ajustes → Notificaciones): un aviso dentro de la aplicación si la
+ * Avisos al terminar una tarea (Ajustes → General): un aviso dentro de la aplicación si la
  * conversación no está a la vista, un aviso del sistema si el ajuste está activo y una petición de
  * atención en la barra de tareas de Windows si la ventana está en segundo plano. Nunca se avisa de
  * una ejecución detenida por el usuario.

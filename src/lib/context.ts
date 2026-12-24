@@ -151,17 +151,6 @@ export function modeLabel(m: TransferMode): string {
   return ({ auto: tr('Automático'), economy: tr('Económico'), full: tr('Completo'), custom: tr('Personalizado'), off: tr('Desactivado') } as Record<TransferMode, string>)[m];
 }
 
-export function modeHint(m: TransferMode): string {
-  return ({
-    auto: tr('Recuerdos e instrucciones pendientes y los mensajes que el agente no conoce, con un presupuesto adaptable.'),
-    economy: tr('Presupuesto reducido: objetivos, restricciones y decisiones.'),
-    full: tr('Más historial dentro de los límites conocidos; avisa si algo queda fuera.'),
-    custom: tr('Selección manual de versiones anteriores. Se conserva, pero ya no se ofrece.'),
-    off: tr('No se transfiere memoria ni historial de Duovra. El agente puede desconocer el trabajo del otro.'),
-  } as Record<TransferMode, string>)[m];
-}
-
-
 /** Arco del indicador circular. Sin porcentaje fiable no hay arco (estado neutral). */
 export function ringArc(percent: number | null, radius: number): { dash: string; tone: 'ok' | 'warn' | 'danger' } | null {
   if (percent == null || !Number.isFinite(percent)) return null;

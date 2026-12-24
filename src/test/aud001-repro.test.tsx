@@ -19,7 +19,7 @@ const render = () => renderToString(createElement(SettingsDialog, { intensity: '
 
 describe('AUD-001 · Ajustes → Modelos', () => {
   it('se representa con el catálogo real sin normalizar (efforts: null)', () => {
-    seed({ settingsOpen: true, settingsSection: 'models', catalogs: { claude: raw, codex: 'loading' } });
+    seed({ settingsOpen: true, settingsSection: 'providers', catalogs: { claude: raw, codex: 'loading' } });
     const html = render();
     expect(html).toContain('Haiku 4.5');
     expect(html).toContain('Haiku 5.5');
@@ -28,12 +28,12 @@ describe('AUD-001 · Ajustes → Modelos', () => {
   });
 
   it('muestra estados recuperables con catálogos vacíos, con error o corruptos', () => {
-    seed({ settingsOpen: true, settingsSection: 'models', catalogs: { claude: { source: 'x', models: [] }, codex: { error: 'Codex App Server no respondió' } } });
+    seed({ settingsOpen: true, settingsSection: 'providers', catalogs: { claude: { source: 'x', models: [] }, codex: { error: 'Codex App Server no respondió' } } });
     let html = render();
     expect(html).toContain('no ha informado ningún modelo');
     expect(html).toContain('Codex App Server no respondió');
 
-    seed({ settingsOpen: true, settingsSection: 'models', catalogs: { claude: { models: [null, { id: 3 }, { id: 'ok' }, { id: 'ok' }] }, codex: 42 } });
+    seed({ settingsOpen: true, settingsSection: 'providers', catalogs: { claude: { models: [null, { id: 3 }, { id: 'ok' }, { id: 'ok' }] }, codex: 42 } });
     html = render();
     expect(html).toContain('ok');
     expect(html).toContain('3 entradas sin identificador válido o duplicadas omitidas');
@@ -41,9 +41,9 @@ describe('AUD-001 · Ajustes → Modelos', () => {
   });
 
   it('mantiene la navegación de ajustes aunque falle una sección', () => {
-    seed({ settingsOpen: true, settingsSection: 'models', catalogs: { claude: raw, codex: undefined } });
+    seed({ settingsOpen: true, settingsSection: 'providers', catalogs: { claude: raw, codex: undefined } });
     const html = render();
     expect(html).toContain('Secciones de ajustes');
-    expect(html).toContain('General e interfaz');
+    expect(html).toContain('General');
   });
 });

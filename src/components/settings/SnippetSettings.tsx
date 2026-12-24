@@ -1,4 +1,4 @@
-// Ajustes → Agentes y sesiones → Snippets (1.0.26): crear, editar y eliminar plantillas del compositor.
+// Ajustes → Conversaciones → Snippets (1.0.26): crear, editar y eliminar plantillas del compositor.
 // 1.0.27: ámbito «Solo este proyecto», filtro de la lista y variables dinámicas al expandir.
 import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { useId, useMemo, useState } from 'react';
@@ -7,9 +7,11 @@ import {
   CURSOR_MARK, filterSnippets, MAX_BODY, MAX_DESCRIPTION, MAX_TRIGGER, newSnippetId, normalizeTrigger, parseSnippets, snippetPreview,
   snippetProblem, SNIPPETS_SETTING, type Snippet, type SnippetFilter,
 } from '../../lib/snippets';
-import { Card, Segmented } from '../ui/Controls';
+import { Card, Segmented, Select } from '../ui/Controls';
 import { confirmDialog } from '../ui/Dialog';
 import { tr } from '../../i18n';
+import { Fold } from './parts';
+import { setting } from './settingsIndex';
 
 type Draft = { id?: string; trigger: string; description: string; body: string; projectId?: string };
 const EMPTY: Draft = { trigger: '', description: '', body: '' };
@@ -57,10 +59,8 @@ export function SnippetSettings() {
   };
 
   return (
-    <Card title={tr('Snippets')} description={tr('Plantillas que insertas escribiendo /disparador en el compositor. Solo insertan texto: nunca envían nada. Usa {mark} para colocar el cursor tras expandir.', { mark: CURSOR_MARK })}
+    <Card name="snippets" title={setting('snippets').label} description={setting('snippets').hint}
       actions={!draft && <button type="button" className="btn" onClick={startNew}><Plus size={13} aria-hidden />{tr('Nuevo snippet')}</button>}>
-      <p className="settings-card-sub text-[12.5px] faint">{tr('Variables al expandir: {branch} rama actual, {file} último archivo mencionado, {selection} texto seleccionado y {clipboard} portapapeles.',
-        { branch: '{branch}', file: '{file}', selection: '{selection}', clipboard: '{clipboard}' })}</p>
       {snippets.length > 0 && <div className="snippet-filter">
         <Segmented id={id + '-filter'} label={tr('Mostrar snippets')} value={filter} onChange={setFilter} options={[
           { value: 'all', label: tr('Todos') },
@@ -68,8 +68,8 @@ export function SnippetSettings() {
           ...(projectId ? [{ value: 'project' as const, label: tr('Este proyecto') }] : []),
         ]} />
       </div>}
-      {snippets.length === 0 && !draft && <p className="settings-card-sub text-[12.5px] faint">{tr('Todavía no tienes snippets.')}</p>}
-      {snippets.length > 0 && visible.length === 0 && <p className="settings-card-sub text-[12.5px] faint">{tr('Ningún snippet en este filtro.')}</p>}
+      {snippets.length === 0 && !draft && <p className="setting-note">{tr('Todavía no tienes snippets.')}</p>}
+      {snippets.length > 0 && visible.length === 0 && <p className="setting-note">{tr('Ningún snippet en este filtro.')}</p>}
       {visible.length > 0 && <ul className="snippet-list">
         {visible.map((snippet) => (
           <li key={snippet.id} className="snippet-row" data-editing={draft?.id === snippet.id || undefined}>
@@ -97,11 +97,11 @@ export function SnippetSettings() {
         </div>
         <div className="snippet-form-row">
           <label htmlFor={id + '-scope'}>{tr('Ámbito')}</label>
-          <select id={id + '-scope'} className="input" value={draft.projectId ?? ''} onChange={(e) => edit({ projectId: e.target.value || undefined })}>
-            <option value="">{tr('Todos los proyectos')}</option>
-            {project && <option value={project.id}>{tr('Solo este proyecto ({project})', { project: project.name })}</option>}
-            {draft.projectId && draft.projectId !== project?.id && <option value={draft.projectId}>{tr('Solo en {project}', { project: projectName(draft.projectId) })}</option>}
-          </select>
+          <Select id={id + '-scope'} label={tr('Ámbito')} align="start" value={draft.projectId ?? ''} onChange={(next) => edit({ projectId: next || undefined })} options={[
+            { value: '', label: tr('Todos los proyectos') },
+            ...(project ? [{ value: project.id, label: tr('Solo este proyecto ({project})', { project: project.name }) }] : []),
+            ...(draft.projectId && draft.projectId !== project?.id ? [{ value: draft.projectId, label: tr('Solo en {project}', { project: projectName(draft.projectId) }) }] : []),
+          ]} />
         </div>
         <div className="snippet-form-row">
           <label htmlFor={id + '-description'}>{tr('Descripción breve')}</label>
@@ -114,11 +114,20 @@ export function SnippetSettings() {
             placeholder={tr('Revisa los cambios de {mark} y señala riesgos.', { mark: CURSOR_MARK })} onChange={(e) => edit({ body: e.target.value })} />
         </div>
         {problem && <p className="snippet-problem" role="alert">{problem}</p>}
-        <div className="flex justify-end gap-2">
+        <div className="settings-actions">
           <button type="button" className="btn" onClick={() => { setDraft(null); setProblem(null); }}>{tr('Cancelar')}</button>
           <button type="submit" className="btn btn-primary">{tr('Guardar')}</button>
         </div>
       </form>}
+      <Fold title={tr('Variables')}>
+        <dl className="snippet-vars">
+          <div><dt>{CURSOR_MARK}</dt><dd>{tr('posición del cursor')}</dd></div>
+          <div><dt>{'{branch}'}</dt><dd>{tr('rama actual')}</dd></div>
+          <div><dt>{'{file}'}</dt><dd>{tr('último archivo mencionado')}</dd></div>
+          <div><dt>{'{selection}'}</dt><dd>{tr('texto seleccionado')}</dd></div>
+          <div><dt>{'{clipboard}'}</dt><dd>{tr('portapapeles')}</dd></div>
+        </dl>
+      </Fold>
     </Card>
   );
 }

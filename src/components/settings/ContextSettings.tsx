@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState } from 'react';
 import { BookMarked } from 'lucide-react';
 import { useStore } from '../../state/store';
 import { useContextStore } from '../../state/context';
@@ -9,24 +9,24 @@ import {
   AUTO_COMPACT_MIN_TOKENS,
   AUTO_COMPACT_PRESETS,
   AUTO_COMPACT_THRESHOLD_KEY,
-  modeHint,
   modeLabel,
   normalizeAutoCompactThreshold,
   prefsOf,
   type TransferMode,
 } from '../../lib/context';
 import { displayTitle, fmtTokens } from '../../lib/format';
-import { Card, Field, Segmented, Select, Switch } from '../ui/Controls';
+import { Card, Segmented, Select, Switch } from '../ui/Controls';
 import { tr } from '../../i18n';
+import { Row, useSetting } from './parts';
+import { setting } from './settingsIndex';
 
 type GlobalMode = Extract<TransferMode, 'auto' | 'economy' | 'full'>;
 const GLOBAL_MODES: GlobalMode[] = ['auto', 'economy', 'full'];
-
-function useSetting<T>(key: string, fallback: T): [T, (v: T) => void] {
-  const v = useStore((s) => s.settings[key] as T | undefined);
-  const set = useStore((s) => s.setSetting);
-  return [v ?? fallback, (x: T) => void set(key, x)];
-}
+const GLOBAL_HINT: Record<GlobalMode, () => string> = {
+  auto: () => tr('Lo que el agente no conoce, con un presupuesto adaptable.'),
+  economy: () => tr('Solo objetivos, restricciones y decisiones.'),
+  full: () => tr('Más historial; avisa si algo queda fuera.'),
+};
 
 export function AutoCompactionCard({
   enabled,
@@ -66,24 +66,11 @@ export function AutoCompactionCard({
   };
 
   return (
-    <Card title={tr('Compactación')}>
-      <Field
-        label={tr('Compactación automática')}
-        hint={enabled
-          ? tr('Cuando un turno de Claude Code o Codex alcanza el umbral configurado, Duovra compacta automáticamente su sesión nativa.')
-          : tr('Actívala para compactar automáticamente la sesión nativa de Claude Code o Codex al alcanzar un umbral de tokens. También puedes compactar manualmente desde el indicador del compositor.')}
-      >
-        <Switch label={tr('Compactación automática')} checked={enabled} onChange={onEnabledChange} />
-      </Field>
-      <Field
-        label={tr('Umbral de tokens')}
-        hint={tr('Rango seguro entre {min} y {max} tokens. Aplica a Claude Code y Codex al terminar cada turno.', {
-          min: fmtTokens(AUTO_COMPACT_MIN_TOKENS),
-          max: fmtTokens(AUTO_COMPACT_MAX_TOKENS),
-        })}
-      >
+    <Card title={setting('autoCompact').group}>
+      <Row id="autoCompact"><Switch label={setting('autoCompact').label} checked={enabled} onChange={onEnabledChange} /></Row>
+      <Row id="compactThreshold" hint={tr('Entre {min} y {max}. Se comprueba al terminar cada turno.', { min: fmtTokens(AUTO_COMPACT_MIN_TOKENS), max: fmtTokens(AUTO_COMPACT_MAX_TOKENS) })}>
         <Select
-          label={tr('Umbral de tokens')}
+          label={setting('compactThreshold').label}
           value={selectValue}
           options={thresholdOptions}
           onChange={(v) => {
@@ -115,20 +102,18 @@ export function AutoCompactionCard({
             }}
           />
         )}
-      </Field>
-      <Field label={tr('Recordar la memoria tras compactar')} hint={tr('Después de una compactación, vuelve a enviar las instrucciones y los recuerdos con el siguiente mensaje para que no se pierdan en el resumen.')}>
-        <Switch label={tr('Recordar la memoria tras compactar')} checked={resend} onChange={onResendChange} />
-      </Field>
+      </Row>
+      <Row id="compactResend"><Switch label={setting('compactResend').label} checked={resend} onChange={onResendChange} /></Row>
     </Card>
   );
 }
 
 /**
- * Ajustes → Contexto y memoria (1.0.11). Valores globales para todas las conversaciones; la
+ * Ajustes → Contexto y memoria. Valores globales para todas las conversaciones; la
  * conversación abierta puede conservar su propio modo (las elecciones anteriores no se pierden).
  * El motor decide el resto automáticamente.
  */
-export function ContextSettings({ header }: { header: ReactNode }) {
+export function ContextSettings() {
   const [enabled, setEnabled] = useSetting('context.enabled', true);
   const [mode, setMode] = useSetting<GlobalMode>('context.mode', 'auto');
   const [autoCompact, setAutoCompact] = useSetting(AUTO_COMPACT_ENABLED_KEY, false);
@@ -156,17 +141,14 @@ export function ContextSettings({ header }: { header: ReactNode }) {
 
   return (
     <>
-      {header}
-      <Card title={tr('Contexto compartido')}>
-        <Field label={tr('Compartir contexto entre agentes')} hint={enabled
-          ? tr('Cuando cambias de agente, Duovra le pasa automáticamente las instrucciones, los recuerdos y los mensajes que todavía no conoce.')
-          : tr('Cada agente solo conoce su propia sesión. Puede desconocer el trabajo del otro.')}>
-          <Switch label={tr('Compartir contexto entre agentes')} checked={enabled} onChange={setEnabled} />
-        </Field>
-        <Field label={tr('Modo de transferencia')} hint={modeHint(globalMode)}>
+      <Card title={setting('contextShare').group}>
+        <Row id="contextShare" hint={enabled ? tr('Al cambiar de agente, el nuevo recibe lo que todavía no conoce.') : tr('Cada agente solo conoce su propia sesión.')}>
+          <Switch label={setting('contextShare').label} checked={enabled} onChange={setEnabled} />
+        </Row>
+        <Row id="contextMode" hint={GLOBAL_HINT[globalMode]()}>
           <Segmented id="context-mode" value={globalMode} onChange={(v) => setMode(v)}
             options={GLOBAL_MODES.map((m) => ({ value: m, label: modeLabel(m) }))} />
-        </Field>
+        </Row>
       </Card>
       <AutoCompactionCard
         enabled={autoCompact}
@@ -177,18 +159,18 @@ export function ContextSettings({ header }: { header: ReactNode }) {
         onResendChange={setResend}
       />
       {conv && (
-        <Card title={tr('Conversación actual')} description={displayTitle(conv.title)}>
-          <Field label={tr('Modo de esta conversación')} hint={own ? tr('Esta conversación usa su propio modo.') : tr('Sigue el ajuste global.')}>
-            <Select label={tr('Modo de esta conversación')} value={own ?? 'global'} options={convOptions}
+        <Card title={setting('conversationMode').group} description={displayTitle(conv.title)}>
+          <Row id="conversationMode" hint={own ? tr('Esta conversación usa su propio modo.') : tr('Sigue el ajuste global.')}>
+            <Select label={setting('conversationMode').label} value={own ?? 'global'} options={convOptions}
               onChange={(v) => void setPrefs(conv.id, { mode: v === 'global' ? null : (v as TransferMode) })} />
-          </Field>
-          <Field label={tr('Memoria compartida')} hint={memories
+          </Row>
+          <Row id="conversationMemory" hint={memories
             ? active === 1 ? tr('1 recuerdo. Solo se usa en esta conversación.') : tr('{n} recuerdos. Solo se usan en esta conversación.', { n: active })
             : tr('Solo se usa en esta conversación.')}>
             <button type="button" className="btn" onClick={() => openDialog({ kind: 'memory', conversationId: conv.id })}>
               <BookMarked size={14} aria-hidden />{tr('Gestionar memoria')}
             </button>
-          </Field>
+          </Row>
         </Card>
       )}
     </>

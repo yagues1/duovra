@@ -16,6 +16,8 @@ import claudeRaw from '../test/fixtures/claude-catalog-2.1.316.json';
 const QS = new URLSearchParams(location.search);
 /** Escena del Bloque C: chat con pasos agrupados, archivos cambiados y Markdown completo. */
 const REVIEW = QS.get('escena') === 'revision';
+/** Escena del Bloque D (Ajustes): una CLI por actualizar, otra sin instalar, dos cuentas y snippets. */
+const SETTINGS_SCENE = QS.get('escena') === 'ajustes';
 const now = Date.now();
 const P = 'C:\\Users\\Demo\\Proyectos\\Demo';
 const conv = (id: string, title: string, mins: number, agent: string | null, model: string | null, effort: string | null) => ({
@@ -127,6 +129,10 @@ let settings: Record<string, unknown> = {
   ...(QS.get('backdrop') ? { 'appearance.backdrop': QS.get('backdrop') } : {}),
   ...(QS.get('hue') ? { 'appearance.hue': QS.get('hue') } : {}),
   ...(QS.get('lang') ? { 'ui.language': QS.get('lang') } : {}),
+  ...(SETTINGS_SCENE ? { 'composer.snippets': [
+    { id: 's1', trigger: 'revisar', description: 'Revisión de cambios', body: 'Revisa los cambios de {branch} y señala riesgos.' },
+    { id: 's2', trigger: 'pruebas', description: '', body: 'Escribe las pruebas que faltan para {file}.', projectId: 'p1' },
+  ] } : {}),
 };
 
 // ---------- Turno simulado (QA de mascotas y del indicador de trabajo) ----------
@@ -329,7 +335,7 @@ export function install(native = false) {
     mockWindows('main');
     mockIPC((cmd, args) => cmd === 'plugin:dialog|open'
       ? (args as { options?: { directory?: boolean } })?.options?.directory ? 'C:\\Users\\Demo\\Proyectos\\Proyecto QA' : fixtures
-      : null, { shouldMockEvents: true });
+      : cmd === 'plugin:path|resolve_directory' ? 'C:\\Users\\Demo\\AppData\\Roaming\\com.duovra.app' : null, { shouldMockEvents: true });
   }
   installFixtureTransport((cmd, args) => {
       if (inDatabase && localCommands.has(cmd)) return invoke(cmd, args);
@@ -375,7 +381,7 @@ export function install(native = false) {
             worktrees: worktrees.map((worktree) => ({ ...worktree })),
             gitProjects: ['p1'],
             settings: { ...settings, 'ui.lastProjectId': 'p1', 'ui.lastConversationId': QS.get('escena') === 'inicio' ? 'c3' : QS.get('escena') === 'pregunta' ? 'c2' : 'c1' },
-            accounts: [],
+            accounts: SETTINGS_SCENE ? [{ id: 'a1', agent: 'claude', label: 'Trabajo', configDir: 'C:\\Users\\Demo\\.claude-trabajo', createdAt: now }] : [],
             activeRuns: [],
             appVersion: '0.1.0-dev',
           };
@@ -503,7 +509,21 @@ export function install(native = false) {
           return null;
         case 'agent_models':
           return a.agent === 'claude' ? claudeRaw : a.agent === 'google' ? googleCatalog : codexCatalog;
+        case 'check_cli_updates':
+          return SETTINGS_SCENE ? [{ agent: 'claude', installedVersion: '2.1.316', latestVersion: '2.1.322', updateAvailable: true, installSource: 'native', manualCommand: null }] : null;
+        case 'agent_capabilities': {
+          if (!SETTINGS_SCENE) return null;
+          const cap = (id: string, level: string, status: string, integrated: string, source: string) => ({ id, level, status, integrated, source });
+          return { agent: a.agent, checkedAt: now, stale: false, error: null, models: claudeRaw.models,
+            installation: { agent: a.agent, path: null, version: '2.1.316', available: true, protocol: 'stream-json', account: { id: null, label: null, source: 'cli' }, auth: { state: 'signedIn', plan: 'max' } },
+            capabilities: [cap('streaming', 'session', 'supported', 'yes', 'initialize'), cap('images', 'model', 'supported', 'yes', 'model/list'), cap('hooks', 'session', 'unknown', 'no', 'initialize')], commands: [], limitations: [] };
+        }
         case 'detect_agents':
+          if (SETTINGS_SCENE) return [
+            { agent: 'claude', installed: true, path: 'C:\\Users\\Demo\\.local\\bin\\claude.exe', version: '2.1.316 (Claude Code)', working: true },
+            { agent: 'codex', installed: true, path: 'C:\\Users\\Demo\\AppData\\Roaming\\npm\\codex.cmd', version: 'codex-cli 0.173.0', working: true },
+            { agent: 'google', installed: false, path: null, version: null, working: false },
+          ];
           return [
             { agent: 'claude', installed: true, path: 'C:\\Users\\Demo\\.local\\bin\\claude.exe', version: '2.1.316', working: true },
             { agent: 'codex', installed: true, path: 'C:\\Users\\Demo\\AppData\\Roaming\\npm\\codex.cmd', version: 'codex-cli 0.166.0', working: true },

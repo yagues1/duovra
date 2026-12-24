@@ -1,6 +1,6 @@
 // Aviso sonoro opcional (1.0.26): un tono breve sintetizado con Web Audio API cuando un turno termina
 // o pide autorización mientras la ventana de Duovra no tiene el foco. Sin archivos de audio ni
-// dependencias. Desactivado por defecto (Ajustes → Agentes y sesiones → Avisos de tareas).
+// dependencias. Desactivado por defecto (Ajustes → General → Avisos de tareas).
 
 export const SOUND_SETTING = 'notify.sound';
 export type ChimeKind = 'finished' | 'failed' | 'approval';

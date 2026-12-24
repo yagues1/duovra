@@ -3,7 +3,9 @@ import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useR
 import { distribution, type AvailableUpdate, type DistributionInfo, type DownloadEvent } from '../../lib/distribution';
 import { errorText } from '../../lib/ipc';
 import { useStore } from '../../state/store';
-import { Badge, Card, Field, Switch } from '../ui/Controls';
+import { Row } from '../settings/parts';
+import { setting } from '../settings/settingsIndex';
+import { Badge, Card, Switch } from '../ui/Controls';
 import { DistributionDialog } from './DistributionDialog';
 import { UpdateScreen, type UpdatePhase } from './UpdateScreen';
 import { fmt, tr } from '../../i18n';
@@ -321,51 +323,34 @@ export function UpdateSettings() {
   const busy = status === 'checking';
   const channel = info?.updaterEnabled;
   return (
-    <>
-      <Card title={tr('Actualizaciones')}>
-        <Field label={tr('Versión instalada')} hint={channel
-          ? tr('GitHub Releases de yagues1/duovra por HTTPS. Cada instalador se verifica con la firma de Duovra antes de instalarse.')
-          : tr('Las versiones posteriores de esta edición se instalan manualmente.')}>
-          <span className="tabular-nums text-[14px]" style={{ color: 'var(--text-strong)' }}>{info?.version ?? '…'}</span>
-          <span><span className="sr-only">{tr('Canal de actualización')}: </span><Badge tone={channel ? 'ok' : 'neutral'}>{channel ? tr('Estable · firmado') : tr('Sin canal')}</Badge></span>
-        </Field>
-        <Field
-          label={update ? tr('Duovra {version} disponible', { version: update.version }) : tr('Buscar actualizaciones')}
-          hint={checkError ? tr('No se pudo comprobar la actualización.') : status === 'checking' ? tr('Consultando el canal…') : status === 'ready' ? tr('Descarga verificada. Lista para instalar.') : update ? tr('Duovra se cerrará para instalar y se abrirá de nuevo automáticamente. Tus conversaciones, borradores y ajustes se conservan.') : status === 'current' ? tr('Ya tienes la versión más reciente.') : checkedAt ? tr('Última comprobación: {time}', { time: fmt.time(checkedAt, { hour: '2-digit', minute: '2-digit' }) }) : undefined}
-        >
-          <button type="button" className="btn studio-action" aria-haspopup={update ? 'dialog' : undefined}
-            aria-disabled={!update && (!channel || busy)} onClick={() => {
-              if (update) open('update');
-              else if (channel && !busy) void check(true);
-            }}>
-            <RefreshCw size={14} aria-hidden className={busy ? 'animate-spin' : ''} /> {update ? tr('Ver novedades y actualizar') : tr('Buscar ahora')}
-          </button>
-        </Field>
-        <Field label={tr('Comprobar al iniciar')} hint={tr('Consulta el canal al abrir Duovra y cada 4 horas. No descarga nada sin tu confirmación.')}>
-          <Switch label={tr('Comprobar al iniciar')} checked={autoCheck} onChange={(v) => void setSetting('updates.autoCheck', v)} />
-        </Field>
-        <Field label={tr('Avisar de versiones nuevas')} hint={tr('Muestra un aviso además del indicador discreto de la barra lateral.')}>
-          <Switch label={tr('Avisar de versiones nuevas')} checked={notify} onChange={(v) => void setSetting('updates.notify', v)} />
-        </Field>
-        <Field
-          label={tr('Comprobar versiones de las CLIs')}
-          hint={tr('Consulta npm y GitHub en segundo plano para avisarte si hay nuevas versiones de Claude Code, Codex o Antigravity CLI (agy).')}
-        >
-          <Switch
-            label={tr('Comprobar versiones de las CLIs')}
-            checked={cliCheck}
-            onChange={(v) => {
-              void setSetting('updates.cliCheck', v).then(() => {
-                if (v) void checkCliUpdates(true);
-                else useStore.setState({ cliUpdates: {} });
-              });
-            }}
-          />
-        </Field>
-        <PlatformUpdateNote />
-        <p role="alert" className="studio-error">{checkError}</p>
-      </Card>
-    </>
+    <Card title={setting('updateVersion').group}>
+      <Row id="updateVersion" hint={channel ? tr('Cada instalador se verifica con la firma de Duovra.') : tr('Las versiones posteriores se instalan manualmente.')}>
+        <span className="setting-value">{info?.version ?? '…'}</span>
+        <span><span className="sr-only">{tr('Canal de actualización')}: </span><Badge tone={channel ? 'ok' : 'neutral'}>{channel ? tr('Estable · firmado') : tr('Sin canal')}</Badge></span>
+      </Row>
+      <Row id="updateCheck" label={update ? tr('Duovra {version} disponible', { version: update.version }) : undefined} tone={checkError ? 'danger' : undefined}
+        hint={checkError ? tr('No se pudo comprobar la actualización.') : status === 'checking' ? tr('Consultando el canal…') : status === 'ready' ? tr('Descarga verificada. Lista para instalar.') : update ? tr('Duovra se reinicia al instalar. Tus datos se conservan.') : status === 'current' ? tr('Ya tienes la versión más reciente.') : checkedAt ? tr('Última comprobación: {time}', { time: fmt.time(checkedAt, { hour: '2-digit', minute: '2-digit' }) }) : undefined}>
+        <button type="button" className="btn studio-action" aria-haspopup={update ? 'dialog' : undefined}
+          aria-disabled={!update && (!channel || busy)} onClick={() => {
+            if (update) open('update');
+            else if (channel && !busy) void check(true);
+          }}>
+          <RefreshCw size={13} aria-hidden className={busy ? 'animate-spin' : ''} /> {update ? tr('Ver novedades y actualizar') : tr('Buscar ahora')}
+        </button>
+      </Row>
+      <p role="alert" className="setting-problem selectable">{checkError}</p>
+      <Row id="updateAuto"><Switch label={setting('updateAuto').label} checked={autoCheck} onChange={(v) => void setSetting('updates.autoCheck', v)} /></Row>
+      <Row id="updateNotify"><Switch label={setting('updateNotify').label} checked={notify} onChange={(v) => void setSetting('updates.notify', v)} /></Row>
+      <Row id="updateCli">
+        <Switch label={setting('updateCli').label} checked={cliCheck} onChange={(v) => {
+          void setSetting('updates.cliCheck', v).then(() => {
+            if (v) void checkCliUpdates(true);
+            else useStore.setState({ cliUpdates: {} });
+          });
+        }} />
+      </Row>
+      <PlatformUpdateNote />
+    </Card>
   );
 }
 
@@ -374,7 +359,7 @@ function PlatformUpdateNote() {
   const os = platform();
   if (os === 'windows') return null;
   return (
-    <p className="settings-card-sub mt-2 text-[12.5px] faint">
+    <p className="setting-note">
       {os === 'linux'
         ? tr('En Linux, las actualizaciones automáticas funcionan con la AppImage. El paquete .deb se actualiza a mano, instalando el de la nueva versión.')
         : tr('Duovra para macOS no lleva certificado de Apple: la primera vez que la abras, autorízala en Ajustes del Sistema → Privacidad y seguridad.')}

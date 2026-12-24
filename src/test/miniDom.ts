@@ -54,6 +54,7 @@ class MiniElement extends MiniNode {
   clientHeight = 0;
   constructor(tag: string) { super(1, tag.toUpperCase()); }
   get tagName() { return this.nodeName; }
+  get children() { return this.childNodes.filter((node) => node instanceof MiniElement); }
   /** React rellena así el valor inicial de un `textarea`. */
   set defaultValue(text: string) { if (this.nodeName === 'TEXTAREA') this.textContent = text; }
   get options() { return [] as unknown[]; }

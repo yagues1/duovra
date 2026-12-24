@@ -1,7 +1,7 @@
 // Regresiones de Duovra 1.0.15 (seguridad) que dependen de cómo la interfaz llama al backend.
 import { describe, expect, it } from 'vitest';
 import composer from '../components/composer/Composer.tsx?raw';
-import settings from '../components/settings/SettingsView.tsx?raw';
+import settings from '../components/settings/ProvidersSection.tsx?raw';
 import { api } from './ipc';
 import { installFixtureTransport } from './tauriTransport';
 

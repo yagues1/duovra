@@ -115,14 +115,17 @@ export function Segmented<T extends string>({
   );
 }
 
-/** Fila de ajuste: etiqueta y una línea de ayuda a la izquierda, control alineado a la derecha. */
-export function Field({ label, hint, children }: { label: ReactNode; hint?: ReactNode; children: ReactNode }) {
+/**
+ * Fila de ajuste: etiqueta y una línea de ayuda a la izquierda, control alineado a la derecha. `name` es el
+ * destino del buscador de Ajustes; `tone="warn"` marca una opción que reduce la protección.
+ */
+export function Field({ label, hint, children, name, tone }: { label: ReactNode; hint?: ReactNode; children?: ReactNode; name?: string; tone?: 'warn' | 'danger' }) {
   const labelId = useId();
   return (
-    <div className="setting-row">
+    <div className="setting-row" data-setting={name}>
       <div className="setting-text">
         <div className="setting-label" id={labelId}>{label}</div>
-        {hint && <div className="setting-hint">{hint}</div>}
+        {hint && <div className="setting-hint" data-tone={tone}>{hint}</div>}
       </div>
       <FieldLabel.Provider value={labelId}>
         <div className="setting-control">{children}</div>
@@ -131,20 +134,21 @@ export function Field({ label, hint, children }: { label: ReactNode; hint?: Reac
   );
 }
 
-/** Grupo de ajustes: título fuera de la tarjeta y las filas dentro. */
-export function Card({ title, children, actions, description }: { title?: ReactNode; children: ReactNode; actions?: ReactNode; description?: ReactNode }) {
+/** Grupo de ajustes: título discreto fuera de la tarjeta y las filas dentro. */
+export function Card({ title, children, actions, description, name }: { title?: ReactNode; children: ReactNode; actions?: ReactNode; description?: ReactNode; name?: string }) {
+  const titleId = useId();
   return (
-    <section className="settings-group">
+    <section className="settings-group" data-setting={name} aria-labelledby={title ? titleId : undefined}>
       {(title || actions) && (
         <header className="settings-group-head">
           <div className="min-w-0 flex-1">
-            {title && <h3 className="settings-group-title">{title}</h3>}
+            {title && <h3 id={titleId} className="settings-group-title">{title}</h3>}
             {description && <p className="settings-group-text">{description}</p>}
           </div>
           {actions}
         </header>
       )}
-      <div className="settings-card"><div className="settings-card-body">{children}</div></div>
+      <div className="settings-card">{children}</div>
     </section>
   );
 }
@@ -172,8 +176,7 @@ export function Select({
 }: {
   value: string;
   onChange: (v: string) => void;
-  /** `swatch`: fondo CSS de una muestra de color junto a la etiqueta (selector de colores). */
-  options: { value: string; label: string; swatch?: string }[];
+  options: { value: string; label: string }[];
   label: string;
   id?: string;
   invalid?: boolean;
@@ -199,7 +202,6 @@ export function Select({
       }}
     >
       <RSelect.Trigger ref={trigger} id={id} className={`gselect ${className}`} aria-label={label} aria-invalid={invalid || undefined}>
-        {current?.swatch && <span className="gselect-swatch" style={{ background: current.swatch }} aria-hidden />}
         <span className="gselect-value">
           <RSelect.Value>{current?.label ?? value}</RSelect.Value>
         </span>
@@ -208,12 +210,11 @@ export function Select({
         </RSelect.Icon>
       </RSelect.Trigger>
       <RSelect.Portal container={container ?? undefined}>
-        <RSelect.Content ref={content} className={`gselect-content surface-popup${current?.swatch ? ' gselect-content-swatches' : ''}${menuClassName ? ` ${menuClassName}` : ''}`} position="popper" side="bottom" align={align} sideOffset={6} collisionPadding={12} avoidCollisions={true}>
+        <RSelect.Content ref={content} className={`gselect-content surface-popup${menuClassName ? ` ${menuClassName}` : ''}`} position="popper" side="bottom" align={align} sideOffset={6} collisionPadding={12} avoidCollisions={true}>
           <RSelect.ScrollUpButton className="gselect-scroll"><ChevronUp size={13} /></RSelect.ScrollUpButton>
           <RSelect.Viewport className="gselect-viewport">
             {options.map((o) => (
               <RSelect.Item key={o.value} value={enc(o.value)} className="gselect-item">
-                {o.swatch && <span className="gselect-swatch" style={{ background: o.swatch }} aria-hidden />}
                 <RSelect.ItemText>{o.label}</RSelect.ItemText>
                 <RSelect.ItemIndicator className="gselect-check">
                   <Check size={13} strokeWidth={2.2} />

@@ -5,19 +5,43 @@
 import { RotateCcw } from 'lucide-react';
 import { useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { useStore } from '../../state/store';
-import { actions, PALETTE_ID, shortcutBindings, shortcutDefaults } from '../../lib/actions';
-import { checkBinding, comboFromEvent, comboId, customBindings, formatCombo, parseCombo, serializeCombo, SHORTCUTS_SETTING } from '../../lib/shortcuts';
-import { modLabel } from '../../lib/platform';
+import { shortcutBindings, shortcutDefaults } from '../../lib/actions';
+import { checkBinding, comboFromEvent, comboId, composerShortcutLabel, customBindings, formatCombo, parseCombo, serializeCombo, SHORTCUTS_SETTING } from '../../lib/shortcuts';
+import { modLabel, withMod } from '../../lib/platform';
 import { Card } from '../ui/Controls';
 import { tr } from '../../i18n';
+import { setting } from './settingsIndex';
+import { shortcutName } from './shortcutName';
 
-function shortcutName(id: string): string {
-  if (id === PALETTE_ID) return tr('Paleta de comandos');
-  if (id === 'nav') return tr('Mostrar u ocultar la barra lateral');
-  return actions.find((a) => a.id === id)?.label ?? id;
+export function ShortcutsSection() {
+  return <><ShortcutList /><ComposerShortcuts /></>;
 }
 
-export function ShortcutList() {
+/** Combinaciones del cuadro de escritura: siguen a la tecla de envío elegida en Conversaciones. */
+function ComposerShortcuts() {
+  const enterSends = useStore((s) => s.settings['composer.enterToSend'] !== false);
+  const goToEnter = useStore((s) => s.setView);
+  const send = enterSends ? 'Enter' : withMod('Enter');
+  const rows: [string, string][] = [
+    [tr('Enviar mensaje'), send],
+    [tr('Nueva línea'), enterSends ? tr('Mayús+Enter') : 'Enter'],
+    [tr('Durante un turno: acción elegida en el compositor'), send],
+    ...(enterSends ? [[tr('Durante un turno: la contraria (encolar o redirigir)'), withMod('Enter')] as [string, string]] : []),
+    [tr('Escribir en el turno de Codex sin cortarlo'), 'Alt+Enter'],
+    [tr('Pegar texto largo en línea (sin adjuntarlo)'), composerShortcutLabel('pasteInline')],
+    [tr('Editar el último mensaje de la cola'), composerShortcutLabel('queueRecall')],
+    [tr('Adelantar y enviar ya el primero de la cola (Codex)'), composerShortcutLabel('queuePromote')],
+  ];
+  return (
+    <Card name="shortcutsComposer" title={setting('shortcutsComposer').label} actions={<button type="button" className="btn" onClick={() => goToEnter('settings', 'agents')}>{tr('Cambiar la tecla de envío')}</button>}>
+      <ul className="kbd-list">
+        {rows.map(([label, keys]) => <li key={label}><span>{label}</span><span className="kbd">{keys}</span></li>)}
+      </ul>
+    </Card>
+  );
+}
+
+function ShortcutList() {
   const settings = useStore((s) => s.settings);
   const setSetting = useStore((s) => s.setSetting);
   const [recording, setRecording] = useState<string | null>(null);
@@ -54,13 +78,13 @@ export function ShortcutList() {
   };
 
   return (
-    <Card title={tr('Navegación')} description={tr('Pulsa un atajo para cambiarlo y después la nueva combinación. Esc cancela.')}>
-      <div className="kbd-list shortcut-list">
+    <Card name="shortcuts" title={setting('shortcuts').label} description={setting('shortcuts').hint}>
+      <ul className="kbd-list">
         {Object.keys(defaults).map((id) => {
           const combo = bindings[id];
           const changed = id in custom;
           const label = shortcutName(id);
-          return <div key={id} data-recording={recording === id || undefined}>
+          return <li key={id} data-setting={`shortcut-${id}`} data-recording={recording === id || undefined}>
             <span>{label}</span>
             <span className="shortcut-keys">
               {changed && <button type="button" className="btn-icon shortcut-reset" aria-label={tr('Restablecer {action}', { action: label })}
@@ -74,10 +98,10 @@ export function ShortcutList() {
               </button>
             </span>
             {problem?.id === id && <p className="shortcut-problem" role="alert">{problem.text}</p>}
-          </div>;
+          </li>;
         })}
-        <div><span>{tr('Cerrar panel o capa')}</span><span className="kbd">Esc</span></div>
-      </div>
+        <li><span>{tr('Cerrar panel o capa')}</span><span className="kbd">Esc</span></li>
+      </ul>
     </Card>
   );
 }

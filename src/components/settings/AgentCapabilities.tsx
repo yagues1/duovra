@@ -1,9 +1,11 @@
-import { ChevronRight, RefreshCw } from 'lucide-react';
+import { RefreshCw } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useStore } from '../../state/store';
 import type { AgentCapabilities as Report, AgentId, Capability, CapabilityId, CapabilityLevel, CapabilityStatus } from '../../lib/types';
 import { AGENT_NAME, fmtRelative } from '../../lib/format';
-import { Badge, Segmented } from '../ui/Controls';
+import { Badge, Card, Segmented } from '../ui/Controls';
+import { Fold } from './parts';
+import { setting } from './settingsIndex';
 import { tr } from '../../i18n';
 
 const LABEL: Record<CapabilityId, () => string> = {
@@ -54,29 +56,17 @@ const LIMITATION: Record<string, () => string> = {
   methodsUnavailable: () => tr('El App Server no enumeró sus métodos: las operaciones quedan desconocidas.'),
 };
 
-/** Ajustes → Agentes y modelos → Capacidades. Solo consulta al desplegarse. */
+/** Ajustes → Permisos → Capacidades. Solo consulta al desplegarse. */
 export function AgentCapabilities() {
-  const [open, setOpen] = useState(false);
   const defaultAgent = useStore((s) => (s.settings['defaults.agent'] as AgentId | undefined) ?? 'codex');
   const [agent, setAgent] = useState<AgentId>(defaultAgent);
   return (
-    <details className="settings-card settings-fold" onToggle={(e) => setOpen(e.currentTarget.open)}>
-      <summary>
-        <ChevronRight size={14} className="settings-fold-chev" aria-hidden />
-        <span className="min-w-0 flex-1">
-          <span className="settings-fold-title">{tr('Capacidades de los agentes')}</span>
-          <span className="settings-fold-hint">{tr('Lo que comunica cada CLI instalada y lo que Duovra integra hoy.')}</span>
-        </span>
-      </summary>
-      {open && (
-        <div className="px-4 pb-3">
-          <div className="caps-toolbar">
-            <Segmented id="caps-agent" label={tr('Agente')} value={agent} onChange={setAgent} options={[{ value: 'claude', label: 'Claude Code' }, { value: 'codex', label: 'Codex' }]} />
-          </div>
-          <AgentReport key={agent} agent={agent} />
-        </div>
-      )}
-    </details>
+    <Card title={setting('capabilities').group}>
+      <Fold name="capabilities" title={setting('capabilities').label} note={setting('capabilities').hint} lazy>
+        <Segmented id="caps-agent" label={tr('Agente')} value={agent} onChange={setAgent} options={[{ value: 'claude', label: 'Claude Code' }, { value: 'codex', label: 'Codex' }]} />
+        <AgentReport key={agent} agent={agent} />
+      </Fold>
+    </Card>
   );
 }
 

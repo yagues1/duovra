@@ -84,7 +84,7 @@ const LIVE_AFTER_CHANGE = 4000;
 function useCovered() {
   const drawer = useStore((s) => s.navDrawer);
   const open = useStore((s) => s.settingsOpen);
-  const appearance = useStore((s) => s.settingsSection === 'general');
+  const appearance = useStore((s) => s.settingsSection === 'appearance');
   const peek = useStore((s) => s.settingsPeek);
   const changedAt = useStore((s) => s.backgroundChangedAt);
   const [, wake] = useState(0);

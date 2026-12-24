@@ -6,7 +6,9 @@ import {
   completeTelemetryNotice, dismissTelemetryNoticeForSession, setTelemetryConsent, setTelemetryExcluded, setTelemetryObjection,
   telemetryNoticeKind, telemetryStateLabel, useTelemetryNoticeVisible, useTelemetryStatus, type TelemetryMetric, type TelemetryStatus,
 } from '../../lib/telemetry';
-import { Card } from '../ui/Controls';
+import { Card, Field } from '../ui/Controls';
+import { Fold, Row } from './parts';
+import { setting } from './settingsIndex';
 import { platform } from '../../lib/platform';
 
 /**
@@ -57,7 +59,7 @@ const unmeasuredSystemMetrics = (metrics: TelemetryMetric[]) =>
   !systemMetricsMeasured() && metrics.some((metric) => SYSTEM_METRICS.has(metric));
 function SystemMetricsUnavailable({ metrics }: { metrics: TelemetryMetric[] }) {
   if (!unmeasuredSystemMetrics(metrics)) return null;
-  return <p className="telemetry-control-list telemetry-unavailable" data-testid="system-metrics-unavailable">
+  return <p data-testid="system-metrics-unavailable">
     {tr('Memoria RAM y uso de CPU: no disponibles en este sistema. Duovra solo las mide en Windows, así que aquí no se recogen ni se envían.')}
   </p>;
 }
@@ -229,7 +231,7 @@ function queueStateLabel(status: TelemetryStatus | null): string {
   });
 }
 
-/** Ajustes → Privacidad: controles arriba, resumen esencial y la información completa plegada (1.0.14). */
+/** Ajustes → Privacidad y datos: controles arriba y la información completa plegada. */
 export function TelemetryPrivacyCard() {
   const status = useTelemetryStatus();
   const [busy, setBusy] = useState(false);
@@ -257,72 +259,41 @@ export function TelemetryPrivacyCard() {
     [tr('Derechos'), tr('Puedes oponerte o retirar el consentimiento aquí; se borran los datos pendientes del equipo. Lo ya recibido son totales sin identificadores que no pueden asociarse a ti. Puedes reclamar ante la AEPD.')],
     [tr('Contacto'), tr('El procedimiento de contacto y ejercicio de derechos figura en la política de privacidad.')],
   ];
-  // 1.0.14: primero la decisión y sus controles; después lo esencial para decidir con información
-  // (qué se recoge, sin identificadores, conservación y cómo retirarlo) y la política publicada.
-  // El detalle completo sigue aquí, plegado, para consultarlo sin conexión.
-  return <Card title={tr('Privacidad y estadísticas')}>
-    <div className="telemetry-controls">
-      <div className="telemetry-control telemetry-control-exclusion">
-        <div className="min-w-0">
-          <p className="telemetry-control-title">{tr('Excluir este equipo de las estadísticas')}</p>
-          <p className="telemetry-control-state" role="status">{exclusionStateLabel(status)}</p>
-          <p className="telemetry-control-list">{tr('Detiene por completo el registro y el envío a Cloudflare desde este equipo y vacía cualquier cola pendiente.')}</p>
-        </div>
-        <button
-          className="btn"
-          type="button"
-          disabled={busy || !status || status.excludedByEnv}
-          onClick={() => void run(() => setTelemetryExcluded(!(status?.excludedBySetting ?? false)))}
-        >
-          {status?.excludedBySetting ? tr('Reactivar envío en este equipo') : tr('Excluir este equipo')}
-        </button>
+  // Primero la decisión y sus controles, con lo que se acepta a la vista (consentimiento informado). El detalle
+  // completo sigue aquí, plegado, para consultarlo sin conexión.
+  return <Card title={setting('telemetryExclude').group} description={tr('Totales diarios sin identificadores. Nunca conversaciones ni código.')}
+    actions={<button className="btn" type="button" onClick={openPolicy}>{tr('Política de privacidad completa')}<ExternalLink size={12} aria-hidden /></button>}>
+    <Row id="telemetryExclude" label={tr('Excluir este equipo de las estadísticas')} hint={<span role="status">{exclusionStateLabel(status)}</span>}>
+      <button className="btn" type="button" disabled={busy || !status || status.excludedByEnv}
+        onClick={() => void run(() => setTelemetryExcluded(!(status?.excludedBySetting ?? false)))}>
+        {status?.excludedBySetting ? tr('Reactivar envío en este equipo') : tr('Excluir este equipo')}
+      </button>
+    </Row>
+    {consent.length > 0 && <>
+      <Row id="telemetryOptional" hint={<span role="status">{telemetryStateLabel(status, 'consent')}</span>}>
+        {canWithdraw && <button className="btn" type="button" disabled={busy} onClick={() => void run(() => setTelemetryConsent(false))}>{tr('Retirar consentimiento')}</button>}
+        {!consentEnabled && <button className="btn" type="button" disabled={busy || !status?.available || status?.excluded} onClick={() => void run(() => setTelemetryConsent(true))}>{tr('Permitir estadísticas opcionales')}</button>}
+      </Row>
+      <div className="setting-note" data-attached>
+        <p>{tr('Solo si las aceptas: {list}.', { list: metricList(consent) })}</p>
+        <SystemMetricsUnavailable metrics={consent} />
       </div>
-      {consent.length > 0 && <div className="telemetry-control">
-        <div className="min-w-0">
-          <p className="telemetry-control-title">{tr('Estadísticas opcionales')}</p>
-          <p className="telemetry-control-state" role="status">{telemetryStateLabel(status, 'consent')}</p>
-          {/* Lo que se acepta, a la vista junto al botón (consentimiento informado). */}
-          <p className="telemetry-control-list">{tr('Solo si las aceptas: {list}.', { list: metricList(consent) })}</p>
-          <SystemMetricsUnavailable metrics={consent} />
-        </div>
-        {consentEnabled
-          ? <button className="btn" type="button" disabled={busy || !canWithdraw} onClick={() => void run(() => setTelemetryConsent(false))}>{tr('Retirar consentimiento')}</button>
-          : <>
-            {canWithdraw && <button className="btn" type="button" disabled={busy} onClick={() => void run(() => setTelemetryConsent(false))}>{tr('Retirar consentimiento')}</button>}
-            <button className="btn" type="button" disabled={busy || !status?.available || status?.excluded} onClick={() => void run(() => setTelemetryConsent(true))}>{tr('Permitir estadísticas opcionales')}</button>
-          </>}
-      </div>}
-      {kind === 'informative' && status?.available && <div className="telemetry-control">
-        <div className="min-w-0">
-          <p className="telemetry-control-title">{tr('Estadísticas automáticas')}</p>
-          <p className="telemetry-control-state" role="status">{telemetryStateLabel(status, 'automatic')}</p>
-        </div>
-        {status.automatic === 'objected'
-          ? <button className="btn" type="button" disabled={busy || status.excluded} onClick={() => void run(() => setTelemetryObjection(false))}>{tr('Retirar la oposición')}</button>
-          : <button className="btn" type="button" disabled={busy || status.excluded} onClick={() => void run(() => setTelemetryObjection(true))}>{tr('Oponerme a las estadísticas automáticas')}</button>}
-      </div>}
-      <dl className="telemetry-diagnostics" aria-label={tr('Diagnóstico de envío local')}>
+    </>}
+    {kind === 'informative' && status?.available && <Field label={tr('Estadísticas automáticas')} hint={<span role="status">{telemetryStateLabel(status, 'automatic')}</span>}>
+      {status.automatic === 'objected'
+        ? <button className="btn" type="button" disabled={busy || status.excluded} onClick={() => void run(() => setTelemetryObjection(false))}>{tr('Retirar la oposición')}</button>
+        : <button className="btn" type="button" disabled={busy || status.excluded} onClick={() => void run(() => setTelemetryObjection(true))}>{tr('Oponerme a las estadísticas automáticas')}</button>}
+    </Field>}
+    {failed && <p className="setting-problem" role="alert">{tr('No se pudo guardar la decisión. Vuelve a intentarlo.')}</p>}
+    <Fold name="telemetryDetails" title={setting('telemetryDetails').label}>
+      <dl className="settings-facts">{rows.map(([term, detail]) => <div key={term}><dt>{term}</dt><dd>{detail}</dd></div>)}</dl>
+    </Fold>
+    <Fold name="telemetryQueue" title={setting('telemetryQueue').label}>
+      <dl className="settings-facts">
         <div><dt>{tr('Envío desde este equipo')}</dt><dd>{exclusionStateLabel(status)}</dd></div>
         <div><dt>{tr('Bloques incluidos')}</dt><dd>{includedBlocksLabel(status)}</dd></div>
         <div><dt>{tr('Cola local pendiente')}</dt><dd>{queueStateLabel(status)}</dd></div>
       </dl>
-      <p className="telemetry-service">{serviceLabel(status)}</p>
-    </div>
-    {failed && <p role="alert">{tr('No se pudo guardar la decisión. Vuelve a intentarlo.')}</p>}
-    <ul className="telemetry-essentials">
-      {points().map(({ icon: Icon, title, detail }) => <li key={title}>
-        <Icon size={14} strokeWidth={2} aria-hidden /><span><strong>{title}.</strong> {detail}</span>
-      </li>)}
-      <li><ShieldCheck size={14} strokeWidth={2} aria-hidden /><span><strong>{tr('Conservación')}.</strong> {tr('90 días como máximo, incluidas las copias de recuperación.')}</span></li>
-    </ul>
-    <div className="telemetry-links">
-      <button className="btn" type="button" onClick={openPolicy}>{tr('Política de privacidad completa')}<ExternalLink size={12} aria-hidden /></button>
-    </div>
-    <details className="settings-advanced telemetry-more">
-      <summary>{tr('Tratamiento de datos')}</summary>
-      <dl className="telemetry-privacy-facts">
-        {rows.filter(([term]) => term !== tr('Estado del servicio')).map(([term, detail]) => <div key={term}><dt>{term}</dt><dd>{detail}</dd></div>)}
-      </dl>
-    </details>
+    </Fold>
   </Card>;
 }

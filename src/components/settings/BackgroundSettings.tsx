@@ -265,7 +265,7 @@ export function BackgroundSettings({ intensity, onPeek }: { intensity: Intensity
         forgetTemporaryImage();
         useStore.getState().setBackgroundDraft(null);
         setNaming(null);
-        setStatus('Preset eliminado.');
+        setStatus(tr('Preset eliminado.'));
         heading.current?.focus({ preventScroll: true });
       }
     });
@@ -278,16 +278,23 @@ export function BackgroundSettings({ intensity, onPeek }: { intensity: Intensity
     : category === 'Duovra' ? DUOVRA_GALLERY : [IMAGE_PRESET, ...presets];
 
   return (
-    <section className="background-settings" data-background-editor aria-labelledby={`${uid}-title`} aria-busy={busy}>
-      <header className="bg-head">
-        <div className="min-w-0">
-          <h3 ref={heading} tabIndex={-1} id={`${uid}-title`}>{tr('Fondo')}</h3>
-          <p>{tr('En uso')} <strong>{(() => { const used = allPresets.find((preset) => preset.id === active.presetId); return used ? presetName(used) : tr('Fondo personalizado'); })()}</strong>{dirty && <> · {tr('Vista previa')} <strong>{draftName}</strong></>}</p>
-        </div>
-        {behind && onPeek && <button className="btn bg-preview-trigger" type="button" onClick={onPeek}>
-          <Eye size={14} aria-hidden /> {tr('Ver en la conversación')}
-        </button>}
+    <section className="settings-group background-settings" data-background-editor data-setting="background" aria-labelledby={`${uid}-title`} aria-busy={busy}>
+      <header className="settings-group-head">
+        <h3 ref={heading} tabIndex={-1} id={`${uid}-title`} className="settings-group-title">{tr('Fondo')}</h3>
       </header>
+      <div className="settings-card">
+      <div className="bg-head">
+        <p>{tr('En uso')} <strong>{(() => { const used = allPresets.find((preset) => preset.id === active.presetId); return used ? presetName(used) : tr('Fondo personalizado'); })()}</strong>{dirty && <> · {tr('Vista previa')} <strong>{draftName}</strong></>}</p>
+        <div className="bg-head-actions">
+          {behind && onPeek && <button className="btn bg-preview-trigger" type="button" onClick={onPeek}>
+            <Eye size={14} aria-hidden /> {tr('Ver en la conversación')}
+          </button>}
+          {dirty && <>
+            <button type="button" className="btn" disabled={busy} onClick={cancel}>{tr('Cancelar')}</button>
+            <button type="button" className="btn btn-primary" disabled={!complete || busy || !!naming} onClick={apply}>{tr('Aplicar fondo')}</button>
+          </>}
+        </div>
+      </div>
 
       {!behind && (
         <div className="bg-preview chat-stage" aria-label={tr('Vista previa del fondo')} role="img">
@@ -321,17 +328,11 @@ export function BackgroundSettings({ intensity, onPeek }: { intensity: Intensity
 
       <footer className="bg-footer">
         {error && <p id={`${uid}-error`} className="background-error" role="alert">{error}</p>}
-        <div className="background-actions">
-          {dirty && <span className="background-pending">{tr('Cambios pendientes de aplicar')}</span>}
-          {modified && <button type="button" className="btn" disabled={busy} onClick={restore}>
-            <RotateCcw size={13} aria-hidden /> {tr('Restaurar valores del preset')}
-          </button>}
-          <div>
-            <button type="button" className="btn" disabled={!dirty || busy} onClick={cancel}>{tr('Cancelar vista previa')}</button>
-            <button type="button" className="btn btn-primary" disabled={!dirty || !complete || busy || !!naming} onClick={apply}>{tr('Aplicar fondo')}</button>
-          </div>
-        </div>
         <p className="background-feedback" role="status">{status}</p>
+        {modified && <button type="button" className="btn" disabled={busy} onClick={restore}>
+          <RotateCcw size={13} aria-hidden /> {tr('Restaurar valores del preset')}
+        </button>}
+      </footer>
         <details className="bg-advanced bg-preset-management" onToggle={(event) => {
           if (!event.currentTarget.open) { setNaming(null); setError(null); }
         }}>
@@ -357,7 +358,7 @@ export function BackgroundSettings({ intensity, onPeek }: { intensity: Intensity
             </form>}
           </div>
         </details>
-      </footer>
+      </div>
     </section>
   );
 }

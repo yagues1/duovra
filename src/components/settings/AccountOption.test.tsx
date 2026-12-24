@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { setLocale } from '../../i18n';
-import { AccountOption } from './SettingsView';
+import { AccountOption } from './ProvidersSection';
 
 afterEach(() => setLocale('es'));
 

@@ -37,6 +37,10 @@ El renderer usa Canvas 2D con OffscreenCanvas en un worker. El host cancela el b
 
 Los valores históricos de appearance.backdrop que identificaban Aurora y Dot Matrix se interpretan como el campo de luz. El ajuste de animación del fondo se conserva. Apagado evita montar el lienzo. Movimiento reducido muestra el campo fijo.
 
+## Ajustes
+
+Diálogo de dos columnas (1.0.38): categorías con buscador a la izquierda y una sección de tarjetas translúcidas a la derecha. Cada ajuste es una fila (`Row`) con nombre, como mucho una línea de descripción y su control alineado a la derecha; lo técnico va en un `Fold`. Los textos salen de `settingsIndex.ts`, que también alimenta el buscador: un ajuste nuevo se añade ahí y una prueba comprueba que se pinta en su sección. Los controles miden 30 px de alto y sus estilos van acotados a `.settings-dialog`, sin afectar a Bots, Estadísticas ni Chat. Por debajo de 740 px de diálogo, la lista pasa a ser un selector en la barra superior. Capturas y auditoría: `node scripts/qa/block-d-1038.mjs`.
+
 ## Archivos y diffs
 
 El diff y la salida de cada operación se ven dentro de su paso. Una ruta citada en el chat se abre en la aplicación predeterminada del sistema.

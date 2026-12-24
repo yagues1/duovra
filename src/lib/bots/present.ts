@@ -49,13 +49,6 @@ export function levelName(level: PermissionLevel): string {
   return level === 'ask' ? tr('Solo consultar') : level === 'workspace' ? tr('Su espacio') : tr('Autónomo');
 }
 
-/** Línea breve y directa para explicar cada nivel de autonomía durante la creación o en Ajustes. */
-export function levelSummary(level: PermissionLevel): string {
-  if (level === 'ask') return tr('Pide permiso antes de modificar archivos, lanzar comandos o salir de su carpeta.');
-  if (level === 'workspace') return tr('Trabaja con fluidez dentro de su espacio y carpetas conectadas; consulta acciones externas o de riesgo.');
-  return tr('Actúa con autonomía completa sin interrumpirte; solo bloquea acciones catastróficas y rutas críticas.');
-}
-
 /**
  * Alcance real de cada proveedor en cada nivel (`docs/bots-architecture.md` §6):
  * - «Preguntar»: pide permiso para escribir, ejecutar comandos o salir de sus carpetas.

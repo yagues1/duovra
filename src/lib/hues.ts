@@ -1,5 +1,5 @@
 /**
- * Matiz de acento (Ajustes → Apariencia → Matiz). Única fuente de los colores: useAppearance los
+ * Matiz de acento (Ajustes → Apariencia → Color de acento). Única fuente de los colores: useAppearance los
  * escribe como variables CSS en <html>. El fondo toma el matiz de la misma preferencia.
  *
  * Cada matiz define seis tonos RGB (0–255):
