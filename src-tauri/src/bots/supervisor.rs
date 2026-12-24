@@ -260,8 +260,13 @@ fn turn(studio: &Arc<Studio>, bot_id: &str, task_id: &str, reason: &str) -> Resu
             let work_before = home::snapshot_work(artifact_dir.as_ref());
             let meta_before = home::snapshot_meta_files(work.as_ref());
             let (prompt, attachments) = prompt(&task, reason, &helped(studio, &task)?, runs.last().map_or(0, |r| r.started_at));
+            let effort = if team_run.is_some() {
+                settings::default_team_specialist_effort(&model.agent, &model.model, model.effort.as_deref())
+            } else {
+                model.effort.clone()
+            };
             let request = SendRequest {
-                conversation_id: conversation, agent: model.agent.clone(), model: model.model.clone(), effort: model.effort.clone(),
+                conversation_id: conversation, agent: model.agent.clone(), model: model.model.clone(), effort,
                 text: prompt, attachments, speed: None, permissions: Some(policy::turn_permissions(&model.agent, &bot.permission_level, bot.capabilities.commands)?),
                 purpose: None, work_mode: None, approved_plan: None, review: None, provider_command: false, ahead_of_queue: false, interrupted: None,
             };
@@ -293,6 +298,9 @@ fn turn(studio: &Arc<Studio>, bot_id: &str, task_id: &str, reason: &str) -> Resu
         let wait = |why: &'static str, resume_at: Option<i64>| -> Result<()> {
             set(studio, &task, TaskChange { state: "waiting", wait_reason: Some(why), resume_at, ..Default::default() })?;
             settle_failed(studio, task_id, &bot, OUT_OF_QUOTA);
+            if why == "quota" && requester_of(studio, &task).is_none() {
+                rooms::pause_team_run_quota_locked(studio, &task, &bot, resume_at);
+            }
             Ok(())
         };
         return match verdict {
@@ -503,7 +511,11 @@ fn settle_turn(studio: &Arc<Studio>, end: &Finished) -> Result<()> {
                     .get(task.model_position as usize)
                     .and_then(|m| quota_of(studio, m).ok().flatten())
                     .and_then(|q| q.resets_at);
-                set(studio, &task, TaskChange { state: "waiting", wait_reason: Some("quota"), resume_at, error: Some(error), ..Default::default() })
+                let res = set(studio, &task, TaskChange { state: "waiting", wait_reason: Some("quota"), resume_at, error: Some(error), ..Default::default() });
+                if res.is_ok() && requester_of(studio, &task).is_none() {
+                    rooms::pause_team_run_quota_locked(studio, &task, &bot, resume_at);
+                }
+                res
             }
             failover::Step::Review => set(studio, &task, TaskChange { state: "review", error: Some(error), ..Default::default() }),
         };

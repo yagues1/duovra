@@ -27,6 +27,58 @@ pub const DEFAULT_QUOTA_STOP_PERCENT: i64 = 85;
 pub const MIN_DELEGATION_DEPTH: i64 = 1;
 pub const MAX_DELEGATION_DEPTH_LIMIT: i64 = 6;
 pub const DEFAULT_DELEGATION_DEPTH: i64 = 4;
+pub const TEAM_SPECIALIST_DEFAULT_EFFORT: &str = "medium";
+pub const TEAM_LEADER_DEFAULT_EFFORT: &str = "low";
+
+/// Esfuerzo predeterminado para un especialista de equipo cuando el usuario no especificó otro.
+pub fn default_team_specialist_effort(agent: &str, model: &str, explicit: Option<&str>) -> Option<String> {
+    if let Some(effort) = explicit.map(str::trim).filter(|s| !s.is_empty()) {
+        return Some(effort.to_owned());
+    }
+    if agent == "google" && crate::agents::google::is_orchestrator(model) {
+        return None;
+    }
+    Some(TEAM_SPECIALIST_DEFAULT_EFFORT.to_owned())
+}
+
+/// Modelo y esfuerzo ligeros para el Líder de una sala cuando no se configuró un modelo explícito.
+pub fn light_leader_model(agent: &str, model: &str, explicit_effort: Option<&str>) -> crate::db::bots::BotModel {
+    let trimmed = model.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    let light_model = match agent {
+        "claude"
+            if matches!(lower.as_str(), "default" | "opus" | "opusplan" | "fable")
+                || lower.starts_with("claude-opus-")
+                || lower.starts_with("claude-fable-") =>
+        {
+            "sonnet".to_owned()
+        }
+        "codex" if lower.starts_with("gpt-6-astra") => "gpt-6-sol".to_owned(),
+        "codex" if lower.starts_with("gpt-6.2-astra") => "gpt-6.1-terra".to_owned(),
+        "google"
+            if lower.starts_with("gemini-4-carbon")
+                || lower.starts_with("gemini-4-argon")
+                || crate::agents::google::is_orchestrator(trimmed) =>
+        {
+            "gemini-4-hydrogen".to_owned()
+        }
+        _ => trimmed.to_owned(),
+    };
+    let effort = if agent == "google" && crate::agents::google::is_orchestrator(&light_model) {
+        None
+    } else {
+        match explicit_effort.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(e @ ("low" | "medium")) => Some(e.to_owned()),
+            _ => Some(TEAM_LEADER_DEFAULT_EFFORT.to_owned()),
+        }
+    };
+    crate::db::bots::BotModel {
+        agent: agent.to_owned(),
+        model: light_model,
+        effort,
+        account_id: None,
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -113,7 +165,7 @@ fn read_str(db: &Db, key: &str, fallback: &str) -> String {
 
 pub fn load(db: &Db) -> BotGlobalSettings {
     let agent = read_str(db, DEFAULT_AGENT_KEY, "claude");
-    let default_agent = if matches!(agent.as_str(), "claude" | "codex") { agent } else { "claude".to_owned() };
+    let default_agent = if matches!(agent.as_str(), "claude" | "codex" | "google") { agent } else { "claude".to_owned() };
     let default_model = read_str(db, DEFAULT_MODEL_KEY, "").trim().chars().take(120).collect();
     let default_effort = db
         .get_setting(DEFAULT_EFFORT_KEY)
@@ -154,7 +206,7 @@ pub fn load(db: &Db) -> BotGlobalSettings {
 }
 
 pub fn validate(mut input: BotGlobalSettings) -> Result<BotGlobalSettings> {
-    if !matches!(input.default_agent.as_str(), "claude" | "codex") {
+    if !matches!(input.default_agent.as_str(), "claude" | "codex" | "google") {
         bail!("El proveedor predeterminado para Bots no es válido.");
     }
     if !matches!(input.default_permission.as_str(), "ask" | "workspace" | "autonomous") {
@@ -332,6 +384,23 @@ mod tests {
         let mut bad_pct = custom;
         bad_pct.quota_stop_percent = 5;
         assert!(save(&db, bad_pct).is_err());
+
+        // Google está habilitado como proveedor predeterminado en Bots.
+        let google_cfg = BotGlobalSettings {
+            default_agent: "google".into(),
+            default_model: "gemini-4-neon".into(),
+            default_effort: Some("medium".into()),
+            ..BotGlobalSettings::default()
+        };
+        save(&db, google_cfg.clone()).unwrap();
+        assert_eq!(load(&db), google_cfg);
+        assert_eq!(default_team_specialist_effort("claude", "sonnet", None).as_deref(), Some("medium"));
+        assert_eq!(default_team_specialist_effort("claude", "sonnet", Some("high")).as_deref(), Some("high"));
+        assert_eq!(default_team_specialist_effort("google", "gemini-pro-orchestrator-neon", None), None);
+        let light = light_leader_model("claude", "claude-opus-5-6", None);
+        assert_eq!((light.model.as_str(), light.effort.as_deref()), ("sonnet", Some("low")));
+        let light_google = light_leader_model("google", "gemini-4-carbon", Some("high"));
+        assert_eq!((light_google.model.as_str(), light_google.effort.as_deref()), ("gemini-4-hydrogen", Some("low")));
     }
 
     #[test]

@@ -61,6 +61,11 @@ export function isolationLine(agent: BotAgent, level: PermissionLevel): string {
       : level === 'workspace' ? tr('Lee, investiga en web, edita en sus carpetas y ejecuta comandos seguros sin interrumpirte; pregunta al escribir fuera o lanzar comandos de riesgo.')
         : tr('Trabaja con autonomía real: lee, edita, busca en web y ejecuta comandos sin preguntar. Solo bloquea acciones catastróficas y credenciales críticas.');
   }
+  if (agent === 'google') {
+    return level === 'ask' ? tr('Antigravity restringe por categoría (escritura, comandos, MCP y acceso fuera de su carpeta), sin revisión síncrona por comando. Lo bloqueado por el perfil te pide permiso para reanudar el turno.')
+      : level === 'workspace' ? tr('Edita archivos en su espacio y accede a carpetas conectadas; bloquea comandos y MCP por política y te pide permiso para reanudar si los necesita. Antigravity no tiene hook síncrono por comando ni guarda por ruta.')
+        : tr('Trabaja en modo automático con las capacidades activas del bot. Aviso: Antigravity CLI no ofrece hook síncrono por comando, por lo que no puede filtrar comandos peligrosos uno a uno antes de ejecutarse.');
+  }
   return level === 'ask' ? tr('Pide permiso antes de casi todos los comandos. El sandbox bloquea escribir fuera de sus carpetas.')
     : level === 'workspace' ? tr('Trabaja con fluidez en sus carpetas con acceso web y comandos seguros; el sandbox contiene la escritura dentro de sus carpetas.')
       : tr('Trabaja con autonomía real y sin sandbox restrictivo: ejecuta scripts, edita proyectos y consulta recursos sin preguntar. Solo bloquea acciones catastróficas y credenciales críticas.');
@@ -312,7 +317,7 @@ export function leaderMood({
   if (leaderLive) return 'working';
   if (teamRun) {
     if (teamRun.state === 'running') return 'working';
-    if (teamRun.state === 'paused') return 'waiting';
+    if (teamRun.state === 'paused') return teamRun.pauseReason === 'quota' ? 'paused' : 'waiting';
     if (teamRun.state === 'failed') {
       const dismissed = messages.some((m) => m.senderKind === 'user' && m.createdAt > (teamRun.finishedAt ?? 0));
       if (!dismissed) return 'error';
@@ -334,6 +339,19 @@ export interface TeamRunBar {
   tone: 'running' | 'waiting' | 'error';
   status: string;
   stoppable: boolean;
+  /** Pausa por falta de cuota: se muestra en reposo, sin gesto de «te necesita». */
+  quota?: boolean;
+}
+
+function quotaResumeAt(run: BotRoomTeamRun, own: BotTask | null): number | null {
+  if (own?.resumeAt) return own.resumeAt;
+  if (!run.pauseDetail) return null;
+  try {
+    const parsed = JSON.parse(run.pauseDetail) as { resumeAt?: unknown };
+    return typeof parsed?.resumeAt === 'number' && Number.isFinite(parsed.resumeAt) ? parsed.resumeAt : null;
+  } catch {
+    return null;
+  }
 }
 
 /** `null` si no hay encargo cooperativo activo, turno del Líder en vivo ni fallo reciente que enseñar. */
@@ -387,6 +405,13 @@ export function teamRunBar(
     stoppable: true,
   });
   if (run.state === 'paused') {
+    if (run.pauseReason === 'quota') {
+      const at = quotaResumeAt(run, own);
+      const status = at
+        ? tr('{name} sin cuota · sigue a las {time}', { name: actor, time: fmtTime(at) })
+        : tr('{name} sin cuota', { name: actor });
+      return { ...waiting(status), quota: true };
+    }
     if (run.pauseReason === 'question') return waiting(tr('{name} espera tu respuesta', { name: actor }));
     if (run.pauseReason === 'permission') return waiting(tr('{name} pide permiso', { name: actor }));
     if (run.pauseReason === 'handoff_limit') return waiting(tr('Alcanzó el límite de delegaciones'));

@@ -102,6 +102,7 @@ export function BotsSettingsForm() {
   const saveGlobalSettings = useBots((s) => s.saveGlobalSettings);
   const maxConcurrent = useBots((s) => s.maxConcurrent);
   const setMaxConcurrent = useBots((s) => s.setMaxConcurrent);
+  const detection = useStore((s) => s.detection);
   const list = useBotModels();
 
   const update = (patch: Partial<BotGlobalSettings>) => {
@@ -111,6 +112,12 @@ export function BotsSettingsForm() {
   };
 
   const agentModels = list[globalSettings.defaultAgent] ?? [];
+  const selectedMissing = detection?.some((d) => d.agent === globalSettings.defaultAgent && !d.installed) ?? false;
+  const modelHint = agentModels.length
+    ? undefined
+    : selectedMissing && globalSettings.defaultAgent === 'google'
+      ? tr('Antigravity CLI no está instalada en este equipo.')
+      : tr('Sin catálogo de modelos disponible todavía.');
   const selectedModelInfo = agentModels.find((m) => m.id === globalSettings.defaultModel)
     ?? agentModels.find((m) => m.isDefault)
     ?? agentModels[0];
@@ -149,7 +156,7 @@ export function BotsSettingsForm() {
           />
         </Row>
 
-        <Row id="botsModel" hint={agentModels.length ? undefined : tr('Sin catálogo de modelos disponible todavía.')}>
+        <Row id="botsModel" hint={modelHint}>
           <Select
             label={tr('Modelo predeterminado para Bots')}
             value={globalSettings.defaultModel}

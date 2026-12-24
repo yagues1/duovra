@@ -5,8 +5,8 @@ import type { Interaction } from '../interactions';
 import type { AgentId, ApprovalInfo, Message, TimelineItem } from '../types';
 import type { Avatar } from './buddy';
 
-/** Los bots de la v1 trabajan solo con estos proveedores. */
-export const BOT_AGENTS = ['claude', 'codex'] as const satisfies readonly AgentId[];
+/** Proveedores admitidos en Bots (Claude Code, Codex y Google Antigravity CLI). */
+export const BOT_AGENTS = ['claude', 'codex', 'google'] as const satisfies readonly AgentId[];
 export type BotAgent = (typeof BOT_AGENTS)[number];
 
 export type PermissionLevel = 'ask' | 'workspace' | 'autonomous';

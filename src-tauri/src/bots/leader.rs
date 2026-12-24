@@ -357,7 +357,7 @@ pub fn visible(content: &str) -> String {
     protocol::without_block(&protocol::without_block(content, FENCE), super::assistant::FENCE)
 }
 
-/// Modelo con el que trabaja el Líder: el de la sala o, si no tiene, el predeterminado de Bots.
+/// Modelo con el que trabaja el Líder: el de la sala o, si no tiene, una variante ligera del predeterminado de Bots.
 pub fn model_of(studio: &Studio, room: Option<&BotRoom>) -> Result<BotModel> {
     if let Some(own) = room.and_then(|r| r.leader.clone()).filter(|m| !m.model.trim().is_empty()) {
         return Ok(own);
@@ -366,7 +366,11 @@ pub fn model_of(studio: &Studio, room: Option<&BotRoom>) -> Result<BotModel> {
     if defaults.default_model.trim().is_empty() {
         bail!("Elige el modelo del Líder en Ajustes → Bots o en la ficha de la sala.");
     }
-    Ok(BotModel { agent: defaults.default_agent, model: defaults.default_model, effort: defaults.default_effort, account_id: None })
+    Ok(settings::light_leader_model(
+        &defaults.default_agent,
+        &defaults.default_model,
+        defaults.default_effort.as_deref(),
+    ))
 }
 
 /// Empieza un turno del Líder de `key` (una sala o `NEW_TEAM`) con `text`. Con `gate` tomado.
@@ -383,6 +387,7 @@ pub(super) fn start_turn(studio: &Arc<Studio>, key: &str, text: &str, model: &Bo
     studio.bots.register(&draft.conversation_id);
     let permissions = match model.agent.as_str() {
         "codex" => Permissions { sandbox: Some("read-only".into()), approval: Some("untrusted".into()), ..Default::default() },
+        "google" => Permissions { mode: Some("readOnly".into()), ..Default::default() },
         agent => policy::permissions(agent, policy::ASK)?,
     };
     let target = supervisor::target_of(studio, model)?;
@@ -463,6 +468,7 @@ const COORDINATE: &str = r#"- "dispatch": give work to ONE team member: {"action
 
 How to coordinate a request:
 - Shared run folder: every specialist dispatched in this request shares the same clean run folder (listed in <duovra_request>). You can inspect files there (read-only) to verify deliverables directly before dispatching a reviewer or completing the request.
+- Workspace hygiene & quota: never ask specialists to clone whole repositories or copy heavy directories (fuentes/, .git/, node_modules/, vendor/, target/) into the shared run folder. Instruct them to read connected folders in place and inspect/reuse existing files in entregas/ first before repeating repo reads.
 - Unbiased / isolated members ("Sin sesgo"): they do NOT see other bots' turns, opinions, or personal memories. When dispatching an unbiased member, include in "instruction", "context" and "files" ONLY the objective scope, evaluation criteria, and specific files they must evaluate—never another bot's opinions or conclusions.
 - Follow the team dynamics, one member at a time. Specialists do the work; support members are consulted by the specialists when needed.
 - After each result, check it (reading key files in the run folder when relevant). If a reviewer rejects it, dispatch it back to its author with the concrete fixes; once it is approved, move on to the next step.

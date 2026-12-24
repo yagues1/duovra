@@ -144,6 +144,41 @@ pub fn quota_reading(agent: &str, stored: &Value, account: &str, model: &str, no
             std::iter::once(&data["rateLimits"]).chain(own)
                 .flat_map(|limit| ["primary", "secondary"].map(|name| window(&limit[name]))).flatten().collect()
         }
+        "google" => {
+            let model_lc = model.trim().to_ascii_lowercase();
+            let is_general = model_lc.is_empty()
+                || model_lc.starts_with("gemini")
+                || model_lc.contains("orchestrator");
+            let groups = stored["groups"].as_array()?;
+            let mut out = vec![];
+            for group in groups {
+                let group_general = group["general"].as_bool().unwrap_or(false);
+                let applies = if is_general {
+                    group_general
+                } else {
+                    !group_general && {
+                        let name = group["name"].as_str().unwrap_or_default();
+                        name.is_empty()
+                            || name
+                                .split(|c: char| !c.is_alphanumeric())
+                                .filter(|w| !w.is_empty() && !matches!(w.to_ascii_lowercase().as_str(), "and" | "models" | "model"))
+                                .any(|w| names_model(w, &model_lc))
+                    }
+                };
+                if !applies {
+                    continue;
+                }
+                for w in group["windows"].as_array().into_iter().flatten() {
+                    let Some(rem) = w["remainingPercent"].as_f64() else { continue };
+                    let used_percent = (100.0 - rem.clamp(0.0, 100.0)).clamp(0.0, 100.0);
+                    let resets_at = w["resetsAt"].as_i64().map(|s| s * 1000);
+                    if resets_at.is_none_or(|at| at > now) {
+                        out.push(Quota { used_percent, resets_at });
+                    }
+                }
+            }
+            out
+        }
         _ => return None,
     };
     windows.into_iter().max_by(|a, b| a.used_percent.total_cmp(&b.used_percent))
@@ -226,6 +261,43 @@ pub(crate) mod tests {
         } } });
         let read = |model| quota_reading("claude", &claude, "default", model, now).unwrap().used_percent;
         assert_eq!([read("claude-fable-5-2"), read("claude-opus-5"), read("claude-opus-5-6"), read("claude-sonnet-5-6"), read("claude-haiku-5-5")], [91.0, 92.0, 1.0, 93.0, 1.0]);
+    }
+
+    #[test]
+    fn cuota_de_google_separa_grupo_gemini_y_grupo_partner() {
+        let now = 1_000_000_000_000;
+        let stored = json!({
+            "receivedAt": now,
+            "groups": [
+                {
+                    "name": "Gemini Models",
+                    "general": true,
+                    "windows": [
+                        { "id": "gemini-5h", "windowDurationMins": 300, "remainingPercent": 10, "resetsAt": now / 1000 + 3600 },
+                        { "id": "gemini-weekly", "windowDurationMins": 10080, "remainingPercent": 70, "resetsAt": now / 1000 + 86400 },
+                        { "id": "gemini-expired", "windowDurationMins": 300, "remainingPercent": 0, "resetsAt": now / 1000 - 10 }
+                    ]
+                },
+                {
+                    "name": "Claude and GPT models",
+                    "general": false,
+                    "windows": [
+                        { "id": "3p-5h", "windowDurationMins": 300, "remainingPercent": 0, "resetsAt": now / 1000 + 1800 },
+                        { "id": "3p-weekly", "windowDurationMins": 10080, "remainingPercent": 80, "resetsAt": null }
+                    ]
+                }
+            ]
+        });
+        let neon = quota_reading("google", &stored, "default", "gemini-4-neon-high", now).unwrap();
+        assert_eq!(neon.used_percent, 90.0);
+        assert_eq!(neon.resets_at, Some(now + 3_600_000));
+        let orch = quota_reading("google", &stored, "default", "gemini-pro-orchestrator-neon", now).unwrap();
+        assert_eq!(orch.used_percent, 90.0);
+        let partner = quota_reading("google", &stored, "default", "claude-opus-5-6-high", now).unwrap();
+        assert_eq!(partner.used_percent, 100.0);
+        assert_eq!(partner.resets_at, Some(now + 1_800_000));
+        assert!(matches!(check(&BotLimits::default(), &task(0), &[], 0, Some(partner)), Verdict::Quota(_)));
+        assert_eq!(quota_reading("google", &json!({}), "default", "gemini-4-neon", now), None);
     }
 
     #[test]

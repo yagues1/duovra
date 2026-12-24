@@ -196,6 +196,9 @@ pub async fn execute(studio: Arc<Studio>, job: RunJob) -> Result<()> {
     for dir in run.bot.iter().flat_map(|b| b.write_dirs.iter().chain(&b.read_dirs)) {
         cmd.args(["--add-dir", dir]);
     }
+    if let Some(max_turns) = bot_max_turns_arg(run.bot.as_ref()) {
+        cmd.args(["--max-turns", &max_turns]);
+    }
     // Ajustes de esta sesión (`--settings`): no modifican ~/.claude/settings.json.
     let session_settings = session_settings(studio.setting_bool("claude.thinkingSummaries", true), run.speed.as_deref().map(|speed| speed != "default"));
     let session_settings = bot_session_settings(session_settings, run.bot.as_ref());
@@ -486,10 +489,14 @@ fn tool_review_request() -> Value {
         "request": { "subtype": "initialize", "hooks": { "PreToolUse": [{ "hookCallbackIds": [TOOL_REVIEW] }] } } })
 }
 
+fn bot_max_turns_arg(bot: Option<&crate::bots::Launch>) -> Option<String> {
+    bot.and_then(|b| b.max_turns).filter(|n| *n > 0).map(|n| n.to_string())
+}
+
 /// Ajustes específicos de un turno de bot (`--settings`). En el Chat (`bot == None`) no altera nada.
 /// Incluye siempre la guarda mínima contra acciones catastróficas y rutas críticas, respeta las
-/// carpetas de solo lectura o la desactivación explícita de comandos, y en «Su espacio» permite de
-/// entrada herramientas de lectura/búsqueda/web para trabajar con fluidez.
+/// carpetas de solo lectura o la desactivación explícita de comandos, bloquea subagentes anidados
+/// dentro de equipos y en «Su espacio» permite herramientas de lectura/búsqueda/web para fluidez.
 fn bot_session_settings(settings: Option<String>, bot: Option<&crate::bots::Launch>) -> Option<String> {
     let Some(bot) = bot else { return settings; };
     let mut value: Value = settings.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_else(|| json!({}));
@@ -499,6 +506,9 @@ fn bot_session_settings(settings: Option<String>, bot: Option<&crate::bots::Laun
     }
     if bot.deny_commands {
         deny.extend(crate::bots::policy::CLAUDE_COMMAND_TOOLS.map(String::from));
+    }
+    if bot.is_team_turn || bot.assistant.is_some() {
+        deny.extend(["Agent", "Task"].map(String::from));
     }
     if bot.assistant.is_some() {
         deny.extend(["Write", "Edit", "MultiEdit", "NotebookEdit", "WebSearch", "WebFetch"].map(String::from));
@@ -2189,5 +2199,46 @@ b
         let session = sim.studio.db.get_provider_session(&run.conversation_id, "claude").unwrap().unwrap();
         assert_eq!(session.native_context["compaction"]["postTokens"], 13_186);
         let _ = std::fs::remove_dir_all(&sim.dir);
+    }
+
+    #[test]
+    fn bot_de_equipo_limita_max_turns_y_bloquea_subagentes_anidados() {
+        let base_launch = |is_team_turn: bool, assistant: Option<String>, max_turns: Option<u32>| crate::bots::Launch {
+            bot_id: "b1".into(),
+            revision: 1,
+            permission_level: crate::bots::policy::WORKSPACE.into(),
+            work_dir: "C:/work".into(),
+            protected_paths: vec![],
+            deny_commands: false,
+            allow_files: true,
+            is_team_turn,
+            max_turns,
+            write_dirs: vec![],
+            read_dirs: vec![],
+            profile: String::new(),
+            reminder: String::new(),
+            context_from_seq: 0,
+            assistant,
+        };
+        let solo = base_launch(false, None, Some(24));
+        assert_eq!(bot_max_turns_arg(Some(&solo)).as_deref(), Some("24"));
+        assert_eq!(bot_max_turns_arg(None), None);
+        let solo_cfg: Value = serde_json::from_str(&bot_session_settings(None, Some(&solo)).unwrap()).unwrap();
+        let solo_deny = solo_cfg["permissions"]["deny"].as_array().unwrap();
+        assert!(!solo_deny.iter().any(|v| v == "Agent" || v == "Task"));
+
+        let team = base_launch(true, None, Some(24));
+        let team_cfg: Value = serde_json::from_str(&bot_session_settings(None, Some(&team)).unwrap()).unwrap();
+        let team_deny = team_cfg["permissions"]["deny"].as_array().unwrap();
+        assert!(team_deny.iter().any(|v| v == "Agent"));
+        assert!(team_deny.iter().any(|v| v == "Task"));
+
+        let leader = base_launch(false, Some("leader".into()), Some(8));
+        assert_eq!(bot_max_turns_arg(Some(&leader)).as_deref(), Some("8"));
+        let leader_cfg: Value = serde_json::from_str(&bot_session_settings(None, Some(&leader)).unwrap()).unwrap();
+        let leader_deny = leader_cfg["permissions"]["deny"].as_array().unwrap();
+        assert!(leader_deny.iter().any(|v| v == "Agent"));
+        assert!(leader_deny.iter().any(|v| v == "Task"));
+        assert!(leader_deny.iter().any(|v| v == "Write"));
     }
 }

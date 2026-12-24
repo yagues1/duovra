@@ -483,6 +483,7 @@ export function BotRoomThread({
             const msg = entry.message;
             const author = msg.botId ? botById.get(msg.botId) : undefined;
             const closes = !!msg.taskId && messages.findLastIndex((m) => m.taskId === msg.taskId) === idx;
+            const msgRoomRef = msg.senderKind === 'system' && teamRun?.runDir ? { roomId: room.id, runId: teamRun.id } : undefined;
             return (
               <div key={msg.id} className="room-entry">
                 <RoomBubble
@@ -490,6 +491,7 @@ export function BotRoomThread({
                   bot={author}
                   turnBreak={at > 0 && msg.senderKind === 'user'}
                   work={!isTeamRoom && author && closes ? work(author, msg.taskId) : null}
+                  roomRef={msgRoomRef}
                   onJumpToBot={onJumpToBot}
                   onOpenArtifact={openArtifact}
                 />
@@ -644,7 +646,7 @@ function RoomProgress({
   stopping: boolean;
   onStop: () => void;
 }) {
-  const mood: BuddyMood = bar.tone === 'error' ? 'error' : bar.tone === 'waiting' ? 'waiting' : 'working';
+  const mood: BuddyMood = bar.tone === 'error' ? 'error' : bar.quota ? 'paused' : bar.tone === 'waiting' ? 'waiting' : 'working';
   return (
     <div
       className="room-progress"
@@ -690,6 +692,7 @@ function RoomBubble({
   bot,
   turnBreak,
   work,
+  roomRef,
   onJumpToBot,
   onOpenArtifact,
 }: {
@@ -697,8 +700,9 @@ function RoomBubble({
   bot?: Bot;
   turnBreak: boolean;
   work: ReactNode;
+  roomRef?: { roomId: string; runId: string };
   onJumpToBot: (botId: string) => void;
-  onOpenArtifact: (botId: string, path: string) => void;
+  onOpenArtifact: (botId: string, path: string, roomRef?: { roomId: string; runId: string }) => void;
 }) {
   if (message.senderKind === 'user') {
     return (
@@ -710,9 +714,29 @@ function RoomBubble({
   }
   if (message.senderKind === 'system') {
     return (
-      <p className="room-system-note" role="status">
-        {trBackend(message.content)}
-      </p>
+      <div className="room-system-entry">
+        <p className="room-system-note" role="status">
+          {trBackend(message.content)}
+        </p>
+        {message.artifacts.length > 0 && (
+          <div className="del-artifacts" aria-label={tr('Archivos generados')}>
+            {message.artifacts.map((art) => {
+              const name = art.path.split('/').pop() ?? art.path;
+              return (
+                <button
+                  key={`${art.botId}-${art.path}`}
+                  type="button"
+                  className="del-artifact-chip"
+                  onClick={() => onOpenArtifact(art.botId, art.path, roomRef)}
+                >
+                  {artifactIcon(art.path)}
+                  <span>{name}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
     );
   }
   const color = bot ? BUDDY_COLORS[bot.avatar.color] : 'var(--text-secondary)';
@@ -797,7 +821,8 @@ function RoomComposer({
     && (activeRun.pauseReason === 'question'
       || activeRun.pauseReason === 'handoff_limit'
       || activeRun.pauseReason === 'invalid_target'
-      || activeRun.pauseReason === 'retry_limit');
+      || activeRun.pauseReason === 'retry_limit'
+      || (activeRun.pauseReason === 'quota' && activeRun.currentBotId === LEADER_ID));
   const teamRunning = !!activeRun && !pausedForUser;
 
   const mentionMatch = useMemo(() => findMentionQuery(text, cursor), [text, cursor]);

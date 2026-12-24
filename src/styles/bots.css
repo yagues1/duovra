@@ -1920,6 +1920,15 @@ button.work-file-chip:hover { border-color: var(--border-strong); background: va
   font-size: 10.5px;
   font-variant-numeric: tabular-nums;
 }
+.room-system-entry {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.room-system-entry .del-artifacts {
+  justify-content: center;
+}
 .room-system-note {
   margin-inline: auto;
   padding: 3px 10px;
@@ -1927,6 +1936,7 @@ button.work-file-chip:hover { border-color: var(--border-strong); background: va
   background: color-mix(in srgb, var(--surface-sunken) 70%, transparent);
   color: var(--text-tertiary);
   font-size: var(--fs-xs);
+  text-align: center;
 }
 
 /* Tarjeta de delegación discreta inline */

@@ -632,7 +632,7 @@ pub fn profile_for(bot: &Bot, _agent: &str, work: &str, teammates: &[TeammateBri
     if bot.capabilities.files {
         if is_team_turn {
             out.push_str(&format!(
-                "\nShared run workspace: {work}. Save all deliverables for this request inside this workspace (e.g. entregas/ or directly here) and read any referenced files from here. Do not write deliverables outside this workspace unless explicitly instructed.\n"
+                "\nShared run workspace: {work}. Save finished deliverables in entregas/ inside this workspace (or directly here) and read any referenced files from here. Do not write deliverables outside this workspace unless explicitly instructed. Never clone whole repositories or copy heavy directories (fuentes/, .git/, node_modules/, vendor/, target/) into this workspace: read connected folders directly in place, and inspect/reuse existing files in entregas/ first before repeating repository reads.\n"
             ));
         } else {
             out.push_str(&format!(

@@ -13,6 +13,7 @@ vi.mock('../tauriTransport', () => ({
 }));
 
 import { setLocale } from '../../i18n';
+import { trBackend } from '../../i18n/backend';
 import { ArtifactPreviewBody, parseDelimitedTable } from '../../components/bots/ArtifactViewer';
 import { BotCreator } from '../../components/bots/BotCreator';
 import { BotInspector } from '../../components/bots/BotInspector';
@@ -29,7 +30,7 @@ import { BotRoomThread } from '../../components/bots/BotRoomThread';
 import { RoomRow } from '../../components/bots/BotsView';
 import { BotThread as BotThreadView, JUMP_BOTTOM_THRESHOLD, shouldShowJumpBottom, welcomeGreeting } from '../../components/bots/BotThread';
 import { BotsSettingsForm, BotsSettingsSection } from '../../components/settings/BotsSettings';
-import { defaultModelFromSettings, ModelField } from '../../components/bots/fields';
+import { defaultModelFromSettings, ModelField, useBotModels } from '../../components/bots/fields';
 import { StatsView } from '../../components/stats/StatsView';
 import { Buddy, type BuddyMood } from '../../components/bots/Buddy';
 import { BuddyLookRows } from '../../components/bots/BuddyPicker';
@@ -42,7 +43,7 @@ import { botsNeedingYou, subscribeBotEvents, useBots, type TeamAssistant } from 
 import { useStore } from '../../state/store';
 import { api } from '../ipc';
 import type { ApprovalInfo } from '../types';
-import { DEFAULT_CAPABILITIES, botsApi, type Bot, type BotDelegation, type BotLive, type BotRoom, type BotRoomMessage, type BotRoomTeamRun, type BotRoomThread as BotRoomThreadData, type BotRoutine, type BotRoutineProposal, type BotRun, type BotSummary, type BotTask, type BotThread, type TeamMessage, type TeamPlan } from './api';
+import { BOT_AGENTS, DEFAULT_CAPABILITIES, botsApi, type Bot, type BotDelegation, type BotLive, type BotRoom, type BotRoomMessage, type BotRoomTeamRun, type BotRoomThread as BotRoomThreadData, type BotRoutine, type BotRoutineProposal, type BotRun, type BotSummary, type BotTask, type BotThread, type TeamMessage, type TeamPlan } from './api';
 import { BUDDY_COLORS, BUDDY_DETAILS, BUDDY_SHAPES, BUDDY_TONES, DEFAULT_LEADER_AVATAR, buddyScarfPalette, buddyShape, defaultLeaderAvatar, leaderAvatar, randomAvatar, type Avatar } from './buddy';
 import {
   botLine,
@@ -1117,6 +1118,9 @@ describe('mejoras visuales y de UX en Bots (pasos humanos, subtítulo y creador 
       ],
       codex: [
         { id: 'gpt-6-luna', label: 'GPT-6 Luna', description: '', isDefault: true, efforts: ['medium', 'high'], defaultEffort: 'high' },
+      ],
+      google: [
+        { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', description: '', isDefault: true, efforts: ['low', 'medium', 'high'], defaultEffort: 'medium' },
       ],
       loading: false,
     };
@@ -2859,5 +2863,132 @@ describe('Bloque C: rediseño del inspector de sala, archivos reales y limpieza 
     expect(statsSource).toContain("tr('Encargos de equipo')");
     expect(statsSource).toContain("tr('Devoluciones')");
     expect(statsSource).not.toMatch(/Flujos ejecutados|Salas, flujos|relevos/i);
+  });
+
+  it('1.0.39: soporta Google en Bots con aislamiento transparente (ES/EN), selector no bloqueante y entrega parcial sin cuota', () => {
+    expect(BOT_AGENTS).toEqual(['claude', 'codex', 'google']);
+
+    // Aislamiento transparente de Google en ES y EN (incluye ausencia de hook síncrono por comando).
+    setLocale('es');
+    expect(isolationLines(['google'], 'ask')[0]).toMatch(/sin revisión síncrona por comando/i);
+    expect(isolationLines(['google'], 'workspace')[0]).toMatch(/no tiene hook síncrono por comando/i);
+    expect(isolationLines(['google'], 'autonomous')[0]).toMatch(/no ofrece hook síncrono por comando/i);
+    setLocale('en');
+    expect(isolationLines(['google'], 'ask')[0]).toMatch(/without a synchronous per-command hook/i);
+    expect(isolationLines(['google'], 'workspace')[0]).toMatch(/no synchronous per-command hook/i);
+    expect(isolationLines(['google'], 'autonomous')[0]).toMatch(/no synchronous per-command hook/i);
+    setLocale('es');
+
+    // `useBotModels` no queda bloqueado si Antigravity CLI no está instalada.
+    // `renderToStaticMarkup` lee `getInitialState()` de Zustand (`getServerSnapshot`).
+    const storeInit = useStore.getInitialState();
+    const botsInit = useBots.getInitialState();
+    const prevCatalogs = storeInit.catalogs;
+    const prevDetection = storeInit.detection;
+    const prevRefresh = storeInit.refreshCatalog;
+    const prevGlobal = botsInit.globalSettings;
+    try {
+      storeInit.catalogs = {
+        claude: { source: 'cli', models: [{ id: 'haiku', label: 'Haiku', efforts: ['medium'], defaultEffort: 'medium', isDefault: true }] },
+        codex: { source: 'cli', models: [] },
+      };
+      storeInit.detection = [
+        { agent: 'claude', installed: true, path: 'claude', version: '2.1', working: true },
+        { agent: 'codex', installed: true, path: 'codex', version: '0.1', working: true },
+        { agent: 'google', installed: false, path: null, version: null, working: false },
+      ];
+      storeInit.refreshCatalog = vi.fn(async () => undefined);
+      let snapshot: ReturnType<typeof useBotModels> | null = null;
+      const Probe = () => { snapshot = useBotModels(); return null; };
+      renderToStaticMarkup(<Probe />);
+      expect(snapshot!.loading).toBe(false);
+      expect(snapshot!.claude).toHaveLength(1);
+      expect(snapshot!.google).toEqual([]);
+
+      // BotsSettingsForm expone Google en el selector de proveedor y muestra aviso claro si agy no está instalada.
+      botsInit.globalSettings = { ...prevGlobal, defaultAgent: 'google', defaultModel: '' };
+      const settingsHtml = renderToStaticMarkup(<BotsSettingsForm />);
+      expect(settingsHtml).toContain('Google');
+      expect(settingsHtml).toContain('Antigravity CLI no está instalada en este equipo.');
+    } finally {
+      botsInit.globalSettings = prevGlobal;
+      storeInit.catalogs = prevCatalogs;
+      storeInit.detection = prevDetection;
+      storeInit.refreshCatalog = prevRefresh;
+    }
+
+    // Pausa por cuota en equipo: barra muestra `sin cuota` con hora de renovación, mood en reposo (`paused`)
+    // y el mensaje de sistema de 0 tokens renderiza chips clicables para `entregas/`.
+    const resumeAt = new Date(2026, 11, 24, 19, 30).getTime();
+    const room = makeRoom();
+    const quotaRun: BotRoomTeamRun = {
+      id: 'run-quota-1',
+      roomId: room.id,
+      prompt: 'Analiza el coste del bloque',
+      attachments: [],
+      currentBotId: autor.id,
+      previousBotId: 'leader',
+      currentInstruction: 'Completa la tabla',
+      handoffCount: 1,
+      maxHandoffs: 10,
+      botAttempts: { [autor.id]: 1 },
+      turns: [],
+      state: 'paused',
+      pauseReason: 'quota',
+      pauseDetail: JSON.stringify({ resumeAt }),
+      activeTaskId: 't-quota',
+      runDir: 'C:/datos/rooms/room-bloque-c/runs/run-quota-1',
+      createdAt: 1000,
+      finishedAt: null,
+    };
+    const bar = teamRunBar(quotaRun, {
+      messages: [],
+      nameOf: (id) => (id === autor.id ? autor.name : 'Bot'),
+    });
+    expect(bar).toMatchObject({ tone: 'waiting', quota: true, stoppable: true });
+    expect(bar?.status).toContain('Autor sin cuota · sigue a las');
+    expect(leaderMood({ teamRun: quotaRun })).toBe('paused');
+
+    const sysText = 'El encargo quedó en pausa porque Autor se ha quedado sin cuota. Ya puedes consultar las entregas generadas: entregas/informe.md.';
+    const roomHtml = renderToStaticMarkup(
+      <BotRoomThread
+        room={room}
+        roomThread={{
+          room,
+          messages: [{
+            id: 'm-sys-quota',
+            roomId: room.id,
+            senderKind: 'system',
+            botId: null,
+            taskId: 't-quota',
+            content: sysText,
+            mentions: [],
+            artifacts: [{ botId: autor.id, path: 'entregas/informe.md', size: 1200, modifiedAt: 2000 }],
+            createdAt: 2000,
+          }],
+          delegations: [],
+          live: {},
+          teamRun: quotaRun,
+        }}
+        allBots={[autor, juez]}
+        liveMap={{}}
+        inspector={false}
+        onInspector={() => undefined}
+        onJumpToBot={() => undefined}
+        onOpenArtifact={() => undefined}
+        onBack={() => undefined}
+      />,
+    );
+    expect(roomHtml).toContain('room-system-entry');
+    expect(roomHtml).toContain('entregas/informe.md');
+    expect(roomHtml).toContain('del-artifact-chip');
+    expect(roomHtml).toContain('informe.md');
+
+    // Traducción al inglés de los dos avisos de 0 tokens del backend.
+    setLocale('en');
+    expect(trBackend(sysText)).toBe('The request was paused because Autor ran out of quota. You can already view the generated deliverables: entregas/informe.md.');
+    expect(trBackend('El encargo quedó en pausa porque Autor se ha quedado sin cuota. Reanuda o cambia de modelo cuando quieras continuar.'))
+      .toBe('The request was paused because Autor ran out of quota. Resume or switch models whenever you want to continue.');
+    setLocale('es');
   });
 });

@@ -132,7 +132,7 @@ export function BotCreator({ bot, initialTab = 'identity', onBack, onClose }: { 
           <ModelField label={tr('Modelo')} list={list} value={draft.models[0]} taken={draft.models} onChange={(m) => setModel(0, m)} />
         ) : (
           <p className="bot-hint" role="status">
-            {list.loading ? tr('Consultando los modelos…') : tr('No hay modelos disponibles. Revisa Claude Code y Codex en Ajustes.')}
+            {list.loading ? tr('Consultando los modelos…') : tr('No hay modelos disponibles. Revisa Claude Code, Codex o Google en Ajustes.')}
           </p>
         )}
       </div>

@@ -432,7 +432,7 @@ pub fn build_team_turn_prompt(
                     out.push_str(&format!("User attachments available:\n{}\n", inbox.join("\n")));
                 }
             } else {
-                out.push_str(&format!("\nShared run workspace: {dir} (read relevant files directly from here and save your deliverables here).\n"));
+                out.push_str(&format!("\nShared run workspace: {dir} (read relevant files directly from here and save finished deliverables in entregas/. Never clone whole repositories into this workspace; inspect and reuse existing files in entregas/ before repeating repository reads).\n"));
                 if !available.is_empty() {
                     let index: Vec<String> = available
                         .iter()
@@ -599,7 +599,9 @@ pub fn clean_room_config(mut input: BotRoomConfigInput) -> Result<BotRoomConfigI
 }
 
 fn awaits_user(run: &BotRoomTeamRun) -> bool {
-    run.state == "paused" && run.pause_reason.as_deref().is_some_and(|r| AWAITS_USER.contains(&r))
+    run.state == "paused"
+        && (run.pause_reason.as_deref().is_some_and(|r| AWAITS_USER.contains(&r))
+            || (run.pause_reason.as_deref() == Some("quota") && run.current_bot_id == LEADER))
 }
 
 /// Guarda el encargo tal como está en memoria.
@@ -895,13 +897,117 @@ pub(super) fn fail_team_run_of_locked(studio: &Studio, task: &BotTask, error: &s
     }
 }
 
+/// Decide si limpiar la sesión nativa del especialista antes de despachar su turno de equipo.
+/// - Con `user_answer`: conserva siempre la sesión (incluso en «Sin sesgo»).
+/// - Miembro «Sin sesgo»: limpia en cada nuevo encargo del Líder para garantizar aislamiento.
+/// - Miembro normal: limpia solo en su primer encargo de este `team_run`; al devolverle
+///   correcciones dentro del mismo `team_run` reutiliza su sesión y evita repetir lecturas y tokens.
+pub(crate) fn should_clear_team_session(
+    run: &BotRoomTeamRun,
+    bot_id: &str,
+    blind: bool,
+    user_answer: Option<&str>,
+) -> bool {
+    if user_answer.is_some() {
+        return false;
+    }
+    if blind {
+        return true;
+    }
+    let attempts = run.bot_attempts.get(bot_id).copied().unwrap_or(0);
+    attempts <= 1 && !run.turns.iter().any(|t| t.bot_id == bot_id)
+}
+
+/// Reconstruye el aviso de 0 tokens y los entregables reales existentes en `<run_dir>/entregas/`
+/// cuando un encargo de equipo queda en pausa por falta de cuota.
+pub(crate) fn quota_pause_deliverables(
+    actor_name: &str,
+    run_dir: Option<&str>,
+    artifact_bot_id: &str,
+) -> (String, Vec<BotRoomArtifact>) {
+    let deliverables = run_dir
+        .filter(|d| Path::new(d).is_dir())
+        .map(|d| home::list_entregas_deliverables(Path::new(d)))
+        .unwrap_or_default();
+    if deliverables.is_empty() {
+        let notice = format!(
+            "El encargo quedó en pausa porque {actor_name} se ha quedado sin cuota. Reanuda o cambia de modelo cuando quieras continuar."
+        );
+        return (notice, vec![]);
+    }
+    let names: Vec<&str> = deliverables.iter().map(|(path, _, _)| path.as_str()).collect();
+    let artifacts = deliverables
+        .iter()
+        .map(|(path, size, modified_at)| BotRoomArtifact {
+            bot_id: artifact_bot_id.to_owned(),
+            path: path.clone(),
+            size: *size as i64,
+            modified_at: *modified_at,
+        })
+        .collect();
+    let notice = format!(
+        "El encargo quedó en pausa porque {actor_name} se ha quedado sin cuota. Ya puedes consultar las entregas generadas: {}.",
+        names.join(", ")
+    );
+    (notice, artifacts)
+}
+
+fn pause_run_for_quota_locked(
+    studio: &Studio,
+    run: &mut BotRoomTeamRun,
+    actor_name: &str,
+    artifact_bot_id: &str,
+    task_id: Option<&str>,
+    resume_at: Option<i64>,
+) {
+    let detail = resume_at.map(|ms| json!({ "resumeAt": ms }).to_string());
+    set_state(run, "paused", Some("quota"), detail.as_deref());
+    run.active_task_id = task_id.map(str::to_owned);
+    if save(studio, run).is_err() {
+        return;
+    }
+    let (notice, artifacts) = quota_pause_deliverables(actor_name, run.run_dir.as_deref(), artifact_bot_id);
+    let _ = studio.db.add_bot_room_message(&run.room_id, "system", None, task_id, &notice, &[], &artifacts);
+    studio.bots.emit_global(
+        studio,
+        json!({
+            "type": "team_run_paused",
+            "roomId": run.room_id,
+            "runId": run.id,
+            "reason": "quota",
+            "detail": notice,
+            "resumeAt": resume_at,
+        }),
+    );
+    studio.bots.room_changed(studio, &run.room_id);
+}
+
+/// Propaga al `team_run` la falta de cuota de un especialista y publica un mensaje de 0 tokens con
+/// los entregables reales que ya existan en `<run_dir>/entregas/`. Con `gate` tomado.
+pub(super) fn pause_team_run_quota_locked(studio: &Studio, task: &BotTask, bot: &Bot, resume_at: Option<i64>) {
+    let Some((_room_id, run_id, turn_idx)) = team_run_of_source(&task.source) else { return };
+    let Ok(mut run) = studio.db.get_room_team_run(&run_id) else { return };
+    if !matches!(run.state.as_str(), "running" | "paused") || turn_idx != run.turns.len() {
+        return;
+    }
+    if run.state == "paused"
+        && run.pause_reason.as_deref() == Some("quota")
+        && run.active_task_id.as_deref() == Some(task.id.as_str())
+    {
+        return;
+    }
+    pause_run_for_quota_locked(studio, &mut run, &bot.name, &bot.id, Some(&task.id), resume_at);
+}
+
 /// Reintentar el turno en el que se paró un encargo de equipo lo retoma: al terminar vuelve al Líder.
 pub(super) fn reopen_team_run_locked(studio: &Studio, task: &BotTask) -> Result<()> {
     let Some((room_id, run_id, turn_idx)) = team_run_of_source(&task.source) else { return Ok(()) };
     let mut run = studio.db.get_room_team_run(&run_id)?;
+    let quota_paused = run.state == "paused" && run.pause_reason.as_deref() == Some("quota");
     let interrupted =
         run.state == "failed" || (run.state == "stopped" && run.pause_reason.as_deref() == Some("interrupted"));
-    if interrupted && run.turns.len() == turn_idx && studio.db.active_room_team_run(&room_id)?.is_none() {
+    let can_reopen = quota_paused || (interrupted && studio.db.active_room_team_run(&room_id)?.is_none());
+    if can_reopen && run.turns.len() == turn_idx {
         set_state(&mut run, "running", None, None);
         run.active_task_id = Some(task.id.clone());
         save(studio, &run)?;
@@ -978,12 +1084,12 @@ fn dispatch_team_turn_locked(
     let blind = room.blind_ids.contains(&target.id);
     supervisor::close_failed(studio, &target.id)?;
 
-    // Cada encargo nuevo del Líder empieza con la sesión de sala del bot limpia.
-    // Al responder a una pregunta del mismo turno (`user_answer.is_some()`), la sesión se conserva
-    // siempre (incluso en miembros «Sin sesgo») para continuar sin re-inyectar todo el prompt.
-    if user_answer.is_none() {
-        let conv_id = studio.db.ensure_bot_room_conversation(&run.room_id, &target)?;
-        studio.bots.register(&conv_id);
+    // Limpia la sesión de sala solo entre `team_run` distintos (primer intento del especialista) o en
+    // miembros «Sin sesgo». Al devolver correcciones al mismo especialista dentro del mismo `team_run`
+    // (y al responder preguntas del usuario), conserva su sesión para evitar releer todo el contexto.
+    let conv_id = studio.db.ensure_bot_room_conversation(&run.room_id, &target)?;
+    studio.bots.register(&conv_id);
+    if should_clear_team_session(&run, &target.id, blind, user_answer) {
         let _ = studio.db.clear_conversation_sessions(&conv_id, &target.id);
     }
 
@@ -1297,6 +1403,22 @@ fn settle_leader(
     match status {
         "done" => {}
         "failed" if has_work(&run) => {
+            if error.is_some_and(crate::agents::is_quota_error_text) {
+                let room = studio.db.get_bot_room(&run.room_id).ok();
+                let resume_at = leader::model_of(studio, room.as_ref())
+                    .ok()
+                    .and_then(|m| supervisor::quota_of(studio, &m).ok().flatten())
+                    .and_then(|q| q.resets_at);
+                let artifact_bot_id = run
+                    .turns
+                    .iter()
+                    .rev()
+                    .find(|t| t.bot_id != LEADER && t.bot_id != "user")
+                    .map_or(LEADER, |t| t.bot_id.as_str())
+                    .to_owned();
+                pause_run_for_quota_locked(studio, &mut run, LEADER_NAME, &artifact_bot_id, None, resume_at);
+                return Ok(());
+            }
             let reason = error.map(str::trim).filter(|e| !e.is_empty()).unwrap_or("El Líder no pudo terminar su turno.");
             fail_team_run_locked(studio, &run.room_id, &run.id, &format!("{TURN_NOT_STARTED} {reason}"));
             return Ok(());
@@ -1685,5 +1807,79 @@ mod tests {
         assert!(named("correo@juez.es").is_empty(), "una @ dentro de una palabra no es una mención");
         assert!(named("@Jueza").is_empty(), "un nombre más largo no es el del bot");
         assert_eq!(fold_mention("  Ñandú \t Feliz "), " nandu feliz ");
+    }
+
+    #[test]
+    fn conserva_sesion_en_devoluciones_del_mismo_team_run_y_limpia_en_nuevo_o_sin_sesgo() {
+        let db = Db::open_memory().unwrap();
+        let a = make_bot(&db, "b1", "Autor");
+        let j = make_bot(&db, "b2", "Juez");
+        let room = db
+            .create_bot_room_with_config(&BotRoomConfigInput {
+                name: "Equipo".into(),
+                member_ids: vec![a.id.clone(), j.id.clone()],
+                blind_ids: vec![j.id.clone()],
+                mode: "team".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let mut run = db.create_room_team_run(&room.id, "Haz el informe", &[], &a.id, 10).unwrap();
+        // Primer encargo de Autor dentro del team_run: limpia sesión de encargos previos.
+        run.bot_attempts.insert(a.id.clone(), 1);
+        assert!(should_clear_team_session(&run, &a.id, false, None));
+        // Devolución para correcciones dentro del mismo team_run: conserva la sesión.
+        run.bot_attempts.insert(a.id.clone(), 2);
+        run.turns.push(BotRoomTeamTurn {
+            turn_index: 0,
+            bot_id: a.id.clone(),
+            bot_name: a.name.clone(),
+            from_bot_id: Some(LEADER.into()),
+            instruction: Some("Borrador".into()),
+            action: "result".into(),
+            to_bot_id: Some(LEADER.into()),
+            content: "Listo".into(),
+            summary: None,
+            artifacts: vec![],
+            message_id: None,
+            completed_at: 1,
+        });
+        assert!(!should_clear_team_session(&run, &a.id, false, None));
+        // Miembro «Sin sesgo»: limpia siempre en nuevos encargos, pero conserva si responde el usuario.
+        run.bot_attempts.insert(j.id.clone(), 2);
+        assert!(should_clear_team_session(&run, &j.id, true, None));
+        assert!(!should_clear_team_session(&run, &j.id, true, Some("Sí, sigue")));
+        // Nuevo `team_run` distinto: vuelve a empezar limpio.
+        let mut run2 = db.create_room_team_run(&room.id, "Otro encargo", &[], &a.id, 10).unwrap();
+        run2.bot_attempts.insert(a.id.clone(), 1);
+        assert!(should_clear_team_session(&run2, &a.id, false, None));
+    }
+
+    #[test]
+    fn pausa_por_cuota_recoge_entregas_reales_de_entregas_sin_clones() {
+        let dir = std::env::temp_dir().join(format!("duovra-quota-entregas-{}", crate::util::new_id()));
+        std::fs::create_dir_all(dir.join("entregas")).unwrap();
+        std::fs::create_dir_all(dir.join("fuentes")).unwrap();
+        std::fs::write(dir.join("entregas/resumen.md"), "# Resumen").unwrap();
+        std::fs::write(dir.join("fuentes/clon.rs"), "fn main() {}").unwrap();
+        std::fs::write(dir.join("borrador.txt"), "temp").unwrap();
+
+        let (notice, artifacts) = quota_pause_deliverables("Analista", Some(&dir.to_string_lossy()), "b1");
+        assert!(notice.contains("Analista se ha quedado sin cuota"));
+        assert!(notice.contains("entregas/resumen.md"));
+        assert!(!notice.contains("fuentes/clon.rs"));
+        assert!(!notice.contains("borrador.txt"));
+        assert_eq!(artifacts.len(), 1);
+        assert_eq!(artifacts[0].path, "entregas/resumen.md");
+        assert_eq!(artifacts[0].bot_id, "b1");
+
+        // Sin entregas aún: mensaje claro sin lista vacía.
+        let empty = std::env::temp_dir().join(format!("duovra-quota-vacio-{}", crate::util::new_id()));
+        std::fs::create_dir_all(&empty).unwrap();
+        let (notice_empty, arts_empty) = quota_pause_deliverables("Analista", Some(&empty.to_string_lossy()), "b1");
+        assert!(notice_empty.contains("Reanuda o cambia de modelo"));
+        assert!(arts_empty.is_empty());
+
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&empty);
     }
 }

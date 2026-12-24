@@ -35,6 +35,7 @@ pub fn permissions(agent: &str, level: &str) -> Result<Permissions> {
         approval: Some(approval.into()),
         ..Default::default()
     };
+    let google = |mode: &str| Permissions { mode: Some(mode.into()), ..Default::default() };
     Ok(match (agent, level) {
         ("claude", ASK) => claude("manual"),
         ("claude", WORKSPACE) => claude("acceptEdits"),
@@ -45,6 +46,9 @@ pub fn permissions(agent: &str, level: &str) -> Result<Permissions> {
         ("codex", ASK) => codex("workspace-write", "untrusted"),
         ("codex", WORKSPACE) => codex("workspace-write", "on-request"),
         ("codex", AUTONOMOUS) => codex("danger-full-access", "untrusted"),
+        ("google", ASK) => google("ask"),
+        ("google", WORKSPACE) => google("acceptEdits"),
+        ("google", AUTONOMOUS) => google("auto"),
         _ => bail!("Los bots todavía no admiten este proveedor o nivel de permisos."),
     })
 }
@@ -108,6 +112,11 @@ pub fn interactive_shell_denial() -> &'static str {
 
 pub fn interactive_shell_notice() -> &'static str {
     "Duovra rechazó una shell interactiva porque no puede revisar lo que se escribe en ella. El bot puede ejecutar cada comando directamente."
+}
+
+/// Respuesta cuando un especialista de un equipo intenta abrir un subagente anidado (`Agent` / `Task`).
+pub fn team_subagent_denial() -> &'static str {
+    "Nested subagents (Agent/Task) are disabled inside team runs to avoid redundant work and quota spikes. Complete your assigned step directly with your own tools."
 }
 
 /// Convierte una ruta local en el formato absoluto de reglas de Claude Code (`//c/ruta`).
@@ -932,7 +941,8 @@ mod tests {
         assert_eq!(turn_permissions("codex", WORKSPACE, false).unwrap().approval.as_deref(), Some("untrusted"));
         assert_eq!(turn_permissions("claude", WORKSPACE, false).unwrap(), claude_ws);
 
-        assert!(permissions("google", WORKSPACE).is_err(), "Google queda fuera de la v1");
+        assert_eq!(permissions("google", WORKSPACE).unwrap().mode.as_deref(), Some("acceptEdits"));
+        assert!(permissions("otro", WORKSPACE).is_err(), "un proveedor desconocido no se admite");
         assert!(permissions("claude", "total").is_err());
     }
 
@@ -1184,5 +1194,14 @@ mod tests {
         for ok in ["C:/app/.gemini/settings.json", "~/.gemini-notas/a.md", "~/.config/ghostty/config", "C:/app/studio.pre-release.md"] {
             assert!(!is_catastrophic_path(ok, &protected) && !is_catastrophic_command(&format!("cat {ok}"), &protected), "no debe bloquear: {ok}");
         }
+    }
+
+    #[test]
+    fn permisos_de_google_en_bots_mapean_los_tres_niveles() {
+        assert_eq!(permissions("google", ASK).unwrap().mode.as_deref(), Some("ask"));
+        assert_eq!(permissions("google", WORKSPACE).unwrap().mode.as_deref(), Some("acceptEdits"));
+        assert_eq!(permissions("google", AUTONOMOUS).unwrap().mode.as_deref(), Some("auto"));
+        assert_eq!(turn_permissions("google", WORKSPACE, false).unwrap().mode.as_deref(), Some("acceptEdits"));
+        assert!(permissions("google", "invalido").is_err());
     }
 }

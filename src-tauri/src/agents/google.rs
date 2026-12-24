@@ -224,6 +224,64 @@ pub fn profile_gates(mode: &str, read_only: bool) -> Vec<Gate> {
     }
 }
 
+/// Modo de permisos de Antigravity para un turno de bot (`ask`, `acceptEdits`, `auto` o `readOnly` en Líder).
+pub fn bot_mode(bot: &crate::bots::Launch) -> &'static str {
+    if bot.assistant.is_some() {
+        return "readOnly";
+    }
+    match bot.permission_level.as_str() {
+        crate::bots::policy::ASK => "ask",
+        crate::bots::policy::AUTONOMOUS => "auto",
+        _ => "acceptEdits",
+    }
+}
+
+/// Puertas que el perfil del bot mantiene cerradas de forma estricta (nunca se pide elevarlas).
+pub fn bot_hard_closed_gates(bot: &crate::bots::Launch) -> Vec<Gate> {
+    if bot.assistant.is_some() {
+        return Gate::ALL.to_vec();
+    }
+    let mut hard = Vec::new();
+    if bot.deny_commands {
+        hard.push(Gate::Command);
+    }
+    if !bot.allow_files {
+        hard.push(Gate::Write);
+        hard.push(Gate::Workspace);
+    }
+    hard
+}
+
+/// ¿Permite `allowNonWorkspaceAccess` en `--settings`? En Bots, las carpetas conectadas y de sala
+/// (y las carpetas de lectura del Líder) requieren acceso fuera del `cwd` del turno.
+pub fn bot_allow_non_workspace(mode: &str, read_only: bool, open: &[Gate], bot: Option<&crate::bots::Launch>) -> bool {
+    if let Some(b) = bot {
+        if b.assistant.is_some() {
+            return !b.read_dirs.is_empty();
+        }
+        if !b.allow_files {
+            return false;
+        }
+        if !b.write_dirs.is_empty() || !b.read_dirs.is_empty() {
+            return true;
+        }
+    }
+    !profile_gates(mode, read_only).contains(&Gate::Workspace) || open.contains(&Gate::Workspace)
+}
+
+/// Puertas cerradas por el perfil que Duovra sí puede ofrecer abrir al usuario en este turno.
+pub fn askable_gates(mode: &str, read_only: bool, open: &[Gate], bot: Option<&crate::bots::Launch>) -> Vec<Gate> {
+    if bot.is_some_and(|b| b.assistant.is_some()) {
+        return Vec::new();
+    }
+    let hard = bot.map(bot_hard_closed_gates).unwrap_or_default();
+    let allow_non_ws = bot_allow_non_workspace(mode, read_only, open, bot);
+    profile_gates(mode, read_only)
+        .into_iter()
+        .filter(|g| !open.contains(g) && !hard.contains(g) && !(*g == Gate::Workspace && allow_non_ws))
+        .collect()
+}
+
 /// Ajustes de sesión (`--settings`, nunca se guardan en el perfil del usuario). La forma de las reglas
 /// `deny` y `toolPermission: request-review` se verificó en la Fase 2B con 1.5.25.
 #[cfg(test)]
@@ -232,11 +290,27 @@ pub fn session_settings(mode: &str, read_only: bool) -> String {
 }
 
 /// Política del turno con las puertas que el usuario abrió desde Duovra (1.0.30).
+#[cfg(test)]
 pub fn session_settings_with(mode: &str, read_only: bool, open: &[Gate]) -> String {
-    let closed: Vec<Gate> = profile_gates(mode, read_only).into_iter().filter(|g| !open.contains(g)).collect();
+    session_settings_for(mode, read_only, open, None)
+}
+
+/// Política del turno teniendo en cuenta el perfil y capacidades del bot (si el turno es de un bot).
+pub fn session_settings_for(mode: &str, read_only: bool, open: &[Gate], bot: Option<&crate::bots::Launch>) -> String {
+    let hard = bot.map(bot_hard_closed_gates).unwrap_or_default();
+    let mut closed: Vec<Gate> = profile_gates(mode, read_only)
+        .into_iter()
+        .filter(|g| !open.contains(g) || hard.contains(g))
+        .collect();
+    for g in hard {
+        if !closed.contains(&g) {
+            closed.push(g);
+        }
+    }
     let deny: Vec<&str> = closed.iter().filter_map(|g| g.rule()).collect();
+    let allow_non_ws = bot_allow_non_workspace(mode, read_only, open, bot);
     json!({
-        "toolPermission": "request-review", "allowNonWorkspaceAccess": !closed.contains(&Gate::Workspace), "useG1Credits": false,
+        "toolPermission": "request-review", "allowNonWorkspaceAccess": allow_non_ws, "useG1Credits": false,
         "permissions": { "deny": deny },
     }).to_string()
 }
@@ -261,6 +335,20 @@ fn cli_mode_with(mode: &str, read_only: bool, open: &[Gate]) -> Option<&'static 
         None if open.contains(&Gate::Write) => Some("accept-edits"),
         other => other,
     }
+}
+
+/// `--mode` adaptado a bots (Líder solo lectura y bots sin capacidad de archivos).
+pub fn cli_mode_for(mode: &str, read_only: bool, open: &[Gate], bot: Option<&crate::bots::Launch>) -> Option<&'static str> {
+    if bot.is_some_and(|b| b.assistant.is_some()) {
+        return None;
+    }
+    let hard = bot.map(bot_hard_closed_gates).unwrap_or_default();
+    let effective_open: Vec<Gate> = open.iter().copied().filter(|g| !hard.contains(g)).collect();
+    let resolved = cli_mode_with(mode, read_only, &effective_open);
+    if bot.is_some_and(|b| !b.allow_files) && resolved == Some("accept-edits") {
+        return None;
+    }
+    resolved
 }
 
 // ---------- Cronología ----------
@@ -1086,7 +1174,7 @@ async fn emit_worktree_diff(
     cwd: &Path,
     before: Option<&HashMap<String, String>>,
 ) {
-    if run.is_finished() {
+    if run.is_finished() || run.bot.is_some() {
         return;
     }
     let Some(root) = cwd.to_str() else { return };
@@ -1112,22 +1200,29 @@ pub async fn execute(studio: Arc<Studio>, job: RunJob) -> Result<()> {
     let exe = studio.executable("google")?;
     let native = job.session_id.is_some();
     let plan = if native { job.resume_plan.as_ref().unwrap_or(&job.fresh_plan) } else { &job.fresh_plan };
-    let mode = studio.permission(run.permissions.as_ref().and_then(|p| p.mode.as_ref()), "google.permissionMode", GOOGLE_DEFAULT_PERMISSION);
-    let read_only = run.plan_mode;
+    let (mode, read_only) = match run.bot.as_ref() {
+        Some(bot) => (bot_mode(bot).to_owned(), bot.assistant.is_some()),
+        None => (
+            studio.permission(run.permissions.as_ref().and_then(|p| p.mode.as_ref()), "google.permissionMode", GOOGLE_DEFAULT_PERMISSION),
+            run.plan_mode,
+        ),
+    };
     let requested = run.resolved_request_model.clone().unwrap_or_else(|| run.model.clone());
     let model = model_arg(&requested, run.effective_effort.as_deref());
-    // 1.0.31: huella previa del worktree para atribuir con precisión los archivos modificados o nuevos.
-    let pre_fingerprints: Option<Arc<HashMap<String, String>>> = match job.cwd.to_str()
-        .and_then(|root| crate::workspace::Workspace::open(root).ok())
-    {
-        Some(ws) => ws.worktree_fingerprints().await.ok().map(Arc::new),
-        None => None,
+    // 1.0.31: huella previa del worktree para atribuir con precisión los archivos modificados o nuevos (solo Chat).
+    let pre_fingerprints: Option<Arc<HashMap<String, String>>> = if run.bot.is_some() {
+        None
+    } else {
+        match job.cwd.to_str().and_then(|root| crate::workspace::Workspace::open(root).ok()) {
+            Some(ws) => ws.worktree_fingerprints().await.ok().map(Arc::new),
+            None => None,
+        }
     };
 
     // Puertas que el usuario ya abrió «en esta sesión» para esta conversación de Antigravity.
     let mut open: Vec<Gate> = Vec::new();
     if let Some(sid) = &job.session_id {
-        for gate in profile_gates(&mode, read_only) {
+        for gate in askable_gates(&mode, read_only, &[], run.bot.as_ref()) {
             if studio.session_granted(&grant_key(&run, sid, gate, &mode)) {
                 open.push(gate);
                 studio.item(&run, json!({ "id": format!("google-grant-{}", gate.id()), "kind": "notice", "status": "completed",
@@ -1143,8 +1238,8 @@ pub async fn execute(studio: Arc<Studio>, job: RunJob) -> Result<()> {
     loop {
         let session = if pass == 0 { job.session_id.clone() } else { run.state.lock().session_id.clone() };
         let ctx = PassCtx {
-            exe: &exe, cwd: &job.cwd, model: &model, settings: session_settings_with(&mode, read_only, &open),
-            cli_mode: cli_mode_with(&mode, read_only, &open), session: session.as_deref(), prompt: &prompt, pass,
+            exe: &exe, cwd: &job.cwd, model: &model, settings: session_settings_for(&mode, read_only, &open, run.bot.as_ref()),
+            cli_mode: cli_mode_for(&mode, read_only, &open, run.bot.as_ref()), session: session.as_deref(), prompt: &prompt, pass,
             carry: carry.clone(), previous: previous.clone(), pre_fingerprints: pre_fingerprints.clone(),
         };
         let Some(outcome) = run_pass(&studio, &run, &ctx).await? else {
@@ -1158,13 +1253,16 @@ pub async fn execute(studio: Arc<Studio>, job: RunJob) -> Result<()> {
                 "permissionProfile": mode, "orchestrator": is_orchestrator(&model).then(|| json!({ "preset": model })),
             }));
         }
-        // Refresco real del worktree tras cada pasada (incluye archivos modificados y untracked).
+        // Refresco real del worktree tras cada pasada (incluye archivos modificados y untracked; omitido en Bots).
         emit_worktree_diff(&studio, &run, &job.cwd, pre_fingerprints.as_deref()).await;
         if run.cancel_requested.load(Ordering::SeqCst) {
             studio.finish(&run.id, "interrupted");
             return Ok(());
         }
         if !outcome.got_result && !outcome.stalled {
+            if super::is_quota_error_text(&outcome.stderr_tail) {
+                studio.note_quota_exhausted(&run);
+            }
             studio.fail(&run.id, &super::provider_diagnostic(&outcome.stderr_tail, "Antigravity CLI terminó sin devolver un resultado. Revisa la ejecución antes de reintentar."));
             return Ok(());
         }
@@ -1174,7 +1272,7 @@ pub async fn execute(studio: Arc<Studio>, job: RunJob) -> Result<()> {
         }
 
         // 1.0.30: ninguna denegación queda en silencio.
-        let closed: Vec<Gate> = profile_gates(&mode, read_only).into_iter().filter(|g| !open.contains(g)).collect();
+        let closed = askable_gates(&mode, read_only, &open, run.bot.as_ref());
         let (requests, foreign) = classify_blocked(outcome.blocked, &outcome.stderr_denials, &closed);
         for (i, b) in foreign.iter().enumerate() {
             studio.item(&run, foreign_notice(&format!("{}policy-{i}", ctx_prefix(pass)), b));
@@ -1462,9 +1560,10 @@ async fn run_pass(studio: &Arc<Studio>, run: &Arc<Run>, ctx: &PassCtx<'_>) -> Re
                 if run.is_finished() { break; }
                 let Ok(msg) = serde_json::from_str::<Value>(&line) else { continue };
                 for effect in parser.parse(&msg) {
-                    let trigger_diff = matches!(&effect, Effect::Item(item)
-                        if item["status"] == "completed"
-                            && matches!(item["kind"].as_str(), Some("file_change" | "command")));
+                    let trigger_diff = run.bot.is_none()
+                        && matches!(&effect, Effect::Item(item)
+                            if item["status"] == "completed"
+                                && matches!(item["kind"].as_str(), Some("file_change" | "command")));
                     apply(&studio, &run, effect, parser.prefix(), &carry, previous.as_ref());
                     if trigger_diff {
                         let s = studio.clone();
@@ -1623,6 +1722,9 @@ fn apply(studio: &Arc<Studio>, run: &Arc<Run>, effect: Effect, prefix: &str, car
             }
             if !ok && !run.cancel_requested.load(Ordering::SeqCst) {
                 let text = str_field(&result, &["error", "response"]).unwrap_or_default();
+                if super::is_quota_error_text(text) {
+                    studio.note_quota_exhausted(run);
+                }
                 run.state.lock().error = Some(super::provider_diagnostic(text, "Antigravity CLI no pudo completar el turno. Revisa la ejecución antes de reintentar."));
             }
         }
@@ -1659,9 +1761,9 @@ pub const QUOTA_TIMEOUT: Duration = Duration::from_secs(20);
 /// espera y reutiliza su lectura si es reciente.
 static QUOTA_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-/// Hay un turno de Google en curso: el refresco automático se pospone para no competir con él.
+/// Hay un turno de Google en curso (Chat o Bots): el refresco automático se pospone para no competir con él.
 fn google_turn_active(studio: &Studio) -> bool {
-    studio.active_runs().iter().any(|r| r["agent"] == "google" && r["persistencePending"] != true)
+    studio.has_active_run_for("google")
 }
 
 /// Lectura automática: si la última es de hace menos de `QUOTA_FRESH_MS`, o hay un turno de Google
@@ -2332,5 +2434,67 @@ mod tests {
         assert_eq!(d["changes"][0]["kind"], "delete");
 
         assert_eq!(profile_gates("ask", false), vec![Gate::Write, Gate::Command, Gate::Mcp, Gate::Workspace]);
+    }
+
+    #[test]
+    fn integracion_de_bots_en_google_mapea_modos_capacidades_carpetas_y_lider() {
+        let make = |level: &str, deny_commands: bool, allow_files: bool, read_dirs: Vec<String>, write_dirs: Vec<String>, assistant: Option<String>| crate::bots::Launch {
+            bot_id: "b1".into(),
+            revision: 1,
+            permission_level: level.into(),
+            work_dir: "C:/bots/b1/work".into(),
+            protected_paths: vec![],
+            deny_commands,
+            allow_files,
+            is_team_turn: false,
+            max_turns: None,
+            write_dirs,
+            read_dirs,
+            profile: String::new(),
+            reminder: String::new(),
+            context_from_seq: 0,
+            assistant,
+        };
+        // 1) Mapeo ask / workspace / autonomous y Líder readOnly.
+        let ask = make(crate::bots::policy::ASK, false, true, vec![], vec![], None);
+        assert_eq!(bot_mode(&ask), "ask");
+        assert_eq!(cli_mode_for(bot_mode(&ask), false, &[], Some(&ask)), None);
+
+        let ws = make(crate::bots::policy::WORKSPACE, false, true, vec!["C:/docs".into()], vec![], None);
+        assert_eq!(bot_mode(&ws), "acceptEdits");
+        assert_eq!(cli_mode_for(bot_mode(&ws), false, &[], Some(&ws)), Some("accept-edits"));
+        let ws_cfg: Value = serde_json::from_str(&session_settings_for("acceptEdits", false, &[], Some(&ws))).unwrap();
+        assert_eq!(ws_cfg["allowNonWorkspaceAccess"], true, "carpetas conectadas habilitan acceso fuera del cwd");
+        assert_eq!(ws_cfg["permissions"]["deny"], json!(["command(*)", "mcp(*)"]));
+        assert_eq!(askable_gates("acceptEdits", false, &[], Some(&ws)), vec![Gate::Command, Gate::Mcp]);
+
+        // 2) Autónomo con `deny_commands = true`: bloquea `command(*)` y no ofrece abrirlo.
+        let auto_no_cmd = make(crate::bots::policy::AUTONOMOUS, true, true, vec![], vec!["C:/repo".into()], None);
+        assert_eq!(bot_mode(&auto_no_cmd), "auto");
+        let auto_cfg: Value = serde_json::from_str(&session_settings_for("auto", false, &[Gate::Command], Some(&auto_no_cmd))).unwrap();
+        assert_eq!(auto_cfg["permissions"]["deny"], json!(["command(*)"]));
+        assert_eq!(auto_cfg["allowNonWorkspaceAccess"], true);
+        assert!(askable_gates("auto", false, &[], Some(&auto_no_cmd)).is_empty());
+
+        // 3) `!allow_files`: cierra escritura y acceso fuera del espacio de trabajo y no pasa `accept-edits`.
+        let no_files = make(crate::bots::policy::WORKSPACE, false, false, vec!["C:/docs".into()], vec![], None);
+        let nf_cfg: Value = serde_json::from_str(&session_settings_for("acceptEdits", false, &[], Some(&no_files))).unwrap();
+        assert_eq!(nf_cfg["allowNonWorkspaceAccess"], false);
+        assert!(nf_cfg["permissions"]["deny"].as_array().unwrap().contains(&json!("write_file(*)")));
+        assert_eq!(cli_mode_for("acceptEdits", false, &[], Some(&no_files)), None);
+        assert!(!askable_gates("acceptEdits", false, &[], Some(&no_files)).contains(&Gate::Write));
+
+        // 4) Líder: siempre `readOnly`, nunca pide permisos, `allowNonWorkspaceAccess` solo si tiene `read_dirs`.
+        let leader_ro = make(crate::bots::policy::ASK, true, false, vec!["C:/run_dir".into()], vec![], Some("leader".into()));
+        assert_eq!(bot_mode(&leader_ro), "readOnly");
+        assert_eq!(cli_mode_for("readOnly", true, &[Gate::Write], Some(&leader_ro)), None);
+        let lr_cfg: Value = serde_json::from_str(&session_settings_for("readOnly", true, &[], Some(&leader_ro))).unwrap();
+        assert_eq!(lr_cfg["permissions"]["deny"], json!(["write_file(*)", "command(*)", "mcp(*)", "read_url(*)"]));
+        assert_eq!(lr_cfg["allowNonWorkspaceAccess"], true);
+        assert!(askable_gates("readOnly", true, &[], Some(&leader_ro)).is_empty());
+
+        let leader_no_dirs = make(crate::bots::policy::ASK, true, false, vec![], vec![], Some("leader".into()));
+        let lnd_cfg: Value = serde_json::from_str(&session_settings_for("readOnly", true, &[], Some(&leader_no_dirs))).unwrap();
+        assert_eq!(lnd_cfg["allowNonWorkspaceAccess"], false);
     }
 }

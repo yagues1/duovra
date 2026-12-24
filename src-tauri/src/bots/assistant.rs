@@ -260,6 +260,7 @@ pub(super) fn launch(studio: &Studio, conversation_id: &str) -> Result<Option<La
         }
     }
     let now = leader::profile(studio, room.as_ref(), &read_dirs)?;
+    let max_turns = super::claude_max_turns(studio, true);
     Ok(Some(Launch {
         bot_id: String::new(),
         revision: 0,
@@ -267,6 +268,9 @@ pub(super) fn launch(studio: &Studio, conversation_id: &str) -> Result<Option<La
         work_dir: home::work(&commands::data_dir(studio)?, leader::WORK).to_string_lossy().into_owned(),
         protected_paths: super::protected_paths(studio)?,
         deny_commands: true,
+        allow_files: false,
+        is_team_turn: false,
+        max_turns,
         write_dirs: vec![],
         read_dirs,
         profile: now.clone(),
@@ -375,6 +379,11 @@ pub fn apply(studio: &Arc<Studio>, room: Option<&str>, message_id: &str, model: 
 
     let defaults = settings::load(&studio.db);
     let quota_stop_percent = if defaults.quota_stop_enabled { defaults.quota_stop_percent } else { 0 };
+    // Los especialistas creados para un equipo arrancan con esfuerzo `medium` si no se especificó otro.
+    let specialist_model = BotModel {
+        effort: settings::default_team_specialist_effort(&model.agent, &model.model, model.effort.as_deref()),
+        ..model.clone()
+    };
     let mut created = vec![];
     for bot in plan.bots.iter().filter(|b| b.id.is_none()) {
         created.push((
@@ -387,7 +396,7 @@ pub fn apply(studio: &Arc<Studio>, room: Option<&str>, message_id: &str, model: 
                     instructions: bot.soul.clone(),
                     avatar: bot.avatar.clone(),
                     permission_level: defaults.default_permission.clone(),
-                    models: vec![model.clone()],
+                    models: vec![specialist_model.clone()],
                     folders: vec![],
                     limits: BotLimits { quota_stop_percent, ..Default::default() },
                     fallback_mode: "ask".to_owned(),

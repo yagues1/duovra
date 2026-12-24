@@ -1,10 +1,10 @@
 import { ChevronRight, Minus, Plus } from 'lucide-react';
 import { useEffect, useId, useState, type ReactNode } from 'react';
-import type { BotCapabilities, BotGlobalSettings, BotInput, BotLimits, BotModel, DelegationMode, PermissionLevel } from '../../lib/bots/api';
+import type { BotAgent, BotCapabilities, BotGlobalSettings, BotInput, BotLimits, BotModel, DelegationMode, PermissionLevel } from '../../lib/bots/api';
 import { BOT_AGENTS, DEFAULT_CAPABILITIES } from '../../lib/bots/api';
 import { isolationLines, LEVELS, levelName } from '../../lib/bots/present';
 import { AGENT_NAME, effortLabel } from '../../lib/format';
-import type { ModelInfo } from '../../lib/types';
+import type { AgentDetection, ModelInfo } from '../../lib/types';
 import { useStore } from '../../state/store';
 import { tr } from '../../i18n';
 import { Segmented, Select } from '../ui/Controls';
@@ -110,16 +110,26 @@ export function QuotaStopField({ limits, onChange }: { limits: BotLimits; onChan
 }
 
 const models = (catalog: unknown): ModelInfo[] => (catalog && typeof catalog === 'object' && 'models' in catalog ? (catalog as { models: ModelInfo[] }).models : []);
+const isMissing = (detection: AgentDetection[] | null, agent: BotAgent) =>
+  detection?.some((d) => d.agent === agent && !d.installed) ?? false;
 
-/** Modelos de los dos proveedores admitidos. Pide el catálogo la primera vez. */
+/** Modelos de los proveedores admitidos (Claude Code, Codex y Google). Pide el catálogo la primera vez sin bloquear si alguno no está instalado. */
 export function useBotModels() {
   const claude = useStore((s) => s.catalogs.claude);
   const codex = useStore((s) => s.catalogs.codex);
+  const google = useStore((s) => s.catalogs.google);
+  const detection = useStore((s) => s.detection);
   useEffect(() => {
-    const { catalogs, refreshCatalog } = useStore.getState();
-    for (const agent of BOT_AGENTS) if (!catalogs[agent]) void refreshCatalog(agent);
-  }, []);
-  return { claude: models(claude), codex: models(codex), loading: claude === 'loading' || codex === 'loading' || !claude || !codex };
+    const { catalogs, detection: det, refreshCatalog } = useStore.getState();
+    for (const agent of BOT_AGENTS) {
+      if (!catalogs[agent] && !isMissing(det, agent)) void refreshCatalog(agent);
+    }
+  }, [detection]);
+  const byAgent = { claude: models(claude), codex: models(codex), google: models(google) };
+  const raw = { claude, codex, google };
+  const anyAvailable = BOT_AGENTS.some((a) => byAgent[a].length > 0);
+  const anyPending = BOT_AGENTS.some((a) => !isMissing(detection, a) && (raw[a] === 'loading' || !raw[a]));
+  return { ...byAgent, loading: !anyAvailable && anyPending };
 }
 export type BotModels = ReturnType<typeof useBotModels>;
 
@@ -213,9 +223,13 @@ export function CapabilitiesField({
     {
       key: 'commands',
       label: tr('Ejecutar comandos'),
-      hint: level === 'autonomous' ? tr('Sin preguntar, salvo acciones catastróficas.')
-        : agents[0] === 'codex' ? tr('Dentro del sandbox de Codex.')
-          : tr('Según su nivel de permisos.'),
+      hint: agents[0] === 'google'
+        ? (level === 'autonomous'
+          ? tr('Sin hook síncrono por comando en Antigravity CLI.')
+          : tr('Bloqueados por categoría; si el bot los necesita, pide permiso para reanudar.'))
+        : level === 'autonomous' ? tr('Sin preguntar, salvo acciones catastróficas.')
+          : agents[0] === 'codex' ? tr('Dentro del sandbox de Codex.')
+            : tr('Según su nivel de permisos.'),
     },
     { key: 'autoMemory', label: tr('Memoria y SOUL automáticos'), hint: tr('Guarda lo que aprende al conversar.') },
     { key: 'canDelegate', label: tr('Delegar tareas a otros bots') },

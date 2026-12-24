@@ -94,6 +94,12 @@ pub struct Launch {
     pub protected_paths: Vec<String>,
     /// La capacidad «Ejecutar comandos» está desactivada explícitamente para este bot.
     pub deny_commands: bool,
+    /// La capacidad «Archivos de sus carpetas» está habilitada para este bot.
+    pub allow_files: bool,
+    /// Turno de un especialista dentro de un encargo de equipo (`team_run`).
+    pub is_team_turn: bool,
+    /// Límite de turnos internos por invocación para Claude Code (`--max-turns`). `None`: sin tope explícito.
+    pub max_turns: Option<u32>,
     pub write_dirs: Vec<String>,
     pub read_dirs: Vec<String>,
     /// Perfil completo, para una sesión que no lo conoce.
@@ -201,6 +207,10 @@ impl State {
         // Un bot pregunta en su respuesta, como cualquier mensaje: no abre una tarjeta ni se queda esperando.
         if tool == policy::ASK_TOOL {
             return ToolDecision::Deny { message: policy::auto_denial(tool), notice: None };
+        }
+        // En modo Equipo el Líder ya coordina los miembros: bloquea subagentes anidados para evitar fugas de cuota.
+        if launch.is_team_turn && matches!(tool, "Agent" | "Task") {
+            return ToolDecision::Deny { message: policy::team_subagent_denial(), notice: None };
         }
         let deny = |message: &'static str, notice: &'static str| self.deny(run, message, notice);
         // Guarda mínima siempre activa contra borrado masivo, formateo, SSH, credenciales o BD interna.
@@ -385,6 +395,21 @@ fn protected_paths(studio: &Studio) -> Result<Vec<String>> {
     Ok(policy::protected_paths(studio.db.data_dir().as_deref(), dirs::home_dir().as_deref(), &studio.db.list_accounts()?))
 }
 
+/// Tope por defecto de pasos internos (`--max-turns`) en bots de Claude Code.
+/// Respeta cualquier valor explícito en `settings` (`0` desactiva el tope).
+pub const DEFAULT_BOT_CLAUDE_MAX_TURNS: u32 = 24;
+pub const DEFAULT_LEADER_CLAUDE_MAX_TURNS: u32 = 8;
+
+pub(super) fn claude_max_turns(studio: &Studio, is_leader: bool) -> Option<u32> {
+    let key = if is_leader { "bots.leaderMaxTurns" } else { "bots.claudeMaxTurns" };
+    let default = if is_leader { DEFAULT_LEADER_CLAUDE_MAX_TURNS } else { DEFAULT_BOT_CLAUDE_MAX_TURNS };
+    match studio.db.get_setting(key).and_then(|v| v.as_i64()) {
+        Some(0) => None,
+        Some(n) if n > 0 => Some(n.clamp(1, 200) as u32),
+        _ => Some(default),
+    }
+}
+
 /// Carpetas y perfil de una conversación. `None` en el Chat.
 pub fn launch(studio: &Studio, conversation_id: &str, agent: &str) -> Result<Option<Launch>> {
     if !studio.bots.owns(conversation_id) {
@@ -476,12 +501,16 @@ pub fn launch(studio: &Studio, conversation_id: &str, agent: &str) -> Result<Opt
     };
     let revision = effective_revision(&bot, &teammates, is_team_turn, blind, &work);
     let protected_paths = protected_paths(studio)?;
+    let max_turns = claude_max_turns(studio, false);
     Ok(Some(Launch {
         revision,
         permission_level: bot.permission_level.clone(),
         work_dir: work,
         protected_paths,
         deny_commands: !bot.capabilities.commands,
+        allow_files: bot.capabilities.files,
+        is_team_turn,
+        max_turns,
         write_dirs,
         read_dirs,
         profile,

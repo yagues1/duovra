@@ -198,42 +198,62 @@ pub fn write_run_file(run_dir: &Path, file_name: &str, content: &str) -> Result<
     Ok((rel, plain(std::fs::canonicalize(&target).unwrap_or(target))))
 }
 
+/// Carpetas pesadas o de clones locales que nunca deben indexarse como entregables.
+fn is_excluded_work_dir(name: &str) -> bool {
+    name.starts_with('.')
+        || matches!(
+            name.to_ascii_lowercase().as_str(),
+            "fuentes" | "node_modules" | "vendor" | "target"
+        )
+}
+
 /// Índice compacto de archivos disponibles en `dir`: `(ruta_relativa, tamaño_bytes)`.
-/// Ordena primero entregas y archivos en raíz, dejando `recibidos/` al final.
+/// Recorre `entregas/` primero para que nunca quede fuera del límite y excluye carpetas pesadas/clones
+/// (`fuentes/`, `.git/`, `node_modules/`, `vendor/`, `target/`). Ordena `entregas/` primero, luego raíz
+/// y deja `recibidos/` al final.
 pub fn list_compact(dir: &Path) -> Vec<(String, u64)> {
     let mut found = vec![];
-    let mut pending = vec![dir.to_path_buf()];
-    while let Some(cur) = pending.pop() {
-        for entry in std::fs::read_dir(&cur).into_iter().flatten().flatten() {
-            let Ok(kind) = entry.file_type() else { continue };
-            if kind.is_symlink() {
-                continue;
-            }
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if kind.is_dir() {
-                if !name.starts_with('.') && name != "node_modules" {
-                    pending.push(entry.path());
-                }
-            } else if kind.is_file() {
-                let Ok(meta) = entry.metadata() else { continue };
-                let path = entry.path();
-                let rel = path.strip_prefix(dir).unwrap_or(&path).to_string_lossy().replace('\\', "/");
-                if is_meta_file(&rel) {
-                    continue;
-                }
-                found.push((rel, meta.len()));
-            }
+    let mut visited = HashSet::new();
+    let mut walk = |start: PathBuf, skip_entregas: bool| {
+        if !start.is_dir() {
+            return;
+        }
+        let mut pending = vec![start];
+        while let Some(cur) = pending.pop() {
             if found.len() >= 200 {
-                pending.clear();
                 break;
             }
+            for entry in std::fs::read_dir(&cur).into_iter().flatten().flatten() {
+                let Ok(kind) = entry.file_type() else { continue };
+                if kind.is_symlink() {
+                    continue;
+                }
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if kind.is_dir() {
+                    if is_excluded_work_dir(&name) || (skip_entregas && cur == dir && name.eq_ignore_ascii_case("entregas")) {
+                        continue;
+                    }
+                    pending.push(entry.path());
+                } else if kind.is_file() {
+                    let Ok(meta) = entry.metadata() else { continue };
+                    let path = entry.path();
+                    let rel = path.strip_prefix(dir).unwrap_or(&path).to_string_lossy().replace('\\', "/");
+                    if is_meta_file(&rel) || !visited.insert(rel.clone()) {
+                        continue;
+                    }
+                    found.push((rel, meta.len()));
+                }
+                if found.len() >= 200 {
+                    pending.clear();
+                    break;
+                }
+            }
         }
-    }
-    found.sort_by(|a, b| {
-        let a_inbox = a.0.starts_with("recibidos/");
-        let b_inbox = b.0.starts_with("recibidos/");
-        a_inbox.cmp(&b_inbox).then_with(|| a.0.cmp(&b.0))
-    });
+    };
+    walk(dir.join("entregas"), false);
+    walk(dir.to_path_buf(), true);
+    let rank = |rel: &str| if rel.starts_with("entregas/") { 0u8 } else if rel.starts_with("recibidos/") { 2u8 } else { 1u8 };
+    found.sort_by(|a, b| rank(&a.0).cmp(&rank(&b.0)).then_with(|| a.0.cmp(&b.0)));
     found.truncate(60);
     found
 }
@@ -246,47 +266,76 @@ fn is_internal_run_dump(relative: &str) -> bool {
 }
 
 /// Lista los entregables reales dentro de `run_dir` (`(ruta_relativa, tamaño_bytes, modified_ms)`),
-/// ordenados de más reciente a más antiguo. Omite enlaces simbólicos, `recibidos/`, carpetas ocultas,
-/// `SOUL.md`/`MEMORY.md` y archivos internos de desborde de instrucciones.
+/// priorizando `entregas/` y ordenando de más reciente a más antiguo. Omite enlaces simbólicos,
+/// `recibidos/`, carpetas pesadas/clones (`fuentes/`, `.git/`, `node_modules/`, `vendor/`, `target/`),
+/// `SOUL.md`/`MEMORY.md` y volcados internos de instrucciones.
 pub fn list_run_deliverables(run_dir: &Path) -> Vec<(String, u64, i64)> {
     let mut found = vec![];
-    let mut pending = vec![run_dir.to_path_buf()];
-    while let Some(dir) = pending.pop() {
-        for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
-            let Ok(kind) = entry.file_type() else { continue };
-            if kind.is_symlink() {
-                continue;
-            }
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if kind.is_dir() {
-                if !name.starts_with('.') && name != "node_modules" && name != "recibidos" && name != "inbox" {
-                    pending.push(entry.path());
-                }
-            } else if kind.is_file() {
-                if name.starts_with('.') {
-                    continue;
-                }
-                let Ok(meta) = entry.metadata() else { continue };
-                let path = entry.path();
-                let rel = path.strip_prefix(run_dir).unwrap_or(&path).to_string_lossy().replace('\\', "/");
-                if is_meta_file(&rel) || is_internal_run_dump(&rel) {
-                    continue;
-                }
-                let modified = meta
-                    .modified()
-                    .ok()
-                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                    .map_or(0, |d| d.as_millis() as i64);
-                found.push((rel, meta.len(), modified));
-            }
+    let mut visited = HashSet::new();
+    let mut walk = |start: PathBuf, skip_entregas: bool| {
+        if !start.is_dir() {
+            return;
+        }
+        let mut pending = vec![start];
+        while let Some(dir) = pending.pop() {
             if found.len() >= 2_000 {
-                pending.clear();
                 break;
             }
+            for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+                let Ok(kind) = entry.file_type() else { continue };
+                if kind.is_symlink() {
+                    continue;
+                }
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if kind.is_dir() {
+                    if is_excluded_work_dir(&name)
+                        || name.eq_ignore_ascii_case("recibidos")
+                        || name.eq_ignore_ascii_case("inbox")
+                        || (skip_entregas && dir == run_dir && name.eq_ignore_ascii_case("entregas"))
+                    {
+                        continue;
+                    }
+                    pending.push(entry.path());
+                } else if kind.is_file() {
+                    if name.starts_with('.') {
+                        continue;
+                    }
+                    let Ok(meta) = entry.metadata() else { continue };
+                    let path = entry.path();
+                    let rel = path.strip_prefix(run_dir).unwrap_or(&path).to_string_lossy().replace('\\', "/");
+                    if is_meta_file(&rel) || is_internal_run_dump(&rel) || !visited.insert(rel.clone()) {
+                        continue;
+                    }
+                    let modified = meta
+                        .modified()
+                        .ok()
+                        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                        .map_or(0, |d| d.as_millis() as i64);
+                    found.push((rel, meta.len(), modified));
+                }
+                if found.len() >= 2_000 {
+                    pending.clear();
+                    break;
+                }
+            }
         }
-    }
-    found.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
+    };
+    walk(run_dir.join("entregas"), false);
+    walk(run_dir.to_path_buf(), true);
+    found.sort_by(|a, b| {
+        let a_ent = a.0.starts_with("entregas/");
+        let b_ent = b.0.starts_with("entregas/");
+        b_ent.cmp(&a_ent).then_with(|| b.2.cmp(&a.2)).then_with(|| a.0.cmp(&b.0))
+    });
     found
+}
+
+/// Lista solo los entregables reales dentro de `<run_dir>/entregas/` (para entrega parcial de 0 tokens).
+pub fn list_entregas_deliverables(run_dir: &Path) -> Vec<(String, u64, i64)> {
+    list_run_deliverables(run_dir)
+        .into_iter()
+        .filter(|(rel, _, _)| rel.starts_with("entregas/"))
+        .collect()
 }
 
 /// Comprueba que una ruta relativa exista dentro de `run_dir` sin traversal ni symlinks.
@@ -433,31 +482,46 @@ pub fn artifact_kind(path: &str) -> Option<&'static str> {
 }
 
 /// Instantánea ligera `(ruta_relativa -> (tamaño, modified_ms))` de `work/` para detectar entregas del turno.
-/// Omite `recibidos/` y carpetas ocultas o `node_modules`.
+/// Recorre `entregas/` primero y omite `recibidos/` y carpetas pesadas/clones
+/// (`fuentes/`, `.git/`, `node_modules/`, `vendor/`, `target/`).
 pub fn snapshot_work(work: &Path) -> HashMap<String, (u64, i64)> {
     let mut out = HashMap::new();
-    let mut pending = vec![work.to_path_buf()];
-    while let Some(dir) = pending.pop() {
-        for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
-            let Ok(kind) = entry.file_type() else { continue };
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if kind.is_dir() {
-                if name.starts_with('.') || name == "node_modules" || name == "recibidos" || name == "inbox" {
+    let mut walk = |start: PathBuf, skip_entregas: bool| {
+        if !start.is_dir() || out.len() >= 3_000 {
+            return;
+        }
+        let mut pending = vec![start];
+        while let Some(dir) = pending.pop() {
+            for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+                let Ok(kind) = entry.file_type() else { continue };
+                if kind.is_symlink() {
                     continue;
                 }
-                pending.push(entry.path());
-            } else if kind.is_file() {
-                let Ok(meta) = entry.metadata() else { continue };
-                let modified = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as i64);
-                let path = entry.path();
-                let relative = path.strip_prefix(work).unwrap_or(&path).to_string_lossy().replace('\\', "/");
-                out.insert(relative, (meta.len(), modified));
-                if out.len() >= 3_000 {
-                    return out;
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if kind.is_dir() {
+                    if is_excluded_work_dir(&name)
+                        || name.eq_ignore_ascii_case("recibidos")
+                        || name.eq_ignore_ascii_case("inbox")
+                        || (skip_entregas && dir == work && name.eq_ignore_ascii_case("entregas"))
+                    {
+                        continue;
+                    }
+                    pending.push(entry.path());
+                } else if kind.is_file() {
+                    let Ok(meta) = entry.metadata() else { continue };
+                    let modified = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as i64);
+                    let path = entry.path();
+                    let relative = path.strip_prefix(work).unwrap_or(&path).to_string_lossy().replace('\\', "/");
+                    out.entry(relative).or_insert((meta.len(), modified));
+                    if out.len() >= 3_000 {
+                        return;
+                    }
                 }
             }
         }
-    }
+    };
+    walk(work.join("entregas"), false);
+    walk(work.to_path_buf(), true);
     out
 }
 
@@ -808,5 +872,35 @@ mod tests {
         }
         assert!(detect_artifacts(&work, &before, &wrote("C:/İ".into())).is_empty());
         let _ = std::fs::remove_dir_all(work.parent().unwrap());
+    }
+
+    #[test]
+    fn snapshot_y_list_compact_priorizan_entregas_y_excluyen_clones_pesados() {
+        let dir = std::env::temp_dir().join(format!("duovra-home-clean-{}", uuid::Uuid::new_v4()));
+        for sub in ["entregas", "recibidos", "fuentes/repo", ".git/objects", "node_modules/pkg", "vendor/lib", "target/debug"] {
+            std::fs::create_dir_all(dir.join(sub)).unwrap();
+        }
+        std::fs::write(dir.join("entregas/final.md"), "# Final").unwrap();
+        std::fs::write(dir.join("borrador.md"), "borrador").unwrap();
+        std::fs::write(dir.join("recibidos/adjunto.txt"), "adj").unwrap();
+        std::fs::write(dir.join("fuentes/repo/main.rs"), "fn main() {}").unwrap();
+        std::fs::write(dir.join(".git/objects/abc"), "git").unwrap();
+        std::fs::write(dir.join("node_modules/pkg/index.js"), "js").unwrap();
+        std::fs::write(dir.join("vendor/lib/a.go"), "go").unwrap();
+        std::fs::write(dir.join("target/debug/app.d"), "d").unwrap();
+
+        let compact: Vec<String> = list_compact(&dir).into_iter().map(|(p, _)| p).collect();
+        assert_eq!(compact, vec!["entregas/final.md", "borrador.md", "recibidos/adjunto.txt"]);
+
+        let snap = snapshot_work(&dir);
+        assert!(snap.contains_key("entregas/final.md"));
+        assert!(snap.contains_key("borrador.md"));
+        for excluded in ["fuentes/repo/main.rs", ".git/objects/abc", "node_modules/pkg/index.js", "vendor/lib/a.go", "target/debug/app.d", "recibidos/adjunto.txt"] {
+            assert!(!snap.contains_key(excluded), "no debe indexar {excluded}");
+        }
+
+        let entregas = list_entregas_deliverables(&dir);
+        assert_eq!(entregas.iter().map(|(p, ..)| p.as_str()).collect::<Vec<_>>(), vec!["entregas/final.md"]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
