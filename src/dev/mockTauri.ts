@@ -1,4 +1,5 @@
 import { artifactImage, attachmentImage, attachmentInfo, imageMessages } from './mockImages';
+import { reviewDiff, reviewFile, reviewGit, reviewMessages } from './mockReview';
 import dailyImages from '../../scripts/qa/daily-images.json';
 // Arnés de desarrollo para revisar la interfaz en un navegador normal (vite dev, sin Tauri).
 // Solo se carga con `import.meta.env.DEV` y fuera de Tauri (ver main.tsx): nunca forma parte de
@@ -13,6 +14,8 @@ import type { StatsQuery } from '../lib/statsOverview';
 import claudeRaw from '../test/fixtures/claude-catalog-2.1.316.json';
 
 const QS = new URLSearchParams(location.search);
+/** Escena del Bloque C: chat con pasos agrupados y las tres vistas de Workbench. */
+const REVIEW = QS.get('escena') === 'revision';
 const now = Date.now();
 const P = 'C:\\Users\\Demo\\Proyectos\\Demo';
 const conv = (id: string, title: string, mins: number, agent: string | null, model: string | null, effort: string | null) => ({
@@ -130,7 +133,7 @@ let settings: Record<string, unknown> = {
 // Emite los mismos `run-event` que el backend real, en un guion fijo. Solo sirve para revisar la
 // interfaz: no es una prueba de los proveedores.
 const STEP = Number(QS.get('step') ?? 1600);
-const mockGit: { path: string; index: string; worktree: string }[] = [
+const mockGit: { path: string; index: string; worktree: string }[] = REVIEW ? reviewGit : [
   { path: 'math.js', index: '.', worktree: 'M' },
   { path: 'src/App.tsx', index: 'M', worktree: '.' },
   { path: 'notas.md', index: '.', worktree: '?' },
@@ -467,7 +470,7 @@ export function install(native = false) {
         case 'save_pasted_image':
           return String.raw`C:\Users\Demo\pasted\captura-demo.png`;
         case 'list_messages':
-          return { messages: [...(a.conversationId === 'c1' ? (QS.get('escena') === 'imagenes' ? imageMessages : messages) : a.conversationId === 'c2' ? question : []), ...(extra[a.conversationId as string] ?? [])], sessions: [] };
+          return { messages: [...(a.conversationId === 'c1' ? (REVIEW ? reviewMessages : QS.get('escena') === 'imagenes' ? imageMessages : messages) : a.conversationId === 'c2' ? question : []), ...(extra[a.conversationId as string] ?? [])], sessions: [] };
         case 'create_project': {
           const path = String(a.path);
           const project = { id: `p${++seq}`, name: String(a.name || path.split(/[\\/]/).pop()), path, createdAt: Date.now(), updatedAt: Date.now() };
@@ -616,7 +619,9 @@ export function install(native = false) {
           return fixtures;
         case 'inspect_attachments':
           return (a.paths as string[]).map((p) => ({ path: p, exists: !p.includes('falta'), isDir: false, size: p.includes('grande') ? 7e6 : 2048 }));
+        case 'workspace_open_external': return /\.(exe|bat|cmd|ps1)$/i.test(String(a.path)) ? 'reveal' : 'default';
         case 'workspace_read':
+          if (REVIEW) return reviewFile(String(a.path));
           return { path: `${P}\\math.js`, relative: 'math.js', revision: null, size: 120, truncated: false, binary: false, content: 'export function suma(a, b) {\n  return a + b;\n}\n\nexport function resta(a, b) {\n  return a - b;\n}\n' };
         // 1.0.22: árbol y estado Git mínimos para revisar Archivos y Cambios del Workbench.
         case 'workspace_list':
@@ -631,6 +636,7 @@ export function install(native = false) {
           return { repository: true, branch: 'feat/resta', initial: false, limited: false,
             entries: a.untracked === false ? mockGit.filter((e) => e.worktree !== '?') : a.untracked === true ? mockGit.filter((e) => e.worktree === '?') : mockGit };
         case 'workspace_git_diff':
+          if (REVIEW) return reviewDiff(String(a.path));
           return { diff: '@@ -1,3 +1,7 @@\n export function suma(a, b) {\n   return a + b;\n }\n+\n+export function resta(a, b) {\n+  return a - b;\n+}\n', limited: false };
         // 1.0.28: revisión de rama, commit y push simulados para la vista de Cambios.
         case 'workspace_git_branch':

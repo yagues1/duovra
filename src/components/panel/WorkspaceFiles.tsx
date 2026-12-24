@@ -10,17 +10,9 @@ import { tr } from '../../i18n';
 import { CodeLines } from './CodeLines';
 import { fileKind, gitLetter, middleTrim, searchPaths } from './fileKinds';
 import { RefreshButton, useWorkspaceQuery } from './WorkspaceViews';
-import { beginWorkbenchDrag } from '../../lib/workbenchDrag';
+import { beginWorkbenchDrag, mentionInChat } from '../../lib/workbenchDrag';
 
 type Changes = { files: Map<string, GitEntry>; folders: Set<string> };
-
-/** Inserta `@"ruta"` en el compositor de la conversación activa (mismo formato que las menciones). */
-export function mentionInChat(path: string) {
-  const store = useStore.getState();
-  const id = store.activeConversationId;
-  if (!id) { store.toast(tr('Abre una conversación para mencionar archivos.'), 'error'); return; }
-  store.injectDraft(id, '@' + JSON.stringify(path), true);
-}
 
 function copyPath(path: string) {
   void navigator.clipboard.writeText(path).then(

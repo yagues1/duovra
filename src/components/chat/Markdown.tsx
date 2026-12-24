@@ -42,7 +42,7 @@ export function openFileTab(path: string, line?: number, preview = false) {
   s.openTab({ id: `file:${space}:${identity}`, kind: 'file', title: basename(file), payload: { path: file, projectId: space, line, preview } });
 }
 
-export function CopyButton({ text, label = tr('Copiar'), announcement }: { text: string; label?: string; announcement?: string }) {
+export function CopyButton({ text, label = tr('Copiar'), announcement, icon }: { text: string; label?: string; announcement?: string; icon?: ReactNode }) {
   const [done, setDone] = useState(false);
   return <>
     <button
@@ -57,7 +57,7 @@ export function CopyButton({ text, label = tr('Copiar'), announcement }: { text:
         }, () => useStore.getState().toast(tr('No se pudo copiar al portapapeles'), 'error'));
       }}
     >
-      {done ? <Check size={13} style={{ color: 'var(--success)' }} aria-hidden /> : <Copy size={13} aria-hidden />}
+      {done ? <Check size={13} style={{ color: 'var(--success)' }} aria-hidden /> : icon ?? <Copy size={13} aria-hidden />}
     </button>
     {announcement && <span className="sr-only" role="status">{done ? announcement : ''}</span>}
   </>;

@@ -546,7 +546,7 @@ pub async fn decide_plan(
 
 // ---------- Archivos (panel de consulta) ----------
 
-use crate::workspace::{BranchReview, DiffScope, Document, GitAction, GitDiff, GitOptions, GitOutcome, GitStatus, Listing, Workspace};
+use crate::workspace::{BranchReview, DiffScope, Document, GitAction, GitDiff, GitOptions, GitOutcome, GitStatus, Listing, OpenWith, Workspace};
 
 /// Raíz de un espacio de Workbench: el id de un proyecto (directorio principal) o de un worktree.
 fn project_path(studio: &Studio, space_id: &str) -> Res<String> {
@@ -569,6 +569,22 @@ pub async fn workspace_catalog(studio: S<'_>, project_id: String) -> Res<Listing
 pub async fn workspace_read(studio: S<'_>, project_id: String, path: String, revision: Option<String>) -> Res<Option<Document>> {
     let root = project_path(&studio, &project_id)?;
     tauri::async_runtime::spawn_blocking(move || Workspace::open(&root)?.read_if_changed(&path, revision.as_deref())).await.map_err(e)?.map_err(e)
+}
+
+/// Abre un archivo del espacio fuera de Duovra (1.0.38): con su aplicación, en el editor de texto o, si
+/// abrirlo podría ejecutarlo, mostrándolo en su carpeta. Devuelve cuál de las tres.
+#[tauri::command]
+pub async fn workspace_open_external(app: AppHandle, studio: S<'_>, project_id: String, path: String) -> Res<OpenWith> {
+    use tauri_plugin_opener::OpenerExt;
+    let root = project_path(&studio, &project_id)?;
+    let (file, with) = tauri::async_runtime::spawn_blocking(move || Workspace::open(&root)?.external(&path)).await.map_err(e)?.map_err(e)?;
+    let target = file.to_string_lossy();
+    match with {
+        OpenWith::Default => app.opener().open_path(target, None::<&str>),
+        OpenWith::Editor => app.opener().open_path(target, Some(if cfg!(windows) { "notepad.exe" } else { "TextEdit" })),
+        OpenWith::Reveal => app.opener().reveal_item_in_dir(&file),
+    }.map_err(e)?;
+    Ok(with)
 }
 
 #[tauri::command]

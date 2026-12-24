@@ -63,17 +63,17 @@ export function DiffViewer({ lines, toolbar, commentPath }: { lines: DiffLine[];
   return <div ref={host} className="dv">
     <div className="dv-bar">
       {toolbar}
-      <span className="dv-nav" role="group" aria-label={tr('Navegar entre cambios')}>
-        <span className="dv-count" aria-live="polite">{blocks.length ? `${current < 0 ? '–' : current + 1}/${blocks.length}` : tr('Sin cambios')}</span>
-        <button type="button" className="btn-icon" disabled={!blocks.length} aria-label={tr('Cambio anterior')} onClick={() => go(-1)}><ChevronUp size={14} aria-hidden /></button>
-        <button type="button" className="btn-icon" disabled={!blocks.length} aria-label={tr('Cambio siguiente')} onClick={() => go(1)}><ChevronDown size={14} aria-hidden /></button>
-      </span>
-      <span className="dv-mode" role="radiogroup" aria-label={tr('Vista del diff')}>
+      {blocks.length > 0 && <span className="dv-nav" role="group" aria-label={tr('Navegar entre cambios')}>
+        <span className="dv-count" aria-live="polite">{`${current < 0 ? '–' : current + 1}/${blocks.length}`}</span>
+        <button type="button" className="btn-icon" aria-label={tr('Cambio anterior')} onClick={() => go(-1)}><ChevronUp size={14} aria-hidden /></button>
+        <button type="button" className="btn-icon" aria-label={tr('Cambio siguiente')} onClick={() => go(1)}><ChevronDown size={14} aria-hidden /></button>
+      </span>}
+      {canSplit && <span className="dv-mode" role="radiogroup" aria-label={tr('Vista del diff')}>
         <button type="button" role="radio" aria-checked={!split} aria-label={tr('Vista unificada')}
           onClick={() => void useStore.getState().setSetting(MODE_SETTING, 'unified')}><Rows3 size={13} aria-hidden /></button>
-        <button type="button" role="radio" aria-checked={split} disabled={!canSplit} aria-label={tr('Vista dividida')}
+        <button type="button" role="radio" aria-checked={split} aria-label={tr('Vista dividida')}
           onClick={() => void useStore.getState().setSetting(MODE_SETTING, 'split')}><Columns2 size={13} aria-hidden /></button>
-      </span>
+      </span>}
     </div>
     <div ref={body} className="dv-body diff-view selectable" data-split={split || undefined} data-commentable={commentPath ? true : undefined} onClick={pick}>
       {lines.length > MAX_LINES && <p className="workspace-note">{tr('Se muestran las primeras {n} líneas.', { n: MAX_LINES })}</p>}

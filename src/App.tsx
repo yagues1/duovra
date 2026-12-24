@@ -9,7 +9,7 @@ import { usePreferences } from './hooks/usePreferences';
 import { TitleBar } from './components/shell/TitleBar';
 import { Sidebar } from './components/sidebar/Sidebar';
 import { Dock } from './components/shell/Dock';
-import { RightPanel } from './components/panel/RightPanel';
+import { Workbench } from './components/workbench/Workbench';
 import { ChatView } from './components/chat/ChatView';
 import { NewsPage } from './components/distribution/Distribution';
 import { OverlayHosts } from './components/shell/OverlayHosts';
@@ -236,7 +236,7 @@ function WorkbenchSlot({ mode, open, preview, reduced }: { mode: 'inline' | 'ove
       onTransitionEnd={(event) => {
         if (!open && event.target instanceof HTMLElement && event.target.id === 'workbench' && event.propertyName === 'opacity') setPresent(false);
       }}>
-      {(open || present && !reduced && mode === 'inline') && <RightPanel mode={mode} />}
+      {(open || present && !reduced && mode === 'inline') && <Workbench mode={mode} />}
     </div>
   );
 }

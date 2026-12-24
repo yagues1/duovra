@@ -158,7 +158,7 @@ function closeConversationWidgets(panel: State['panel']): State['panel'] {
   if (tabs.length === panel.tabs.length) return panel;
   if (active?.kind !== 'widget') return { ...panel, tabs };
   const previous = active.payload.returnTo;
-  return { ...panel, tabs, active: previous === null || previous === 'git' || tabs.some((tab) => tab.id === previous) ? previous : 'files' };
+  return { ...panel, tabs, active: previous === null || previous === 'git' || previous === 'outputs' || previous === 'preview' || tabs.some((tab) => tab.id === previous) ? previous : 'files' };
 }
 
 type CatalogState = ModelCatalog | { error: string } | 'loading';
@@ -1701,7 +1701,7 @@ export const useStore = create<State>((set, get) => ({
       const tabs = s.panel.tabs.filter((t) => t.id !== id);
       const closed = s.panel.tabs.find((tab) => tab.id === id);
       const previous = closed?.kind === 'visual' || closed?.kind === 'widget' ? closed.payload.returnTo : undefined;
-      const canReturn = previous === null || previous === 'files' || previous === 'git' || previous === 'preview' || tabs.some((tab) => tab.id === previous);
+      const canReturn = previous === null || previous === 'files' || previous === 'git' || previous === 'preview' || previous === 'outputs' || tabs.some((tab) => tab.id === previous);
       const active = s.panel.active === id ? canReturn ? previous ?? null : tabs.at(-1)?.id ?? null : s.panel.active;
       return { panel: { open: s.panel.open, tabs, active } };
     });

@@ -10,6 +10,8 @@ import { Mascot } from '../mascot/Mascot';
 import duovraMark from '../../assets/duovra-mark.svg';
 import { tr } from '../../i18n';
 import { isMac } from '../../lib/platform';
+import { deskView } from '../workbench/model';
+import { useUnseenChanges } from '../workbench/useDesk';
 
 /** Conversaciones recientes del proyecto que ofrece el desplegable de la cápsula. */
 const RECENT = 8;
@@ -35,6 +37,7 @@ export function TitleBar() {
   const addProject = useStore((s) => s.addProject);
   const panel = useStore((s) => s.panel);
   const togglePanel = useStore((s) => s.togglePanel);
+  const unseen = useUnseenChanges(panel.open && deskView(panel.active, panel.tabs) === 'changes');
   const [open, setOpen] = useState(false);
   const [handoffOpen, setHandoffOpen] = useState(false);
   const capsule = useRef<HTMLButtonElement>(null);
@@ -226,11 +229,12 @@ export function TitleBar() {
             id="workbench-toggle"
             className="btn-icon titlebar-workbench"
             aria-controls={panel.open ? 'workbench' : undefined}
-            aria-label={panel.open ? tr('Ocultar Workbench') : tr('Mostrar Workbench')}
+            aria-label={panel.open ? tr('Ocultar Workbench') : unseen ? tr('Mostrar Workbench, archivos cambiados: {n}', { n: unseen }) : tr('Mostrar Workbench')}
             aria-expanded={panel.open}
             onClick={togglePanel}
           >
             <PanelRight size={16} strokeWidth={1.6} aria-hidden />
+            {unseen > 0 && !panel.open && <span className="workbench-badge" aria-hidden>{unseen > 99 ? '99+' : unseen}</span>}
           </button>
         )}
         {/* macOS dibuja sus propios semáforos (titleBarStyle «Overlay») a la izquierda. */}

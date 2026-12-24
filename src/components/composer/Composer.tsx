@@ -261,8 +261,8 @@ export const Composer = memo(function Composer({ conv, attachments, setAttachmen
       case 'new': void state.newConversation(); break;
       case 'memory': useContextStore.getState().open({ kind: 'memory', conversationId: conv.id }); break;
       case 'usage': state.setView('stats'); break;
-      case 'tasks': state.setView('chat'); state.openPanel(); state.setActiveTab(null); break;
-      // Activity Center local.
+      // Activity Center local: tareas, plan y estado de los turnos.
+      case 'tasks':
       case 'status': useActivityCenter.getState().setOpen(true); break;
       case 'goal': setGoalSignal((n) => n + 1); break;
       case 'help': setHelp(true); updateText('/'); focusInput(); break;

@@ -56,7 +56,7 @@ export const UserBubble = memo(function UserBubble({ m, root }: { m: Message; ro
     <motion.div className="msg-user" data-editing={editing || undefined} {...enter} onContextMenu={editing ? undefined : (event) => openMessageMenu(event, m)}>
       <MessageAttachments message={m} root={root} />
       <div className="bubble selectable">
-        <div className="bubble-byline"><strong>{tr('Tú')}</strong> <time dateTime={new Date(m.createdAt).toISOString()}>{fmtTime(m.createdAt)}</time></div>
+        <span className="sr-only">{tr('Tú')}: </span>
         {editing
           ? <MessageEditor m={m} initial={safeContent} close={() => setEditing(false)} />
           : <div className="whitespace-pre-wrap" data-find-id={m.id}>{content}</div>}
@@ -93,6 +93,7 @@ export const UserBubble = memo(function UserBubble({ m, root }: { m: Message; ro
           {note.steer === 'accepted' ? tr('Intervención aceptada por Codex') : tr('Intervención sin confirmar')}
         </span>}
         {m.agent && <span className="msg-user-to" data-agent={m.agent}>{tr('Para {agent}', { agent: AGENT_NAME[m.agent] })}</span>}
+        <time dateTime={new Date(m.createdAt).toISOString()}>{fmtTime(m.createdAt)}</time>
       </div>
     </motion.div>
   );
@@ -435,11 +436,8 @@ export const AssistantMessage = memo(function AssistantMessage({ m, run }: { m: 
   return (
     <motion.article id={'turn-' + m.id} tabIndex={-1} aria-label={tr('Turno de {agent}', { agent: AGENT_NAME[agent] })}
       className="turn" data-agent={agent} data-status={status} {...enter} onContextMenu={(event) => openMessageMenu(event, m)}>
-      <div className="turn-gutter" aria-hidden>
-        <Mascot agent={agent} state={restingPose(m)} size={30} animated={false} />
-        <span className="turn-spine" />
-      </div>
       <header className="turn-head">
+        <span className="turn-avatar" aria-hidden><Mascot agent={agent} state={restingPose(m)} size={24} animated={false} /></span>
         <span className="turn-name">{AGENT_NAME[agent]}</span>
         {showModel && (
           <span className="turn-chip">

@@ -65,6 +65,46 @@ fn slash(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
+/// Cómo se abre un archivo fuera de Duovra.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum OpenWith {
+    /// Aplicación asociada en el sistema: formatos que ninguna asociación habitual ejecuta.
+    Default,
+    /// Editor de texto del sistema: guiones y texto cuya asociación podría ejecutarlos (`.js`, `.py`, `.bat`…).
+    Editor,
+    /// No se abre: se muestra en su carpeta (ejecutables y binarios de tipo desconocido).
+    Reveal,
+}
+
+/// Formatos que se entregan a su aplicación asociada. Es una lista de permitidos a propósito: el archivo lo
+/// puede haber escrito un agente y Windows ejecuta por asociación muchas más extensiones que `.exe`.
+const OPEN_DEFAULT: &[&str] = &[
+    "txt", "md", "markdown", "mdx", "rst", "log", "csv", "tsv", "json", "jsonc", "yaml", "yml", "toml", "xml", "ini", "cfg", "conf",
+    "ts", "tsx", "jsx", "css", "scss", "less", "rs", "go", "java", "kt", "swift", "c", "h", "cc", "cpp", "hpp", "cs", "vue", "svelte", "sql",
+    "png", "jpg", "jpeg", "gif", "webp", "bmp", "avif", "ico", "pdf", "docx", "xlsx", "pptx", "odt", "ods", "odp",
+];
+
+fn open_with(path: &Path, head: &[u8]) -> OpenWith {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
+    if OPEN_DEFAULT.contains(&ext.as_str()) {
+        return OpenWith::Default;
+    }
+    if head.contains(&0) || cfg!(not(any(windows, target_os = "macos"))) { OpenWith::Reveal } else { OpenWith::Editor }
+}
+
+/// Ruta sin el prefijo `\\?\` de `canonicalize`, que el shell de Windows no admite.
+fn shell_path(path: &Path) -> PathBuf {
+    let text = path.to_string_lossy();
+    match text.strip_prefix(r"\\?\") {
+        Some(rest) => match rest.strip_prefix(r"UNC\") {
+            Some(share) => PathBuf::from(format!(r"\\{share}")),
+            None => PathBuf::from(rest),
+        },
+        None => path.to_path_buf(),
+    }
+}
+
 impl Workspace {
     pub fn open(path: &str) -> Result<Self> {
         let root = fs::canonicalize(path).context("No se pudo abrir la carpeta del proyecto")?;
@@ -219,6 +259,20 @@ impl Workspace {
             bail!("La ruta no corresponde a un archivo regular");
         }
         Ok((file, meta))
+    }
+
+    /// Ruta y forma de abrir un archivo del espacio fuera de Duovra (1.0.38). Acepta la misma ruta que
+    /// `read_if_changed` y valida igual que ella: sin saltos, enlaces ni destinos fuera de la raíz.
+    pub fn external(&self, path: &str) -> Result<(PathBuf, OpenWith)> {
+        let full = self.existing(&self.relative(path, true)?)?;
+        let file = self.open_checked(&full)?;
+        if !file.metadata()?.is_file() {
+            bail!("La ruta no corresponde a un archivo regular");
+        }
+        let mut head = Vec::new();
+        file.take(8 * 1024).read_to_end(&mut head)?;
+        let with = open_with(&full, &head);
+        Ok((shell_path(&full), with))
     }
 
     /// 1.0.27: crea un archivo nuevo dentro de la raíz. Las carpetas intermedias se crean una a una
@@ -1221,6 +1275,36 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn abrir_fuera_no_ejecuta_ni_sale_del_proyecto() {
+        let fixture = Fixture::new();
+        let ws = fixture.workspace();
+        for name in ["nota.md", "tarea.BAT", "app.js", "sin_extension"] {
+            fs::write(fixture.0.join(name), "texto").unwrap();
+        }
+        fs::write(fixture.0.join("app.exe"), b"MZ\0\0").unwrap();
+        fs::write(fixture.0.join("datos.bin"), [1u8, 0, 2]).unwrap();
+        let with = |name: &str| ws.external(name).unwrap().1;
+        assert_eq!(with("nota.md"), OpenWith::Default);
+        let script = if cfg!(any(windows, target_os = "macos")) { OpenWith::Editor } else { OpenWith::Reveal };
+        for name in ["tarea.BAT", "app.js", "sin_extension"] {
+            assert_eq!(with(name), script, "{name}");
+        }
+        for name in ["app.exe", "datos.bin"] {
+            assert_eq!(with(name), OpenWith::Reveal, "{name}");
+        }
+        // También con la ruta absoluta que citan los agentes, y siempre sin el prefijo de `canonicalize`.
+        let (path, _) = ws.external(fixture.0.join("nota.md").to_str().unwrap()).unwrap();
+        assert!(path.is_file() && !path.to_string_lossy().starts_with(r"\\?\"), "{path:?}");
+        let outside = std::env::temp_dir().join(format!("duovra-fuera-{}.md", crate::util::new_id()));
+        fs::write(&outside, "x").unwrap();
+        for bad in ["../nota.md", "no-existe.md", "", outside.to_str().unwrap()] {
+            assert!(ws.external(bad).is_err(), "{bad}");
+        }
+        let _ = fs::remove_file(outside);
+        assert_eq!(shell_path(Path::new(r"\\?\UNC\srv\r\a.md")), PathBuf::from(r"\\srv\r\a.md"));
     }
 
     #[test]

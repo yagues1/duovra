@@ -99,10 +99,11 @@ describe('C01–C06 · contratos de representación compartidos', () => {
     expect((text.match(/class="diff-line"/g) ?? []).length).toBeLessThan(60);
     expect(text).toContain('Seleccionar texto completo');
   });
-  it.each(['completed', 'failed', 'running'] as const)('C05: contraído solo cabecera, incluso %s o recuperado', (status) => {
+  it.each(['completed', 'failed', 'running'] as const)('C05: contraído solo cabecera y, si falla, su incidencia: %s', (status) => {
     const items: TimelineItem[] = [{ id: 'a', kind: 'command', command: 'secret-command', status, exitCode: status === 'failed' ? 1 : 0 }];
     const text = html(<TurnActivity items={items} messageId="turn" />);
-    expect(text).not.toContain('secret-command'); expect(text).not.toContain('activity-list');
+    // 1.0.38: lo que falla se ve sin desplegar; lo demás sigue contraído.
+    expect(text.includes('secret-command')).toBe(status === 'failed'); expect(text).not.toContain('activity-list');
     if (status === 'failed') expect(text).toContain('1 incidencia');
   });
   it('C04: enlaces locales conservan acciones y protocolos activos no ejecutan', () => {

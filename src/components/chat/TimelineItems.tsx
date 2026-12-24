@@ -154,7 +154,9 @@ function commandTitle(item: TimelineItem): ReactNode {
   const live = item.status === 'running' ? 'live-text' : undefined;
   if (action) return <span className={live}>{action.verb} {action.target && <b>{action.target}</b>}</span>;
   const desc = safeStr(item.description).trim();
-  return <code className={live}>{desc || displayCommand(item.command) || tr('Comando')}</code>;
+  // La descripción es una frase del agente; solo el comando va en monoespaciada.
+  if (desc) return <span className={live}>{desc}</span>;
+  return <code className={live}>{displayCommand(item.command) || tr('Comando')}</code>;
 }
 
 function tail(s: string, n = 6000) {

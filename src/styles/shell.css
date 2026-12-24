@@ -384,7 +384,7 @@ html[data-platform='macos'] .titlebar { padding-left: 78px; padding-right: 12px;
   /* Una imagen blanca conserva el contraste de lectura, incluso al máximo de intensidad. */
   background: color-mix(in srgb, var(--surface-sheet) 87%, transparent);
 }
-.chat-scroll { container-type: inline-size; position: relative; z-index: 1; scrollbar-gutter: stable; }
+.chat-scroll { container-type: inline-size; position: relative; z-index: 1; scrollbar-gutter: stable both-edges; }
 .chat-stage:has(> .background-field[data-background='pattern']) .chat-scroll {
   /* Las etiquetas pequeñas mantienen contraste sobre los puntos más claros de los presets. */
   --text-tertiary: color-mix(in srgb, var(--text-secondary) 96%, var(--surface-sheet));
@@ -395,7 +395,8 @@ html[data-platform='macos'] .titlebar { padding-left: 78px; padding-right: 12px;
 .empty-thread p { max-width: 440px; margin-top: 9px; color: var(--text-secondary); font-size: var(--fs-body); }
 .welcome-mark { display: grid; place-items: center; width: 54px; height: 48px; margin: 0 auto 14px; border: 1px solid var(--border); border-radius: var(--p-radius-md); background: var(--surface-panel); }
 .welcome-mark img { width: 30px; height: 30px; }
-.jump-btn { position: absolute; z-index: 4; top: 12px; right: 18px; display: grid; place-items: center; width: 34px; height: 34px; color: var(--text-strong); }
+/* Flota centrado justo encima del compositor, sin ocupar alto ni tapar la burbuja del usuario. */
+.jump-btn { position: relative; z-index: 4; align-self: center; flex: none; margin: -46px 0 12px; display: grid; place-items: center; width: 34px; height: 34px; color: var(--text-strong); }
 .drop-overlay {
   position: absolute; z-index: 10; inset: 0; display: grid; place-items: center; pointer-events: none;
   border-radius: inherit; background: rgb(8 9 13 / .5); box-shadow: inset 0 0 0 1.5px rgb(var(--hue) / .34);

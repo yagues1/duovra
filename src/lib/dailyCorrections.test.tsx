@@ -1,4 +1,4 @@
-import { mergeGitObservations } from '../components/panel/RightPanel';
+import { mergeGitObservations } from '../components/workbench/useDesk';
 import { afterEach, describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { parseFragment, type DefaultTreeAdapterTypes } from 'parse5';

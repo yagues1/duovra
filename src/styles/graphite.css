@@ -118,11 +118,11 @@ html, body, #root {
 }
 
 /* ── Conversación ── */
+/* Cristal sin desenfoque: un hilo largo tiene decenas de burbujas y detrás solo hay un fondo casi liso. */
 .bubble {
-  border: 0;
-  border-radius: 14px 14px 4px 14px;
-  background: rgb(32 35 39 / .82);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / .05), 0 0 0 1px var(--hairline);
+  border-radius: 18px 18px 5px 18px;
+  background: var(--glass-sheen), rgb(37 40 45 / .82);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .06), inset 0 0 0 1px var(--border), 0 14px 30px -22px rgb(0 0 0 / .9);
 }
 .welcome-mark {
   width: 64px;
@@ -133,10 +133,43 @@ html, body, #root {
   background: var(--glass-sheen), var(--glass-pane);
   box-shadow: var(--rim-inner), var(--shadow-glass);
 }
+/* Fondo de la conversación (1.0.38): luz de grafito desde arriba y un resto de color tras el compositor. El
+   campo de puntos de «Duovra Original» queda como grano casi imperceptible, sin competir con el texto; los fondos elegidos en Ajustes no cambian. */
+.chat-stage:has(> .background-field[data-background='original'])::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background:
+    radial-gradient(56% 38% at 50% 104%, rgb(var(--hue) / .045), transparent 72%),
+    radial-gradient(82% 78% at 50% -12%, rgb(222 228 236 / .052), rgb(222 228 236 / .02) 52%, transparent 86%);
+  pointer-events: none;
+}
+.chat-stage > .background-field[data-background='original'][data-ready='true'][data-activity] { opacity: calc(.05 * var(--field-k)); }
+.chat-stage > .background-field[data-background='original'][data-ready='true'][data-running='true'] { opacity: calc(.1 * var(--field-k)); }
 .empty-thread :is(h1, .empty-thread-title) { font-family: var(--font-display); font-weight: 600; letter-spacing: -.025em; }
 
 /* ── Compositor: el foco eleva el cristal con un borde neutro, sin recuadro amarillo al hacer clic ── */
 .composer:has(.composer-input:focus) { box-shadow: var(--rim-inner), var(--shadow-glass), 0 0 0 1px rgb(238 240 236 / .12); }
+/* 1.0.38: en el Chat el compositor es una cápsula que flota: más clara, más redonda y con más aire que un panel.
+   Solo cambia el material y el espacio; sus controles y el botón de envío son los mismos. */
+/* El hilo reserva a ambos lados el hueco de su barra de desplazamiento: el compositor resta lo mismo para alinearse. */
+.chat-stage > .composer-wrap { width: calc(100% - 20px); padding-bottom: 18px; }
+/* El texto se desvanece al llegar al compositor en vez de cortarse en seco. */
+:root:not([data-field-quality='3'], [data-field-quality='4'], [data-intensity='reduced']) .chat-scroll { -webkit-mask-image: linear-gradient(#000 calc(100% - 26px), transparent); mask-image: linear-gradient(#000 calc(100% - 26px), transparent); }
+.chat-stage > .composer-wrap .composer {
+  --cmp-fill: rgb(30 33 37 / .66);
+  --cmp-body: transparent;
+  padding: 11px 10px 9px;
+  border-radius: 20px;
+  box-shadow: var(--rim-inner), 0 22px 44px -26px rgb(0 0 0 / .95), 0 0 0 1px rgb(238 240 236 / .035);
+}
+.chat-stage > .composer-wrap .composer:has(.composer-input:focus) { box-shadow: var(--rim-inner), 0 26px 50px -26px rgb(0 0 0 / .95), 0 0 0 1px rgb(238 240 236 / .13); }
+/* Con teclado, el indicador ciñe la cápsula en vez de dibujar un segundo marco alrededor. */
+:root:not([data-focus-input='pointer']) .chat-stage > .composer-wrap .composer:has(.composer-input:focus-visible) { outline: 1px solid rgb(var(--hue) / .5); outline-offset: -1px; }
+.chat-stage > .composer-wrap .composer-input { min-height: 40px; padding-inline: 7px; }
+.chat-stage > .composer-wrap .composer .send-btn, .chat-stage > .composer-wrap .composer :is(.stop-btn, .send-split) { border-radius: 11px; }
+:root:is([data-field-quality='3'], [data-field-quality='4'], [data-intensity='reduced']) .chat-stage > .composer-wrap .composer { --cmp-fill: #1c1f22; }
 .send-btn { border-radius: 9px; color: var(--accent-ink); box-shadow: var(--key-up); transition: background-color var(--motion-quick) var(--motion-ease), scale 160ms var(--p-ease-out); }
 .send-btn:enabled:active { scale: .95; }
 .send-btn:disabled { box-shadow: none; }

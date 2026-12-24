@@ -329,6 +329,7 @@ pub fn run() {
             commands::workspace_list,
             commands::workspace_catalog,
             commands::workspace_read,
+            commands::workspace_open_external,
             commands::workspace_git_status,
             commands::workspace_git_diff,
             commands::workspace_git_apply,

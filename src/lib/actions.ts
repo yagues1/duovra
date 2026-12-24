@@ -60,7 +60,7 @@ export const actions: readonly Action[] = [
   { id: 'workbench-close', get label() { return tr('Cerrar Workbench'); }, available: (s) => s.view === 'chat' && s.panel.open, run: (s) => s.closePanel() },
   { id: 'workbench-toggle', get label() { return tr('Mostrar u ocultar Workbench'); }, hidden: true, shortcut: { combo: 'Ctrl+J' }, available: hasProject,
     run: (s) => { if (s.view === 'chat' && s.panel.open) s.closePanel(); else workspace()(s); } },
-  { id: 'files', get label() { return tr('Mostrar archivos'); }, slash: 'archivos', available: hasProject, run: workspace('files') },
+  { id: 'files', get label() { return tr('Abrir Vista previa'); }, slash: 'archivos', available: hasProject, run: workspace('files') },
   { id: 'git', get label() { return tr('Abrir Cambios'); }, slash: 'git', shortcut: { combo: 'Ctrl+Shift+G' }, available: hasProject, run: workspace('git') },
   { id: 'preview', get label() { return tr('Abrir Live Preview'); }, shortcut: { combo: 'Ctrl+Shift+L' }, available: hasProject, run: workspace('preview') },
   { id: 'find', get label() { return tr('Buscar en la conversación'); }, slash: 'buscar', shortcut: { combo: 'Ctrl+F', chatOnly: true }, available: hasChat, run: (s) => {

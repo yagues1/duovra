@@ -18,7 +18,7 @@ import { FileIdentity } from './FileIdentity';
 import { fileKind, gitLetter } from './fileKinds';
 import { WindowedList } from './WindowedList';
 import { gitGroups, RefreshButton, useWorkspaceQuery, type GitViewResult } from './WorkspaceViews';
-import { mentionInChat } from './WorkspaceFiles';
+import { mentionInChat } from '../../lib/workbenchDrag';
 import { reviewBranchWithOtherAgent, reviewerFor } from '../worktrees/worktreeActions';
 
 export interface LatestTurnChanges { changes: FileChange[]; agent?: AgentId | null; live: boolean }

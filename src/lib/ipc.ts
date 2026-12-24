@@ -185,6 +185,8 @@ export const api = {
   workspaceCatalog: (projectId: string) => invoke<WorkspaceListing>('workspace_catalog', { projectId }),
   workspaceRead: (projectId: string, path: string, revision?: string) =>
     invoke<WorkspaceDocument | null>('workspace_read', { projectId, path, revision }),
+  /** Abre el archivo fuera de Duovra; devuelve cómo: app asociada, editor de texto o solo su carpeta. */
+  openExternal: (projectId: string, path: string) => invoke<'default' | 'editor' | 'reveal'>('workspace_open_external', { projectId, path }),
   gitStatus: (projectId: string, untracked: boolean | null = false, statusPaths?: string[]) => invoke<GitStatus>('workspace_git_status', { projectId, untracked, statusPaths }),
   gitDiff: (projectId: string, path: string, scope: GitScope) =>
     invoke<{ diff: string; limited: boolean }>('workspace_git_diff', { projectId, path, scope }),

@@ -85,6 +85,32 @@ export function pinned(item: TimelineItem): boolean {
   return operationFailed(item) || item.status === 'declined';
 }
 
+/** Pasos de un grupo y su duración: suma de lo que comunicó el proveedor, `null` si no comunicó ninguna. */
+export function groupSteps(items: readonly TimelineItem[]): { count: number; durationMs: number | null } {
+  let count = 0;
+  let durationMs: number | null = null;
+  for (const item of items) {
+    if (!visibleReasoning(item) && !operationKind(item)) continue;
+    count++;
+    if (typeof item.durationMs === 'number') durationMs = (durationMs ?? 0) + item.durationMs;
+  }
+  return { count, durationMs };
+}
+
+/**
+ * La línea que explica un fallo sin desplegar su salida: el mensaje de error, la primera que lo nombra o,
+ * la última con texto. Un paso rechazado no tiene salida que citar.
+ */
+export function failureExcerpt(item: TimelineItem, max = 220): string | null {
+  if (!operationFailed(item)) return null;
+  const source = item.output ?? (typeof item.result === 'string' ? item.result : null);
+  const lines = (typeof source === 'string' ? source : '').split(/\r?\n/).map((line) => line.replace(/\u001b\[[0-9;]*m/g, '').trim()).filter(Boolean);
+  const line = lines.find((text) => /^(\w*(error|exception)|fatal|panic)\b.*:/i.test(text))
+    ?? lines.find((text) => /\b(error|fail(ed|ure)?|fatal|panic|exception|denied|not found)\b/i.test(text)) ?? lines.at(-1);
+  if (!line) return null;
+  return line.length > max ? line.slice(0, max - 1) + '…' : line;
+}
+
 /**
  * Tramo del turno en orden cronológico:
  * - `note`: mensaje de progreso que el agente escribió para el usuario (texto visible, nunca razonamiento).
@@ -262,6 +288,11 @@ export function groupHeadline(s: ActivitySummary): string {
   if (s.reasoning) parts.push(plural(s.reasoning, tr('{n} resumen de razonamiento'), tr('{n} resúmenes de razonamiento')));
   // Ediciones que no llegaron a aplicarse (rechazadas o fallidas) no suman archivos modificados.
   return parts.length ? parts.join(' · ') : summaryHeadline(s);
+}
+
+/** Resumen de una cápsula de varios pasos: solo los dos datos que más dicen de lo que se hizo. */
+export function groupDetail(s: ActivitySummary): string {
+  return groupHeadline({ ...s, reasoning: 0, readFiles: s.files && s.commands ? 0 : s.readFiles }).split(' · ').slice(0, 2).join(', ');
 }
 
 /** Desglose por tipo observado: «3 comandos · 2 lecturas · 1 búsqueda». */

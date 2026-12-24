@@ -1,10 +1,12 @@
-// Arrastrar desde Archivos de Workbench al chat (1.0.23). Con `dragDropEnabled`, WebView2 en Windows
+// Arrastrar desde las listas de Workbench al chat (1.0.23). Con `dragDropEnabled`, WebView2 en Windows
 // entrega los arrastres a Tauri y no emite los eventos HTML5 de soltar dentro de la página, así que el
 // arrastre interno se hace con eventos de puntero: a partir de unos píxeles aparece una etiqueta que
 // sigue al cursor y, al soltarla sobre la conversación, se inserta la mención `@ruta`.
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import { create } from 'zustand';
 import { overChat } from './chatDrop';
+import { useStore } from '../state/store';
+import { tr } from '../i18n';
 
 export interface WorkbenchDrag {
   /** Ruta relativa (las carpetas acaban en `/`). */
@@ -19,6 +21,14 @@ export interface WorkbenchDrag {
 export const useWorkbenchDrag = create<{ drag: WorkbenchDrag | null }>(() => ({ drag: null }));
 
 const THRESHOLD = 6;
+
+/** Inserta `@"ruta"` en el compositor de la conversación activa (mismo formato que las menciones). */
+export function mentionInChat(path: string) {
+  const store = useStore.getState();
+  const id = store.activeConversationId;
+  if (!id) { store.toast(tr('Abre una conversación para mencionar archivos.'), 'error'); return; }
+  store.injectDraft(id, '@' + JSON.stringify(path), true);
+}
 
 export function beginWorkbenchDrag(event: ReactPointerEvent, path: string, name: string, onDrop: (path: string) => void) {
   if (event.button !== 0 || event.pointerType === 'touch' || useWorkbenchDrag.getState().drag) return;

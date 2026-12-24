@@ -48,7 +48,8 @@ export function clampPanel(width: number, vw: number) {
 export function panelWidth(vw: number, wide = false) {
   // Live Preview necesita más ancho para que la página sea útil sin ampliarla.
   if (wide) return Math.round(Math.min(860, Math.max(420, vw * 0.4)));
-  return Math.round(Math.min(450, Math.max(304, vw * 0.25)));
+  // 1.0.38: la mesa de revisión enseña un diff o un documento; con menos ancho habría que desplazarse.
+  return Math.round(Math.min(560, Math.max(304, vw * 0.32)));
 }
 
 export interface Layout {
@@ -73,7 +74,9 @@ export function computeLayout(vw: number, userCollapsed: boolean, settingsOpen =
   const rail = compactNav || userCollapsed || settingsOpen;
   const sidebarW = DOCK_W + (rail ? 0 : GAP + SIDEBAR_W);
   const chosen = sizing.half ? Math.round(vw * 0.5) : sizing.width ? clampPanel(sizing.width, vw) : null;
-  const inlinePanelW = chosen ?? panelWidth(vw, wide);
+  // El ancho automático cede antes que superponer el panel: al chat siempre le queda CHAT_MIN.
+  const auto = panelWidth(vw, wide);
+  const inlinePanelW = chosen ?? (wide ? auto : Math.min(auto, Math.max(304, vw - sidebarW - 40 - CHAT_MIN)));
   const room = vw - sidebarW - inlinePanelW - 40;
   const panelMode = room >= (chosen ? CHAT_MIN_CUSTOM : CHAT_MIN) ? 'inline' : 'overlay';
   const overlayPanelW = Math.min(chosen ?? (wide ? 860 : 500), vw - sidebarW - 24);
