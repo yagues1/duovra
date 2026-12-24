@@ -4,7 +4,7 @@ import type { BuddyDetail, BuddyGeometry, BuddyShape } from '../../lib/bots/budd
 import type { BuddyMood } from './Buddy';
 import { Form, INK, Limb, Mirror, fmt, type Paint } from './buddyPaint';
 
-interface PartProps { shape: BuddyShape; detail: BuddyDetail; geo: BuddyGeometry; paint: Paint; mood: BuddyMood; bust: boolean; /** Giro de la cara y de lo que va en el pecho, en la vista de tres cuartos. */ turn?: string }
+interface PartProps { shape: BuddyShape; detail: BuddyDetail; geo: BuddyGeometry; paint: Paint; mood: BuddyMood; bust: boolean; /** Giro de la cara y de lo que va en el pecho, en la vista de tres cuartos. */ turn?: string; /** Ajuste del pico dentro de la cara, para que siga a los ojos en tres cuartos. */ beak?: string; /** Grados que cae la cola del Gatito desde su base. */ droop?: number }
 
 /** Lo que va en la cara delantera del personaje: en tres cuartos se corre hacia donde mira. */
 const Turned = ({ by, children }: { by?: string; children: ReactNode }) => (by ? <g transform={by}>{children}</g> : children);
@@ -32,7 +32,7 @@ const Plush = ({ x, y, rot = 0, k = 1, paint }: { x: number; y: number; rot?: nu
 );
 
 /** Orejas, cola y todo lo que nace detrás de la cabeza o del torso. */
-export function BehindLayer({ shape, detail, geo, paint, mood, bust }: PartProps) {
+export function BehindLayer({ shape, detail, geo, paint, mood, bust, droop }: PartProps) {
   const { tone } = paint;
   const big = detail === 'ears';
   const part = (name: string, children: ReactNode) => <g data-part={big ? 'detail' : name}>{children}</g>;
@@ -52,7 +52,7 @@ export function BehindLayer({ shape, detail, geo, paint, mood, bust }: PartProps
     return (
       <>
         {/* En el busto el recorte la dejaría en una esquirla; al levantar la mano pasa al otro lado. */}
-        {!bust && <g data-part="tail" fill="none" strokeLinecap="round" transform={mood === 'waiting' ? 'translate(64 0) scale(-1 1)' : undefined}>
+        {!bust && <g data-part="tail" fill="none" strokeLinecap="round" transform={[mood === 'waiting' && 'translate(64 0) scale(-1 1)', droop && `rotate(${droop} 40.6 52.6)`].filter(Boolean).join(' ') || undefined}>
           <path d="M40.6 52.6 C47.4 53.8 51 49.6 49.6 45.4 C48.8 43 50.4 41.2 52.6 41.6" stroke={tone.deep} strokeWidth="5.4" strokeOpacity="0.7" />
           <path d="M40.6 52.6 C47.4 53.8 51 49.6 49.6 45.4 C48.8 43 50.4 41.2 52.6 41.6" stroke={tone.base} strokeWidth="4.2" />
           <path d="M50.6 41.9 C51.2 41.6 51.9 41.5 52.6 41.6" stroke={tone.light} strokeWidth="4.2" />
@@ -161,7 +161,7 @@ export function TorsoLayer({ shape, detail, geo, paint, mood, turn }: PartProps)
 }
 
 /** Cabeza y rostro. Mochi, Búho y Espíritu solo aportan aquí la lámina de la cara. */
-export function HeadLayer({ shape, geo, paint, turn }: PartProps) {
+export function HeadLayer({ shape, geo, paint, turn, beak }: PartProps) {
   const { tone, lod } = paint;
   const fine = lod !== 'micro';
   const single = shape === 'pebble' || shape === 'egg' || shape === 'wave';
@@ -188,7 +188,7 @@ export function HeadLayer({ shape, geo, paint, turn }: PartProps) {
         return (
           <>
             <Plate paint={paint} d={geo.head} />
-            <path d="M32 28.8 C33.6 28.8 34.6 29.7 34.2 30.8 C33.8 32 32.7 33 32 33.6 C31.3 33 30.2 32 29.8 30.8 C29.4 29.7 30.4 28.8 32 28.8 Z" fill={BEAK} stroke="#A8620F" strokeOpacity="0.6" strokeWidth="0.6" />
+            <path transform={beak} d="M32 28.8 C33.6 28.8 34.6 29.7 34.2 30.8 C33.8 32 32.7 33 32 33.6 C31.3 33 30.2 32 29.8 30.8 C29.4 29.7 30.4 28.8 32 28.8 Z" fill={BEAK} stroke="#A8620F" strokeOpacity="0.6" strokeWidth="0.6" />
           </>
         );
       case 'clover':

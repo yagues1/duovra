@@ -64,6 +64,10 @@ interface Build {
   /** Semiancho a la altura de la barbilla. */
   jaw: number;
   mouth: number;
+  /** El Gatito levanta más el brazo: por debajo le pasa la cola. */
+  tail: boolean;
+  /** Cuánto recoge de espaldas el mando: el velo del Espíritu se abre abajo y lo alejaría del cuerpo. */
+  tuck: number;
 }
 const WIDTH: Record<BuddyShape, [hip: number, head: number, jaw: number]> = {
   circle: [12.4, 17.8, 13.6], capsule: [13.8, 18.8, 14.6], arch: [10.4, 20.6, 15], pebble: [19.2, 18, 19],
@@ -71,7 +75,7 @@ const WIDTH: Record<BuddyShape, [hip: number, head: number, jaw: number]> = {
 };
 const buildOf = (shape: BuddyShape, geo: BuddyGeometry): Build => {
   const [hip, head, jaw] = WIDTH[shape];
-  return { half: 32 - geo.shoulder.x, y: geo.shoulder.y, hip, head, jaw, mouth: geo.faceCy + (geo.mouthDy ?? 0) + 3.8 };
+  return { half: 32 - geo.shoulder.x, y: geo.shoulder.y, hip, head, jaw, mouth: geo.faceCy + (geo.mouthDy ?? 0) + 3.8, tail: shape === 'arch', tuck: shape === 'wave' ? 3 : 0 };
 };
 
 /**
@@ -107,7 +111,7 @@ function front(pose: Pose, b: Build): Arms {
     // Una mano cruzada sobre la barriga y la otra en la barbilla, por fuera de la mejilla.
     case 'think': return { near: { by: [nx + 0.6, ny + 6.6], to: [cx, 49.4] }, far: { by: [Math.max(edge, 32 + b.jaw) + 6, b.y + 6], to: [32 + b.jaw + 2, 38.4] } };
     case 'ask': return { near: rest, far: { by: [raised + 0.4, 39], to: [raised, 28.6] } };
-    case 'fail': return { near: { by: [32 - b.head - 4.4, 40.4], to: [32 - b.head - 3, 30] }, far: idle };
+    case 'fail': return { near: b.tail ? { by: [32 - b.head - 4, 38], to: [32 - b.head - 3.4, 27.6] } : { by: [32 - b.head - 4.4, 40.4], to: [32 - b.head - 3, 30] }, far: idle };
     case 'present': { const by: XY = [edge + 4, b.y + 2], to: XY = [Math.max(edge + 8, 32 + b.head + 2), 37]; return { near: rest, far: { by, to }, prop: { node: Marker(angle(by, to)), at: to, with: 'far' } }; }
     case 'joystick': return { near: { by: [nx + 1, ny + 6], to: [cx + 1, 47] }, far: { by: [edge + 2.6, b.y + 5], to: [edge + 2.6, 43.6] } };
     case 'pad': return { near: { by: [nx, ny + 7.4], to: [cx - 6.2, 50] }, far: { by: [edge + 3.4, b.y + 4], to: [cx + 6.6, 44.6] }, prop: { node: Pad, at: [cx, 47], turn: -24 }, grips: [[cx - 6.4, 49.8], [cx + 6.8, 44.6]] };
@@ -138,7 +142,7 @@ function rear(pose: Pose, b: Build): Arms {
     case 'fail': return { near: { by: [32 + b.head + 4.4, 41], to: [32 + b.head + 3, 31.4] }, far: hidden };
     case 'present': { const by: XY = [edge + 6, ny - 0.6], to: XY = [Math.max(32 + b.head + 4, edge + 7), 32]; return { near: { by, to }, far: hidden, prop: { node: Marker(angle(by, to)), at: to, with: 'near' } }; }
     case 'joystick': return { near: { by: [edge + 5, ny + 3], to: [edge + 9.4, 36.4] }, far: { by: [edge, 40], to: [Math.max(edge + 7, 32 + b.head + 1), 32] } };
-    case 'pad': return both({ by: [edge + 1.6, ny + 9 + low], to: [cx + 8.6, 49 + low] }, { node: Pad, at: [cx + 3 + low * 0.5, 44.6 - low * 0.6], turn: 20 });
+    case 'pad': return both({ by: [edge + 1.6 - b.tuck, ny + 9 + low], to: [cx + 8.6 - b.tuck, 49 + low - b.tuck * 0.4] }, { node: Pad, at: [cx + 3 + low * 0.5 - b.tuck * 0.8, 44.6 - low * 0.6], turn: 20 });
     case 'paddle': { const to: XY = [Math.max(edge + 4.4, 32 + b.head - 3), 45]; return { near: { by: [nx + 4, ny + 6], to }, far: hidden, prop: { node: Paddle, at: to, with: 'near' } }; }
     case 'board': return { near: { by: [edge + 2, ny + 5.4], to: [edge + 7.6, 44.8] }, far: hidden };
     case 'cup': { const to: XY = [edge + 4.6, 45.6]; return { near: { by: [nx + 4, ny + 5.6], to }, prop: { node: Cup, at: [to[0] - 0.8 + low * 0.2, to[1] - 2.4 - low * 0.8], with: 'near' }, sip: [32 + Math.max(b.jaw, 16) + 3.4, b.mouth + 7.6] }; }

@@ -5,14 +5,22 @@ import type { Pose } from '../../../lib/bots/office/pose';
 import { BuddyDefs, buddyPaint, type BuddyMood } from '../Buddy';
 import { BEAK, BOOT, BehindLayer, CLAW, HeadLayer, TorsoLayer } from '../buddyBody';
 import { BackDetail, FrontDetail, NeckDetail } from '../buddyDetails';
-import { EyesLayer } from '../buddyFace';
+import { EyesLayer, gazeOf } from '../buddyFace';
 import { Form } from '../buddyPaint';
 import { BackEars, BackHead, BackScarf, BackTail, BackTorso, Cheek } from './buddyBack';
 import { posedArms } from './buddyPose';
 
 /** Tres cuartos: lo que mira al frente se estrecha un poco y se corre hacia donde mira el bot. */
 const turnBy = (dx: number, k: number, dy = 0) => `matrix(${k} 0 0 1 ${(32 * (1 - k) + dx).toFixed(2)} ${dy})`;
-const FACE = turnBy(4.7, 0.87), EYES = turnBy(5.9, 0.86), CHEST = turnBy(3.4, 0.86), EARS = turnBy(-0.9, 0.93);
+const FACE_TURN = { dx: 4.7, k: 0.87 }, EYES_TURN = { dx: 5.9, k: 0.86 };
+const FACE = turnBy(FACE_TURN.dx, FACE_TURN.k), EYES = turnBy(EYES_TURN.dx, EYES_TURN.k), CHEST = turnBy(3.4, 0.86), EARS = turnBy(-0.9, 0.93);
+
+/** El pico del Búho sobresale de la cara: va en el punto medio de los ojos y este poco más hacia donde mira. Su altura no cambia. */
+const BEAK_LEAD = 0.6;
+const beakBy = (mood: BuddyMood) => `translate(${((EYES_TURN.dx + EYES_TURN.k * gazeOf(mood) + BEAK_LEAD - FACE_TURN.dx) / FACE_TURN.k).toFixed(2)} 0)`;
+
+/** Al levantar el brazo de ese lado, la cola del Gatito cae un poco: así no se funden. */
+const TAIL_DROOP = 16;
 
 const LEAN: Partial<Record<Pose, string>> = { walk: 'translate(1 0) rotate(4 32 54)', fail: 'translate(0 1) rotate(4 32 54)', think: 'rotate(-2.5 32 54)', joystick: 'rotate(3 32 54)', ask: 'rotate(-2 32 54)' };
 
@@ -73,14 +81,14 @@ export const OfficeBuddy = memo(function OfficeBuddy({ avatar, size, mood, facin
             ) : (
               <>
                 {/* `waiting` pasa la cola del Gatito al otro lado: de tres cuartos sale por detrás, no por donde mira. */}
-                <g transform={EARS}><BehindLayer {...part} mood="waiting" /></g>
+                <g transform={EARS}><BehindLayer {...part} mood="waiting" droop={pose === 'fail' ? TAIL_DROOP : undefined} /></g>
                 <TorsoLayer {...part} turn={CHEST} />
                 <NeckDetail {...accessory} turn={{ by: KNOT, piece: 'end' }} />
                 {arms.front}
                 <NeckDetail {...accessory} turn={{ by: KNOT, piece: 'wrap' }} />
                 {arms.held}
                 <g data-head="">
-                  <HeadLayer {...part} turn={FACE} />
+                  <HeadLayer {...part} turn={FACE} beak={beakBy(mood)} />
                   <g transform={EYES}><EyesLayer mood={mood} ack={ack} geo={geo} lod="large" /></g>
                   <FrontDetail {...accessory} />
                 </g>
