@@ -354,15 +354,12 @@ export function UpdateSettings() {
   );
 }
 
-/** Particularidades de macOS y Linux (1.0.25): solo la AppImage se actualiza sola; macOS sin certificado de Apple. */
+/** En Linux solo la AppImage se actualiza sola (1.0.25). */
 function PlatformUpdateNote() {
-  const os = platform();
-  if (os === 'windows') return null;
+  if (platform() !== 'linux') return null;
   return (
     <p className="setting-note">
-      {os === 'linux'
-        ? tr('En Linux, las actualizaciones automáticas funcionan con la AppImage. El paquete .deb se actualiza a mano, instalando el de la nueva versión.')
-        : tr('Duovra para macOS no lleva certificado de Apple: la primera vez que la abras, autorízala en Ajustes del Sistema → Privacidad y seguridad.')}
+      {tr('En Linux, las actualizaciones automáticas funcionan con la AppImage. El paquete .deb se actualiza a mano, instalando el de la nueva versión.')}
     </p>
   );
 }

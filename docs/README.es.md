@@ -5,13 +5,13 @@
 <h1 align="center">Duovra</h1>
 
 <p align="center">
-  Un banco de trabajo nativo y ligero para usar Claude Code, OpenAI Codex y Google Antigravity en paralelo.
+  Una aplicación de escritorio nativa y ligera para usar Claude Code, OpenAI Codex y Google Antigravity en paralelo.
 </p>
 
 <p align="center">
   <a href="https://github.com/yagues1/duovra/releases/latest"><img src="https://img.shields.io/github/v/release/yagues1/duovra?label=versi%C3%B3n&amp;color=526829" alt="Versión en GitHub"></a>
   <a href="../LICENSE"><img src="https://img.shields.io/badge/licencia-MIT-526829" alt="Licencia: MIT"></a>
-  <a href="#instalación"><img src="https://img.shields.io/badge/plataformas-Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-526829" alt="Plataformas: Windows · macOS · Linux"></a>
+  <a href="#instalación"><img src="https://img.shields.io/badge/plataformas-Windows%20%C2%B7%20Linux-526829" alt="Plataformas: Windows · Linux"></a>
   <a href="https://duovra.dev"><img src="https://img.shields.io/badge/web-duovra.dev-526829" alt="Web: duovra.dev"></a>
 </p>
 
@@ -21,10 +21,10 @@
 
 ## Visión general
 
-Duovra es una aplicación de escritorio nativa hecha con Tauri, Rust y React: arranca rápido y consume poco. Trabaja con las CLI oficiales que ya tienes instaladas y con sesión iniciada, con tus suscripciones de siempre, sin cuenta de Duovra ni servicios en la nube. Te da un sitio enfocado para trabajar con varios agentes sin convertirse en un IDE completo.
+Duovra es una aplicación de escritorio nativa para Windows y Linux hecha con Tauri, Rust y React: arranca rápido y consume poco. Trabaja con las CLI oficiales que ya tienes instaladas y con sesión iniciada, con tus suscripciones de siempre, sin cuenta de Duovra ni servicios en la nube. Te da un sitio enfocado para trabajar con varios agentes sin convertirse en un IDE completo.
 
 <p align="center">
-  <img src="screenshots/1.0.10/duovra-hero.webp" width="1280" alt="Ventana principal de Duovra con una conversación entre Claude Code y Codex junto a un diff de Git.">
+  <img src="screenshots/1.0.38/chat-es.webp" width="1280" alt="Chat de Duovra con una respuesta de Claude Code, sus pasos plegados en cápsulas y el compositor debajo. Datos de ejemplo.">
 </p>
 
 ## Funciones
@@ -35,6 +35,22 @@ Duovra es una aplicación de escritorio nativa hecha con Tauri, Rust y React: ar
 - Aprueba comandos, cambios de archivos y otros permisos desde una tarjeta única, sea cual sea el agente.
 - Controla el uso de contexto de cada conversación, con avisos al 80 % y al 90 %.
 - Pide al otro agente que revise una rama: Duovra prepara la revisión en tu borrador y nunca la envía por su cuenta.
+
+### Un chat centrado en leer
+
+- Lee las respuestas en una sola columna. Los comandos, las ediciones y el razonamiento se pliegan en una cápsula por bloque, con el diff y la salida dentro de cada paso.
+- Los errores y los rechazos se quedan dentro de la cápsula; solo un permiso pendiente se despliega solo.
+- Abre los archivos citados en el chat con la aplicación predeterminada del sistema y mira las imágenes adjuntas en un visor con zoom.
+
+### Bots, Salas y Oficina
+
+- Crea bots con sus propias instrucciones, memoria, carpeta y rutinas, y reúnelos en salas con un líder.
+- Mira a todo el equipo en la Oficina, un plano 2.5D que crece con él: escritorios, una sala por equipo, Sala de Juegos y Cafetería.
+- Abre un chat, detén una tarea o responde a un permiso desde el propio bot en la Oficina.
+
+<p align="center">
+  <img src="screenshots/1.0.38/office-es.webp" width="1280" alt="Oficina de Duovra con bots en sus escritorios, en las salas de equipo, en la Sala de Juegos y en la Cafetería. Datos de ejemplo.">
+</p>
 
 ### Worktrees de Git aislados
 
@@ -50,6 +66,11 @@ Duovra es una aplicación de escritorio nativa hecha con Tauri, Rust y React: ar
 - Los pegados largos (32 KiB o más) se adjuntan como un archivo `.txt` en lugar de llenar el mensaje.
 - Snippets por proyecto con las variables `{branch}`, `{file}`, `{selection}` y `{clipboard}`.
 
+### Ajustes y Estadísticas
+
+- Encuentra cualquier ajuste con `Ctrl+F` y salta directamente a su fila.
+- Consulta los tokens, la caché y el coste estimado por proveedor, modelo y proyecto.
+
 ## Instalación
 
 Descarga Duovra desde [duovra.dev](https://duovra.dev/) o desde la [última versión en GitHub](https://github.com/yagues1/duovra/releases/latest):
@@ -57,10 +78,11 @@ Descarga Duovra desde [duovra.dev](https://duovra.dev/) o desde la [última vers
 | Sistema | Paquete |
 | --- | --- |
 | Windows 11 x64 | Instalador `.exe` o `.zip` portátil (requiere [WebView2](https://developer.microsoft.com/es-es/microsoft-edge/webview2/)) |
-| macOS | `.dmg` universal (Apple Silicon e Intel) |
 | Linux x64 | `.AppImage` o `.deb` |
 
-Las actualizaciones van firmadas y se instalan desde la app. En Linux, la actualización automática funciona con la AppImage; para actualizar el `.deb`, instala el paquete nuevo. El instalador de Windows no tiene firma Authenticode y la app de macOS no lleva certificado de Apple, así que SmartScreen o Gatekeeper pueden pedirte confirmación la primera vez.
+Las actualizaciones van firmadas y se instalan desde la app. En Linux, la actualización automática funciona con la AppImage; para actualizar el `.deb`, instala el paquete nuevo. El instalador de Windows no tiene firma Authenticode, así que SmartScreen puede pedirte confirmación la primera vez.
+
+Duovra es compatible solo con Windows y Linux. La 1.0.37 fue la última versión publicada para macOS y ya no recibe actualizaciones.
 
 ### CLI compatibles
 
@@ -72,7 +94,7 @@ Duovra usa las CLI oficiales y sus sesiones locales. Instala al menos una:
 | [OpenAI Codex](https://developers.openai.com/codex/cli) | `codex` | `codex login` |
 | Google Antigravity | `agy` | Ejecuta `agy` una vez en una terminal e inicia sesión con Google |
 
-Abre **Ajustes → Agentes y modelos** para comprobar que Duovra las detecta. El acceso a modelos y la facturación dependen de tu cuenta en cada proveedor.
+Abre **Ajustes → Proveedores** para comprobar que Duovra las detecta. El acceso a modelos y la facturación dependen de tu cuenta en cada proveedor.
 
 ## Compilar desde el código fuente
 

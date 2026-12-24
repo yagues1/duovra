@@ -1,6 +1,6 @@
 # Arquitectura
 
-Aplicación de escritorio local para Windows: **Tauri 2** (backend Rust) + **React 19 / TypeScript** (WebView2). No hay servidor remoto ni servicio de coordinación entre agentes: el usuario elige qué agente responde cada mensaje o activa Duo Mode (1.0.13), que encadena Claude Code y Codex dentro de la propia aplicación.
+Aplicación de escritorio local para Windows y Linux: **Tauri 2** (backend Rust) + **React 19 / TypeScript** (WebView2 en Windows, WebKitGTK en Linux). No hay servidor remoto ni servicio de coordinación entre agentes: el usuario elige qué agente responde cada mensaje, y los Bots se coordinan dentro del propio proceso (ver [bots-architecture.md](bots-architecture.md)).
 
 ```
 ┌──────────────────────────── Interfaz (src/) ─────────────────────────────┐
@@ -8,7 +8,7 @@ Aplicación de escritorio local para Windows: **Tauri 2** (backend Rust) + **Rea
 │ components/sidebar    Árbol de proyectos y conversaciones                │
 │ components/chat       Mensajes, cronología, aprobaciones, Markdown       │
 │ components/composer   Cuadro de escritura, agente/modelo/razonamiento    │
-│ components/panel      Panel de consulta (archivo, diff, terminal)        │
+│ components/bots       Bots, Salas y Oficina                              │
 │ components/projects   Gestión de proyectos                               │
 │ components/settings   Ajustes                                            │
 │ state/store.ts        Estado (Zustand) y manejo de eventos de ejecución  │
@@ -25,8 +25,7 @@ Aplicación de escritorio local para Windows: **Tauri 2** (backend Rust) + **Rea
 │ agents/context.rs  Contexto compartido entre agentes                     │
 │ agents/codex.rs    Adaptador Codex App Server (JSON-RPC por stdio)       │
 │ agents/claude.rs   Adaptador Claude Code (`claude -p`, stream-json)      │
-│ duo/            Duo Mode (1.0.13): estados, contratos, transferencias,   │
-│                 evidencias y coordinador; tablas en db/duo.rs            │
+│ bots/           Bots, Salas, rutinas y permisos; tablas en db/bots.rs    │
 │ detect.rs       Detección de las CLIs instaladas                         │
 └──────────────────────────────────────────────────────────────────────────┘
 ```
@@ -57,7 +56,7 @@ Pruebas: `agents::context::tests` (Rust).
 
 ## Permisos
 
-- **Codex**: las peticiones del servidor `item/commandExecution/requestApproval`, `item/fileChange/requestApproval` e `item/permissions/requestApproval` se muestran como tarjetas y se responden con `accept`, `acceptForSession` o `decline`. La política de aprobación y el sandbox se configuran en Ajustes → Agentes y se aplican también a hilos ya cargados.
+- **Codex**: las peticiones del servidor `item/commandExecution/requestApproval`, `item/fileChange/requestApproval` e `item/permissions/requestApproval` se muestran como tarjetas y se responden con `accept`, `acceptForSession` o `decline`. La política de aprobación y el sandbox se configuran en Ajustes → Permisos y se aplican también a hilos ya cargados.
 - **Claude Code**: con `--permission-prompts host`, la CLI envía `control_request` `can_use_tool`; se responde `allow`/`deny` (y `updatedPermissions` con las sugerencias de la CLI para «Permitir en esta sesión»). El modo (`manual`, `acceptEdits`, `plan`…) se elige en Ajustes.
 - Al cancelar, las solicitudes pendientes se rechazan para que el agente no quede esperando.
 

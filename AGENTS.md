@@ -4,7 +4,7 @@ Instrucciones compartidas para agentes que trabajan en este proyecto (Claude Cod
 
 ## Proyecto
 
-Aplicación de escritorio para Windows (Tauri + React + TypeScript) que permite usar Claude Code y Codex desde una misma interfaz, con selección manual de agente y modelo por mensaje e historial compartido.
+Aplicación de escritorio para Windows y Linux (Tauri + React + TypeScript) que permite usar Claude Code y Codex desde una misma interfaz, con selección manual de agente y modelo por mensaje e historial compartido.
 
 Nombre: **Duovra**. Proyecto open source con licencia MIT en `yagues1/duovra`; rama principal `main`. Arquitectura en `docs/architecture.md`; integración con los agentes en `docs/agent-integration.md`.
 

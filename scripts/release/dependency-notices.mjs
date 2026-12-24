@@ -7,7 +7,7 @@ import { delimiter, dirname, join, resolve } from 'node:path';
 const readJson = (file) => JSON.parse(readFileSync(file, 'utf8'));
 const noticeName = /^(?:licen[cs]e|copying|notice|copyright|third[ _-]?party[ _-]?notices)(?:[.\-_]|$)/i;
 
-/** Dependencias Cargo del grafo del sistema anfitrión (Windows, macOS o Linux). */
+/** Dependencias Cargo del grafo del sistema anfitrión (Windows o Linux). */
 export function hostCargoPackages(root) {
   const env = { ...process.env };
   const bin = join(homedir(), '.cargo', 'bin');

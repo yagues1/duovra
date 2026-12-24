@@ -2,11 +2,11 @@
 
 ## Objetivo
 
-Aplicación de escritorio para Windows que permite usar **Claude Code** y **Codex** desde una misma interfaz. El usuario elige manualmente el agente y el modelo para cada mensaje, y el historial es compartido.
+Aplicación de escritorio para Windows y Linux que permite usar **Claude Code** y **Codex** desde una misma interfaz. El usuario elige manualmente el agente y el modelo para cada mensaje, y el historial es compartido.
 
 ## Stack previsto
 
-- Tauri (shell de escritorio para Windows)
+- Tauri (shell de escritorio para Windows y Linux)
 - React + TypeScript (interfaz)
 - Estilo definitivo: Graphite Glass, acento oficial, Dominó V2, Aura y Flujo (ver `design-system.md`)
 

@@ -1385,7 +1385,6 @@ export const EN: Record<string, string> = {
   'En marcha': 'Running',
   'Personalizado': 'Custom',
   'En Linux, las actualizaciones automáticas funcionan con la AppImage. El paquete .deb se actualiza a mano, instalando el de la nueva versión.': 'On Linux, automatic updates work with the AppImage. The .deb package is updated manually by installing the new version’s package.',
-  'Duovra para macOS no lleva certificado de Apple: la primera vez que la abras, autorízala en Ajustes del Sistema → Privacidad y seguridad.': 'Duovra for macOS has no Apple certificate: the first time you open it, allow it in System Settings → Privacy & Security.',
   'Errores': 'Errors',
   'Detener': 'Stop',
   '{from} – {to}': '{from} – {to}',

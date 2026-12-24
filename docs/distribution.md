@@ -1,10 +1,10 @@
-# Distribución para Windows
+# Distribución para Windows y Linux
 
-Duovra es compatible con Windows 11 x64 y requiere Microsoft Edge WebView2 Evergreen Runtime. Cada agente requiere su CLI instalada y una sesión iniciada. [Descargas de WebView2](https://developer.microsoft.com/en-us/microsoft-edge/webview2/)
+Duovra es compatible con Windows 11 x64, donde requiere Microsoft Edge WebView2 Evergreen Runtime, y con Linux x64 (AppImage y `.deb`). macOS se publicó de la 1.0.25 a la 1.0.37 y ya no recibe versiones. Cada agente requiere su CLI instalada y una sesión iniciada. [Descargas de WebView2](https://developer.microsoft.com/en-us/microsoft-edge/webview2/)
 
 ## Instalar y actualizar
 
-En una instalación estable anterior, respalda el perfil y busca la actualización en **Ajustes → Privacidad, datos y sistema → Actualizaciones**. El actualizador verifica la firma Tauri y la versión firmada antes de abrir el instalador. Si usas el ZIP portátil, descarga y extrae la nueva versión. [Última versión publicada en GitHub](https://github.com/yagues1/duovra/releases/latest)
+En una instalación estable anterior, respalda el perfil y busca la actualización en **Ajustes → Actualizaciones y soporte → Actualizaciones**. El actualizador verifica la firma Tauri y la versión firmada antes de abrir el instalador. Si usas el ZIP portátil, descarga y extrae la nueva versión. [Última versión publicada en GitHub](https://github.com/yagues1/duovra/releases/latest)
 
 **Recuperación al pasar de 1.0.13 a 1.0.14.** Cierra Duovra y guarda una copia completa del perfil antes de actualizar, incluida la base de telemetría y los archivos WAL/SHM si existen. Conserva también los directorios de configuración de tus CLI por separado. 1.0.14 migra la telemetría al esquema 3 y conserva los agregados de 1.0.12 y 1.0.13 con su versión de origen. 1.0.13 no comprende ese esquema: una reinstalación directa no es una recuperación acreditada. Si necesitas volver, conserva primero una copia completa del perfil posterior y restaura el respaldo completo anterior en un directorio sin WAL ajenos. Los datos creados después del respaldo permanecen en la copia posterior; no mezcles las dos bases manualmente.
 
@@ -18,7 +18,7 @@ Comprueba `SHA256SUMS.txt` tras descargar los paquetes.
 Get-FileHash -Algorithm SHA256 -LiteralPath .\Duovra-1.0.11-windows-x64-setup.exe
 ```
 
-Desde 1.0.1, Duovra comprueba el canal al iniciar y cada cuatro horas si la opción está activada. Puedes buscar manualmente en **Ajustes → Privacidad, datos y sistema → Actualizaciones**. El indicador de la barra lateral abre las notas. **Actualizar ahora** autoriza la descarga, verificación e instalación. Si hay agentes activos, Duovra espera o permite detener sus tareas expresamente. Guarda los borradores, cierra para ejecutar NSIS en modo de progreso, reabre automáticamente y confirma la versión instalada. Si NSIS falla después de que Duovra haya salido, vuelve a abrir Duovra para ver el resultado.
+Desde 1.0.1, Duovra comprueba el canal al iniciar y cada cuatro horas si la opción está activada. Puedes buscar manualmente en **Ajustes → Actualizaciones y soporte → Actualizaciones**. El indicador de la barra lateral abre las notas. **Actualizar ahora** autoriza la descarga, verificación e instalación. Si hay agentes activos, Duovra espera o permite detener sus tareas expresamente. Guarda los borradores, cierra para ejecutar NSIS en modo de progreso, reabre automáticamente y confirma la versión instalada. Si NSIS falla después de que Duovra haya salido, vuelve a abrir Duovra para ver el resultado.
 
 ## Reportes y privacidad
 
@@ -36,7 +36,7 @@ Se mantienen los límites por tamaño, IP y servicio. Un reintento con el mismo 
 | Estado y caché de WebView2 | `%LOCALAPPDATA%\dev.duovra.studio.beta` |
 | Credenciales y sesiones de agentes | Configuración de cada CLI o directorio de cuenta elegido en Duovra |
 
-**Copias de seguridad (1.0.2).** En **Ajustes → Datos y diagnóstico** puedes crear un archivo `.duovra`. Es una instantánea consistente de la base SQLite, incluido el WAL, con proyectos, conversaciones, mensajes, borradores, ajustes, cola, fondos personalizados y las cuentas registradas (solo etiquetas y rutas de configuración). No copia las carpetas de código, las credenciales de Claude Code ni de Codex, ni las cachés de WebView2.
+**Copias de seguridad (1.0.2).** En **Ajustes → Privacidad y datos → Copias de seguridad** puedes crear un archivo `.duovra`. Es una instantánea consistente de la base SQLite, incluido el WAL, con proyectos, conversaciones, mensajes, borradores, ajustes, cola, fondos personalizados y las cuentas registradas (solo etiquetas y rutas de configuración). No copia las carpetas de código, las credenciales de Claude Code ni de Codex, ni las cachés de WebView2.
 
 Al restaurar, Duovra valida la integridad y el formato de la copia, muestra su contenido y pide confirmación. Después guarda el estado actual en `backups\antes-de-restaurar-*.duovra`, aplica la copia al reiniciar y, si la copia no abre, devuelve tus datos anteriores. No se restaura mientras un agente esté trabajando. Las copias contienen datos privados: guárdalas en un lugar seguro.
 
@@ -62,9 +62,13 @@ La CI de Pull Requests tiene permisos de lectura y genera paquetes de verificaci
 
 El directorio de preparación `output/release-stage-*` de cada ejecución se elimina al terminar, con éxito o con error; para conservarlo tras un fallo y diagnosticarlo, define `DUOVRA_KEEP_STAGE=1` (1.0.12).
 
-Para preparar paquetes firmados usa `npm run build:windows` con `TAURI_SIGNING_PRIVATE_KEY` y, si corresponde, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` en el entorno del proceso. En Actions, ejecuta manualmente **Preparar release firmada de Windows** desde la rama principal. Lee los secretos del entorno protegido `release` y entrega paquetes para revisión. El flujo solo tiene permisos de lectura sobre el repositorio. Mantén la clave privada cifrada con un respaldo seguro. La clave pública está en `tauri.conf.json`.
+Para preparar paquetes firmados usa `npm run build:windows` con `TAURI_SIGNING_PRIVATE_KEY` y, si corresponde, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` en el entorno del proceso. En Actions, ejecuta manualmente **Preparar release firmada (Windows y Linux)** desde la rama principal. Lee los secretos del entorno protegido `release` y entrega paquetes para revisión. El flujo solo tiene permisos de lectura sobre el repositorio. Mantén la clave privada cifrada con un respaldo seguro. La clave pública está en `tauri.conf.json`.
 
-En `output/distribution/Duovra-<versión>/` quedan el instalador x64, ZIP portátil, firma `.exe.sig`, `latest.json`, hashes, notas y referencia al commit. Tauri firma el instalador y vincula la versión a la firma. El actualizador exige ambas verificaciones. El manifiesto sirve la entrada `windows-x86_64` y apunta al instalador por HTTPS. Windows puede mostrar SmartScreen porque Tauri y Authenticode son firmas independientes. [Actualizador de Tauri](https://v2.tauri.app/plugin/updater/)
+En `output/distribution/Duovra-<versión>/` quedan el instalador x64, ZIP portátil, firma `.exe.sig`, `latest.json`, hashes, notas y referencia al commit. Tauri firma el instalador y vincula la versión a la firma. El actualizador exige ambas verificaciones. La build local de Windows escribe solo la entrada `windows-x86_64`; el workflow une las dos plataformas en un `latest.json` con `windows-x86_64` (instalador `.exe`) y `linux-x86_64` (AppImage), ambas por HTTPS.
+
+**Clientes de macOS (1.0.25–1.0.37).** El `latest.json` ya no lleva claves `darwin-*`. El actualizador de Tauri ve una versión mayor, no encuentra su plataforma y devuelve `TargetsNotFound`: no ofrece, descarga ni instala nada. La comprobación automática lo ignora en silencio y la manual muestra «No se pudo consultar el canal de actualización». Duovra sigue funcionando. No añadas una entrada `darwin-*` con un paquete antiguo: anunciaría una actualización que fallaría al comprobar la versión firmada.
+
+Windows puede mostrar SmartScreen porque Tauri y Authenticode son firmas independientes. [Actualizador de Tauri](https://v2.tauri.app/plugin/updater/)
 
 Cuando se apruebe una release estable, adjunta los dos paquetes, la firma, `latest.json`, `SHA256SUMS.txt` y `build.json` al tag de la versión. Usa `notes.md` para el cuerpo de la release. GitHub debe marcarla como la última estable para que resuelva `/releases/latest/download/latest.json`. Para pruebas usa un producto, perfil, clave y URL de QA independientes del canal público.
 

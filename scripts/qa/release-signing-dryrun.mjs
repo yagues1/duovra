@@ -10,7 +10,7 @@
 //  - que se rechaza una distribución de otro commit, con SHA256SUMS alterado, con un archivo
 //    manipulado o con archivos de más;
 //  - que la firma real produce .sig y el fragmento latest-windows.json (package-release.mjs lo une
-//    con macOS y Linux en latest.json) verificables con la clave pública de prueba;
+//    con el de Linux en latest.json) verificables con la clave pública de prueba;
 //  - que esa firma NO es válida con la clave pública integrada en tauri.conf.json, y que el comando de
 //    producción (`sign-windows.mjs`) se niega a emitir una distribución firmada con otra clave.
 //

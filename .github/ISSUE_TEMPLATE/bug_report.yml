@@ -38,8 +38,8 @@ body:
   - type: input
     id: version
     attributes:
-      label: Duovra version and Windows version
-      placeholder: 0.2.0 · Windows 11 24H2
+      label: Duovra version and operating system
+      placeholder: 1.0.38 · Windows 11 24H2 / Ubuntu 24.04 (AppImage)
     validations:
       required: true
   - type: textarea

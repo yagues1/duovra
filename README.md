@@ -5,13 +5,13 @@
 <h1 align="center">Duovra</h1>
 
 <p align="center">
-  A lightweight native workbench for running Claude Code, OpenAI Codex and Google Antigravity side by side.
+  A lightweight native desktop app for running Claude Code, OpenAI Codex and Google Antigravity side by side.
 </p>
 
 <p align="center">
   <a href="https://github.com/yagues1/duovra/releases/latest"><img src="https://img.shields.io/github/v/release/yagues1/duovra?label=release&amp;color=526829" alt="GitHub Release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-526829" alt="License: MIT"></a>
-  <a href="#installation"><img src="https://img.shields.io/badge/platforms-Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-526829" alt="Platforms: Windows · macOS · Linux"></a>
+  <a href="#installation"><img src="https://img.shields.io/badge/platforms-Windows%20%C2%B7%20Linux-526829" alt="Platforms: Windows · Linux"></a>
   <a href="https://duovra.dev"><img src="https://img.shields.io/badge/website-duovra.dev-526829" alt="Website: duovra.dev"></a>
 </p>
 
@@ -21,10 +21,10 @@
 
 ## Overview
 
-Duovra is a native desktop app built with Tauri, Rust and React, so it starts fast and stays light. It drives the official agent CLIs you already have installed and signed in, with your existing subscriptions, and needs no Duovra account or cloud service. It gives you a focused place to work with several agents without turning into a full IDE.
+Duovra is a native desktop app for Windows and Linux built with Tauri, Rust and React, so it starts fast and stays light. It drives the official agent CLIs you already have installed and signed in, with your existing subscriptions, and needs no Duovra account or cloud service. It gives you a focused place to work with several agents without turning into a full IDE.
 
 <p align="center">
-  <img src="docs/screenshots/1.0.10/duovra-hero.webp" width="1280" alt="Duovra main window with a conversation between Claude Code and Codex next to a Git diff.">
+  <img src="docs/screenshots/1.0.38/chat-en.webp" width="1280" alt="Duovra chat with a Claude Code reply, its steps folded into capsules and the composer below. Sample data.">
 </p>
 
 ## Features
@@ -35,6 +35,22 @@ Duovra is a native desktop app built with Tauri, Rust and React, so it starts fa
 - Approve commands, file changes and other permissions from one unified card, whatever the agent.
 - Track context usage per conversation, with alerts at 80 % and 90 %.
 - Ask the other agent to review a branch: Duovra prepares the review in your draft and never sends it on its own.
+
+### Focused Chat
+
+- Read replies in a single column. Commands, edits and reasoning fold into one capsule per block, with each diff and output inside its step.
+- Errors and rejected steps stay inside the capsule; only a pending approval opens on its own.
+- Open files mentioned in the chat with your system's default app, and view attached images in a viewer with zoom.
+
+### Bots, Rooms & Office
+
+- Create bots with their own instructions, memory, folder and routines, and bring them together in rooms with a leader.
+- See the whole team in the Office, a 2.5D floor plan that grows with it: desks, a room per team, a game room and a café.
+- Open a chat, stop a task or answer a permission request directly from a bot in the Office.
+
+<p align="center">
+  <img src="docs/screenshots/1.0.38/office-en.webp" width="1280" alt="Duovra Office with bots at their desks, in team rooms, in the game room and in the café. Sample data.">
+</p>
 
 ### Isolated Git Worktrees
 
@@ -50,6 +66,11 @@ Duovra is a native desktop app built with Tauri, Rust and React, so it starts fa
 - Long pastes (32 KiB or more) are attached as a `.txt` file instead of flooding the message.
 - Per-project snippets with `{branch}`, `{file}`, `{selection}` and `{clipboard}` variables.
 
+### Settings & Statistics
+
+- Find any setting with `Ctrl+F` and jump straight to its row.
+- Follow tokens, cache and estimated cost by provider, model and project.
+
 ## Installation
 
 Download Duovra from [duovra.dev](https://duovra.dev/en) or from the [latest GitHub release](https://github.com/yagues1/duovra/releases/latest):
@@ -57,10 +78,11 @@ Download Duovra from [duovra.dev](https://duovra.dev/en) or from the [latest Git
 | Platform | Package |
 | --- | --- |
 | Windows 11 x64 | `.exe` installer or portable `.zip` (requires [WebView2](https://developer.microsoft.com/en-us/microsoft-edge/webview2/)) |
-| macOS | Universal `.dmg` (Apple Silicon and Intel) |
 | Linux x64 | `.AppImage` or `.deb` |
 
-Updates are signed and installed from the app. On Linux, automatic updates work with the AppImage; to update the `.deb`, install the new package. The Windows installer has no Authenticode signature and the macOS app has no Apple certificate, so SmartScreen or Gatekeeper may ask you to confirm on first launch.
+Updates are signed and installed from the app. On Linux, automatic updates work with the AppImage; to update the `.deb`, install the new package. The Windows installer has no Authenticode signature, so SmartScreen may ask you to confirm on first launch.
+
+Duovra supports Windows and Linux only. Version 1.0.37 was the last one published for macOS and gets no further updates.
 
 ### Supported CLIs
 
@@ -72,7 +94,7 @@ Duovra uses the official CLIs and their local sessions. Install at least one:
 | [OpenAI Codex](https://developers.openai.com/codex/cli) | `codex` | `codex login` |
 | Google Antigravity | `agy` | Run `agy` once in a terminal and sign in with Google |
 
-Open **Settings → Agents and models** to confirm that Duovra detects them. Model access and billing follow your provider account.
+Open **Settings → Providers** to confirm that Duovra detects them. Model access and billing follow your provider account.
 
 ## Build from source
 

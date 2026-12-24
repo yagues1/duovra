@@ -180,7 +180,7 @@ CREATE TABLE IF NOT EXISTS bot_profile_deliveries (
 - El bot puede ajustar así su rol y sus instrucciones, pero nunca sus permisos, modelos, carpetas ni límites.
 - El directorio de trabajo es siempre `work/`. Las carpetas del usuario se añaden aparte (§6).
 - Al eliminar un bot, se pregunta si conservar sus archivos y por defecto se conservan. Se valida que la ruta esté dentro de `bots/` y no sea un enlace.
-- **Límite conocido:** las copias de seguridad de Duovra son solo SQLite. Restaurar recupera el bot, su configuración, su SOUL y su memoria, no los archivos de sus carpetas. Lo avisa una nota en Ajustes → Copias de seguridad.
+- **Límite conocido:** las copias de seguridad de Duovra son solo SQLite. Restaurar recupera el bot, su configuración, su SOUL y su memoria, no los archivos de sus carpetas. Lo avisa una nota en Ajustes → Privacidad y datos → Copias de seguridad.
 
 ### 4.3 Memoria y cierre de turno
 
@@ -308,7 +308,7 @@ La v1 solo ofrece **Claude Code y Codex**. El esquema admite `google`, pero ni e
   - en Codex, las reglas `allow` que el usuario ya tenga en su configuración pueden ejecutar comandos sin consultar a Duovra, y en «Autónomo» una carpeta añadida como «solo lectura» es una indicación para el modelo, no un bloqueo;
   - en «Su espacio» con los comandos activados, Codex no consulta lo que ejecuta dentro del sandbox: ahí contiene el sandbox, que no impide leer;
   - en «Preguntar» y «Su espacio», Claude Code no usa el hook: no consulta las lecturas en su carpeta, los comandos que da por seguros ni lo que permitan tus propias reglas `allow`. Ahí quedan las reglas `deny`, que protegen las rutas críticas exactas;
-  - la consulta de todas las acciones está medida en Windows, en ambas CLIs. En macOS y Linux no se ha probado.
+  - la consulta de todas las acciones está medida en Windows, en ambas CLIs. En Linux no se ha probado.
 - **«Su espacio» cómodo y fluido:** permite leer, investigar en web, trabajar en `work/` y carpetas añadidas, y ejecutar comandos seguros habituales (`git status/diff/log`, `npm test`, `cargo test/check/build`, `rg`, `ls`, `curl` GET, etc.) sin interrumpir al usuario; pregunta solo al escribir fuera de sus carpetas o lanzar comandos de riesgo real (`git push`, `npm publish`, borrados, scripts arbitrarios). `safe_commands` aprueba solo lo que entiende por completo: `curl`, `sort`, `uniq`, `rg`, `fd`, `find` e `Invoke-WebRequest` tienen una lista cerrada de opciones, `env` solo pasa sin argumentos y cualquier construcción que Bash y PowerShell leerían de forma distinta se consulta.
 
 ### 6.3 Línea de aislamiento del selector
@@ -456,7 +456,7 @@ Tablas añadidas en `src-tauri/src/db/bots.rs` con `CREATE TABLE IF NOT EXISTS` 
 ### 11.5 Notificaciones nativas de escritorio
 
 - Toggle global persistido en `bots.notifications` (activado por defecto) en Ajustes → Bots y en el menú `...` de la cabecera de Bots.
-- `notify::notify_bot_native` emite avisos del SO sin filtrar prompts, respuestas ni rutas (respetando el estado de permisos del SO sin fallar en Windows, Linux o macOS).
+- `notify::notify_bot_native` emite avisos del SO sin filtrar prompts, respuestas ni rutas (respetando el estado de permisos del SO sin fallar en Windows ni en Linux).
 - Solo se disparan cuando Duovra está en segundo plano o el usuario no está mirando ese bot, ante tareas largas (≥ 20 s), tareas programadas completadas o esperas de permiso/respuesta/atención.
 - Al pulsar la notificación (`notification-open` con `{ botId }`), la app viene al frente, abre la vista `bots` y selecciona ese bot concreto.
 

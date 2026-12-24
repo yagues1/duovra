@@ -87,7 +87,7 @@ node scripts/qa/execution-queue-webview.mjs --interactive-views --agent-insights
 ## Mediciones y cobertura
 
 - El build de Vite pasó de 358 134 a 359 221 bytes gzip en los JS y CSS que referencia el HTML inicial, un incremento del 0,30 %. Los cuatro archivos específicos de widgets suman 11 829 bytes gzip y se cargan bajo demanda. WebView2 confirmó que un bloque pendiente no carga el motor.
-- Las pruebas usan perfiles y conversaciones de QA con los dos adaptadores de protocolo simulados. La cobertura incluye streaming, historial, autoría del turno, cola, Steer, tareas, subagentes, estadísticas, búsqueda, controles por teclado, Workbench y movimiento reducido.
+- Las pruebas usan perfiles y conversaciones de QA con los dos adaptadores de protocolo simulados. La cobertura incluye streaming, historial, autoría del turno, cola, Steer, tareas, subagentes, estadísticas, búsqueda, controles por teclado y movimiento reducido.
 - Las pruebas adversarias verifican rechazo de propiedades, componentes, expresiones, acciones y referencias inválidas, límites numéricos y de tamaño, texto HTML y URLs. La comprobación en WebView2 conserva cada definición, observa red e IPC y vuelve a probar un widget válido al cerrar el inválido.
 - La regresión de las vistas estáticas filtra recursos CSS externos antes de aplicar la CSP del iframe HTML. Las hojas de estilo con esas referencias se descartan completas. Los fragmentos SVG locales y el CSS sin recursos externos se conservan.
 

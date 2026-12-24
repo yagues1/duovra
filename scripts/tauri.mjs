@@ -1,4 +1,4 @@
-// Envoltorio de la CLI de Tauri (Windows, macOS y Linux).
+// Envoltorio de la CLI de Tauri (Windows y Linux).
 //
 // Con el toolchain x86_64-pc-windows-gnu, un MinGW externo con hilos MCF puede aportar
 // un crt2.o que no enlaza con la biblioteca estándar de Rust

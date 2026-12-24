@@ -1,7 +1,7 @@
 {
   "name": "duovra",
   "private": true,
-  "version": "1.0.37",
+  "version": "1.0.38",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -47,7 +47,7 @@
     "vite": "^8.4.5",
     "vitest": "^5.1.0"
   },
-  "description": "Duovra, a Windows workspace for Claude Code and OpenAI Codex.",
+  "description": "Duovra, a Windows and Linux desktop app for Claude Code, OpenAI Codex and Google Antigravity.",
   "license": "MIT",
   "repository": {
     "type": "git",

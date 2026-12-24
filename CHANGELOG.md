@@ -2,6 +2,30 @@
 
 All notable changes to Duovra are documented here. Older entries keep their original language.
 
+## 1.0.38
+
+**The Office & a Cleaner Chat**
+
+### Español
+
+- **La Oficina.** Bots se abre ahora en un plano 2.5D de tu equipo, que crece con él: escritorios, una sala por equipo, Sala de Juegos y Cafetería. Cada bot está donde dice su estado: trabaja en su escritorio, se reúne con su portátil en la mesa de la sala o descansa entre ping-pong, recreativas, consola y ajedrez. Desde su ficha abres el chat, detienes la tarea o respondes a un permiso.
+- **Un chat más limpio.** Las respuestas se leen en una sola columna y los pasos se agrupan en una cápsula plegada, con los errores y rechazos dentro; solo un permiso pendiente se despliega solo. Durante un turno, el compositor tiene un único botón: «Detener» y, al escribir, la acción elegida; con texto, detienes con Escape o desde su menú. Las imágenes se abren en un visor con zoom y galería.
+- **Adiós a Workbench y Live Preview.** Se retiran el panel lateral, la vista previa integrada, el comando /diff y las acciones de Git que vivían en él: preparar cambios, commit, push y pull request. Los diffs y las salidas siguen dentro de cada paso del chat, y los archivos citados se abren con la aplicación predeterminada del sistema.
+- **Ajustes nuevos, con buscador.** Categorías a la izquierda, filas uniformes a la derecha y lo técnico plegado en «Avanzado», en Graphite Glass. Pulsa Ctrl+F dentro de Ajustes, escribe y salta a la fila exacta. Tus ajustes se conservan.
+- **El coste de Claude, con la tarifa correcta.** Claude Code guarda la caché durante 1 hora, que cuesta 2 veces la entrada, y Estadísticas la contaba con la tarifa de 5 minutos (1,25 veces). **El coste histórico de Claude se recalcula con la tarifa de 1 hora, así que verás importes más altos también en turnos anteriores.** Cambia la estimación de Duovra, no lo que has consumido ni lo que te cobra Anthropic. Además, «Entrada nueva» incluye la creación de caché y «Caché leída» es solo lo reutilizado.
+- **Bots, Salas y Estadísticas, más simples.** Seguimos la simplificación de la 1.0.37: Estadísticas agrupa cada modelo en una sola fila con su nombre formal, sin separarlo por esfuerzo, ventana ni fecha; el resumen de cada sala se lee sin marcas de formato, y los avatares ya no recortan orejas ni accesorios.
+- **Solo Windows y Linux.** La 1.0.37 es la última versión para macOS. Si la tienes instalada, seguirá funcionando, pero sin actualizaciones: al buscarlas a mano verás que no se pudo consultar el canal.
+
+### English
+
+- **The Office.** Bots now opens on a 2.5D floor plan of your team that grows with it: desks, a room per team, a game room and a café. Each bot is where its status says: working at its desk, meeting around the table with its laptop, or taking a break with ping-pong, arcade machines, a console and chess. From its card you can open the chat, stop the task or answer a permission request.
+- **A cleaner chat.** Replies read in a single column and steps are grouped in a folded capsule, with errors and rejections inside; only a pending approval opens on its own. During a turn the composer has a single button: “Stop” and, as you type, the chosen action; with text in the box, stop with Escape or from its menu. Images open in a viewer with zoom and a gallery.
+- **Goodbye to Workbench and Live Preview.** The side panel, the built-in preview, the /diff command and the Git actions that lived there (staging, commit, push and pull request) are gone. Diffs and output remain inside each step in the chat, and mentioned files open with your system’s default app.
+- **New Settings, with search.** Categories on the left, uniform rows on the right and technical options folded under “Advanced”, in Graphite Glass. Press Ctrl+F inside Settings, type and jump to the exact row. Your settings are kept.
+- **Claude costs at the right rate.** Claude Code keeps its cache for 1 hour, which costs 2 times the input price, and Statistics was counting it at the 5-minute rate (1.25 times). **Past Claude costs are recalculated at the 1-hour rate, so you will see higher amounts for earlier turns too.** What changes is Duovra’s estimate, not what you have used or what Anthropic charges you. Also, “New input” now includes cache creation and “Cache read” is only what was reused.
+- **Simpler Bots, Rooms and Statistics.** Building on the 1.0.37 simplification: Statistics groups each model in a single row under its formal name, without splitting it by effort, window or date; room summaries read without formatting marks, and avatars no longer crop ears or accessories.
+- **Windows and Linux only.** 1.0.37 is the last version for macOS. If you have it installed it will keep working, but without updates: checking manually will report that the update channel could not be reached.
+
 ## 1.0.37
 
 **Clarity & Control**
