@@ -51,7 +51,141 @@ pub(super) fn migrate(conn: &Connection) -> Result<()> {
         )?;
     }
     ensure_google_insights(conn)?;
+    recalculate_google_delta_usage(conn)?;
     Ok(())
+}
+
+const GOOGLE_DELTA_MIGRATION_KEY: &str = "migrations.googleDeltaUsageV1";
+
+fn non_neg_num(v: &Value) -> Option<i64> {
+    v.as_i64().filter(|n| *n >= 0)
+}
+
+/// Migración idempotente (marcada en `settings`, sin subir `SCHEMA_VERSION`) que sanea las filas
+/// multi-turno previas de Google donde `agy` informó totales acumulados de sesión en lugar del delta
+/// de cada turno. Actualiza `run_insights.metrics` (y sus columnas generadas) y `messages.usage`.
+fn recalculate_google_delta_usage(conn: &Connection) -> Result<()> {
+    let done: Option<String> = conn
+        .query_row("SELECT value FROM settings WHERE key=?1", [GOOGLE_DELTA_MIGRATION_KEY], |r| r.get(0))
+        .optional()?;
+    if done.as_deref() == Some("true") {
+        return Ok(());
+    }
+    let has_google: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM messages WHERE role = 'assistant' AND agent = 'google')",
+            [],
+            |r| r.get(0),
+        )?;
+    if !has_google {
+        return Ok(());
+    }
+    conn.execute_batch("SAVEPOINT google_delta_usage_v1;")?;
+    let outcome = (|| -> Result<()> {
+        let mut stmt = conn.prepare(
+            "SELECT m.id, m.conversation_id, m.usage, COALESCE(r.metrics, '{}')
+             FROM messages m
+             LEFT JOIN run_insights r ON r.message_id = m.id
+             WHERE m.role = 'assistant' AND m.agent = 'google'
+             ORDER BY m.conversation_id ASC, m.seq ASC",
+        )?;
+        let rows: Vec<(String, String, String, String)> = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        drop(stmt);
+
+        let mut prev_by_session: std::collections::HashMap<(String, String), Value> = std::collections::HashMap::new();
+        for (msg_id, conv_id, raw_msg_usage, raw_insight_metrics) in rows {
+            let parsed_insight = serde_json::from_str::<Value>(&raw_insight_metrics)
+                .ok()
+                .filter(|v| v.as_object().is_some_and(|o| !o.is_empty()));
+            let parsed_msg = serde_json::from_str::<Value>(&raw_msg_usage)
+                .ok()
+                .filter(|v| v.as_object().is_some_and(|o| !o.is_empty()));
+            let Some(mut metrics) = parsed_insight.or(parsed_msg) else { continue };
+            let Some(sid) = metrics["sessionId"].as_str().filter(|s| !s.is_empty()).map(str::to_owned) else {
+                continue;
+            };
+            if non_neg_num(&metrics["inputTokens"]).is_none() {
+                continue;
+            }
+            let key = (conv_id, sid);
+            // Fila ya migrada o creada con contabilidad delta: actualiza la línea base sin volver a restar.
+            if metrics["sessionTotal"].is_object() {
+                prev_by_session.insert(key, metrics["sessionTotal"].clone());
+                continue;
+            }
+            // Corrige filas heredadas donde `cache_is_additive` restó `cache_read` de `input_tokens` frescos.
+            if let Some(prev) = prev_by_session.get(&key) {
+                repair_legacy_inclusive_agy_row(&mut metrics, prev);
+            }
+            let prev = prev_by_session.get(&key).cloned();
+            let _ = crate::agents::google::apply_session_delta(&mut metrics, prev.as_ref());
+            prev_by_session.insert(key, metrics["sessionTotal"].clone());
+            let encoded = metrics.to_string();
+            conn.execute("UPDATE run_insights SET metrics=?2 WHERE message_id=?1", params![msg_id, encoded])?;
+            conn.execute("UPDATE messages SET usage=?2 WHERE id=?1", params![msg_id, encoded])?;
+        }
+        conn.execute(
+            "INSERT OR REPLACE INTO settings(key, value) VALUES(?1, 'true')",
+            [GOOGLE_DELTA_MIGRATION_KEY],
+        )?;
+        Ok(())
+    })();
+    match outcome {
+        Ok(()) => {
+            conn.execute_batch("RELEASE SAVEPOINT google_delta_usage_v1;")?;
+            Ok(())
+        }
+        Err(err) => {
+            let _ = conn.execute_batch("ROLLBACK TO SAVEPOINT google_delta_usage_v1; RELEASE SAVEPOINT google_delta_usage_v1;");
+            Err(err)
+        }
+    }
+}
+
+/// Si una fila pre-1.0.39 tiene `turns`/`input`/`output` crecientes pero `freshInputTokens` menor que
+/// el turno previo porque `cache_is_additive` restó `cachedInputTokens` de unos `input_tokens` ya
+/// frescos, reconstruye su total acumulado real antes de calcular el delta.
+fn repair_legacy_inclusive_agy_row(metrics: &mut Value, prev: &Value) {
+    let num = |v: &Value, k: &str| non_neg_num(&v[k]);
+    let (Some(cur_in), Some(cur_fresh), Some(cur_cached)) = (
+        num(metrics, "inputTokens"),
+        num(metrics, "freshInputTokens"),
+        num(metrics, "cachedInputTokens"),
+    ) else { return };
+    let cur_write = num(metrics, "cacheWriteInputTokens").unwrap_or(0);
+    let (Some(prev_in), Some(prev_fresh)) = (num(prev, "inputTokens"), num(prev, "freshInputTokens")) else {
+        return;
+    };
+    let prev_cached = num(prev, "cachedInputTokens").unwrap_or(0);
+    let turns_ok = match (num(metrics, "turns"), num(prev, "turns")) {
+        (Some(c), Some(p)) => c >= p,
+        _ => true,
+    };
+    let out_ok = match (num(metrics, "outputTokens"), num(prev, "outputTokens")) {
+        (Some(c), Some(p)) => c >= p,
+        _ => true,
+    };
+    if turns_ok
+        && out_ok
+        && cur_in >= prev_in
+        && cur_cached > prev_cached
+        && cur_fresh < prev_fresh
+        && cur_in >= prev_fresh
+        && cur_fresh.saturating_add(cur_cached).saturating_add(cur_write) == cur_in
+    {
+        if let Some(full_input) = cur_in.checked_add(cur_cached).and_then(|v| v.checked_add(cur_write)) {
+            metrics["freshInputTokens"] = json!(cur_in);
+            metrics["inputTokens"] = json!(full_input);
+            if let Some(out) = num(metrics, "outputTokens") {
+                if let Some(comp) = full_input.checked_add(out) {
+                    let prev_tot = num(metrics, "totalTokens").unwrap_or(0);
+                    metrics["totalTokens"] = json!(prev_tot.max(comp));
+                }
+            }
+        }
+    }
 }
 
 /// Actualiza bases existentes (sin subir `SCHEMA_VERSION`) para que el trigger `run_insights_insert`
@@ -424,7 +558,7 @@ mod tests {
         let (_u, asst) = db.start_messages(&req, None, &Value::Null, &[]).unwrap().unwrap();
         let result = json!({
             "conversation_id": "g-sess-1", "status": "SUCCESS", "duration_seconds": 2.0, "num_turns": 1,
-            "usage": { "input_tokens": 1200, "cache_read_tokens": 800, "output_tokens": 90, "thinking_tokens": 15, "total_tokens": 1290 }
+            "usage": { "input_tokens": 400, "cache_read_tokens": 800, "output_tokens": 90, "thinking_tokens": 15, "total_tokens": 1290 }
         });
         let usage = crate::agents::google::usage_metrics_for(&result, Some("g-sess-1"), Some("gemini-4-neon-high"), None);
         assert!(db.checkpoint_metrics(&asst.id, &usage).unwrap());
@@ -467,5 +601,64 @@ mod tests {
         let rg = recovered.iter().find(|r| r["agent"] == "google").expect("turno previo recuperado");
         assert_eq!(rg["freshInputTokens"], 400);
         assert_eq!(rg["outputTokens"], 90);
+    }
+
+    #[test]
+    fn migracion_google_delta_sanea_turnos_acumulados_y_es_idempotente() {
+        let db = Db::open_memory().unwrap();
+        let p = db.create_project("p-gdelta", "Proyecto Google Delta", "C:/qa").unwrap();
+        let c = db.create_conversation("c-gdelta", &p.id, Some("Google Multi")).unwrap();
+        // Inserta 3 turnos heredados (pre-1.0.39, sin `sessionTotal`) con acumulados de la misma sesión,
+        // más un 4.º turno tras reinicio de sesión. El turno 2 simula además la resta indebida de caché antigua.
+        let rows = [
+            ("g1", 1, json!({"accountingVersion":1,"source":"google","sessionId":"s1","inputTokens":15000,"freshInputTokens":15000,"cachedInputTokens":0,"cacheWriteInputTokens":0,"outputTokens":200,"reasoningTokens":20,"totalTokens":15200,"turns":1,"partial":false})),
+            ("g2", 2, json!({"accountingVersion":1,"source":"google","sessionId":"s1","inputTokens":18000,"freshInputTokens":4000,"cachedInputTokens":14000,"cacheWriteInputTokens":0,"outputTokens":500,"reasoningTokens":60,"totalTokens":18500,"turns":2,"partial":false})),
+            ("g3", 3, json!({"accountingVersion":1,"source":"google","sessionId":"s1","inputTokens":56000,"freshInputTokens":21000,"cachedInputTokens":35000,"cacheWriteInputTokens":0,"outputTokens":900,"reasoningTokens":110,"totalTokens":56900,"turns":3,"partial":false})),
+            ("g4", 4, json!({"accountingVersion":1,"source":"google","sessionId":"s1","inputTokens":3000,"freshInputTokens":3000,"cachedInputTokens":0,"cacheWriteInputTokens":0,"outputTokens":100,"reasoningTokens":10,"totalTokens":3100,"turns":1,"partial":false})),
+        ];
+        {
+            let conn = db.conn.lock();
+            conn.execute("DELETE FROM settings WHERE key=?1", [GOOGLE_DELTA_MIGRATION_KEY]).unwrap();
+            for (id, seq, usage) in &rows {
+                let encoded = usage.to_string();
+                conn.execute(
+                    "INSERT INTO messages(id,conversation_id,seq,role,agent,model,status,content,usage,created_at,completed_at)
+                     VALUES(?1,?2,?3,'assistant','google','gemini-4-neon','done','ok',?4,?3,?3)",
+                    params![id, c.id, seq, encoded],
+                ).unwrap();
+                conn.execute(
+                    "UPDATE run_insights SET metrics=?2, observed_end=?3 WHERE message_id=?1",
+                    params![id, encoded, seq],
+                ).unwrap();
+            }
+            // Ejecuta la migración dos veces: debe ser idempotente y conservar SCHEMA_VERSION = 2.
+            crate::db::migrate(&conn).unwrap();
+            let flag: String = conn.query_row("SELECT value FROM settings WHERE key=?1", [GOOGLE_DELTA_MIGRATION_KEY], |r| r.get(0)).unwrap();
+            assert_eq!(flag, "true");
+            assert_eq!(conn.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).unwrap(), 2);
+            crate::db::migrate(&conn).unwrap();
+        }
+        let m1 = db.get_message("g1").unwrap().usage;
+        let m2 = db.get_message("g2").unwrap().usage;
+        let m3 = db.get_message("g3").unwrap().usage;
+        let m4 = db.get_message("g4").unwrap().usage;
+        assert_eq!((m1["inputTokens"].as_i64(), m1["freshInputTokens"].as_i64(), m1["outputTokens"].as_i64()), (Some(15_000), Some(15_000), Some(200)));
+        assert_eq!((m2["inputTokens"].as_i64(), m2["freshInputTokens"].as_i64(), m2["cachedInputTokens"].as_i64(), m2["outputTokens"].as_i64()), (Some(17_000), Some(3_000), Some(14_000), Some(300)));
+        assert_eq!((m3["inputTokens"].as_i64(), m3["freshInputTokens"].as_i64(), m3["cachedInputTokens"].as_i64(), m3["outputTokens"].as_i64()), (Some(24_000), Some(3_000), Some(21_000), Some(400)));
+        assert_eq!((m4["inputTokens"].as_i64(), m4["freshInputTokens"].as_i64(), m4["outputTokens"].as_i64()), (Some(3_000), Some(3_000), Some(100)));
+        // Suma total de Estadísticas = sesión 1 (56 000 entrada, 900 salida) + sesión reiniciada (3 000, 100).
+        let summary = db.insights_usage(&UsageScope { conversation_id: Some(c.id), project_id: None, days: None }, i64::MAX).unwrap();
+        let g = summary.iter().find(|r| r["agent"] == "google").unwrap();
+        assert_eq!(g["inputTokens"], 59_000);
+        assert_eq!(g["freshInputTokens"], 24_000);
+        assert_eq!(g["cachedInputTokens"], 35_000);
+        assert_eq!(g["outputTokens"], 1_000);
+        // Incluso si se borra la marca de `settings`, la presencia de `sessionTotal` impide volver a restar.
+        {
+            let conn = db.conn.lock();
+            conn.execute("DELETE FROM settings WHERE key=?1", [GOOGLE_DELTA_MIGRATION_KEY]).unwrap();
+            crate::db::migrate(&conn).unwrap();
+        }
+        assert_eq!(db.get_message("g3").unwrap().usage["inputTokens"], 24_000);
     }
 }

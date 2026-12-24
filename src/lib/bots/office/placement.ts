@@ -16,8 +16,11 @@ export interface RoomRun {
 }
 
 export type Zone = 'desk' | 'room' | 'lounge';
-/** `permission`: hay que aprobar algo. `attention`: espera otra cosa del usuario. `error`: se ha parado. */
-export type Signal = 'permission' | 'attention' | 'error';
+/** `permission`: hay que aprobar algo. `attention`: espera otra cosa del usuario. `error`: se ha parado. `quota`: pausa por cuota. */
+export type Signal = 'permission' | 'attention' | 'error' | 'quota';
+
+/** Señal que realmente requiere intervención del usuario (excluye pausas por cuota). */
+export const isAttentionSignal = (signal: Signal | null): boolean => signal !== null && signal !== 'quota';
 
 export interface Place {
   botId: string;
@@ -57,9 +60,11 @@ export function officeState({ bots, rooms, live, runs = {}, globalPaused = false
     const moment = botMoment(summary, turn);
     const mood = botMood(summary, turn);
     const roomId = turn ? turn.roomId ?? null : roomOfTask(summary.task);
+    const quotaWaiting = summary.task?.state === 'waiting' && summary.task.waitReason === 'quota';
     const signal: Signal | null = mood === 'error' ? 'error'
-      : moment !== 'needs' ? null
-        : (turn && Object.keys(turn.approvals).length) || summary.task?.waitReason === 'permission' ? 'permission' : 'attention';
+      : quotaWaiting ? 'quota'
+        : moment !== 'needs' ? null
+          : (turn && Object.keys(turn.approvals).length) || summary.task?.waitReason === 'permission' ? 'permission' : 'attention';
     return { botId: summary.bot.id, moment, mood, signal, roomId: roomId && known.has(roomId) ? roomId : null, busy: moment !== 'free' || mood === 'error' };
   });
 
@@ -96,7 +101,7 @@ export function officeState({ bots, rooms, live, runs = {}, globalPaused = false
     rooms: status,
     counts: {
       working: own.filter((o) => o.moment === 'working').length,
-      needsYou: own.filter((o) => o.signal).length,
+      needsYou: own.filter((o) => isAttentionSignal(o.signal)).length,
       teams: status.filter((s) => s.tone === 'working' || s.tone === 'waiting').length,
       resting: places.filter((p) => p.zone === 'lounge').length,
     },

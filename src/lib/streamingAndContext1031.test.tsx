@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { setLocale } from '../i18n';
 import {
   liveContext,
   modelContextWindow,
@@ -148,14 +149,30 @@ describe('1.0.31 · contexto multi-paso con cache_read alto y pie de métricas',
     expect(inputBreakdown(null)).toBeNull();
 
     const line = (usage: Record<string, unknown>) => renderToStaticMarkup(<UsageLine m={makeAssistantMessage({ usage: { source: 'claude', ...usage } })} />);
-    const html = line({ ...claude, outputTokens: 322 });
-    expect(html).toContain('138 k entrada (29 k nueva)');
-    expect(html).toContain('aria-label="Entrada del turno: 138 k. Nueva 29 k, de la que se guardó en caché 29 k. Leída de caché 108 k"');
-    // Codex y Google no informan escrituras de caché: la nueva es lo que no se leyó de ella.
-    expect(line({ inputTokens: 320_000, freshInputTokens: 15_000, cachedInputTokens: 305_000 })).toContain('aria-label="Entrada del turno: 320 k. Nueva 15 k. Leída de caché 305 k"');
-    expect(html).not.toContain('title=');
-    // Sin caché no se añade un paréntesis vacío ni una parada de tabulación sin contenido.
-    expect(line({ inputTokens: 500, outputTokens: 3 })).toContain('<span>500 entrada</span>');
+    const norm = (s: string) => s.replace(/\u00a0/g, ' ');
+    try {
+      setLocale('es');
+      const html = norm(line({ ...claude, outputTokens: 322, costUsd: 0.042 }));
+      expect(html).toContain('137,51 k entrada (29,04 k nueva)');
+      expect(html).toContain('aria-label="Entrada del turno: 137,51 k. Nueva 29,04 k, de la que se guardó en caché 29,04 k. Leída de caché 108,47 k"');
+      expect(html).toContain('>≈ 0,04 $</span>');
+      expect(html).toContain('aria-label="≈ 0,04 $ (estimación de la CLI)"');
+      expect(html).not.toContain('USD (estimación de la CLI)');
+      expect(html).not.toContain('title=');
+      // Codex y Google no informan escrituras de caché: la nueva es lo que no se leyó de ella.
+      expect(norm(line({ inputTokens: 320_000, freshInputTokens: 15_000, cachedInputTokens: 305_000 }))).toContain('aria-label="Entrada del turno: 320 k. Nueva 15 k. Leída de caché 305 k"');
+      // Sin caché no se añade un paréntesis vacío ni una parada de tabulación sin contenido.
+      expect(line({ inputTokens: 500, outputTokens: 3 })).toContain('<span>500 entrada</span>');
+
+      setLocale('en');
+      const htmlEn = norm(line({ ...claude, outputTokens: 322, costUsd: 0.004 }));
+      expect(htmlEn).toContain('137.51 k input (29.04 k new)');
+      expect(htmlEn).toContain('>≈ &lt; $0.01</span>');
+      expect(htmlEn).toContain('aria-label="≈ &lt; $0.01 (CLI estimate)"');
+      expect(htmlEn).not.toContain('title=');
+    } finally {
+      setLocale('es');
+    }
   });
 });
 

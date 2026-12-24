@@ -5,7 +5,9 @@ import { canDispatch, catalogModels, speedFor, useStore, workModeFor } from '../
 import { codexRecoveryConfirmed, codexWindows, completeCodexReading, exhaustedWindowFor, googleWindows, relabelWindow } from '../../lib/quota';
 import { api } from '../../lib/ipc';
 import { useClaudeQuota } from '../../hooks/useClaudeQuota';
-import { tr, useLocale } from '../../i18n';
+import { fmt, tr, useLocale } from '../../i18n';
+import { fmtTime } from '../../lib/format';
+import { normalizeError } from '../../lib/agentErrors';
 import type { Conversation, Message } from '../../lib/types';
 
 // Misma cadencia inicial y crecimiento exponencial que el control de cuotas existente.
@@ -13,6 +15,21 @@ const quotaRetryDelays = [5 * 60_000, 10 * 60_000];
 const consumedTurns = new Set<string>();
 type Authorization = { key: string; until: number; after: number; providerAccountId: string };
 type FollowUp = 'waiting' | 'unavailable' | 'unconfirmed' | 'sendUnconfirmed';
+
+function renewalLabel(resetsAt: number | null | undefined, now = Date.now()): string | null {
+  if (resetsAt == null) return null;
+  const ms = resetsAt * 1000;
+  if (ms <= now) return null;
+  const target = new Date(ms);
+  const current = new Date(now);
+  const sameDay = target.getFullYear() === current.getFullYear()
+    && target.getMonth() === current.getMonth()
+    && target.getDate() === current.getDate();
+  if (sameDay || ms - now < 24 * 3_600_000) {
+    return tr('Renueva a las {time}', { time: fmtTime(ms) });
+  }
+  return tr('Renueva el {date}', { date: fmt.dateTime(ms, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) });
+}
 
 function recoveryAvailable(codex: ReturnType<typeof useQuota.getState>['codex'], armed: Authorization, account: string | null) {
   const official = codex.official;
@@ -122,17 +139,29 @@ export function QuotaNotice({ conversation, last }: { conversation: Conversation
 
   const status = followUp?.turn === turn ? followUp.state : null;
   if (!window && !armed && !status) return null;
-  const selectable = !!official && !!providerAccountId && official.data.ordinaryUsageAllowed === false
+  // Solo se muestra la continuación automática cuando el último turno de ESTA conversación falló por cuota en Codex.
+  const failedByQuota = agent === 'codex'
+    && last?.role === 'assistant'
+    && last.agent === 'codex'
+    && last.status === 'failed'
+    && (normalizeError(last.error ?? '', 'codex').kind === 'usageLimit' || /\bcuota\b/i.test(last.error ?? '') || (!!key && verified === key));
+  const selectable = failedByQuota && !!official && !!providerAccountId && official.data.ordinaryUsageAllowed === false
     && !!window && !!blockedUntil && completeCodexReading(official.data, Date.now())
     && !!key && verified === key && !running && !consumedTurns.has(turn);
   const statusText = status === 'waiting' ? tr('Esperando confirmación oficial de la cuota…')
     : status === 'unconfirmed' ? tr('No se confirmó la recuperación tras reintentar la consulta.')
       : status === 'sendUnconfirmed' ? tr('El envío de «Continúa» no se confirmó. Revisa el último turno.')
         : status === 'unavailable' ? tr('La solicitud de continuación ya no está disponible.') : null;
+  const baseTitle = window
+    ? (window.scope !== 'specific' && window.windowDurationMins === 300
+      ? tr('Cuota de cinco horas agotada')
+      : tr('Cuota agotada: {window}', { window: agent === 'codex' ? relabelWindow(window).label : window.label }))
+    : null;
+  const renewal = window ? renewalLabel(window.exhausted?.resetsAt ?? window.resetsAt) : null;
+  const title = baseTitle && renewal ? `${baseTitle} · ${renewal}` : baseTitle;
   return <div className="composer-notice chat-quota-notice">
-    {window && <strong>{window.scope !== 'specific' && window.windowDurationMins === 300 ? tr('Cuota de cinco horas agotada')
-      : tr('Cuota agotada: {window}', { window: agent === 'codex' ? relabelWindow(window).label : window.label })}</strong>}
-    {(selectable || armed && !invalid) ? (
+    {title && <strong>{title}</strong>}
+    {(selectable || (armed && !invalid)) ? (
       <label>
         <input type="checkbox" checked={!!armed && !invalid} onChange={(event) => {
           setFollowUp(null);
@@ -140,7 +169,7 @@ export function QuotaNotice({ conversation, last }: { conversation: Conversation
             ? { key, until: blockedUntil, after: official.observation, providerAccountId } : null);
         }} /> {tr('Enviar «Continúa» una vez al confirmarse la recuperación')}
       </label>
-    ) : !statusText && <span>{tr('Continuación automática no disponible para este turno.')}</span>}
+    ) : failedByQuota && !statusText && <span>{tr('Continuación automática no disponible para este turno.')}</span>}
     {statusText && <span role="status">{statusText}</span>}
   </div>;
 }

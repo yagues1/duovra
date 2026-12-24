@@ -691,7 +691,7 @@ export async function subscribeBotEvents(): Promise<() => void> {
       const task = next.task;
       if (task && task.state === 'waiting') {
         const prevWait = prev.task?.id === task.id ? prev.task.waitReason : null;
-        if (task.waitReason && ['limit', 'quota', 'fallback'].includes(task.waitReason) && prevWait !== task.waitReason) {
+        if (task.waitReason && ['fallback', 'question'].includes(task.waitReason) && prevWait !== task.waitReason) {
           maybeNotifyBot(next.bot.id, next.bot.name, 'attention', `bot:wait:${task.id}:${task.waitReason}`);
         }
       } else if (task && task.state === 'review' && task.error && prev.task?.state !== 'review') {

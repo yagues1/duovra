@@ -497,7 +497,14 @@ fn settle_turn(studio: &Arc<Studio>, end: &Finished) -> Result<()> {
                 turn(studio, &bot.id, &task.id, "fallback")
             }
             failover::Step::Offer => set(studio, &task, TaskChange { state: "waiting", wait_reason: Some("fallback"), error: Some(error), ..Default::default() }),
-            failover::Step::WaitQuota => set(studio, &task, TaskChange { state: "waiting", wait_reason: Some("quota"), error: Some(error), ..Default::default() }),
+            failover::Step::WaitQuota => {
+                let resume_at = bot
+                    .models
+                    .get(task.model_position as usize)
+                    .and_then(|m| quota_of(studio, m).ok().flatten())
+                    .and_then(|q| q.resets_at);
+                set(studio, &task, TaskChange { state: "waiting", wait_reason: Some("quota"), resume_at, error: Some(error), ..Default::default() })
+            }
             failover::Step::Review => set(studio, &task, TaskChange { state: "review", error: Some(error), ..Default::default() }),
         };
         settle_failed(studio, &task.id, &bot, error);

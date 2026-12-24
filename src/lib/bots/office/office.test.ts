@@ -255,14 +255,16 @@ describe('del estado al sitio', () => {
     expect(spotFor(plan, state.places[2], rooms, rest)).toBe(rest.c);
   });
 
-  it('un permiso, una pregunta y un error se distinguen y cuentan como «te necesita»', () => {
+  it('un permiso, una pregunta y un error se distinguen y cuentan como «te necesita», pero «sin cuota» queda aparte', () => {
     const bots = [
       summary('a', { state: 'waiting', waitReason: 'permission' }),
       summary('b', { state: 'waiting', waitReason: 'fallback' }),
       summary('c', { state: 'review', error: 'x' }),
+      summary('d', { state: 'waiting', waitReason: 'quota', resumeAt: null }),
+      summary('e', { state: 'waiting', waitReason: 'quota', resumeAt: Date.now() + 3600_000 }),
     ];
     const { places, counts } = officeState({ bots, rooms: [], live: { a: live({ approvals: { p: {} as never } }) } });
-    expect(places.map((p) => p.signal)).toEqual(['permission', 'attention', 'error']);
+    expect(places.map((p) => p.signal)).toEqual(['permission', 'attention', 'error', 'quota', 'quota']);
     expect(places.every((p) => p.zone === 'desk')).toBe(true);
     expect(counts.needsYou).toBe(3);
   });
@@ -289,10 +291,13 @@ describe('del estado al gesto', () => {
     expect([poseOf(thinking), powerOf(thinking)]).toEqual(['think', 'think']);
   });
 
-  it('con un permiso pendiente levanta la mano, y con un fallo se le nota', () => {
+  it('con un permiso pendiente levanta la mano, con un fallo se le nota y sin cuota descansa sin levantar la mano', () => {
     const asks = at({ state: 'waiting', waitReason: 'permission' }, { approvals: { p: {} as never } }), fails = at({ state: 'review', error: 'x' });
+    const quota = at({ state: 'waiting', waitReason: 'quota', resumeAt: null });
     expect([poseOf(asks), powerOf(asks)]).toEqual(['ask', 'ask']);
     expect([poseOf(fails), powerOf(fails)]).toEqual(['fail', 'fail']);
+    expect([poseOf(quota), powerOf(quota)]).toEqual(['rest', 'off']);
+    expect(faceAt(LARGE.desks.b0, quota)).toBe(LARGE.desks.b0.face);
   });
 
   it('en la sala, quien lleva el turno presenta y los demás siguen desde el portátil; libres, juegan', () => {

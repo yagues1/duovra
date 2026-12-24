@@ -81,6 +81,7 @@
 .of-bot:has(:focus-visible) .of-halo { opacity: 1; --ring: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
 .of-bot[data-signal] .of-halo { opacity: .85; --ring: var(--warning); }
 .of-bot[data-signal='error'] .of-halo { --ring: var(--danger); }
+.of-bot[data-signal='quota'] .of-halo { opacity: .42; --ring: var(--text-tertiary); }
 /* La señal ya va en el marcador, que no se tapa ni encoge. */
 .of-bot [data-sign] { display: none; }
 
@@ -129,6 +130,12 @@
 }
 .of-sign svg { color: var(--warning); }
 .of-over[data-signal='error'] .of-sign svg { color: var(--danger); }
+.of-over[data-signal='quota'] .of-sign > span {
+  border-color: rgb(238 240 236 / .1);
+  background: linear-gradient(rgb(255 255 255 / .04), transparent 55%), rgb(22 24 28 / .82);
+  color: var(--text-secondary);
+}
+.of-over[data-signal='quota'] .of-sign svg { color: var(--text-tertiary); }
 .of-sign b { display: none; font-weight: inherit; }
 .office-world[data-near] .of-sign > span { padding: 0 9px 0 6px; }
 .office-world[data-near] .of-sign b { display: inline; }
@@ -389,6 +396,7 @@
 .of-card-status { display: flex; align-items: baseline; gap: 8px; color: var(--text-primary); font-size: 12px; line-height: 1.45; }
 .of-card-status > span { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--success); }
 .of-card-status[data-tone='working'] > span { background: var(--accent); }
+.of-card-status[data-tone='quota'] > span { background: var(--text-tertiary); }
 .of-card-status:is([data-tone='waiting'], [data-tone='paused']) > span { background: var(--warning); }
 .of-card-status:is([data-tone='error'], [data-tone='failed']) > span { background: var(--danger); }
 .of-card-task { display: -webkit-box; overflow: hidden; color: var(--text-primary); font-size: 12px; line-height: 1.5; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }

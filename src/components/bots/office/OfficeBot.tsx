@@ -1,4 +1,4 @@
-import { CircleHelp, ShieldAlert, TriangleAlert } from 'lucide-react';
+import { CircleHelp, Clock, ShieldAlert, TriangleAlert } from 'lucide-react';
 import { memo, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { tr } from '../../../i18n';
 import { BUDDY_COLORS, type Avatar } from '../../../lib/bots/buddy';
@@ -24,9 +24,14 @@ const SPEED = 3.6;
 const LONGEST_MS = 3200;
 const TURN_MS = 200;
 
-const SIGN: Record<Signal, typeof ShieldAlert> = { permission: ShieldAlert, attention: CircleHelp, error: TriangleAlert };
+const SIGN: Record<Signal, typeof ShieldAlert> = { permission: ShieldAlert, attention: CircleHelp, error: TriangleAlert, quota: Clock };
 
-const signText = (signal: Signal) => (signal === 'permission' ? tr('Pide permiso') : signal === 'error' ? tr('Requiere atención') : tr('Te necesita'));
+const signText = (signal: Signal) => (
+  signal === 'permission' ? tr('Pide permiso')
+    : signal === 'error' ? tr('Requiere atención')
+      : signal === 'quota' ? tr('Sin cuota')
+        : tr('Te necesita')
+);
 
 const length = (a: Point, b: Point) => Math.hypot(b.x - a.x, b.y - a.y);
 

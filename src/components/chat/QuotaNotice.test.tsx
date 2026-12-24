@@ -26,11 +26,17 @@ afterEach(() => { useStore.setState(store, true); useQuota.setState(quota, true)
 
 const at = Math.floor(Date.now() / 1000) + 3_600;
 const conversation = { id: 'c', projectId: 'p', title: '', createdAt: 1, updatedAt: 1, lastAgent: 'codex', draft: '', started: true } as Conversation;
-const notice = (agent: 'claude' | 'codex' | 'google', model: string) => {
+const notice = (agent: 'claude' | 'codex' | 'google', model: string, last?: import('../../lib/types').Message) => {
   useStore.setState({ prefs: { c: { agent, model, effort: null } } as never });
-  return renderToStaticMarkup(<QuotaNotice conversation={conversation} />);
+  return renderToStaticMarkup(<QuotaNotice conversation={conversation} last={last} />);
 };
+const makeAssistant = (patch: Partial<import('../../lib/types').Message>): import('../../lib/types').Message => ({
+  id: 'm1', conversationId: 'c', seq: 2, role: 'assistant', agent: 'codex', model: 'gpt-6-luna', effort: 'high',
+  content: '', items: null, status: 'done', error: null, usage: null, contextNote: null, attachments: null,
+  createdAt: 1000, completedAt: 1200, ...patch,
+});
 const codex = (data: Record<string, unknown>) => useQuota.setState({ codex: { ...quota.codex, data, windows: mergeCodexWindows([], data, Date.now()) } });
+const fiveHour = (used: number) => ({ accountId: 'a', ordinaryUsageAllowed: used < 100, rateLimits: { limitId: 'codex', primary: { usedPercent: used, windowDurationMins: 300, resetsAt: at }, secondary: null } });
 const month = (used: number) => ({ accountId: 'a', ordinaryUsageAllowed: used < 100, rateLimits: { limitId: 'codex', primary: { usedPercent: used, windowDurationMins: 43_200, resetsAt: at }, secondary: null } });
 const withSpark = { ...month(3), rateLimitsByLimitId: { codex_spark: { limitId: 'codex_spark', limitName: 'GPT-5.3-Codex-Spark', primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: at } } } };
 
@@ -38,10 +44,52 @@ describe('aviso de cuota en la conversación', () => {
   it('nombra la ventana de 30 días del plan gratuito de Codex', () => {
     codex(month(100));
     expect(notice('codex', 'gpt-6-luna')).toContain('Cuota agotada: Ventana de 30 días');
+    expect(notice('codex', 'gpt-6-luna')).not.toContain('Continuación automática');
     setLocale('en');
     expect(notice('codex', 'gpt-6-luna')).toContain('Quota exhausted: 30-day window');
+    expect(notice('codex', 'gpt-6-luna')).not.toContain('Automatic continuation');
     codex(month(3));
     expect(notice('codex', 'gpt-6-luna')).toBe('');
+  });
+
+  it('en hilos vacíos, terminados o en Claude/Google muestra aviso global con hora de renovación sin mencionar continuación', () => {
+    codex(fiveHour(100));
+    const empty = notice('codex', 'gpt-6-luna');
+    expect(empty).toContain('Cuota de cinco horas agotada · Renueva a las ');
+    expect(empty).not.toContain('Continuación automática');
+    expect(empty).not.toContain('este turno');
+
+    const done = notice('codex', 'gpt-6-luna', makeAssistant({ status: 'done' }));
+    expect(done).toContain('Cuota de cinco horas agotada · Renueva a las ');
+    expect(done).not.toContain('Continuación automática');
+
+    // Fallo ajeno a cuota tampoco sugiere continuación por cuota.
+    const otherErr = notice('codex', 'gpt-6-luna', makeAssistant({ status: 'failed', error: 'Connection timed out' }));
+    expect(otherErr).toContain('Cuota de cinco horas agotada · Renueva a las ');
+    expect(otherErr).not.toContain('Continuación automática');
+
+    // Claude y Google nunca muestran texto de continuación automática, incluso si el turno falló por cuota.
+    useStore.setState({ settings: { 'quota.claude': { default: { accountId: null, accountLabel: null, receivedAt: Date.now(), windows: { five_hour: { usedPercent: 100, resetsAt: at } } } } } });
+    const claudeHtml = notice('claude', 'haiku', makeAssistant({ agent: 'claude', status: 'failed', error: 'Usage limit reached' }));
+    expect(claudeHtml).toContain('Cuota de cinco horas agotada · Renueva a las ');
+    expect(claudeHtml).not.toContain('Continuación automática');
+
+    setLocale('en');
+    const enDone = notice('codex', 'gpt-6-luna', makeAssistant({ status: 'done' }));
+    expect(enDone).toContain('Five-hour quota exhausted · Resets at ');
+    expect(enDone).not.toContain('Automatic continuation');
+  });
+
+  it('reserva el aviso de continuación exclusivamente cuando el último turno de Codex falló por cuota', () => {
+    codex(fiveHour(100));
+    const failedQuota = notice('codex', 'gpt-6-luna', makeAssistant({ status: 'failed', error: 'Usage limit reached' }));
+    expect(failedQuota).toContain('Cuota de cinco horas agotada · Renueva a las ');
+    expect(failedQuota).toContain('Continuación automática no disponible para este turno.');
+
+    setLocale('en');
+    const failedQuotaEn = notice('codex', 'gpt-6-luna', makeAssistant({ status: 'failed', error: 'Usage limit reached' }));
+    expect(failedQuotaEn).toContain('Five-hour quota exhausted · Resets at ');
+    expect(failedQuotaEn).toContain('Automatic continuation is unavailable for this turn.');
   });
 
   it('el límite de un modelo solo avisa al usarlo', () => {

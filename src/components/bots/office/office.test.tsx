@@ -178,6 +178,20 @@ describe('gestos y pantallas', () => {
     expect(wait.html).toContain('<b>Pide permiso</b>');
   });
 
+  it('sin cuota muestra su propia señal tenue, postura rest y nunca activa «te necesita»', () => {
+    const q = stage({ bots: [summary(LIA, { state: 'waiting', waitReason: 'quota', resumeAt: null })] });
+    expect(q.figures).toEqual(['lia ne rest']);
+    expect(q.lit).toEqual([]);
+    expect(q.html).toContain('data-signal="quota"');
+    expect(q.html).toContain('<b>Sin cuota</b>');
+    expect(q.html).not.toContain('Te necesita');
+    expect(q.html).not.toContain('te necesita');
+    setLocale('en');
+    const qEn = stage({ bots: [summary(LIA, { state: 'waiting', waitReason: 'quota', resumeAt: null })] });
+    expect(qEn.html).toContain('<b>Out of quota</b>');
+    expect(qEn.html).not.toContain('Needs you');
+  });
+
   it('el portátil solo está abierto para quien se sienta a trabajar en la sala', () => {
     expect(stage({ bots: [summary(LIA), summary(NOA)], rooms: [ROOM] }).laptops).toBe(0);
     const met = stage({ bots: [summary(LIA, { source: 'room:sala:team:r:turn:1' }), summary(NOA)], rooms: [ROOM], live: { lia: live({ ...writing, roomId: 'sala' }) } });

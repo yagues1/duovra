@@ -6,7 +6,7 @@ import { leaderAvatar } from '../../../lib/bots/buddy';
 import { activityLine } from '../../../lib/bots/office/activity';
 import { SLAB, coreBounds, planBounds, spotsOf, type Area } from '../../../lib/bots/office/camera';
 import { botBox, depthSort, itemLayer, path, project, type Vec3 } from '../../../lib/bots/office/iso';
-import { liveStations, officeState, seatResting, spotFor, type RoomStatus } from '../../../lib/bots/office/placement';
+import { isAttentionSignal, liveStations, officeState, seatResting, spotFor, type RoomStatus } from '../../../lib/bots/office/placement';
 import { planOffice, type RestSpot, type RoomPlan } from '../../../lib/bots/office/plan';
 import { faceAt, poseOf, powerOf, type Pose, type Power } from '../../../lib/bots/office/pose';
 import { placeCard, type Rect } from '../../../lib/bots/office/popover';
@@ -136,7 +136,7 @@ export function Office({ onPickBot, onPickRoom, onBack }: { onPickBot: (id: stri
 
   // «Te necesitan»: va de uno en uno, con la cámara, a quien espera al usuario.
   const next = useRef(0);
-  const needing = state.places.filter((p) => p.signal);
+  const needing = state.places.filter((p) => isAttentionSignal(p.signal));
   const visitNeeding = () => {
     const place = needing[next.current++ % needing.length];
     const spot = spotFor(plan, place, rooms, rest);

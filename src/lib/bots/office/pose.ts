@@ -21,6 +21,7 @@ type Doing = Pick<Place, 'zone' | 'focus' | 'active' | 'signal' | 'effort'>;
 
 export function poseOf(place: Doing, activity: Activity | null = null): Pose {
   if (place.signal === 'error') return 'fail';
+  if (place.signal === 'quota') return 'rest';
   if (place.signal) return 'ask';
   if (place.zone === 'lounge') return activity ? PLAY[activity] : 'rest';
   if (place.active) return place.focus ? 'present' : place.effort === 'thinking' ? 'think' : 'type';
@@ -29,10 +30,12 @@ export function poseOf(place: Doing, activity: Activity | null = null): Pose {
 }
 
 /** Hacia dónde mira en su sitio. Quien necesita al usuario gira la silla hacia él, sin dar la espalda a su pantalla. */
-export const faceAt = (spot: Spot, place: Pick<Place, 'signal'>): Facing => (place.signal ? TOWARD_VIEWER[spot.face] : spot.face);
+export const faceAt = (spot: Spot, place: Pick<Place, 'signal'>): Facing =>
+  (place.signal && place.signal !== 'quota' ? TOWARD_VIEWER[spot.face] : spot.face);
 
 export function powerOf(place: Doing): Power {
   if (place.signal === 'error') return 'fail';
+  if (place.signal === 'quota') return 'off';
   if (place.signal) return 'ask';
   if (place.active) return place.effort === 'thinking' ? 'think' : 'on';
   return place.zone === 'room' ? 'watch' : 'off';

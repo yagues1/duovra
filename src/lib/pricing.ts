@@ -103,7 +103,9 @@ export const RATES: readonly Rate[] = [
   r('google', /^gemini-helium\b/, 'Gemini Helium', 1.50, 0.075, 0, 7.50),
   // Claude en Antigravity: Google no publica un precio propio de Antigravity; es la tarifa de API de estos
   // modelos en Google Cloud (cloud.google.com/model-garden/partner-models/pricing, punto de acceso global).
+  r('google', version('opus-5-6'), 'Claude Opus 5.6', 4, 0.20, 5, 20),
   r('google', version('opus-5-5'), 'Claude Opus 5.5', 4, 0.20, 5, 20),
+  r('google', version('sonnet-5-6'), 'Claude Sonnet 5.6', 2, 0.10, 2.50, 10),
   r('google', version('sonnet-5-5'), 'Claude Sonnet 5.5', 2, 0.10, 2.50, 10),
   r('google', /^gemini-4-argon\b/, 'Gemini 4 Argon', 4, 0.20, 0, 20),
   r('google', /^gemini-3\.5-flash-lite\b/, 'Gemini 3.5 Flash-Lite', 0.30, 0.03, 0, 2.50),

@@ -579,14 +579,39 @@ fn usage_object(v: &Value) -> &Value {
     USAGE_CONTAINERS.iter().map(|k| &v[*k]).find(|u| u.is_object() && has_token_counts(u)).unwrap_or(&Value::Null)
 }
 
-/// ¿La caché va aparte de la entrada (estilo Anthropic) o incluida en ella (estilo Gemini)? Se decide
-/// por el total cuando lo hay: cuadra con `entrada + caché + salida` o con `entrada + salida` (con o
-/// sin los tokens de razonamiento, que la API de Gemini incluye en `totalTokenCount` y `agy` no).
-/// Una entrada menor que la lectura de caché solo es posible si va aparte.
-fn cache_is_additive(input: Option<i64>, read: i64, write: i64, output: Option<i64>, thinking: Option<i64>, total: Option<i64>) -> bool {
+/// `agy` publica `input_tokens` frescos (separados de `cache_read_tokens`), a diferencia de la API de
+/// Gemini (`usageMetadata`: `promptTokenCount` ya incluye `cachedContentTokenCount`).
+fn is_agy_fresh_input(u: &Value) -> bool {
+    let has_agy_input = !u["input_tokens"].is_null() || !u["inputTokens"].is_null();
+    let has_gemini_prompt = [
+        "promptTokenCount",
+        "prompt_token_count",
+        "cachedContentTokenCount",
+        "cached_content_token_count",
+        "candidatesTokenCount",
+        "candidates_token_count",
+    ]
+    .iter()
+    .any(|k| !u[*k].is_null());
+    has_agy_input && !has_gemini_prompt
+}
+
+/// ¿La caché va aparte de la entrada (estilo Anthropic / `agy`) o incluida en ella (estilo Gemini)?
+/// Para `agy` (`input_tokens` frescos) la caché siempre va aparte aunque `input_tokens >= cache_read_tokens`,
+/// para no restar indebidamente `cache_read` de los tokens frescos. Para `usageMetadata` de Gemini se decide
+/// por el total cuando lo hay (con o sin tokens de razonamiento).
+fn cache_is_additive(
+    agy_fresh: bool,
+    input: Option<i64>,
+    read: i64,
+    write: i64,
+    output: Option<i64>,
+    thinking: Option<i64>,
+    total: Option<i64>,
+) -> bool {
     let Some(i) = input else { return false };
     if read <= 0 && write <= 0 { return false; }
-    if i < read { return true; }
+    if agy_fresh || i < read { return true; }
     let (o, t) = (output.unwrap_or(0), thinking.unwrap_or(0));
     let Some(tot) = total else { return false };
     let additive = i.saturating_add(read).saturating_add(write).saturating_add(o);
@@ -840,6 +865,78 @@ pub enum Effect {
     Result(Value),
 }
 
+const SESSION_TOTAL_KEYS: [&str; 8] = [
+    "inputTokens",
+    "cachedInputTokens",
+    "cacheWriteInputTokens",
+    "freshInputTokens",
+    "outputTokens",
+    "reasoningTokens",
+    "totalTokens",
+    "turns",
+];
+
+/// Instantánea de los contadores acumulados de sesión que informa `agy` en `result`.
+pub fn session_total_of(metrics: &Value) -> Value {
+    json!({
+        "inputTokens": metrics["inputTokens"],
+        "cachedInputTokens": metrics["cachedInputTokens"],
+        "cacheWriteInputTokens": metrics["cacheWriteInputTokens"],
+        "freshInputTokens": metrics["freshInputTokens"],
+        "outputTokens": metrics["outputTokens"],
+        "reasoningTokens": metrics["reasoningTokens"],
+        "totalTokens": metrics["totalTokens"],
+        "turns": metrics["turns"],
+    })
+}
+
+/// Línea base acumulada del turno anterior de la misma sesión de Google (`sessionId`).
+pub fn session_baseline(previous: Option<&Value>, session: Option<&str>) -> Option<Value> {
+    let (prev, sid) = (previous?, session.filter(|s| !s.is_empty())?);
+    if prev["sessionId"].as_str() != Some(sid) {
+        return None;
+    }
+    if prev["sessionTotal"].is_object() {
+        return Some(prev["sessionTotal"].clone());
+    }
+    if prev["partial"] != true && super::insights::number(&prev["inputTokens"]).is_some() {
+        return Some(session_total_of(prev));
+    }
+    None
+}
+
+/// Comprueba si algún contador acumulado retrocedió respecto a la línea base (reinicio de sesión).
+pub fn counters_regressed(current: &Value, baseline: &Value) -> bool {
+    SESSION_TOTAL_KEYS.iter().any(|key| {
+        match (super::insights::number(&current[key]), super::insights::number(&baseline[key])) {
+            (Some(cur), Some(base)) => cur < base,
+            _ => false,
+        }
+    })
+}
+
+/// Aplica el delta de turno sobre métricas acumuladas de sesión y conserva `sessionTotal`.
+/// Si `turns` o cualquier contador decrece respecto a la línea base (reinicio de sesión), usa los
+/// valores brutos sin underflow. Devuelve `true` si se restó la línea base.
+pub fn apply_session_delta(metrics: &mut Value, baseline: Option<&Value>) -> bool {
+    let session_total = session_total_of(metrics);
+    let subtracted = match baseline.filter(|b| b.is_object()) {
+        Some(base) if !counters_regressed(&session_total, base) => {
+            for key in SESSION_TOTAL_KEYS {
+                let cur = super::insights::number(&session_total[key]);
+                let base_val = super::insights::number(&base[key]).unwrap_or(0);
+                if let Some(delta) = cur.and_then(|c| c.checked_sub(base_val)) {
+                    metrics[key] = json!(delta);
+                }
+            }
+            true
+        }
+        _ => false,
+    };
+    metrics["sessionTotal"] = session_total;
+    subtracted
+}
+
 fn build_usage_metrics(
     u: &Value,
     session: Option<&str>,
@@ -858,9 +955,14 @@ fn build_usage_metrics(
     let cache_read = read.unwrap_or(0);
     let cache_write = write.unwrap_or(0);
     let additive_input = input.and_then(|i| i.checked_add(cache_read)).and_then(|i| i.checked_add(cache_write));
-    let additive = cache_is_additive(input, cache_read, cache_write, output, thinking, raw_total);
+    let additive = cache_is_additive(is_agy_fresh_input(u), input, cache_read, cache_write, output, thinking, raw_total);
     let full_input = if additive { additive_input } else { input };
-    let total = raw_total.or_else(|| full_input.zip(output).and_then(|(i, o)| i.checked_add(o)));
+    let computed_total = full_input.zip(output).and_then(|(i, o)| i.checked_add(o));
+    let total = match (raw_total, computed_total) {
+        (Some(t), Some(c)) if additive => Some(t.max(c)),
+        (Some(t), _) => Some(t),
+        (None, c) => c,
+    };
     let context_tokens = first_num(u, &CONTEXT_KEYS)
         .filter(|n| *n > 0)
         .or_else(|| full_input.filter(|n| *n > 0));
@@ -894,15 +996,24 @@ pub fn live_usage_metrics(raw: &Value, session: Option<&str>, model: Option<&str
     Some(metrics)
 }
 
-/// Métricas normalizadas del `result` (mismo formato que Claude y Codex). `cache_read_tokens` se
-/// considera incluida en `input_tokens` (`total = input + output` en la respuesta real de la Fase 2B).
+/// Métricas normalizadas del `result` (mismo formato que Claude y Codex).
 ///
-/// 1.0.30: con varias llamadas al modelo en el turno (`num_turns > 1`) el `result` resume todo el
+/// `agy` informa contadores acumulados de toda la conversación nativa en `result.usage` y `result.num_turns`.
+/// Cuando se pasa `baseline` (el `sessionTotal` del turno anterior de la misma `sessionId`), se calcula el
+/// delta real de este turno y se guarda el nuevo acumulado en `sessionTotal`. Si la sesión se reinició
+/// (algún contador decrece respecto a la base), se conservan los valores brutos sin underflow.
+///
+/// 1.0.30: con varias llamadas al modelo en el turno (`calls > 1`) el `result` resume todo el
 /// turno, como el de Claude Code: su entrada no es la ocupación de la ventana. Se usa, por orden, la
 /// ocupación explícita del proveedor, la medida en vivo por los pasos y, si no hay ninguna, la media
 /// por llamada como **cota inferior** marcada (`contextEstimate: "lowerBound"`): nunca avisa de más.
-/// Con una sola llamada (caso verificado en la Fase 2B) la entrada del `result` es la ocupación exacta.
-pub fn usage_metrics_for(result: &Value, session: Option<&str>, model: Option<&str>, fallback_window: Option<i64>) -> Value {
+pub fn usage_metrics_for_with_baseline(
+    result: &Value,
+    session: Option<&str>,
+    model: Option<&str>,
+    fallback_window: Option<i64>,
+    baseline: Option<&Value>,
+) -> Value {
     let u = usage_object(result);
     let input = first_num(u, &INPUT_KEYS);
     let output = first_num(u, &OUTPUT_KEYS);
@@ -913,13 +1024,19 @@ pub fn usage_metrics_for(result: &Value, session: Option<&str>, model: Option<&s
         .or_else(|| super::insights::number(&result["_duovraContextWindow"]))
         .filter(|n| *n > 0);
     let mut metrics = build_usage_metrics(u, session, model, dynamic_window.or(fallback_window), duration_ms, result["num_turns"].clone(), partial);
+    let subtracted = apply_session_delta(&mut metrics, baseline);
     let explicit = first_num(u, &CONTEXT_KEYS).filter(|n| *n > 0);
     let live = super::insights::number(&result["_duovraLiveContext"]).filter(|n| *n > 0);
-    let num_turns = super::insights::number(&result["num_turns"]).unwrap_or(0);
+    let delta_input = super::insights::number(&metrics["inputTokens"]).filter(|n| *n > 0);
+    let num_turns = super::insights::number(&metrics["turns"]).unwrap_or(0);
     let step_calls = super::insights::number(&result["_duovraStepCalls"]).unwrap_or(0);
     let calls = num_turns.max(step_calls);
     let window = super::insights::number(&metrics["contextWindow"]).filter(|n| *n > 0);
-    let current_ctx = super::insights::number(&metrics["contextTokens"]).filter(|n| *n > 0);
+    let current_ctx = if subtracted && explicit.is_none() {
+        delta_input
+    } else {
+        super::insights::number(&metrics["contextTokens"]).filter(|n| *n > 0)
+    };
     if explicit.is_none() {
         if calls > 1 {
             if let Some(live) = live {
@@ -933,10 +1050,19 @@ pub fn usage_metrics_for(result: &Value, session: Option<&str>, model: Option<&s
             // se conserva la ocupación real de la última petición medida en vivo.
             if ctx > w && live <= w {
                 metrics["contextTokens"] = json!(live);
+            } else if subtracted {
+                metrics["contextTokens"] = json!(ctx);
             }
+        } else if subtracted {
+            metrics["contextTokens"] = current_ctx.map_or(Value::Null, |n| json!(n));
         }
     }
     metrics
+}
+
+#[cfg(test)]
+pub fn usage_metrics_for(result: &Value, session: Option<&str>, model: Option<&str>, fallback_window: Option<i64>) -> Value {
+    usage_metrics_for_with_baseline(result, session, model, fallback_window, None)
 }
 
 #[cfg(test)]
@@ -1010,6 +1136,7 @@ pub async fn execute(studio: Arc<Studio>, job: RunJob) -> Result<()> {
         }
     }
 
+    let previous = studio.db.previous_metrics(&run.message_id, "google").ok().flatten();
     let mut prompt = run.raw_prompt.clone().unwrap_or_else(|| plan.prompt.clone());
     let mut pass = 0usize;
     let mut carry = Value::Null;
@@ -1018,7 +1145,7 @@ pub async fn execute(studio: Arc<Studio>, job: RunJob) -> Result<()> {
         let ctx = PassCtx {
             exe: &exe, cwd: &job.cwd, model: &model, settings: session_settings_with(&mode, read_only, &open),
             cli_mode: cli_mode_with(&mode, read_only, &open), session: session.as_deref(), prompt: &prompt, pass,
-            carry: carry.clone(), pre_fingerprints: pre_fingerprints.clone(),
+            carry: carry.clone(), previous: previous.clone(), pre_fingerprints: pre_fingerprints.clone(),
         };
         let Some(outcome) = run_pass(&studio, &run, &ctx).await? else {
             emit_worktree_diff(&studio, &run, &job.cwd, pre_fingerprints.as_deref()).await;
@@ -1225,8 +1352,10 @@ struct PassCtx<'a> {
     session: Option<&'a str>,
     prompt: &'a str,
     pass: usize,
-    /// Consumo acumulado de las pasadas anteriores del mismo turno.
+    /// Consumo de la pasada anterior del mismo turno (para sumar `durationMs` y detectar reinicios en `pass > 0`).
     carry: Value,
+    /// Métricas del turno anterior de Google en esta conversación (línea base inicial del turno).
+    previous: Option<Value>,
     /// Huella previa del worktree para refrescar diffs reales tras escrituras/ediciones.
     pre_fingerprints: Option<Arc<HashMap<String, String>>>,
 }
@@ -1305,7 +1434,7 @@ async fn run_pass(studio: &Arc<Studio>, run: &Arc<Run>, ctx: &PassCtx<'_>) -> Re
         let run = run.clone();
         let cwd = ctx.cwd.to_path_buf();
         let pre = ctx.pre_fingerprints.clone();
-        let (pass, carry) = (ctx.pass, ctx.carry.clone());
+        let (pass, carry, previous) = (ctx.pass, ctx.carry.clone(), ctx.previous.clone());
         tauri::async_runtime::spawn(async move {
             let mut parser = StreamParser::for_pass(pass);
             let mut close = Some(close_tx);
@@ -1318,7 +1447,7 @@ async fn run_pass(studio: &Arc<Studio>, run: &Arc<Run>, ctx: &PassCtx<'_>) -> Re
                     match tokio::time::timeout(WAIT_STALL, lines.next_line()).await {
                         Ok(next) => next,
                         Err(_) => {
-                            if let Some(item) = parser.stall() { apply(&studio, &run, Effect::Item(item), parser.prefix(), &carry); }
+                            if let Some(item) = parser.stall() { apply(&studio, &run, Effect::Item(item), parser.prefix(), &carry, previous.as_ref()); }
                             stalled = true;
                             if let Control::Google { kill } = &mut *run.control.lock() {
                                 if let Some(k) = kill.take() { let _ = k.send(()); }
@@ -1336,7 +1465,7 @@ async fn run_pass(studio: &Arc<Studio>, run: &Arc<Run>, ctx: &PassCtx<'_>) -> Re
                     let trigger_diff = matches!(&effect, Effect::Item(item)
                         if item["status"] == "completed"
                             && matches!(item["kind"].as_str(), Some("file_change" | "command")));
-                    apply(&studio, &run, effect, parser.prefix(), &carry);
+                    apply(&studio, &run, effect, parser.prefix(), &carry, previous.as_ref());
                     if trigger_diff {
                         let s = studio.clone();
                         let r = run.clone();
@@ -1371,13 +1500,32 @@ async fn run_pass(studio: &Arc<Studio>, run: &Arc<Run>, ctx: &PassCtx<'_>) -> Re
     Ok(Some(PassOutcome { got_result, stalled, blocked, stderr_tail: tail.join("\n"), stderr_denials: denials }))
 }
 
-/// Suma el consumo de las pasadas anteriores del turno (una reanudación tras un permiso es otra
-/// ejecución de la CLI con su propio `result`).
+/// Concilia el consumo de una reanudación (`pass > 0`) tras conceder permisos.
+///
+/// Como `agy --conversation <id>` devuelve totales acumulados de toda la conversación en cada pasada,
+/// `usage` ya trae el delta del turno completo respecto al baseline inicial (cuando la sesión continúa
+/// sin reiniciarse): solo hay que sumar `durationMs` de las pasadas anteriores. Si `agy` abrió o
+/// reinició sesión entre pasadas (distinto `sessionId` o contadores menores que `carry.sessionTotal`),
+/// entonces las pasadas son disjuntas y se suman sus deltas.
 pub fn accumulate_usage(carry: &Value, usage: &mut Value) {
     if !carry.is_object() || !usage.is_object() {
         return;
     }
-    for key in ["inputTokens", "cachedInputTokens", "cacheWriteInputTokens", "freshInputTokens", "outputTokens", "reasoningTokens", "totalTokens", "durationMs", "turns"] {
+    // `duration_seconds` mide solo cada invocación del proceso: se suma siempre entre pasadas.
+    let (a, b) = (super::insights::number(&carry["durationMs"]), super::insights::number(&usage["durationMs"]));
+    if let Some(sum) = match (a, b) { (Some(a), Some(b)) => a.checked_add(b), (a, b) => a.or(b) } {
+        usage["durationMs"] = json!(sum);
+    }
+    let same_session = carry["sessionId"].as_str().filter(|s| !s.is_empty()).is_some()
+        && carry["sessionId"] == usage["sessionId"];
+    let continued = same_session
+        && carry["sessionTotal"].is_object()
+        && usage["sessionTotal"].is_object()
+        && !counters_regressed(&usage["sessionTotal"], &carry["sessionTotal"]);
+    if continued {
+        return;
+    }
+    for key in SESSION_TOTAL_KEYS {
         let (a, b) = (super::insights::number(&carry[key]), super::insights::number(&usage[key]));
         if let Some(sum) = match (a, b) { (Some(a), Some(b)) => a.checked_add(b), (a, b) => a.or(b) } {
             usage[key] = json!(sum);
@@ -1385,7 +1533,7 @@ pub fn accumulate_usage(carry: &Value, usage: &mut Value) {
     }
 }
 
-fn apply(studio: &Arc<Studio>, run: &Arc<Run>, effect: Effect, prefix: &str, carry: &Value) {
+fn apply(studio: &Arc<Studio>, run: &Arc<Run>, effect: Effect, prefix: &str, carry: &Value, previous: Option<&Value>) {
     match effect {
         Effect::Init { session, model, permission_mode } => {
             if let Some(sid) = session { studio.set_session(run, &sid); }
@@ -1435,7 +1583,8 @@ fn apply(studio: &Arc<Studio>, run: &Arc<Run>, effect: Effect, prefix: &str, car
                 (result["conversation_id"].as_str().filter(|s| !s.is_empty()).map(str::to_owned).or_else(|| st.session_id.clone()),
                  st.resolved_model.clone().unwrap_or_else(|| run.model.clone()))
             };
-            let mut usage = usage_metrics_for(&result, session.as_deref(), Some(&model), None);
+            let baseline = session_baseline(previous, session.as_deref());
+            let mut usage = usage_metrics_for_with_baseline(&result, session.as_deref(), Some(&model), None, baseline.as_ref());
             accumulate_usage(carry, &mut usage);
             let ctx = usage["contextTokens"].clone();
             studio.set_usage(run, usage);
@@ -1763,7 +1912,8 @@ mod tests {
     fn contexto_en_vivo_y_metricas_finales_de_google() {
         let mut p = StreamParser::default();
         let _ = p.parse(&line(r#"{"event":"init","conversation_id":"g1","init":{"model":"gemini-4-neon-high","permission_mode":"accept-edits"}}"#));
-        let inc = p.parse(&line(r#"{"event":"step_update","step_update":{"step_index":2,"state":"ACTIVE","step_type":"agent_response","text_delta":"Avance","usage":{"input_tokens":42000,"cache_read_tokens":12000,"output_tokens":310,"total_tokens":42310}}}"#));
+        // En `agy`, `input_tokens` son frescos incluso cuando `input_tokens >= cache_read_tokens`.
+        let inc = p.parse(&line(r#"{"event":"step_update","step_update":{"step_index":2,"state":"ACTIVE","step_type":"agent_response","text_delta":"Avance","usage":{"input_tokens":30000,"cache_read_tokens":12000,"output_tokens":310,"total_tokens":42310}}}"#));
         let Effect::Usage(raw) = inc.iter().find(|e| matches!(e, Effect::Usage(_))).unwrap() else { panic!() };
         let live = live_usage_metrics(raw, Some("g1"), Some("gemini-4-neon-high"), None).unwrap();
         assert_eq!(live["contextTokens"], 42000);
@@ -1773,12 +1923,15 @@ mod tests {
         assert_eq!(live["outputTokens"], 310);
         assert_eq!(live["partial"], true);
 
-        let res = p.parse(&line(r#"{"event":"result","result":{"conversation_id":"g1","status":"SUCCESS","duration_seconds":1.5,"num_turns":1,"usage":{"input_tokens":50000,"cache_read_tokens":10000,"output_tokens":400,"thinking_tokens":80,"total_tokens":50400}}}"#));
+        let res = p.parse(&line(r#"{"event":"result","result":{"conversation_id":"g1","status":"SUCCESS","duration_seconds":1.5,"num_turns":1,"usage":{"input_tokens":40000,"cache_read_tokens":10000,"output_tokens":400,"thinking_tokens":80,"total_tokens":50400}}}"#));
         let Effect::Result(r) = &res[0] else { panic!() };
         let final_m = usage_metrics_for(r, Some("g1"), Some("gemini-4-neon-high"), None);
         assert_eq!(final_m["contextTokens"], 50000);
         assert_eq!(final_m["contextWindow"], 1_000_000);
         assert_eq!(final_m["freshInputTokens"], 40000);
+        assert_eq!(final_m["cachedInputTokens"], 10000);
+        assert_eq!(final_m["inputTokens"], 50000);
+        assert_eq!(final_m["sessionTotal"]["inputTokens"], 50000);
         assert_eq!(final_m["partial"], false);
         assert_eq!(model_context_window("claude-sonnet-5-5-high"), Some(1_000_000));
         assert_eq!(model_context_window("claude-haiku-5-5-medium"), Some(1_000_000));
@@ -1877,16 +2030,24 @@ mod tests {
 
     #[test]
     fn la_cache_incluida_con_razonamiento_no_se_suma_dos_veces() {
-        // Antes: con el razonamiento dentro del total, una caché pequeña se sumaba como si fuera aparte.
+        // API de Gemini (`usageMetadata`): la caché va incluida en `promptTokenCount`.
         let u = json!({"promptTokenCount":50000,"cachedContentTokenCount":50,"candidatesTokenCount":400,"thoughtsTokenCount":80,"totalTokenCount":50480});
         let m = build_usage_metrics(&u, None, Some("gemini-4-neon"), None, None, Value::Null, true);
         assert_eq!(m["contextTokens"], 50_000);
         assert_eq!(m["freshInputTokens"], 49_950);
-        // Caché aparte (estilo Anthropic) con el total que lo confirma.
+        // Caché aparte en `agy` (`input_tokens` frescos), tanto con `input_tokens < cache_read` como con `input_tokens >= cache_read`
+        // e incluso si `total_tokens` omite la caché o falta.
         let add = json!({"input_tokens":2000,"cache_read_tokens":30000,"output_tokens":100,"total_tokens":32100});
         assert_eq!(build_usage_metrics(&add, None, None, None, None, Value::Null, true)["contextTokens"], 32_000);
-        assert!(cache_is_additive(Some(10), 500, 0, Some(1), None, None), "entrada menor que la caché: va aparte");
-        assert!(!cache_is_additive(Some(500), 0, 0, Some(1), None, Some(501)));
+        let agy_big_fresh = json!({"input_tokens":12000,"cache_read_tokens":8000,"output_tokens":150,"total_tokens":12150});
+        let m_agy = build_usage_metrics(&agy_big_fresh, Some("g"), Some("gemini-4-neon"), None, None, Value::Null, false);
+        assert_eq!(m_agy["freshInputTokens"], 12_000);
+        assert_eq!(m_agy["cachedInputTokens"], 8_000);
+        assert_eq!(m_agy["inputTokens"], 20_000);
+        assert_eq!(m_agy["totalTokens"], 20_150);
+        assert!(cache_is_additive(false, Some(10), 500, 0, Some(1), None, None), "entrada menor que la caché: va aparte");
+        assert!(cache_is_additive(true, Some(12_000), 8_000, 0, Some(150), None, Some(12_150)), "agy nunca resta cache_read de input_tokens");
+        assert!(!cache_is_additive(true, Some(500), 0, 0, Some(1), None, Some(501)));
     }
 
     #[test]
@@ -1906,9 +2067,9 @@ mod tests {
         // el resultado final conserva la última petición individual y no el acumulado del turno.
         let mut p2 = StreamParser::default();
         let _ = p2.parse(&line(r#"{"event":"init","conversation_id":"g3b","init":{"model":"claude-haiku-5-5-medium"}}"#));
-        let _ = p2.parse(&line(r#"{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"tool","tool_info":{"tool_name":"read_file","tool_input":{"file_path":"a"},"usage":{"input_tokens":50000,"cache_read_tokens":45000,"output_tokens":20,"total_tokens":50020}}}}"#));
-        let _ = p2.parse(&line(r#"{"event":"step_update","step_update":{"step_index":2,"state":"DONE","step_type":"agent_response","text_delta":"listo","usage":{"input_tokens":62000,"cache_read_tokens":58000,"output_tokens":40,"total_tokens":62040}}}"#));
-        let fx2 = p2.parse(&line(r#"{"event":"result","result":{"conversation_id":"g3b","status":"SUCCESS","num_turns":1,"usage":{"input_tokens":5426000,"cache_read_tokens":5300000,"output_tokens":240,"total_tokens":5426240}}}"#));
+        let _ = p2.parse(&line(r#"{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"tool","tool_info":{"tool_name":"read_file","tool_input":{"file_path":"a"},"usage":{"input_tokens":5000,"cache_read_tokens":45000,"output_tokens":20,"total_tokens":50020}}}}"#));
+        let _ = p2.parse(&line(r#"{"event":"step_update","step_update":{"step_index":2,"state":"DONE","step_type":"agent_response","text_delta":"listo","usage":{"input_tokens":4000,"cache_read_tokens":58000,"output_tokens":40,"total_tokens":62040}}}"#));
+        let fx2 = p2.parse(&line(r#"{"event":"result","result":{"conversation_id":"g3b","status":"SUCCESS","num_turns":1,"usage":{"input_tokens":126000,"cache_read_tokens":5300000,"output_tokens":240,"total_tokens":5426240}}}"#));
         let Effect::Result(r2) = &fx2[0] else { panic!() };
         let m2 = usage_metrics_for(r2, Some("g3b"), Some("claude-haiku-5-5-medium"), None);
         assert_eq!(m2["contextTokens"], 62_000);
@@ -2048,19 +2209,101 @@ mod tests {
     }
 
     #[test]
-    fn cada_pasada_conserva_su_cronologia_y_el_consumo_se_suma() {
+    fn contabilidad_delta_por_sesion_y_proteccion_contra_reinicio() {
+        let t1 = usage_metrics_for_with_baseline(
+            &json!({"conversation_id":"g-delta","status":"SUCCESS","duration_seconds":1.2,"num_turns":1,
+                "usage":{"input_tokens":15_000,"cache_read_tokens":0,"output_tokens":200,"thinking_tokens":40,"total_tokens":15_200}}),
+            Some("g-delta"), Some("gemini-4-neon-high"), None, None,
+        );
+        assert_eq!(t1["inputTokens"], 15_000);
+        assert_eq!(t1["freshInputTokens"], 15_000);
+        assert_eq!(t1["outputTokens"], 200);
+        assert_eq!(t1["turns"], 1);
+        assert_eq!(t1["sessionTotal"]["inputTokens"], 15_000);
+
+        // Turno 2 en la misma sesión: `agy` devuelve el acumulado de sesión; Duovra guarda solo el delta.
+        let base1 = session_baseline(Some(&t1), Some("g-delta"));
+        assert!(base1.is_some());
+        let t2 = usage_metrics_for_with_baseline(
+            &json!({"conversation_id":"g-delta","status":"SUCCESS","duration_seconds":1.8,"num_turns":2,
+                "usage":{"input_tokens":18_000,"cache_read_tokens":14_000,"output_tokens":500,"thinking_tokens":100,"total_tokens":32_500}}),
+            Some("g-delta"), Some("gemini-4-neon-high"), None, base1.as_ref(),
+        );
+        assert_eq!(t2["freshInputTokens"], 3_000);
+        assert_eq!(t2["cachedInputTokens"], 14_000);
+        assert_eq!(t2["inputTokens"], 17_000);
+        assert_eq!(t2["outputTokens"], 300);
+        assert_eq!(t2["reasoningTokens"], 60);
+        assert_eq!(t2["totalTokens"], 17_300);
+        assert_eq!(t2["turns"], 1);
+        assert_eq!(t2["contextTokens"], 17_000);
+        assert!(t2["contextEstimate"].is_null());
+        assert_eq!(t2["sessionTotal"]["inputTokens"], 32_000);
+        assert_eq!(t2["sessionTotal"]["turns"], 2);
+
+        // Reinicio de sesión (contadores y `turns` decrecen): usa los valores brutos sin underflow.
+        let base2 = session_baseline(Some(&t2), Some("g-delta"));
+        let reset = usage_metrics_for_with_baseline(
+            &json!({"conversation_id":"g-delta","status":"SUCCESS","duration_seconds":0.9,"num_turns":1,
+                "usage":{"input_tokens":2_500,"cache_read_tokens":0,"output_tokens":80,"total_tokens":2_580}}),
+            Some("g-delta"), Some("gemini-4-neon-high"), None, base2.as_ref(),
+        );
+        assert_eq!(reset["inputTokens"], 2_500);
+        assert_eq!(reset["freshInputTokens"], 2_500);
+        assert_eq!(reset["outputTokens"], 80);
+        assert_eq!(reset["turns"], 1);
+        assert_eq!(reset["sessionTotal"]["inputTokens"], 2_500);
+
+        // Otra `sessionId` no resta la línea base de la sesión anterior.
+        assert!(session_baseline(Some(&t2), Some("g-otra")).is_none());
+    }
+
+    #[test]
+    fn cada_pasada_conserva_su_cronologia_y_reconcilia_delta_sin_duplicar() {
         let mut p = StreamParser::for_pass(1);
         let fx = p.parse(&line(r#"{"event":"step_update","step_update":{"step_index":0,"state":"ACTIVE","step_type":"agent_response","text_delta":"Hecho"}}"#));
         assert_eq!(fx[0], Effect::Delta { id: "g1-0".into(), kind: "text", text: "Hecho".into() });
-        let mut usage = json!({ "inputTokens": 900, "outputTokens": 40, "totalTokens": 940, "turns": 1, "contextTokens": 900 });
-        accumulate_usage(&json!({ "inputTokens": 800, "outputTokens": 60, "totalTokens": 860, "turns": 1, "contextTokens": 800, "reasoningTokens": 5 }), &mut usage);
-        assert_eq!(usage["inputTokens"], 1_700);
-        assert_eq!(usage["outputTokens"], 100);
-        assert_eq!(usage["totalTokens"], 1_800);
-        assert_eq!(usage["turns"], 2);
-        assert_eq!(usage["reasoningTokens"], 5);
-        // La ocupación no se suma: es la de la última petición.
-        assert_eq!(usage["contextTokens"], 900);
+
+        // Turno 2 con permiso a mitad (`pass 0` + `pass 1`) sobre la misma sesión `s1`:
+        // `baseline` = Turno 1 ({input: 1000, out: 50, turns: 1}).
+        let baseline = json!({"inputTokens":1_000,"freshInputTokens":1_000,"cachedInputTokens":0,"cacheWriteInputTokens":0,"outputTokens":50,"reasoningTokens":0,"totalTokens":1_050,"turns":1});
+        let pass0 = usage_metrics_for_with_baseline(
+            &json!({"conversation_id":"s1","status":"SUCCESS","duration_seconds":1.2,"num_turns":2,
+                "usage":{"input_tokens":1_400,"cache_read_tokens":800,"output_tokens":90,"total_tokens":2_290}}),
+            Some("s1"), Some("gemini-4-neon"), None, Some(&baseline),
+        );
+        assert_eq!(pass0["inputTokens"], 1_200);
+        assert_eq!(pass0["outputTokens"], 40);
+        assert_eq!(pass0["durationMs"], 1_200);
+
+        // `pass 1` continúa `s1`: `agy` devuelve acumulado de sesión (Turno 1 + pass 0 + pass 1).
+        let mut pass1 = usage_metrics_for_with_baseline(
+            &json!({"conversation_id":"s1","status":"SUCCESS","duration_seconds":0.8,"num_turns":3,
+                "usage":{"input_tokens":1_700,"cache_read_tokens":2_000,"output_tokens":160,"total_tokens":3_860}}),
+            Some("s1"), Some("gemini-4-neon"), None, Some(&baseline),
+        );
+        accumulate_usage(&pass0, &mut pass1);
+        // Delta exacto respecto a `baseline` (sin sumar pass0 + pass1), con `durationMs` acumulada.
+        assert_eq!(pass1["freshInputTokens"], 700);
+        assert_eq!(pass1["cachedInputTokens"], 2_000);
+        assert_eq!(pass1["inputTokens"], 2_700);
+        assert_eq!(pass1["outputTokens"], 110);
+        assert_eq!(pass1["totalTokens"], 2_810);
+        assert_eq!(pass1["turns"], 2);
+        assert_eq!(pass1["durationMs"], 2_000);
+        assert_eq!(pass1["sessionTotal"]["inputTokens"], 3_700);
+
+        // Si una reanudación abriese otra sesión disjunta, suma ambas pasadas sin perder tokens.
+        let mut disjoint = usage_metrics_for_with_baseline(
+            &json!({"conversation_id":"s2","status":"SUCCESS","duration_seconds":0.5,"num_turns":1,
+                "usage":{"input_tokens":500,"cache_read_tokens":0,"output_tokens":20,"total_tokens":520}}),
+            Some("s2"), Some("gemini-4-neon"), None, None,
+        );
+        accumulate_usage(&pass0, &mut disjoint);
+        assert_eq!(disjoint["inputTokens"], 1_700);
+        assert_eq!(disjoint["outputTokens"], 60);
+        assert_eq!(disjoint["durationMs"], 1_700);
+        assert_eq!(disjoint["contextTokens"], 500);
         assert!(continuation_prompt(&[Gate::Command, Gate::Web]).contains("running shell commands, reading URLs"));
     }
 

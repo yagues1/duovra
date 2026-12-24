@@ -24,7 +24,7 @@ export function BotCard({ summary, place, activity = null, room, onChat, onClose
   const busy = isBusy(summary, live);
   const approvals = Object.entries(live?.approvals ?? {});
   const error = task?.state === 'review' ? humanError(task) : null;
-  const tone = place.signal === 'error' ? 'error' : place.signal ? 'waiting' : place.active ? 'working' : 'online';
+  const tone = place.signal === 'error' ? 'error' : place.signal === 'quota' ? 'quota' : place.signal ? 'waiting' : place.active ? 'working' : 'online';
   const status = headerStatusLine(summary, live) ?? (globalPaused ? tr('En pausa') : place.zone === 'room' ? tr('Con su equipo') : activityLine(activity ?? 'chat'));
   const doing = live && !approvals.length ? liveLine(live.items) : null;
   const stop = async () => {

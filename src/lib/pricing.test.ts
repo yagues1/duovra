@@ -66,7 +66,9 @@ describe('tarifas de referencia', () => {
   });
   it('Gemini Helium y los modelos Claude de Antigravity usan su tarifa publicada', () => {
     expect(rateFor('google', 'gemini-helium-xhigh')).toMatchObject({ label: 'Gemini Helium', input: 1.5, cachedInput: 0.075, output: 7.5 });
+    expect(rateFor('google', 'claude-opus-5-6-high')).toMatchObject({ label: 'Claude Opus 5.6', input: 4, cachedInput: 0.2, cacheWrite: 5, output: 20 });
     expect(rateFor('google', 'claude-opus-5-5-high')).toMatchObject({ input: 4, cachedInput: 0.2, cacheWrite: 5, output: 20 });
+    expect(rateFor('google', 'claude-sonnet-5-6-medium')).toMatchObject({ label: 'Claude Sonnet 5.6', input: 2, cachedInput: 0.1, cacheWrite: 2.5, output: 10 });
     expect(rateFor('google', 'claude-sonnet-5-5')).toMatchObject({ input: 2, cachedInput: 0.1, cacheWrite: 2.5, output: 10 });
     expect(rateFor('google', 'gemini-5-desconocido')).toBeNull();
   });

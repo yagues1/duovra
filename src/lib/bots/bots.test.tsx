@@ -308,10 +308,26 @@ describe('presentación de Bots', () => {
   it('botMoment, botMood, teamSubtitle, taskLine y canContinue reflejan estado natural sin contadores de turno', () => {
     const bot = makeBot();
     const limitTask = makeTask({ state: 'waiting', waitReason: 'limit' });
-    expect(botMoment(makeSummary({ bot, task: limitTask }))).toBe('needs');
+    expect(botMoment(makeSummary({ bot, task: limitTask }))).toBe('waiting');
     expect(botMood(makeSummary({ bot, task: limitTask }))).toBe('waiting');
     expect(taskLine(limitTask, bot)).toBe('Ha llegado al límite de la tarea');
     expect(canContinue(limitTask)).toBe(true);
+
+    // Sin cuota (con o sin hora de reanudación) y límite diario nunca entran en `needs` ni levantan la mano.
+    const quotaNoTime = makeTask({ state: 'waiting', waitReason: 'quota', resumeAt: null });
+    const quotaTimed = makeTask({ state: 'waiting', waitReason: 'quota', resumeAt: Date.now() + 3600_000 });
+    const dayTask = makeTask({ state: 'waiting', waitReason: 'day' });
+    for (const t of [quotaNoTime, quotaTimed, dayTask]) {
+      expect(botMoment(makeSummary({ bot, task: t }))).toBe('waiting');
+      expect(botMood(makeSummary({ bot, task: t }))).toBe('paused');
+    }
+    expect(inspectorStatus(makeSummary({ bot, task: quotaNoTime }))).toEqual({ tone: 'waiting', label: 'Sin cuota' });
+    expect(botsNeedingYou({ bots: [makeSummary({ bot, task: quotaNoTime }), makeSummary({ bot, task: quotaTimed }), makeSummary({ bot, task: dayTask })], live: {} })).toBe(0);
+
+    // Permiso, pregunta y oferta explícita de respaldo sí entran en `needs`.
+    for (const waitReason of ['permission', 'question', 'fallback'] as const) {
+      expect(botMoment(makeSummary({ bot, task: makeTask({ state: 'waiting', waitReason }) }))).toBe('needs');
+    }
 
     const errTask = makeTask({ state: 'review', error: 'Fallo de red' });
     expect(botMood(makeSummary({ bot, task: errTask }))).toBe('error');

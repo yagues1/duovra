@@ -80,7 +80,11 @@ export function botMoment({ task }: Pick<BotSummary, 'task'>, live?: BotLive): B
   if (live && Object.keys(live.approvals).length) return 'needs';
   if (live || task?.state === 'running') return 'working';
   if (task?.state === 'waiting') {
-    return task.waitReason === 'retry' || (task.waitReason === 'quota' && task.resumeAt != null) || task.waitReason === 'day' ? 'waiting' : 'needs';
+    // Solo permisos pendientes, preguntas reales al usuario u ofertas explícitas de respaldo requieren atención.
+    // `quota` (tenga o no `resumeAt`), `day` y pausas automáticas (`retry`, `limit`) nunca entran en `needs`.
+    return task.waitReason === 'permission' || task.waitReason === 'question' || task.waitReason === 'fallback'
+      ? 'needs'
+      : 'waiting';
   }
   return task?.state === 'review' ? 'needs' : 'free';
 }
@@ -415,7 +419,9 @@ export function botMood(summary: BotSummary, live?: BotLive): BuddyMood {
   const moment = botMoment(summary, live);
   if (moment === 'working') return 'working';
   if (moment === 'needs') return summary.task?.state === 'review' && summary.task.error ? 'error' : 'waiting';
-  if (moment === 'waiting') return 'waiting';
+  if (moment === 'waiting') {
+    return summary.task?.waitReason === 'quota' || summary.task?.waitReason === 'day' ? 'paused' : 'waiting';
+  }
   if (summary.task?.state === 'failed') return 'error';
   return 'idle';
 }
@@ -720,6 +726,7 @@ export function inspectorStatus(summary: BotSummary, live?: BotLive): {
   const moment = botMoment(summary, live);
   if (mood === 'error') return { tone: 'error', label: tr('Requiere atención') };
   if (moment === 'working') return { tone: 'working', label: tr('Trabajando') };
+  if (summary.task?.state === 'waiting' && summary.task.waitReason === 'quota') return { tone: 'waiting', label: tr('Sin cuota') };
   if (moment === 'needs' || moment === 'waiting') return { tone: 'waiting', label: tr('Esperando') };
   return { tone: 'online', label: tr('Online') };
 }

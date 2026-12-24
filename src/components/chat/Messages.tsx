@@ -2,7 +2,9 @@ import { AnimatePresence, motion } from 'motion/react';
 import { BookMarked, Check, ChevronDown, Copy, FileText, Layers, Pencil, ShieldAlert, Square, Files } from 'lucide-react';
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import type { AgentId, Approval, Message, RunView, TimelineItem } from '../../lib/types';
-import { AGENT_NAME, displayCommand, effortLabel, fmtDuration, fmtTime, fmtTokens, relativeTo } from '../../lib/format';
+import { AGENT_NAME, displayCommand, effortLabel, fmtDuration, fmtTime, relativeTo } from '../../lib/format';
+import { fmtTokensCompact, fmtUsd } from '../../lib/statsFormat';
+import { FloatingTip, useCloseOnScroll, type TipData } from '../stats/Tip';
 import { TURN_DIFF_PATH } from '../../lib/diff';
 import { changeInfo, hasDiffContent, resolveTurnChanges } from '../../lib/changes';
 import { ChangeStats, hasCompleteDiff, turnDiffTitle } from './ChangeStats';
@@ -367,26 +369,69 @@ function Elapsed({ since }: { since: number }) {
   return <span className="tabular-nums">{fmtDuration(Math.max(0, now - since)).replace(/\.\d s$/, ' s')}</span>;
 }
 
+function UsageNote({ text, detail, tip }: { text: string; detail: string; tip: TipData }) {
+  const [anchor, setAnchor] = useState<DOMRect | null>(null);
+  const [close] = useState(() => () => setAnchor(null));
+  useCloseOnScroll(anchor != null, close);
+  return (
+    <>
+      <span
+        className="turn-usage-note"
+        role="note"
+        tabIndex={0}
+        aria-label={detail}
+        onPointerEnter={(e) => setAnchor(e.currentTarget.getBoundingClientRect())}
+        onPointerLeave={close}
+        onFocus={(e) => { if (e.currentTarget.matches(':focus-visible')) setAnchor(e.currentTarget.getBoundingClientRect()); }}
+        onBlur={close}
+        onKeyDown={(e) => { if (e.key === 'Escape') close(); }}
+      >
+        {text}
+      </span>
+      {anchor && <FloatingTip anchor={anchor} tip={tip} />}
+    </>
+  );
+}
+
 export function UsageLine({ m }: { m: Message }) {
+  useTr();
   const u = m.usage;
   if (!u) return null;
   const input = inputBreakdown(u);
   const inputText = input && (input.cacheRead > 0
-    ? tr('{n} entrada ({fresh} nueva)', { n: fmtTokens(input.total), fresh: fmtTokens(input.fresh) })
-    : tr('{n} entrada', { n: fmtTokens(input.total) }));
-  const amounts = input && { total: fmtTokens(input.total), fresh: fmtTokens(input.fresh), stored: fmtTokens(input.stored), read: fmtTokens(input.cacheRead) };
+    ? tr('{n} entrada ({fresh} nueva)', { n: fmtTokensCompact(input.total), fresh: fmtTokensCompact(input.fresh) })
+    : tr('{n} entrada', { n: fmtTokensCompact(input.total) }));
+  const amounts = input && {
+    total: fmtTokensCompact(input.total),
+    fresh: fmtTokensCompact(input.fresh),
+    stored: fmtTokensCompact(input.stored),
+    read: fmtTokensCompact(input.cacheRead),
+  };
   const inputDetail = amounts ? (input.stored > 0
     ? tr('Entrada del turno: {total}. Nueva {fresh}, de la que se guardó en caché {stored}. Leída de caché {read}', amounts)
     : input.cacheRead > 0 ? tr('Entrada del turno: {total}. Nueva {fresh}. Leída de caché {read}', amounts) : undefined) : undefined;
-  const parts: string[] = [];
-  if (u.outputTokens != null) parts.push(tr('{n} salida', { n: fmtTokens(u.outputTokens) }));
-  if (u.costUsd != null) parts.push(tr('≈ {cost} USD (estimación de la CLI)', { cost: u.costUsd.toFixed(u.costUsd < 0.1 ? 3 : 2) }));
+  const inputTip: TipData | undefined = amounts && inputDetail ? {
+    title: tr('Entrada del turno'),
+    rows: [
+      { label: tr('Total'), value: amounts.total, strong: true },
+      { label: tr('Nueva'), value: amounts.fresh },
+      ...(input.stored > 0 ? [{ label: tr('Guardada en caché'), value: amounts.stored, sub: true }] : []),
+      { label: tr('Leída de caché'), value: amounts.read },
+    ],
+  } : undefined;
+  const outputText = u.outputTokens != null ? tr('{n} salida', { n: fmtTokensCompact(u.outputTokens) }) : null;
+  const cost = u.costUsd != null ? fmtUsd(u.costUsd) : null;
+  const costText = cost ? tr('≈ {cost}', { cost }) : null;
+  const costDetail = cost ? tr('≈ {cost} (estimación de la CLI)', { cost }) : null;
   return (
     <span className="turn-usage">
-      {inputText && <span role={inputDetail ? 'note' : undefined} tabIndex={inputDetail ? 0 : undefined} aria-label={inputDetail}>{inputText}</span>}
-      {parts.map((p) => (
-        <span key={p}>{p}</span>
-      ))}
+      {inputText && (inputDetail && inputTip
+        ? <UsageNote text={inputText} detail={inputDetail} tip={inputTip} />
+        : <span>{inputText}</span>)}
+      {outputText && <span>{outputText}</span>}
+      {costText && costDetail && (
+        <UsageNote text={costText} detail={costDetail} tip={{ title: costText, notes: [tr('Estimación de la CLI')] }} />
+      )}
     </span>
   );
 }
