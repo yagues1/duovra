@@ -1,12 +1,10 @@
 #!/usr/bin/env node
-// Bloque 2 de la 1.0.39 en la aplicación real con el IPC simulado (?mock), en Chrome headless:
-//   Oficina: planos muy cercanos de la escena (con su CSS y sus muebles) de cada especie en cada sitio, mesas con puestos
-//   enfrentados y cafetería. En las mesas mide además qué nombre tapa el portátil de otro puesto.
-//   Sala: el Líder pensando, con una sola cabecera. Chat: barra lateral abierta y cerrada, midiendo la luz del fondo, el
-//   contraste del texto y el aire entre compositor y mascota. Las dos a 1440, 980 y 760 px en ES y EN.
+// Escenario del chat en la aplicación real con el IPC simulado (?mock), en Chrome headless, a 1440, 980 y 760 px en ES y EN:
+//   chat: barra lateral abierta y cerrada, en reposo y en un turno. Mide la luz de la trama del fondo, el contraste del texto
+//   sobre ella y el aire entre compositor y mascota, que no puede pisar nada.
+//   sala: el Líder pensando, con una sola cabecera.
 // Datos sintéticos: no invoca proveedores.
-// node scripts/qa/block-2-1039.mjs [carpeta] [--solo=rig,mesas,ajedrez,cafe,sala,chat] [--especie=arch,egg] [--ancho=760] [--idioma=es] [--sin-build] [--puerto=14761]
-// Para repartirla: una primera ejecución que construya y las demás a la vez con --sin-build y otro --puerto.
+// node scripts/qa/chat-stage.mjs [carpeta] [--solo=sala,chat] [--ancho=760] [--idioma=es] [--sin-build] [--puerto=14761]
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -15,90 +13,15 @@ import { launchBrowser, own, workers } from './_browser.mjs';
 
 const args = process.argv.slice(2);
 const opt = (name) => args.find((a) => a.startsWith(`--${name}=`))?.split('=')[1].split(',');
-const out = resolve(args.find((a) => !a.startsWith('--')) ?? 'output/qa/1039-bloque-2');
+const out = resolve(args.find((a) => !a.startsWith('--')) ?? 'output/qa/chat-stage');
 mkdirSync(out, { recursive: true });
 const port = Number(opt('puerto')?.[0] ?? 14761), origin = `http://127.0.0.1:${port}`;
 process.env.NODE_ENV = 'development';
-const dist = resolve('output/vite-block-2-qa');
+const dist = resolve('output/vite-chat-stage-qa');
 if (!args.includes('--sin-build')) await build({ root: process.cwd(), mode: 'development', envDir: false, logLevel: 'error', build: { outDir: dist, emptyOutDir: true, minify: false } });
 const server = own(await preview({ root: process.cwd(), envDir: false, logLevel: 'error', build: { outDir: dist }, preview: { host: '127.0.0.1', port, strictPort: true, open: false } }));
 const browser = await launchBrowser();
 const failures = [];
-
-/** Abre la Oficina con esa plantilla, ya quieta, a la densidad pedida. */
-async function office(scene, { density = 4, motion = 'reduce' } = {}) {
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: density, reducedMotion: motion });
-  const page = await context.newPage();
-  page.on('pageerror', (e) => failures.push(`${scene}: ${e.message}`));
-  await page.goto(`${origin}/?mock&lang=es&bots=${scene}`, { waitUntil: 'domcontentloaded', timeout: 30000 });
-  await page.locator('.dock').getByRole('button', { name: 'Bots', exact: true }).click({ timeout: 20000 });
-  await page.locator('.office').waitFor();
-  await page.waitForTimeout(1200);
-  return page;
-}
-
-/** Recorta lo que se pida, con `pad` píxeles de aire. */
-async function closeUp(page, name, selector, pad = 14) {
-  const clip = await page.evaluate(([selector, pad]) => {
-    const v = document.querySelector('.office').getBoundingClientRect();
-    // Los muebles se dibujan fuera de su propio `<svg>`: cuentan sus trazos.
-    const b = [...document.querySelectorAll(selector)].flatMap((el) => (el.matches('svg.of-item') ? [...el.children] : [el])).map((el) => el.getBoundingClientRect()).filter((r) => r.width);
-    if (!b.length) return null;
-    const x = Math.max(v.left, Math.min(...b.map((r) => r.left)) - pad), y = Math.max(v.top, Math.min(...b.map((r) => r.top)) - pad);
-    return { x, y, width: Math.min(v.right, Math.max(...b.map((r) => r.right)) + pad) - x, height: Math.min(v.bottom, Math.max(...b.map((r) => r.bottom)) + pad) - y };
-  }, [selector, pad]);
-  assert.ok(clip, `${name}: no hay nada que recortar en ${selector}`);
-  await page.screenshot({ path: resolve(out, `${name}.png`), clip });
-}
-const seats = (page) => page.evaluate(() => [...document.querySelectorAll('[data-bot]')].map((el) => { const b = el.querySelector('.buddy').dataset; return { id: el.dataset.bot, facing: b.facing, pose: b.pose }; }));
-
-/* ── Oficina ── */
-
-async function rig(shape) {
-  const page = await office(`oficina-grande-${shape}`);
-  for (const { id, facing, pose } of await seats(page)) if (pose === 'type') await closeUp(page, `rig-${shape}-${facing}-${pose}-${id.replace(/\W/g, '-')}`, `[data-bot="${id}"]`);
-  await page.context().close();
-  const rest = await office(`oficina-descanso-${shape}`);
-  for (const { id, facing, pose } of await seats(rest)) if (pose !== 'rest') await closeUp(rest, `rig-${shape}-${facing}-${pose}-${id}`, `[data-bot="${id}"]`);
-  await rest.context().close();
-}
-async function mesas(kind) {
-  const page = await office(`oficina-mesa-${kind}`, { density: 3 });
-  await closeUp(page, `mesa-${kind}`, '.of-item[data-kind=table], .of-item[data-kind=laptop]', 40);
-  // Parte de cada portátil que queda bajo el nombre de alguien.
-  const hidden = await page.evaluate(() => {
-    const rect = (els) => { const b = els.map((e) => e.getBoundingClientRect()).filter((r) => r.width); return { left: Math.min(...b.map((r) => r.left)), right: Math.max(...b.map((r) => r.right)), top: Math.min(...b.map((r) => r.top)), bottom: Math.max(...b.map((r) => r.bottom)) }; };
-    const tags = [...document.querySelectorAll('.of-tag > span')].filter((t) => t.checkVisibility()).map((t) => [t.textContent, t.getBoundingClientRect()]);
-    return [...document.querySelectorAll('.of-item[data-kind=laptop]')].map((l) => rect([...l.children].filter((c) => !c.matches('.of-key')))).flatMap((l) => tags.flatMap(([name, t]) => {
-      const w = Math.min(l.right, t.right) - Math.max(l.left, t.left), h = Math.min(l.bottom, t.bottom) - Math.max(l.top, t.top);
-      const part = w > 0 && h > 0 ? (w * h) / ((l.right - l.left) * (l.bottom - l.top)) : 0;
-      return part > .12 ? [`${name} tapa el ${Math.round(part * 100)} % de un portátil`] : [];
-    }));
-  });
-  assert.deepEqual(hidden, [], `mesa ${kind}`);
-  await page.context().close();
-}
-async function cafe() {
-  const page = await office('oficina', { density: 5 });
-  await closeUp(page, 'cafeteria', '.of-item[data-kind=sofa], .of-item[data-kind=armchair]', 10);
-  // Sin nadie sentado, para ver enteros los dos cojines.
-  await page.addStyleTag({ content: '.of-bot, .of-over { visibility: hidden !important; }' });
-  await closeUp(page, 'cafeteria-vacia', '.of-item[data-kind=sofa], .of-item[data-kind=armchair]', 10);
-  await page.context().close();
-}
-
-/** El ajedrez a lo largo de su ciclo (12,8 s): quien mueve no puede enseñar a la vez el brazo que mueve y el de reposo. */
-async function ajedrez(shape) {
-  const page = await office(`oficina-descanso-${shape}`, { density: 3, motion: 'no-preference' });
-  await page.waitForFunction(() => document.querySelectorAll('.office [data-pose=board]').length === 2, null, { timeout: 40000 });
-  for (const at of [0, 1600, 3200, 4800, 6400, 8000, 9600, 11200]) {
-    await page.evaluate((at) => { for (const a of document.getAnimations()) { a.pause(); a.currentTime = at + 128e3; } }, at);
-    await closeUp(page, `ajedrez-${shape}-${String(at).padStart(5, '0')}`, '[data-bot]:has([data-pose=board])', 10);
-  }
-  await page.context().close();
-}
-
-/* ── Sala y chat ── */
 
 async function app(lang, width, query, motion = 'reduce') {
   const context = await browser.newContext({ viewport: { width, height: 900 }, reducedMotion: motion });
@@ -235,10 +158,6 @@ async function chat(lang, width, motion) {
 
 const views = (opt('idioma') ?? ['es', 'en']).flatMap((lang) => (opt('ancho')?.map(Number) ?? [1440, 980, 760]).map((width) => [lang, width]));
 const jobs = [
-  ...(opt('especie') ?? ['arch', 'egg', 'capsule']).map((shape) => ['rig', shape, () => rig(shape)]),
-  ...['briefing', 'strategy', 'atelier'].map((kind) => ['mesas', kind, () => mesas(kind)]),
-  ...(opt('especie') ?? ['arch', 'egg', 'capsule']).map((shape) => ['ajedrez', shape, () => ajedrez(shape)]),
-  ['cafe', '', cafe],
   ...views.map(([lang, width]) => ['sala', `${lang} ${width}`, () => sala(lang, width)]),
   ...views.flatMap(([lang, width]) => ['no-preference', 'reduce'].map((motion) => ['chat', `${lang} ${width} ${motion}`, () => chat(lang, width, motion)])),
 ].filter(([name]) => !opt('solo') || opt('solo').includes(name));

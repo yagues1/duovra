@@ -543,7 +543,7 @@ Vista inicial de la sección cuando no hay ningún hilo abierto, y entrada fija 
 - **Fichas** (`popover.ts::placeCard`): se abren junto al bot dentro del plano, nunca sobre la barra de estado ni el zoom; si no caben, se recortan antes que taparlos. `Popover` las recibe por su prop `place`.
 - **Dibujo** (`src/components/bots/office/`): SVG por mueble con caras, aristas y degradados, sin filtros.
 
-QA visual: `node scripts/qa/office-v2.mjs`, con los escenarios `?bots=oficina` (5 bots, 1 sala), `?bots=oficina-grande` (14 y 3) y `?bots=oficina-descanso` (todos libres).
+QA visual: `node scripts/qa/office-v2.mjs`, con los escenarios `?bots=oficina` (5 bots, 1 sala), `?bots=oficina-grande` (14 y 3) y `?bots=oficina-descanso` (todos libres). Fases, gestos, relevos y objetos: `node scripts/qa/office-life.mjs`, con `?bots=oficina-fases`.
 
 ## 13. Decisiones pendientes
 

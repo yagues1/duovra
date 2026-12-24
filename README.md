@@ -24,7 +24,7 @@
 Duovra is a native desktop app for Windows and Linux built with Tauri, Rust and React, so it starts fast and stays light. It drives the official agent CLIs you already have installed and signed in, with your existing subscriptions, and needs no Duovra account or cloud service. It gives you a focused place to work with several agents without turning into a full IDE.
 
 <p align="center">
-  <img src="docs/screenshots/1.0.38/chat-en.webp" width="1280" alt="Duovra chat with a Claude Code reply, its steps folded into capsules and the composer below. Sample data.">
+  <img src="docs/screenshots/1.0.39/chat-en.webp" width="1280" alt="Duovra chat with a Claude Code reply, its steps folded into capsules and the composer below. Sample data.">
 </p>
 
 ## Features
@@ -49,7 +49,7 @@ Duovra is a native desktop app for Windows and Linux built with Tauri, Rust and 
 - Open a chat, stop a task or answer a permission request directly from a bot in the Office.
 
 <p align="center">
-  <img src="docs/screenshots/1.0.38/office-en.webp" width="1280" alt="Duovra Office with bots at their desks, in team rooms, in the game room and in the café. Sample data.">
+  <img src="docs/screenshots/1.0.39/office-en.webp" width="1280" alt="Duovra Office with bots at their desks, in team rooms, in the game room and in the café. Sample data.">
 </p>
 
 ### Isolated Git Worktrees

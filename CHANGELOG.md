@@ -2,6 +2,32 @@
 
 All notable changes to Duovra are documented here. Older entries keep their original language.
 
+## 1.0.39
+
+**A Living Office & Quota-Smart Bots**
+
+### Español
+
+- **Una Oficina con vida.** El ritmo de cada bot sale de lo que hace de verdad: piensa, lee, edita o espera a un comando, cada fase con su postura y un pequeño icono junto a su nombre. Entre medias se estira, bebe un sorbo o mira a un compañero, cada uno a su ritmo; tras un buen rato de trabajo se acerca a la cafetería o a la pizarra, y cuando el Líder pasa un encargo, los dos se miran y asienten. Con la ventana en segundo plano o con movimiento reducido, los gestos se detienen.
+- **Una Oficina que responde.** Pasa el ratón por un bot para ver su rol, su estado y el paso en el que está. Con un clic te saluda y abre su ficha, desde donde puedes pasarle un café; con doble clic vas directo a su chat o a su sala. Las lámparas se atenúan y se apagan, la cafetera se pone en marcha y la pizarra gana notas.
+- **Cada estancia, con su carácter.** El Estudio, las salas de equipo, la Cafetería y la Sala de Juegos estrenan decoración. Además, colas y accesorios vuelven a su sitio, las manos caen sobre el teclado en todas las orientaciones, las lámparas ya no tapan caras ni nombres, los adornos de mesa no se cruzan con los portátiles y el sofá y el sillón de la Cafetería están redibujados.
+- **Google, también en Bots y Salas.** Elige modelos de Google (Antigravity CLI) para tus bots, para los miembros de una sala o como proveedor predeterminado. Antigravity limita los permisos por categoría (escritura, comandos, MCP y acceso fuera de su carpeta) y no permite revisar cada comando antes de ejecutarlo; Duovra te lo indica al elegir el nivel de permisos.
+- **Bots que cuidan tu cuota.** Los bots de Claude Code tienen un tope de pasos seguidos por turno: al alcanzarlo, la tarea se pausa, conserva lo hecho y espera a que pulses «Continuar». Dentro de un equipo ya no pueden abrir subagentes por su cuenta, y al recibir correcciones siguen en la misma sesión en lugar de releerlo todo. Si un equipo se queda sin cuota, la sala te muestra las entregas que ya existen sin gastar más tokens.
+- **«Sin cuota» ya no es «Te necesita».** Quedarse sin cuota tiene ahora su propio estado, en reposo y con la hora de renovación cuando se conoce. «Te necesita» queda para lo que depende de ti, como un permiso o una pregunta. En el chat, el aviso de cuota es más breve y solo menciona la continuación automática si el último turno falló por eso.
+- **Los tokens de Google, bien contados.** Al reanudar una sesión, Antigravity informa del total acumulado y Duovra lo sumaba entero en cada turno. Ahora cuenta solo lo que consume cada uno. **El histórico se corrige solo al actualizar, así que verás cifras más bajas en turnos anteriores de Google.** Cambia el recuento de Duovra, no lo que has consumido.
+- **Un chat más pulido.** El pie de cada respuesta resume los tokens en formato compacto y en tu idioma, con el desglose al pasar el ratón. El Líder muestra una sola cabecera mientras piensa, vuelven las luces del fondo tras el compositor y la mascota se queda a su lado con la barra lateral abierta o cerrada.
+
+### English
+
+- **An Office that feels alive.** Each bot’s rhythm comes from what it is really doing: thinking, reading, editing or waiting for a command, each phase with its own posture and a small icon next to its name. In between, bots stretch, take a sip or glance at a teammate, each at its own pace; after a good stretch of work they walk to the café or the whiteboard, and when the Leader hands over a task, both look at each other and nod. With the window in the background or reduced motion on, gestures stop.
+- **An Office that responds.** Hover over a bot to see its role, its status and the step it is on. Click and it waves and opens its card, where you can hand it a coffee; double-click to go straight to its chat or room. Lamps dim and switch off, the coffee machine starts up and the whiteboard collects notes.
+- **Every room has its own character.** The Studio, team rooms, café and game room have new decoration. Tails and accessories are also back in place, hands land on the keyboard in every orientation, lamps no longer cover faces or names, table ornaments stay clear of laptops, and the café sofa and armchair have been redrawn.
+- **Google, now in Bots and Rooms.** Pick Google models (Antigravity CLI) for your bots, for room members or as the default provider. Antigravity limits permissions by category (writes, commands, MCP and access outside its folder) and cannot review each command before it runs; Duovra tells you so when you choose the permission level.
+- **Bots that look after your quota.** Claude Code bots have a cap on consecutive steps per turn: when they reach it, the task pauses, keeps the work done and waits for you to press “Continue”. Inside a team they can no longer open subagents on their own, and when they receive corrections they stay in the same session instead of rereading everything. If a team runs out of quota, the room shows you the deliverables that already exist without spending more tokens.
+- **“Out of quota” is no longer “Needs you”.** Running out of quota now has its own resting state, with the reset time when it is known. “Needs you” is kept for what depends on you, such as a permission or a question. In the chat, the quota notice is shorter and only mentions automatic continuation if the last turn failed because of it.
+- **Google tokens, counted right.** When a session resumes, Antigravity reports the running total and Duovra was adding all of it to every turn. It now counts only what each turn uses. **Your history is corrected automatically when you update, so you will see lower figures for earlier Google turns.** What changes is Duovra’s count, not what you have used.
+- **A more polished chat.** The footer of each reply sums up tokens in a compact format and in your language, with the breakdown on hover. The Leader shows a single header while thinking, the background lights are back behind the composer, and the mascot stays by its side with the sidebar open or closed.
+
 ## 1.0.38
 
 **The Office & a Cleaner Chat**

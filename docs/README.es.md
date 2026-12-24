@@ -24,7 +24,7 @@
 Duovra es una aplicación de escritorio nativa para Windows y Linux hecha con Tauri, Rust y React: arranca rápido y consume poco. Trabaja con las CLI oficiales que ya tienes instaladas y con sesión iniciada, con tus suscripciones de siempre, sin cuenta de Duovra ni servicios en la nube. Te da un sitio enfocado para trabajar con varios agentes sin convertirse en un IDE completo.
 
 <p align="center">
-  <img src="screenshots/1.0.38/chat-es.webp" width="1280" alt="Chat de Duovra con una respuesta de Claude Code, sus pasos plegados en cápsulas y el compositor debajo. Datos de ejemplo.">
+  <img src="screenshots/1.0.39/chat-es.webp" width="1280" alt="Chat de Duovra con una respuesta de Claude Code, sus pasos plegados en cápsulas y el compositor debajo. Datos de ejemplo.">
 </p>
 
 ## Funciones
@@ -49,7 +49,7 @@ Duovra es una aplicación de escritorio nativa para Windows y Linux hecha con Ta
 - Abre un chat, detén una tarea o responde a un permiso desde el propio bot en la Oficina.
 
 <p align="center">
-  <img src="screenshots/1.0.38/office-es.webp" width="1280" alt="Oficina de Duovra con bots en sus escritorios, en las salas de equipo, en la Sala de Juegos y en la Cafetería. Datos de ejemplo.">
+  <img src="screenshots/1.0.39/office-es.webp" width="1280" alt="Oficina de Duovra con bots en sus escritorios, en las salas de equipo, en la Sala de Juegos y en la Cafetería. Datos de ejemplo.">
 </p>
 
 ### Worktrees de Git aislados

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Bloque 4 de la 1.0.39 en la aplicación real con el IPC simulado (?mock), en Chrome headless:
+// La Oficina viva (fases, gestos, relevos e interacción) en la aplicación real con el IPC simulado (?mock), en Chrome headless:
 //   fases: quien piensa, lee, edita y espera un comando a la vez, cada uno con su icono; sin cuota y con permiso, sin él. ES y EN.
 //   tarjeta: el detalle al pasar el ratón por un bot. ES y EN.
 //   clic: saludo, ficha, café y doble clic al chat y a la sala. ES y EN.
@@ -8,7 +8,7 @@
 //   quieto: con la ventana detrás o movimiento reducido no corre ninguna animación.
 //   consumo: trabajo del hilo principal en reposo, frente a otra compilación si se da `--base=carpeta`.
 // Datos sintéticos: no invoca proveedores.
-// node scripts/qa/block-4-1039.mjs [carpeta] [--solo=fases,tarjeta,…] [--solo-build] [--sin-build] [--base=output/vite-base] [--puerto=14781]
+// node scripts/qa/office-life.mjs [carpeta] [--solo=fases,tarjeta,…] [--solo-build] [--sin-build] [--base=output/vite-base] [--puerto=14781]
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -17,11 +17,11 @@ import { launchBrowser, own, workers } from './_browser.mjs';
 
 const args = process.argv.slice(2);
 const opt = (name) => args.find((a) => a.startsWith(`--${name}=`))?.split('=')[1].split(',');
-const out = resolve(args.find((a) => !a.startsWith('--')) ?? 'output/qa/1039-bloque-4');
+const out = resolve(args.find((a) => !a.startsWith('--')) ?? 'output/qa/office-life');
 mkdirSync(out, { recursive: true });
 const port = Number(opt('puerto')?.[0] ?? 14781);
 process.env.NODE_ENV = 'development';
-const dist = resolve('output/vite-block-4-qa');
+const dist = resolve('output/vite-office-life-qa');
 if (!args.includes('--sin-build')) await build({ root: process.cwd(), mode: 'development', envDir: false, logLevel: 'error', build: { outDir: dist, emptyOutDir: true, minify: false } });
 if (args.includes('--solo-build')) process.exit(0);
 const serve = async (outDir, at) => { own(await preview({ root: process.cwd(), envDir: false, logLevel: 'error', build: { outDir }, preview: { host: '127.0.0.1', port: at, strictPort: true, open: false } })); return `http://127.0.0.1:${at}`; };
@@ -247,7 +247,7 @@ async function quieto() {
 }
 
 async function consumo() {
-  const targets = [['bloque 4', origin]];
+  const targets = [['actual', origin]];
   if (opt('base')) targets.unshift(['base', await serve(resolve(opt('base')[0]), port + 1)]);
   for (const round of [1, 2]) for (const [name, at] of targets) {
     const page = await office('oficina-grande', { density: 1, at });
